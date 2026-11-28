@@ -20,6 +20,7 @@ const auto = require('./direct-auto.cjs');
 const Layout = require('../renderer/direct-layout.js');
 const library = require('./direct-library.cjs');
 const rhythm = require('./direct-rhythm.cjs');
+const fun = require('./direct-fun.cjs');
 
 const TYPES = { '.webm': 'video/webm', '.mp4': 'video/mp4', '.m4a': 'audio/mp4', '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.ogg': 'audio/ogg', '.flac': 'audio/flac', '.aac': 'audio/aac',
   '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.srt': 'text/plain; charset=utf-8', '.txt': 'text/plain; charset=utf-8' };
@@ -597,6 +598,10 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
         send({ kind: 'edit', id, state: 'working', percent: Math.round(70 * i / recorded.length), message: 'Editando ' + (i + 1) + '/' + recorded.length + ' · «' + (s.part ? s.title + ' ' + s.part.label : s.title) + '»' });
         await autopilotSection(id, s.id);
       }
+      // Diversión: unos pocos momentos con reacciones o memes (las manuales se conservan).
+      send({ kind: 'edit', id, state: 'working', percent: 72, message: 'Buscando momentos para reacciones y memes' });
+      const reactions = fun.plan(directStore.read(root, id));
+      for (const [sectionId, list] of Object.entries(reactions)) directStore.updateSection(root, { id, sectionId, patch: { reactions: list } });
       send({ kind: 'edit', id, state: 'working', percent: 75, message: 'Preparando la vista previa del video completo' });
       const preview = await handlers['preview.render']({ id });
       const latest = directStore.read(root, id);
@@ -604,6 +609,17 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
       return { project: latest, preview, summary: rhythm.summary(latest) };
     },
     'edit.summary': ({ id }) => rhythm.summary(directStore.read(root, id)),
+    // Memes: eliges una carpeta y se copian al proyecto (imágenes y videos o GIF cortos).
+    'memes.folder': async ({ id }) => {
+      const [folder] = await pick({ title: 'Carpeta de memes', properties: ['openDirectory'] });
+      if (!folder) return null;
+      const files = directStore.memeFiles(folder);
+      if (!files.length) throw Error('Esa carpeta no tiene imágenes, GIF ni videos');
+      send({ kind: 'memes', id, message: 'Copiando ' + files.length + ' memes…' });
+      return directStore.importMemes(root, { id, files }, media);
+    },
+    'memes.delete': data => directStore.deleteMeme(root, data),
+    'fun.sounds': () => directStore.FUN_SOUNDS.filter(x => x !== 'ninguno').map(name => ({ name, label: audio.SOUNDS[name]?.label || name })),
     'export.plan': ({ id }) => {
       const project = directStore.read(root, id);
       const { pieces, missing } = render.plan(project);

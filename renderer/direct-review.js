@@ -12,6 +12,8 @@
   const STEPS = [['limpiar', '① Limpiar'], ['imagenes', '② Imágenes'], ['diversion', '③ Diversión'], ['musica', '④ Música'], ['exportar', '⑤ Exportar']];
   const EFFECT_NAMES = { in: 'Acercar', out: 'Alejar', pan: 'Paneo →', 'pan-r': 'Paneo ←', lapiz: 'Lápiz', pintura: 'Pintura', profundidad: 'Profundidad 2.5D', destacado: 'Jugador destacado', impacto: 'Impacto' };
   const EFFECT_ORDER = ['in', 'out', 'pan', 'pan-r', 'pintura', 'lapiz', 'profundidad', 'destacado', 'impacto'];
+  const SOUND_NAMES = { ding: 'Ding', boing: 'Boing', rasguno: 'Rasguño de disco', trombon: 'Trombón triste', pop: 'Pop', tambor: 'Ba-dum-tss', impacto: 'Impacto', whoosh: 'Whoosh' };
+  const SOUND_ORDER = ['ding', 'boing', 'tambor', 'rasguno', 'trombon', 'pop', 'impacto', 'whoosh', 'ninguno'];
   const MOODS = [['epica', 'Épica'], ['emotiva', 'Emotiva'], ['tension', 'Tensión'], ['ambiental', 'Ambiental'], ['ninguna', 'Sin música']];
   const R = { step: 'limpiar', busy: false, status: '', percent: 0, summary: null };
   let api = null, S = null;
@@ -121,8 +123,25 @@
     }
     if (R.step === 'diversion') {
       const zooms = recorded().flatMap(s => s.layouts.filter(l => l.layout === 'A' && l.punch > 1.01).map(l => ({ s, l })));
-      return '<h2>Diversión</h2><p class="dl-note">Zooms a tu cara para dar ritmo. Los memes y reacciones (sonidos, emojis, textos y tu carpeta de memes) llegan en la próxima actualización.</p>' +
-        list(zooms.map(({ s, l }) => row({ at: outAt(s, l.start), text: 'Zoom a la cara', sub: nameOf(s), actions: btn('rv-unzoom', '✗', 'secondary', data(s, 'data-layout="' + esc(l.id) + '" title="Quitar el zoom"')) })), 'Sin zooms.');
+      const fun = recorded().flatMap(s => (s.reactions || []).map(r => ({ s, r }))).sort((a, b) => (outAt(a.s, a.r.start) ?? 0) - (outAt(b.s, b.r.start) ?? 0));
+      const memes = p.memes || [];
+      const memeOf = id => memes.find(m => m.id === id);
+      return '<h2>Diversión</h2><p class="rv-big"><strong>' + fun.length + '</strong> reacciones · ' + memes.length + ' memes en tu carpeta</p>' +
+        '<div class="rv-choice">' + btn('rv-fun-add', '＋ Reacción aquí', '', 'title="Añade un texto con sonido en el segundo que estás viendo"') + btn('rv-memes', '📁 Carpeta de memes', 'secondary') + '</div>' +
+        list(fun.map(({ s, r }) => {
+          const meme = r.kind === 'meme' ? memeOf(r.memeId) : null;
+          const body = r.kind === 'meme' ? (meme?.name || 'Meme') : r.text;
+          return '<li class="rv-item"><button class="rv-time" data-dl="rv-seek" data-t="' + (outAt(s, r.start) ?? 0).toFixed(2) + '">' + clock(outAt(s, r.start) ?? 0) + '</button>' +
+            (meme ? '<span class="rv-thumb rv-meme">' + (meme.kind === 'image' ? '<img src="' + D().fileUrl(meme.file) + '" alt="">' : '🎞') + '</span>' : '<span class="rv-thumb rv-emoji">💥</span>') +
+            '<span class="rv-text">' + (r.kind === 'texto' ? '<input class="rv-fun-text" data-section="' + esc(s.id) + '" data-reaction="' + esc(r.id) + '" value="' + esc(r.text) + '" maxlength="24">' : esc(body)) +
+            '<small>' + (r.sound && r.sound !== 'ninguno' ? '🔊 ' + esc(SOUND_NAMES[r.sound] || r.sound) : 'Sin sonido') + (meme ? ' · ⚠ revisa sus derechos' : '') + ' · ' + esc(nameOf(s)) + '</small></span>' +
+            '<span class="rv-actions">' + btn('rv-fun-sound', '🔊', 'secondary', data(s, 'data-reaction="' + esc(r.id) + '" title="Cambiar el sonido"')) +
+              btn('rv-fun-del', '✗', 'secondary', data(s, 'data-reaction="' + esc(r.id) + '" title="Quitar"')) + '</span></li>';
+        }), 'Sin reacciones. Pulsa «✨ Editar automáticamente» o «＋ Reacción aquí».') +
+        '<p class="dl-note">Los textos y sonidos los crea la app (sin derechos de terceros). Los memes de tu carpeta pueden tener derechos de autor: decide con calma cuáles usar.</p>' +
+        (memes.length ? '<h3>Tus memes</h3><div class="rv-memes">' + memes.map(m => '<span class="rv-memebox" title="' + esc(m.name) + '">' + (m.kind === 'image' ? '<img src="' + D().fileUrl(m.file) + '" alt="">' : '<video src="' + D().fileUrl(m.file) + '" muted preload="metadata"></video>') +
+          btn('rv-meme-del', '✗', 'secondary', 'data-meme="' + esc(m.id) + '" title="Quitar de este proyecto"') + '</span>').join('') + '</div>' : '') +
+        '<h3>Zooms a tu cara</h3>' + list(zooms.map(({ s, l }) => row({ at: outAt(s, l.start), text: 'Zoom a la cara', sub: nameOf(s), actions: btn('rv-unzoom', '✗', 'secondary', data(s, 'data-layout="' + esc(l.id) + '" title="Quitar el zoom"')) })), 'Sin zooms.');
     }
     if (R.step === 'musica') {
       const firsts = p.sections.filter(s => !(s.part?.index > 0));
@@ -151,17 +170,29 @@
   function mount(state, a) {
     S = state; api = a;
     const v = document.getElementById('rv-video');
-    if (v) v.addEventListener('timeupdate', () => { const w = document.getElementById('rv-where'); if (w) w.textContent = watching(v.currentTime); });
-    document.getElementById('rv-rhythm')?.addEventListener('change', e => saveSettings({ rhythm: { seconds: Number(e.target.value) } }, 'Ritmo guardado: pulsa «✨ Volver a editar automáticamente» para aplicarlo'));
-    document.getElementById('rv-mood')?.addEventListener('change', e => setMood(e.target.value));
-    document.getElementById('rv-volume')?.addEventListener('change', e => saveSettings({ music: { volume: Number(e.target.value) } }));
-    document.getElementById('rv-volume')?.addEventListener('input', e => { const o = e.target.previousElementSibling; if (o) o.textContent = Math.round(e.target.value * 100) + '%'; });
-    document.getElementById('rv-subs')?.addEventListener('change', e => saveSettings({ subtitles: { enabled: e.target.checked || project().settings.subtitles.enabled, burn: e.target.checked } }));
+    if (v && !v.dataset.bound) v.dataset.bound = '1', v.addEventListener('timeupdate', () => { const w = document.getElementById('rv-where'); if (w) w.textContent = watching(v.currentTime); });
     if (!R.summary || R.summaryFor !== project().updatedAt) {
       R.summaryFor = project().updatedAt;
       api.call('edit.summary', { id: project().id }).then(sum => { R.summary = sum; refreshPanel(); }).catch(() => {});
     }
   }
+
+  // Un solo oyente para los controles del panel: el panel se redibuja a menudo.
+  document.addEventListener('change', e => {
+    const t = e.target;
+    if (!S || !t?.closest?.('.rv')) return;
+    if (t.id === 'rv-rhythm') return saveSettings({ rhythm: { seconds: Number(t.value) } }, 'Ritmo guardado: pulsa «✨ Volver a editar automáticamente» para aplicarlo');
+    if (t.id === 'rv-mood') return setMood(t.value);
+    if (t.id === 'rv-volume') return saveSettings({ music: { volume: Number(t.value) } });
+    if (t.id === 'rv-subs') return saveSettings({ subtitles: { enabled: t.checked || project().settings.subtitles.enabled, burn: t.checked } });
+    if (t.classList.contains('rv-fun-text')) {
+      const s = project().sections.find(x => x.id === t.dataset.section);
+      return updateSection(s.id, { reactions: s.reactions.map(r => r.id === t.dataset.reaction ? { ...r, text: t.value.trim() || r.text, source: 'manual' } : r) });
+    }
+  });
+  document.addEventListener('input', e => {
+    if (e.target?.id === 'rv-volume') { const o = e.target.previousElementSibling; if (o) o.textContent = Math.round(e.target.value * 100) + '%'; }
+  });
 
   function refreshPanel() {
     const panel = document.getElementById('rv-panel');
@@ -230,6 +261,33 @@
       // Sin la imagen sigue habiendo un cambio: tu cara con un zoom suave.
       Object.assign(l, { layout: 'A', imageId: null, punch: 1.15 });
       return updateSection(s.id, { layouts: list });
+    }
+    if (action === 'rv-fun-sound') {
+      let next = 'ding';
+      const list = s.reactions.map(r => { if (r.id !== target.dataset.reaction) return r; next = SOUND_ORDER[(SOUND_ORDER.indexOf(r.sound) + 1) % SOUND_ORDER.length]; return { ...r, sound: next }; });
+      if (next !== 'ninguno') api.call('audio.sample', { kind: 'sfx', name: next }).then(url => new Audio(url).play().catch(() => {})).catch(() => {});
+      api.toast('Sonido: ' + (SOUND_NAMES[next] || 'ninguno'));
+      return updateSection(s.id, { reactions: list });
+    }
+    if (action === 'rv-fun-del') return updateSection(s.id, { reactions: s.reactions.filter(r => r.id !== target.dataset.reaction) });
+    if (action === 'rv-fun-add') {
+      const v = document.getElementById('rv-video');
+      const t = v ? v.currentTime : 0;
+      const part = sectionAtTime(t);
+      if (!part) return api.toast('Ve a un momento de una sección (no una transición) y vuelve a pulsar', true);
+      const at = takeAt(part, t - startOf(part));
+      return updateSection(part.id, { reactions: [...(part.reactions || []), { kind: 'texto', text: '¡WOW!', sound: 'ding', start: at, length: 2.2, source: 'manual' }] });
+    }
+    if (action === 'rv-memes') {
+      const result = await api.call('memes.folder', { id: project().id });
+      if (!result) return;
+      S.project = result.project; R.summary = null;
+      api.toast(result.added + ' memes añadidos' + (result.skipped ? ' · ' + result.skipped + ' ya estaban o no se pudieron leer' : '') + '. Se usarán al «✨ Volver a editar automáticamente».');
+      return api.render();
+    }
+    if (action === 'rv-meme-del') {
+      S.project = await api.call('memes.delete', { id: project().id, memeId: target.dataset.meme }); R.summary = null;
+      return api.render();
     }
     if (action === 'rv-unzoom') {
       const list = layouts(), l = list.find(x => x.id === target.dataset.layout);

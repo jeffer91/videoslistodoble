@@ -145,8 +145,8 @@ function apply(project, section, { seconds = project.settings.rhythm?.seconds ||
 /** Huella de todo lo que cambia el video: si difiere de la de la vista previa, está desactualizada. */
 function fingerprint(project) {
   const { autopilot, recording, ...settings } = project.settings;
-  const sections = project.sections.map(s => [s.id, s.take?.id, s.take?.master ? 1 : 0, s.cuts, s.layouts, { ...s.transition, narration: null }, s.audio, s.ctas, s.ctaOff, s.title, s.part?.title]);
-  return require('node:crypto').createHash('sha1').update(JSON.stringify([settings, sections])).digest('hex').slice(0, 16);
+  const sections = project.sections.map(s => [s.id, s.take?.id, s.take?.master ? 1 : 0, s.cuts, s.layouts, { ...s.transition, narration: null }, s.audio, s.ctas, s.ctaOff, s.title, s.part?.title, s.reactions]);
+  return require('node:crypto').createHash('sha1').update(JSON.stringify([settings, sections, (project.memes || []).map(m => m.id)])).digest('hex').slice(0, 16);
 }
 
 /** Resumen para la revisión: tramo más largo sin cambios, imágenes distintas y repetidas. */

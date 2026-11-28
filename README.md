@@ -107,6 +107,7 @@ Este apartado sirve para documentales, historias y análisis de varios minutos g
    - aplica el **ritmo**: nunca más de 3, 4 o 5 s (Intenso, Normal o Tranquilo) sin un cambio en pantalla;
    - pone imágenes distintas (ninguna se repite en el video) y **siempre en movimiento** (acercar, alejar, paneo, lápiz, pintura, profundidad 2.5D, jugador destacado e impacto) y, si faltan fotos, zooms a tu cara;
    - añade transiciones con narrador, **Suscríbete** cada 2, 3 o 4 minutos, música y subtítulos;
+   - pone **reacciones** en unos pocos momentos (≈ 1 cada 2 min, entre 3 y 8): textos de cómic que saltan («¡INCREÍBLE!», «¡672!», «¿EN SERIO?», «NOOO») con sonidos creados por la app (ding, boing, ba-dum-tss, rasguño de disco, trombón triste, pop) y, si eliges una **📁 Carpeta de memes**, tus memes (imágenes, GIF o videos de hasta 6 s, cada uno una sola vez). Las partes emotivas no llevan reacciones;
    - prepara una **vista previa del video completo**.
 
    Después revisas en 5 pasos (**Limpiar → Imágenes → Diversión → Música → Exportar**). Cada paso es una lista de lo que hizo la app, con ✓ dejar, ✗ quitar y ✎ cambiar; al tocar un momento, el video salta ahí. **🎙 Volver a grabar esta parte** y **🎙 Regrabar desde aquí** te llevan a grabar lo que no te gustó. Tras aprobar, la app vuelve a editar solo esa parte. Nada se exporta hasta que lo pidas.

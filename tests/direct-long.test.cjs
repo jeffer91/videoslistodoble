@@ -445,6 +445,84 @@ test('exportación: imágenes en movimiento, zoom a la cara y vista previa que n
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
+// ── Diversión: reacciones y memes ──────────────────────────────────────────
+const fun = require('../backend/direct-fun.cjs');
+
+test('diversión: pocos momentos bien separados, sin reacciones en partes emotivas y memes una sola vez', () => {
+  const said = (text, from, step = 0.5) => text.split(' ').map((t, k) => ({ text: t, start: from + k * step, end: from + k * step + 0.4 }));
+  const mk = (id, duration, words, mood = 'auto') => ({ id, title: id, text: '', number: 1, take: { id: 't' + id, duration }, cuts: [], reactions: [], audio: { mood },
+    transcript: { takeId: 't' + id, words } });
+  const s1 = mk('a', 300, [...said('esto fue increíble de verdad', 30), ...said('marcó 672 goles en total', 60), ...said('fue un récord mundial', 200), ...said('¿y ahora qué?', 260)]);
+  const s2 = mk('b', 300, [...said('un fracaso total', 40), ...said('brutal partido', 150)]);
+  const s3 = mk('c', 120, said('fue increíble emocionante', 50), 'emotiva');
+  s2.reactions = [{ id: 'm1', kind: 'texto', text: 'MANUAL', start: 150, length: 2, source: 'manual', enabled: true }];
+  const project = { settings: {}, memes: [{ id: 'meme1', kind: 'image', duration: 0 }, { id: 'meme2', kind: 'video', duration: 3, hasAudio: true }], sections: [s1, s2, s3] };
+  const plan = fun.plan(project);
+  const all = Object.entries(plan).flatMap(([sid, list]) => list.map(r => ({ ...r, sid })));
+  const auto = all.filter(r => r.source === 'auto');
+  assert.ok(auto.length >= 3 && auto.length <= 8, 'Entre 3 y 8: ' + auto.length);
+  assert.ok(!plan.c.length, 'Sin reacciones en partes emotivas');
+  assert.ok(plan.b.some(r => r.source === 'manual' && r.text === 'MANUAL'), 'Las manuales se conservan');
+  assert.ok(!plan.b.some(r => r.source === 'auto' && Math.abs(r.start - 150) < 75), 'No pisa una manual');
+  const memeIds = auto.filter(r => r.kind === 'meme').map(r => r.memeId);
+  assert.equal(new Set(memeIds).size, memeIds.length, 'Cada meme una sola vez');
+  assert.ok(memeIds.length >= 1, 'Usa los memes de tu carpeta');
+  assert.ok(auto.some(r => r.kind === 'texto' && /672|INCREÍBLE|RÉCORD|BRUTAL/.test(r.text)), JSON.stringify(auto.map(r => r.text)));
+  assert.ok(auto.filter(r => r.kind === 'texto').every(r => r.sound && r.sound !== 'ninguno'), 'Los textos llevan sonido');
+  const fail = plan.b.find(r => r.trigger === 'fracaso');
+  if (fail && fail.kind === 'texto') assert.equal(fail.sound, 'trombon');
+});
+
+test('carpeta de memes y exportación con texto que salta, meme y sus sonidos', { timeout: 600000 }, async () => {
+  const root = tempRoot();
+  try {
+    const folder = path.join(root, 'mis-memes');
+    fs.mkdirSync(folder);
+    await sharpLib({ create: { width: 800, height: 600, channels: 3, background: '#ff00ff' } }).png().toFile(path.join(folder, 'gato.png'));
+    await media.command(media.toolPath('ffmpeg'), ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=s=480x360:r=30:d=9',
+      '-f', 'lavfi', '-i', 'sine=f=880:d=9', '-shortest', '-c:v', 'libx264', '-c:a', 'aac', path.join(folder, 'risa.mp4')]);
+    fs.writeFileSync(path.join(folder, 'nota.txt'), 'no');
+    assert.equal(directStore.memeFiles(folder).length, 2);
+    const p = directStore.createProject(root, { title: 'Memes' });
+    let result = await directStore.importMemes(root, { id: p.id, files: directStore.memeFiles(folder) }, media);
+    assert.equal(result.added, 2);
+    const video = result.project.memes.find(m => m.kind === 'video');
+    assert.ok(video.duration <= 6.05 && video.hasAudio, 'Video recortado a 6 s con sonido');
+    result = await directStore.importMemes(root, { id: p.id, files: directStore.memeFiles(folder) }, media);
+    assert.equal(result.added, 0, 'No se importa dos veces');
+    const file = path.join(root, 'toma.webm');
+    await makeTake(file, 9);
+    let project = directStore.importScript(root, { id: p.id, text: 'SECCIÓN 01 · PRUEBA\n\nTexto.' });
+    const sec = project.sections[0];
+    const draft = await addTake(root, p.id, sec.id, file);
+    await directStore.commitTake(root, { id: p.id, takeId: draft.id });
+    const image = result.project.memes.find(m => m.kind === 'image');
+    directStore.saveSettings(root, { id: p.id, settings: { transitions: { enabled: false }, cta: { enabled: false, endscreen: false }, music: { enabled: false } } });
+    project = directStore.updateSection(root, { id: p.id, sectionId: sec.id, patch: { reactions: [
+      { kind: 'texto', text: '¡INCREÍBLE!', sound: 'tambor', start: 1, length: 2 },
+      { kind: 'meme', memeId: image.id, start: 4, length: 1.8, sound: 'pop' },
+      { kind: 'meme', memeId: video.id, start: 6.2, length: 2.5 },
+      { kind: 'meme', memeId: 'noexiste', start: 8 }] } });
+    assert.equal(project.sections[0].reactions.length, 3, 'Un meme que no existe se descarta');
+    const entry = await render.exportProject(root, p.id, { quality: 'draft', send: () => {} });
+    assert.equal(entry.reactions, 3);
+    const output = directStore.resolveFile(root, p.id, entry.file);
+    const frameAt = async t => {
+      const out = path.join(root, 'r' + t + '.png');
+      await media.command(media.toolPath('ffmpeg'), ['-hide_banner', '-loglevel', 'error', '-y', '-ss', String(t), '-i', output, '-frames:v', '1', out]);
+      return sharpLib(out).resize(96, 54).raw().toBuffer();
+    };
+    const diff = (a, b) => a.reduce((n, v, i) => n + Math.abs(v - b[i]), 0) / a.length;
+    const base = await frameAt(0.5);
+    assert.ok(diff(base, await frameAt(1.8)) > 6, 'Se ve el texto de cómic');
+    assert.ok(diff(base, await frameAt(4.8)) > 6, 'Se ve el meme de imagen');
+    assert.ok(diff(base, await frameAt(7.2)) > 6, 'Se ve el meme de video');
+    // Tras quitar un meme, sus reacciones desaparecen.
+    project = directStore.deleteMeme(root, { id: p.id, memeId: image.id });
+    assert.equal(project.sections[0].reactions.filter(r => r.kind === 'meme').length, 1);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
 test('proyectos importados antes: las secciones sin grabar se separan en subsecciones', () => {
   const root = tempRoot();
   try {

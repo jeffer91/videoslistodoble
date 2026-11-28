@@ -157,7 +157,7 @@ async function backgroundFor(root, project, segment) {
   return own && fs.existsSync(own) ? graphics.imageBackground(root, own) : graphics.background(root, style);
 }
 
-async function renderSegment(ctx, section, segment, index, output, outStart = null, ctas = []) {
+async function renderSegment(ctx, section, segment, index, output, outStart = null, ctas = [], fun = []) {
   const { root, project, media, signal, quality, temp } = ctx;
   const image = segment.imageId ? imageFile(root, project, segment.imageId) : null;
   const hasImage = Boolean(image && fs.existsSync(image));
@@ -224,6 +224,31 @@ async function renderSegment(ctx, section, segment, index, output, outStart = nu
       graph.push(still(pressed) + ',format=rgba[ctp' + n + ']', '[' + last + '][ctp' + n + ']overlay=x=' + x + ':y=' + pos.y + ':eval=frame:enable=\'between(t,' + (a + 2.2).toFixed(3) + ',' + b.toFixed(3) + ')\'[ctpl' + n + ']');
       last = 'ctpl' + n;
     }
+  }
+  // Diversión: textos de cómic que saltan y memes de tu carpeta, del lado contrario al presentador.
+  const memeX = box.presenter && box.presenter.x + box.presenter.size / 2 > 960 ? '80' : 'W-w-80';
+  for (const [n, r] of fun.entries()) {
+    const a = r.localStart, b = r.localEnd;
+    const fades = ',fade=t=in:st=' + Math.max(0, a).toFixed(3) + ':d=0.12:alpha=1,fade=t=out:st=' + Math.max(0, b - 0.25).toFixed(3) + ':d=0.25:alpha=1';
+    const enable = ':enable=\'between(t,' + Math.max(0, a).toFixed(3) + ',' + b.toFixed(3) + ')\'';
+    const meme = r.memeId ? project.memes.find(m => m.id === r.memeId) : null;
+    const memeFile = meme && directStore.resolveFile(root, project.id, meme.file);
+    if (r.kind === 'meme' && meme?.kind === 'video' && fs.existsSync(memeFile)) {
+      const offset = Math.max(0, -a);
+      const clip = add(['-ss', offset.toFixed(3), '-t', (b - Math.max(0, a) + 0.1).toFixed(3), '-i', memeFile]);
+      graph.push('[' + clip + ':v]fps=' + FPS + ',scale=560:420:force_original_aspect_ratio=decrease,pad=iw+24:ih+24:12:12:white,setpts=PTS-STARTPTS+' + Math.max(0, a).toFixed(3) + '/TB,format=rgba[fun' + n + ']',
+        '[' + last + '][fun' + n + ']overlay=x=' + memeX + ':y=90:eof_action=pass' + enable + '[funl' + n + ']');
+    } else if (r.kind === 'meme' && meme && fs.existsSync(memeFile)) {
+      const framed = await graphics.memeFrame(root, memeFile, 560, 420);
+      graph.push(still(framed) + ',format=rgba' + fades + '[fun' + n + ']', '[' + last + '][fun' + n + ']overlay=x=' + memeX + ':y=90' + enable + '[funl' + n + ']');
+    } else if (r.kind === 'texto' && r.text) {
+      const card = await graphics.reactionCard(root, { text: r.text, seed: r.seed || 0 });
+      // Entra cayendo con un pequeño rebote.
+      // A la altura del pecho: no tapa la cara ni los subtítulos.
+      const y = '\'560-90*exp(-9*max(0,t-' + Math.max(0, a).toFixed(3) + '))*cos(14*max(0,t-' + Math.max(0, a).toFixed(3) + '))\'';
+      graph.push(still(card, 'scale=700:-1') + ',format=rgba' + fades + '[fun' + n + ']', '[' + last + '][fun' + n + ']overlay=x=(W-w)/2:y=' + y + ':eval=frame' + enable + '[funl' + n + ']');
+    } else continue;
+    last = 'funl' + n;
   }
   await media.command(media.toolPath('ffmpeg'), ['-hide_banner', '-loglevel', 'error', '-y', ...inputs,
     '-filter_complex', graph.join(';') + finish(last, quality), '-map', '[out]', ...videoArgs(quality, segment.frames), output], signal, null, temp);
@@ -338,6 +363,14 @@ async function renderAudio(ctx, timeline, total, output) {
     graph.push('[' + index + ':a]aresample=48000,aformat=channel_layouts=stereo,volume=0.7,adelay=' + offset + '|' + offset + '[fx' + effects.length + ']');
     effects.push('[fx' + effects.length + ']');
   }
+  for (const sound of ctx.sounds || []) {
+    const file = sound.file || await audio.ensure(root, 'sfx', sound.name, media);
+    const index = add(['-i', file]);
+    const offset = Math.round(sound.at * 1000);
+    graph.push('[' + index + ':a]aresample=48000,aformat=channel_layouts=stereo' + (sound.length ? ',atrim=0:' + sound.length.toFixed(3) + ',afade=t=out:st=' + Math.max(0, sound.length - 0.3).toFixed(3) + ':d=0.3' : '') +
+      ',volume=' + sound.volume.toFixed(3) + ',adelay=' + offset + '|' + offset + '[fx' + effects.length + ']');
+    effects.push('[fx' + effects.length + ']');
+  }
   const mixInputs = ['[voice]'];
   if (music.length) {
     graph.push(music.join('') + (music.length > 1 ? 'amix=inputs=' + music.length + ':normalize=0:duration=longest' : 'anull') + ',apad=whole_dur=' + total.toFixed(4) + '[musicbed]');
@@ -419,7 +452,8 @@ async function exportProject(root, id, { quality = 'final', signal = new AbortCo
     }
     const plannedCtas = auto.plannedCtas(project, outputStarts);
     ctx.clicks = [];
-    let ctaCount = 0;
+    ctx.sounds = [];
+    let ctaCount = 0, funCount = 0;
     for (const piece of fresh) {
       if (piece.kind === 'transition' || piece.kind === 'endscreen') {
         step(piece.kind === 'transition' ? 'Transición · ' + piece.section.title : 'Pantalla final');
@@ -442,13 +476,25 @@ async function exportProject(root, id, { quality = 'final', signal = new AbortCo
         return { ...c, outStart: startOut, outEnd: startOut + length };
       });
       for (const c of ctas) { ctx.clicks.push(sectionStart / FPS + c.outStart + (c.type === 'comentar' ? 0.1 : 2.2)); ctaCount++; }
+      // Reacciones en tiempo de salida de la sección y sus sonidos para la mezcla.
+      const fun = (section.reactions || []).filter(r => r.enabled !== false && ranges.some(x => r.start >= x.start && r.start < x.end)).map((r, i) => {
+        const startOut = Layout.mapTime(ranges, r.start);
+        return { ...r, seed: i + section.number, outStart: startOut, outEnd: startOut + r.length };
+      });
+      for (const r of fun) {
+        const meme = r.memeId ? project.memes.find(m => m.id === r.memeId) : null;
+        if (r.kind === 'meme' && meme?.kind === 'video' && meme.hasAudio) ctx.sounds.push({ file: directStore.resolveFile(root, id, meme.file), at: sectionStart / FPS + r.outStart, length: r.length, volume: 0.9 });
+        if (r.sound && r.sound !== 'ninguno') ctx.sounds.push({ name: r.sound, at: sectionStart / FPS + r.outStart + 0.05, volume: 0.75 });
+        funCount++;
+      }
       let local = 0;
       for (const [index, part] of parts.entries()) {
         step('Sección «' + section.title + '» · tramo ' + (index + 1) + ' de ' + parts.length);
         const file = path.join(temp, 'p' + files.length + '.mp4');
         const length = part.frames / FPS;
         const visible = ctas.filter(c => c.outEnd > local && c.outStart < local + length).map(c => ({ ...c, localStart: c.outStart - local, localEnd: c.outEnd - local }));
-        await renderSegment(ctx, section, part, part.index, file, sectionStart / FPS + local, visible);
+        const funVisible = fun.filter(r => r.outEnd > local && r.outStart < local + length).map(r => ({ ...r, localStart: r.outStart - local, localEnd: Math.min(length, r.outEnd - local) }));
+        await renderSegment(ctx, section, part, part.index, file, sectionStart / FPS + local, visible, funVisible);
         files.push(file);
         frames += part.frames;
         local += length;
@@ -503,7 +549,7 @@ async function exportProject(root, id, { quality = 'final', signal = new AbortCo
     const entry = { file: relative, srt: srtRel, at: new Date().toISOString(), quality, duration: info.duration, width: info.width, height: info.height,
       size: fs.statSync(destination).size, chapters: chapters.chapters.map(({ sectionId, group, ...c }) => c), chaptersText: chapters.text, chaptersValid: chapters.valid,
       chapterProblems: chapters.problems, missing, burnedSubtitles: Boolean(project.settings.subtitles.enabled && project.settings.subtitles.burn),
-      ctas: ctaCount, pieces: timeline.map(t => ({ kind: t.kind, sectionId: t.section.id, start: t.start, duration: t.duration })) };
+      ctas: ctaCount, reactions: funCount, pieces: timeline.map(t => ({ kind: t.kind, sectionId: t.section.id, start: t.start, duration: t.duration })) };
     if (preview) {
       // La vista previa no es una exportación: se guarda aparte y reemplaza a la anterior.
       const latest = directStore.read(root, id);

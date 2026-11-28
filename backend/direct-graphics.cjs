@@ -262,6 +262,37 @@ function ctaCard(root, { type, pressed = false, text = '' }) {
   });
 }
 
+/**
+ * Reacción tipo cómic: texto grande que «salta» sobre una explosión de color.
+ * `seed` cambia el color y la inclinación para que no todas se vean iguales.
+ */
+function reactionCard(root, { text, seed = 0 }) {
+  return cached(root, ['reaccion', text, seed % 4], () => {
+    const w = 1000, h = 460, cx = w / 2, cy = h / 2;
+    const colors = [['#ffd400', '#e4002b'], ['#ffffff', '#1d6fe0'], ['#ffe14d', '#7a1fd1'], ['#7dff9a', '#d1421f']][seed % 4];
+    const tilt = [-5, 4, -3, 6][seed % 4];
+    const points = [];
+    for (let i = 0; i < 28; i++) {
+      const r = i % 2 ? 150 : 230, a = Math.PI * 2 * i / 28;
+      points.push((cx + r * 1.9 * Math.cos(a)).toFixed(1) + ',' + (cy + r * Math.sin(a)).toFixed(1));
+    }
+    const value = String(text || '¡WOW!').toUpperCase().slice(0, 24);
+    const size = value.length > 14 ? 92 : value.length > 9 ? 118 : 150;
+    return '<svg xmlns="http://www.w3.org/2000/svg" width="' + w + '" height="' + h + '"><g transform="rotate(' + tilt + ' ' + cx + ' ' + cy + ')">' +
+      '<polygon points="' + points.join(' ') + '" fill="' + colors[1] + '" stroke="#000" stroke-width="10" stroke-linejoin="round"/>' +
+      '<text x="' + cx + '" y="' + (cy + size * 0.36) + '" text-anchor="middle" font-family="' + FONT + '" font-weight="900" font-size="' + size + '" fill="' + colors[0] + '" stroke="#000" stroke-width="14" paint-order="stroke" stroke-linejoin="round">' + esc(value) + '</text></g></svg>';
+  });
+}
+
+/** Marco blanco para un meme de imagen (como una foto pegada). */
+function memeFrame(root, file, w, h) {
+  return cached(root, ['meme', file, fs.existsSync(file) ? fs.statSync(file).mtimeMs : 0, w, h], async sharp => {
+    const inner = await sharp(file).resize({ width: w - 24, height: h - 24, fit: 'inside' }).png().toBuffer({ resolveWithObject: true });
+    const W2 = inner.info.width + 24, H2 = inner.info.height + 24;
+    return sharp({ create: { width: W2, height: H2, channels: 4, background: '#ffffff' } }).composite([{ input: inner.data, left: 12, top: 12 }]);
+  });
+}
+
 /** Pantalla final con espacio libre para los elementos de YouTube (video recomendado y suscripción). */
 function endscreen(root, { title }) {
   return cached(root, ['endscreen', title], () => {
@@ -275,4 +306,4 @@ function endscreen(root, { title }) {
   });
 }
 
-module.exports = { ctaCard, endscreen, background, imageBackground, photoBackground, mask, foreground, titleCard, sweep, statCard, backgroundSvg, PAN_W, PAN_H, cacheDir };
+module.exports = { reactionCard, memeFrame, ctaCard, endscreen, background, imageBackground, photoBackground, mask, foreground, titleCard, sweep, statCard, backgroundSvg, PAN_W, PAN_H, cacheDir };

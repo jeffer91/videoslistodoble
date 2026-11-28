@@ -69,11 +69,26 @@ function newSection(input = {}, index = 0) {
   return {
     id: uid(), number: Number.isFinite(Number(input.number)) ? Number(input.number) : index + 1,
     title, text: text(input.text, 200000), intro: input.intro === true,
-    take: null, transcript: null, layouts: [], imageIds: [], cuts: [], ctas: [], ctaOff: [], auto: null,
+    take: null, transcript: null, layouts: [], imageIds: [], cuts: [], ctas: [], ctaOff: [], auto: null, reactions: [],
     part: normalizePart(input.part),
     transition: defaultTransition(),
     audio: { musicId: null, mood: 'auto', volume: null }
   };
+}
+
+// ── Reacciones (diversión) ─────────────────────────────────────────────────
+// En tiempo de la toma: texto que salta (+ sonido), solo sonido o un meme de tu carpeta.
+const REACTION_KINDS = ['texto', 'sonido', 'meme'];
+const FUN_SOUNDS = ['ding', 'boing', 'rasguno', 'trombon', 'pop', 'tambor', 'impacto', 'whoosh', 'ninguno'];
+function normalizeReactions(list, duration = Infinity, project = null) {
+  if (!Array.isArray(list)) throw Error('Reacciones inválidas');
+  const memes = new Set((project?.memes || []).map(m => m.id));
+  return list.slice(0, 60).map(r => ({
+    id: store.safeId(r.id) ? r.id : uid(), kind: pick(r.kind, REACTION_KINDS, 'texto'),
+    start: frame(Math.max(0, Math.min(Number(r.start) || 0, duration))), length: clamp(r.length, 0.6, 8, 2.2),
+    text: text(r.text, 40).trim(), sound: pick(r.sound, FUN_SOUNDS, 'ninguno'), memeId: memes.has(r.memeId) ? r.memeId : null,
+    source: r.source === 'auto' ? 'auto' : 'manual', enabled: r.enabled !== false, trigger: text(r.trigger, 60)
+  })).filter(r => r.kind !== 'meme' || r.memeId).sort((a, b) => a.start - b.start);
 }
 
 // ── Subsecciones ─────────────────────────────────────────────────────────────
@@ -117,6 +132,7 @@ function defaults() {
 function read(root, id) {
   const project = store.readJSON(projectFile(root, id));
   project.settings = mergeSettings(defaults(), project.settings || {});
+  project.memes ||= [];
   // Proyectos con subsecciones dentro del texto de una sección aún sin grabar:
   // se separan en partes una sola vez (las secciones ya grabadas no se tocan).
   if ((project.sections || []).some(s => !s.part && !s.take && !s.intro && Layout.subsections(s.text).length)) {
@@ -133,6 +149,7 @@ function read(root, id) {
   for (const section of project.sections || []) {
     section.cuts ||= []; section.ctas ||= []; section.ctaOff ||= [];
     if (section.part === undefined) section.part = null;
+    section.reactions ||= [];
     if (section.auto === undefined) section.auto = null;
     if (section.transition && !section.transition.image) section.transition.image = 'auto';
     if (section.transition && section.transition.narrator === undefined) Object.assign(section.transition, { narrator: true, music: 'trailer', narration: null });
@@ -180,7 +197,7 @@ function createProject(root, { title } = {}) {
   if (!clean) throw Error('Escribe un título para el proyecto');
   const id = uid();
   const project = { schema: 1, kind: 'direct-long', id, title: clean, createdAt: now(), updatedAt: now(), script: null,
-    sections: [], settings: defaults(), images: [], audio: [], exports: [], youtube: { title: clean, description: '', privacy: 'private', tags: [], madeForKids: false } };
+    sections: [], settings: defaults(), images: [], audio: [], memes: [], exports: [], youtube: { title: clean, description: '', privacy: 'private', tags: [], madeForKids: false } };
   for (const sub of ['Tomas', 'Imagenes', 'Audio', 'Exportaciones', 'Temporales']) fs.mkdirSync(path.join(projectDir(root, id), sub), { recursive: true });
   return write(root, project);
 }
@@ -290,6 +307,7 @@ function updateSection(root, { id, sectionId, patch = {} }) {
     s.ctas = patch.ctas.slice(0, 50).map(c => ({ id: store.safeId(c.id) ? c.id : 'manual-' + uid(), type: pick(c.type, ['suscribir', 'like', 'comentar'], 'suscribir'),
       start: clamp(c.start, 0, s.take?.duration || 7200, 0), text: text(c.text, 140) }));
   }
+  if (patch.reactions !== undefined) s.reactions = normalizeReactions(patch.reactions, s.take?.duration, project);
   if (patch.ctaOff !== undefined) s.ctaOff = (Array.isArray(patch.ctaOff) ? patch.ctaOff : []).map(x => text(x, 120)).slice(0, 200);
   if (patch.transcript !== undefined) {
     if (!s.take || patch.transcript?.takeId !== s.take.id) throw Error('La toma cambió. Vuelve a transcribir.');
@@ -662,6 +680,75 @@ async function prepareMasterNow(root, { id, sectionId }, signal, media) {
 const IMAGE_EXT = new Set(['.jpg', '.jpeg', '.png', '.webp', '.gif', '.bmp', '.tif', '.tiff', '.avif', '.heic']);
 const AUDIO_EXT = new Set(['.mp3', '.wav', '.m4a', '.aac', '.ogg', '.flac']);
 
+// ── Memes (tu carpeta) ──────────────────────────────────────────────────────
+const MEME_IMAGE = new Set(['.png', '.jpg', '.jpeg', '.webp', '.bmp']);
+const MEME_VIDEO = new Set(['.gif', '.mp4', '.webm', '.mov', '.m4v', '.mkv']);
+const MEME_MAX = 6;
+/** Archivos de memes de una carpeta (sin entrar en subcarpetas). */
+function memeFiles(folder) {
+  if (!folder || !fs.existsSync(folder)) return [];
+  return fs.readdirSync(folder, { withFileTypes: true }).filter(e => e.isFile() && (MEME_IMAGE.has(path.extname(e.name).toLowerCase()) || MEME_VIDEO.has(path.extname(e.name).toLowerCase())))
+    .map(e => path.join(folder, e.name)).slice(0, 120);
+}
+
+/**
+ * Copia memes al proyecto: imágenes a PNG y videos o GIF a MP4 cortos (máx. 6 s).
+ * Los ya importados (misma ruta y tamaño) se saltan. Tú decides sobre sus derechos.
+ */
+async function importMemes(root, { id, files }, media = require('./media.cjs'), signal) {
+  const sharp = require('sharp');
+  let project = read(root, id);
+  const known = new Set(project.memes.map(m => m.origin));
+  let added = 0, skipped = 0;
+  for (const file of (files || []).slice(0, 120)) {
+    const ext = path.extname(file).toLowerCase();
+    let stat;
+    try { stat = fs.statSync(file); } catch { skipped++; continue; }
+    const origin = path.resolve(file) + '|' + stat.size;
+    if (known.has(origin) || stat.size > 200 * 1024 * 1024) { skipped++; continue; }
+    const memeId = uid();
+    const name = text(path.parse(file).name, 80);
+    try {
+      let item;
+      if (MEME_IMAGE.has(ext)) {
+        const relative = 'Memes/' + memeId + '.png';
+        const target = resolveFile(root, id, relative);
+        fs.mkdirSync(path.dirname(target), { recursive: true });
+        const info = await sharp(file).rotate().resize({ width: 1280, height: 1280, fit: 'inside', withoutEnlargement: true }).png().toFile(target);
+        item = { id: memeId, file: relative, name, kind: 'image', duration: 0, width: info.width, height: info.height, hasAudio: false };
+      } else if (MEME_VIDEO.has(ext)) {
+        const relative = 'Memes/' + memeId + '.mp4';
+        const target = resolveFile(root, id, relative);
+        fs.mkdirSync(path.dirname(target), { recursive: true });
+        const probe = await media.probe(file);
+        const audio = probe.hasAudio && ext !== '.gif';
+        await media.command(media.toolPath('ffmpeg'), ['-hide_banner', '-loglevel', 'error', '-y', '-i', file, '-t', String(MEME_MAX),
+          '-vf', 'scale=w=min(1280\\,iw):h=min(1280\\,ih):force_original_aspect_ratio=decrease,scale=trunc(iw/2)*2:trunc(ih/2)*2,fps=30,format=yuv420p',
+          '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', ...(audio ? ['-c:a', 'aac', '-b:a', '160k', '-ar', '48000', '-ac', '2'] : ['-an']), '-movflags', '+faststart', target], signal);
+        const info = await media.probe(target);
+        item = { id: memeId, file: relative, name, kind: 'video', duration: frame(info.duration), width: info.width, height: info.height, hasAudio: Boolean(info.hasAudio) };
+      } else { skipped++; continue; }
+      project = read(root, id);
+      project.memes.push({ ...item, origin, addedAt: now() });
+      write(root, project);
+      known.add(origin);
+      added++;
+    } catch { skipped++; }
+  }
+  return { project: read(root, id), added, skipped };
+}
+
+function deleteMeme(root, { id, memeId }) {
+  const project = read(root, id);
+  const meme = project.memes.find(m => m.id === memeId);
+  if (!meme) return project;
+  project.memes = project.memes.filter(m => m.id !== memeId);
+  for (const s of project.sections) s.reactions = (s.reactions || []).filter(r => r.memeId !== memeId);
+  write(root, project);
+  fs.rmSync(resolveFile(root, id, meme.file), { force: true });
+  return project;
+}
+
 async function saveImage(root, id, input, { name, source } = {}) {
   const sharp = require('sharp');
   const project = read(root, id);
@@ -848,7 +935,7 @@ function importBackup(root, { file }) {
 }
 
 module.exports = {
-  EFFECTS,
+  EFFECTS, FUN_SOUNDS, normalizeReactions, importMemes, deleteMeme, memeFiles,
   splitParts, sameGroup,
   DIR, LAYOUTS, BACKGROUNDS, MOODS, SOUNDS, SUB_STYLES, FRAME, frame,
   projectDir, resolveFile, listProjects, createProject, getProject, renameProject, deleteProject, write, read,

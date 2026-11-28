@@ -156,6 +156,18 @@ async function run() {
       await page.getByRole('button', { name: step }).click();
       await page.locator('#rv-panel h2').waitFor();
     }
+    // Diversión: añadir una reacción en el segundo que se está viendo y cambiarle el texto.
+    await page.getByRole('button', { name: '③ Diversión' }).click();
+    await page.evaluate(() => { const v = document.querySelector('#rv-video'); v.currentTime = Math.min(v.duration - 1, 7); });
+    await page.waitForFunction(() => document.querySelector('#rv-video').currentTime > 6);
+    const funBefore = await page.evaluate(() => window.DirectLong.state.project.sections.reduce((n, s) => n + (s.reactions || []).length, 0));
+    await page.getByRole('button', { name: '＋ Reacción aquí' }).click();
+    await page.waitForFunction(n => window.DirectLong.state.project.sections.reduce((m, s) => m + (s.reactions || []).length, 0) === n + 1, funBefore);
+    const input = page.locator('.rv-fun-text').last();
+    await input.fill('¡GOLAZO!');
+    await input.dispatchEvent('change');
+    await page.waitForFunction(() => window.DirectLong.state.project.sections.some(s => (s.reactions || []).some(r => r.text === '¡GOLAZO!')));
+    await page.getByRole('button', { name: '① Limpiar' }).click();
     await page.getByRole('button', { name: 'Locutor' }).click();
     await page.waitForFunction(() => window.DirectLong.state.project.settings.voice.profile === 'locutor');
     await page.getByRole('button', { name: '⑤ Exportar' }).click();
