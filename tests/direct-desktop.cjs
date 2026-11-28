@@ -145,6 +145,7 @@ async function run() {
     // Edición con propuesta inteligente.
     // Edición sencilla: «Editar automáticamente» lo hace todo y deja una vista previa del video completo.
     await page.getByRole('button', { name: '3 · Edición' }).click();
+    await page.getByRole('button', { name: 'Video completo' }).click();
     await page.getByRole('button', { name: '✨ Editar automáticamente' }).click();
     await page.waitForFunction(() => document.querySelector('#rv-video') || !window.DirectReview.busy(), null, { timeout: 300000 });
     if (!(await page.locator('#rv-video').count())) throw Error('Sin vista previa: ' + await page.locator('#toast').innerText().catch(() => ''));
@@ -189,6 +190,35 @@ async function run() {
     await page.getByRole('button', { name: '🎙 Regrabar desde aquí' }).click();
     await page.locator('#dl-splicebar').waitFor({ state: 'visible', timeout: 30000 });
     await page.getByRole('button', { name: 'Cancelar' }).click();
+    // Por secciones: editar una sección, ajustar pantalla, voz e intro, aprobar y pasar a la siguiente.
+    await page.getByRole('button', { name: '3 · Edición' }).click();
+    await page.getByRole('button', { name: 'Por secciones' }).click();
+    await page.locator('.rv-seclist button').nth(1).click();
+    await page.getByRole('button', { name: /✨ (Editar esta sección|Volver a editar sola)/ }).click();
+    await page.waitForFunction(() => !window.DirectReview.busy() && document.querySelector('#rv-video'), null, { timeout: 300000 });
+    assert.ok(await page.evaluate(() => Boolean(window.DirectLong.state.project.sections[1].preview?.file)), 'Vista previa de la sección');
+    await page.getByRole('button', { name: 'Pantalla', exact: true }).click();
+    await page.locator('.rv-lay').first().getByRole('button', { name: 'Yo + fondo' }).click();
+    await page.waitForFunction(() => window.DirectLong.state.project.sections[1].layouts.some(l => l.layout === 'E' && l.source === 'manual'));
+    await page.getByRole('button', { name: 'Voz', exact: true }).click();
+    await page.getByRole('button', { name: 'Locutor' }).click();
+    await page.waitForFunction(() => window.DirectLong.state.project.sections[1].voice === 'locutor');
+    await page.getByRole('button', { name: 'Intro', exact: true }).click();
+    await page.locator('#rv-intro-sound').selectOption('whoosh');
+    await page.waitForFunction(() => window.DirectLong.state.project.sections[1].transition.sound === 'whoosh');
+    await page.getByRole('button', { name: 'Silencios', exact: true }).click();
+    await page.getByRole('button', { name: '🔇 Detectar y quitar silencios' }).click();
+    await page.locator('.rv-stale').waitFor();
+    await page.getByRole('button', { name: '✅ Aprobar y seguir' }).click();
+    await page.waitForFunction(() => window.DirectLong.state.project.sections[1].approved);
+    // Pasa sola a la siguiente y la edita.
+    await page.waitForFunction(() => document.querySelector('.rv-seclist button.active')?.textContent.includes('02'));
+    await page.waitForFunction(() => !window.DirectReview.busy() && window.DirectLong.state.project.sections[2].preview, null, { timeout: 300000 });
+    assert.match(await page.locator('.rv-seclist').innerText(), /✅/);
+    // «Editar de nuevo» la desbloquea.
+    await page.locator('.rv-seclist button').nth(1).click();
+    await page.getByRole('button', { name: '✏️ Editar de nuevo' }).click();
+    await page.waitForFunction(() => !window.DirectLong.state.project.sections[1].approved);
     // El editor detallado sigue en «Ajuste fino».
     await page.getByRole('button', { name: '3 · Edición' }).click();
     await page.getByRole('button', { name: 'Ajuste fino' }).click();

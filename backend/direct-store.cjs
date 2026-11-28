@@ -69,7 +69,7 @@ function newSection(input = {}, index = 0) {
   return {
     id: uid(), number: Number.isFinite(Number(input.number)) ? Number(input.number) : index + 1,
     title, text: text(input.text, 200000), intro: input.intro === true,
-    take: null, transcript: null, layouts: [], imageIds: [], cuts: [], ctas: [], ctaOff: [], auto: null, reactions: [],
+    take: null, transcript: null, layouts: [], imageIds: [], cuts: [], ctas: [], ctaOff: [], auto: null, reactions: [], voice: 'auto', approved: null, preview: null,
     part: normalizePart(input.part),
     transition: defaultTransition(),
     audio: { musicId: null, mood: 'auto', volume: null }
@@ -113,6 +113,25 @@ function splitParts(item) {
 
 /** ¿Pertenecen dos secciones a la misma sección del guion? */
 const sameGroup = (a, b) => Boolean(a?.part && b?.part && a.part.group === b.part.group);
+/** Partes de la sección del guion a la que pertenece `sectionId` (ella sola si no tiene subsecciones). */
+function groupOf(project, sectionId) {
+  const s = section(project, sectionId);
+  return s.part ? project.sections.filter(x => sameGroup(x, s)) : [s];
+}
+
+/**
+ * Aprobar una sección (con todas sus subsecciones): queda lista para el video
+ * final y la edición automática ya no la toca. `approved: false` la desbloquea.
+ */
+function approveSection(root, { id, sectionId, approved = true }) {
+  const project = read(root, id);
+  const parts = groupOf(project, sectionId);
+  if (approved && parts.some(p => !p.take)) throw Error('Graba todas las partes de la sección antes de aprobarla');
+  const stamp = approved ? { at: now() } : null;
+  for (const p of parts) p.approved = stamp;
+  write(root, project);
+  return project;
+}
 
 function defaults() {
   return {
@@ -150,6 +169,9 @@ function read(root, id) {
     section.cuts ||= []; section.ctas ||= []; section.ctaOff ||= [];
     if (section.part === undefined) section.part = null;
     section.reactions ||= [];
+    section.voice ||= 'auto';
+    if (section.approved === undefined) section.approved = null;
+    if (section.preview === undefined) section.preview = null;
     if (section.auto === undefined) section.auto = null;
     if (section.transition && !section.transition.image) section.transition.image = 'auto';
     if (section.transition && section.transition.narrator === undefined) Object.assign(section.transition, { narrator: true, music: 'trailer', narration: null });
@@ -307,6 +329,8 @@ function updateSection(root, { id, sectionId, patch = {} }) {
     s.ctas = patch.ctas.slice(0, 50).map(c => ({ id: store.safeId(c.id) ? c.id : 'manual-' + uid(), type: pick(c.type, ['suscribir', 'like', 'comentar'], 'suscribir'),
       start: clamp(c.start, 0, s.take?.duration || 7200, 0), text: text(c.text, 140) }));
   }
+  // Voz de esta sección: 'auto' usa la del proyecto.
+  if (patch.voice !== undefined) s.voice = pick(patch.voice, ['auto', 'original', 'natural', 'locutor', 'limpia', 'podcast', 'exterior'], 'auto');
   if (patch.reactions !== undefined) s.reactions = normalizeReactions(patch.reactions, s.take?.duration, project);
   if (patch.ctaOff !== undefined) s.ctaOff = (Array.isArray(patch.ctaOff) ? patch.ctaOff : []).map(x => text(x, 120)).slice(0, 200);
   if (patch.transcript !== undefined) {
@@ -540,6 +564,8 @@ async function commitTake(root, { id, takeId }, media = require('./media.cjs')) 
   const project = read(root, id);
   const target = section(project, draft.sectionId);
   const previous = target.take;
+  // Una toma nueva deshace la aprobación de su sección (hay que revisarla otra vez).
+  for (const p of groupOf(project, target.id)) p.approved = null;
   target.take = { id: takeId, original: relative, master: null, duration: frame(info.duration), width: info.width, height: info.height,
     size: copied, recordedAt: draft.at };
   if (target.transcript?.takeId !== takeId) target.transcript = null;
@@ -935,6 +961,7 @@ function importBackup(root, { file }) {
 }
 
 module.exports = {
+  approveSection, groupOf,
   EFFECTS, FUN_SOUNDS, normalizeReactions, importMemes, deleteMeme, memeFiles,
   splitParts, sameGroup,
   DIR, LAYOUTS, BACKGROUNDS, MOODS, SOUNDS, SUB_STYLES, FRAME, frame,

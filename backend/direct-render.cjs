@@ -277,7 +277,9 @@ async function renderAudio(ctx, timeline, total, output) {
       graph.push('anullsrc=r=48000:cl=stereo,atrim=0:' + item.duration.toFixed(4) + ',asetpts=N/SR/TB[sil' + (voices.length - 1) + ']');
     } else {
       // Voz limpia (IA si está disponible, si no filtros clásicos) y solo los tramos conservados.
-      const profile = project.settings.voice.profile || 'natural';
+      // Voz por sección (o la del proyecto si la sección usa «auto»).
+      const own = item.section.voice && item.section.voice !== 'auto' ? item.section.voice : null;
+      const profile = own || project.settings.voice.profile || 'natural';
       const master = directStore.resolveFile(root, project.id, item.section.take.master);
       const cleaned = profile === 'original' ? { file: master, fallback: false } : await require('./voice-audio.cjs').cleanVoice(root, master, profile, signal).catch(() => ({ file: master, fallback: true }));
       const chain = require('./editing.cjs').voiceFilter(profile, cleaned.fallback);
@@ -416,10 +418,13 @@ function safeName(title) {
  * edición: no cuenta como exportación ni se publica (se reemplaza cada vez).
  * `animation` es el motor de las imágenes animadas (lápiz, pintura, profundidad…).
  */
-async function exportProject(root, id, { quality = 'final', signal = new AbortController().signal, send = () => {}, animation = null, preview = false } = {}, media = require('./media.cjs')) {
-  if (preview) quality = 'draft';
+async function exportProject(root, id, { quality = 'final', signal = new AbortController().signal, send = () => {}, animation = null, preview = false, only = null } = {}, media = require('./media.cjs')) {
+  // `only`: vista previa de una sola sección (con sus subsecciones y su intro).
+  if (preview || only) { quality = 'draft'; preview = true; }
   let project = directStore.read(root, id);
-  const { pieces, missing } = plan(project);
+  const inGroup = piece => !only || (piece.kind !== 'endscreen' && groupKey(piece.section) === only);
+  const { pieces: planned, missing } = plan(project);
+  const pieces = planned.filter(inGroup);
   if (!pieces.length) throw Error('Graba al menos una sección para exportar');
   directStore.ensureSpace(root, 1.5 * 1024 * 1024 * 1024);
   const recorded = pieces.filter(p => p.kind === 'section');
@@ -432,7 +437,7 @@ async function exportProject(root, id, { quality = 'final', signal = new AbortCo
   if (narration.warning) send({ stage: 'prepare', percent: 5, message: narration.warning, warning: narration.warning });
   project = directStore.read(root, id);
   if (animation) await motion.prepareProject(root, project, imageId => imageFile(root, project, imageId), animation, { signal, send, media });
-  const fresh = plan(project).pieces;
+  const fresh = plan(project).pieces.filter(inGroup);
   const temp = media.temporary(root);
   const ctx = { root, project, media, signal, quality, temp, counter: 0,
     subtitles: section => project.settings.subtitles.enabled && project.settings.subtitles.burn && section.transcript?.takeId === section.take.id ? section.transcript.words : null };
@@ -450,7 +455,8 @@ async function exportProject(root, id, { quality = 'final', signal = new AbortCo
       if (piece.kind === 'section') outputStarts[piece.section.id] = cursor;
       cursor += piece.kind === 'section' ? piece.duration : Math.round(piece.duration * FPS) / FPS;
     }
-    const plannedCtas = auto.plannedCtas(project, outputStarts);
+    // En la vista previa de una sección no hay recordatorios automáticos (dependen del video entero).
+    const plannedCtas = auto.plannedCtas(project, only ? null : outputStarts);
     ctx.clicks = [];
     ctx.sounds = [];
     let ctaCount = 0, funCount = 0;
@@ -522,7 +528,7 @@ async function exportProject(root, id, { quality = 'final', signal = new AbortCo
     send({ stage: 'mux', percent: 95, message: 'Escribiendo el MP4 final' });
     const stamp = new Date().toISOString().replace(/[:T]/g, '-').slice(0, 16);
     const name = safeName(project.title) + (quality === 'draft' ? '-borrador-' : '-') + stamp + '.mp4';
-    const relative = preview ? 'Vista previa/vista-previa-' + Date.now() + '.mp4' : 'Exportaciones/' + name;
+    const relative = preview ? 'Vista previa/' + (only ? 'seccion-' + only + '-' : 'vista-previa-') + Date.now() + '.mp4' : 'Exportaciones/' + name;
     const destination = directStore.resolveFile(root, id, relative);
     fs.mkdirSync(path.dirname(destination), { recursive: true });
     const partial = destination.replace(/\.mp4$/, '.parcial.mp4');
@@ -550,6 +556,17 @@ async function exportProject(root, id, { quality = 'final', signal = new AbortCo
       size: fs.statSync(destination).size, chapters: chapters.chapters.map(({ sectionId, group, ...c }) => c), chaptersText: chapters.text, chaptersValid: chapters.valid,
       chapterProblems: chapters.problems, missing, burnedSubtitles: Boolean(project.settings.subtitles.enabled && project.settings.subtitles.burn),
       ctas: ctaCount, reactions: funCount, pieces: timeline.map(t => ({ kind: t.kind, sectionId: t.section.id, start: t.start, duration: t.duration })) };
+    if (preview && only) {
+      const latest = directStore.read(root, id);
+      const first = latest.sections.find(s => groupKey(s) === only);
+      const old = first.preview?.file;
+      first.preview = { file: relative, at: new Date().toISOString(), duration: info.duration, pieces: entry.pieces, fingerprint: require('./direct-rhythm.cjs').groupFingerprint(project, only) };
+      directStore.write(root, latest);
+      if (old && old !== relative) fs.rmSync(directStore.resolveFile(root, id, old), { force: true });
+      for (const ext of ['.capitulos.txt', '.srt']) fs.rmSync(destination.replace(/\.mp4$/, ext), { force: true });
+      send({ stage: 'done', percent: 100, message: 'Vista previa de la sección lista' });
+      return { ...entry, preview: true, only };
+    }
     if (preview) {
       // La vista previa no es una exportación: se guarda aparte y reemplaza a la anterior.
       const latest = directStore.read(root, id);

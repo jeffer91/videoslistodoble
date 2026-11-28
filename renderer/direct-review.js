@@ -15,7 +15,9 @@
   const SOUND_NAMES = { ding: 'Ding', boing: 'Boing', rasguno: 'Rasguño de disco', trombon: 'Trombón triste', pop: 'Pop', tambor: 'Ba-dum-tss', impacto: 'Impacto', whoosh: 'Whoosh' };
   const SOUND_ORDER = ['ding', 'boing', 'tambor', 'rasguno', 'trombon', 'pop', 'impacto', 'whoosh', 'ninguno'];
   const MOODS = [['epica', 'Épica'], ['emotiva', 'Emotiva'], ['tension', 'Tensión'], ['ambiental', 'Ambiental'], ['ninguna', 'Sin música']];
-  const R = { step: 'limpiar', busy: false, status: '', percent: 0, summary: null };
+  const R = { step: 'limpiar', busy: false, status: '', percent: 0, summary: null, mode: 'secciones', sec: null, tab: 'silencios', search: null, busySection: null };
+  const LAYOUT_BUTTONS = [['A', 'Solo yo'], ['B', 'Los dos'], ['C', 'Yo pequeño'], ['D', 'Solo imagen'], ['E', 'Yo + fondo']];
+  const TABS = [['silencios', 'Silencios'], ['voz', 'Voz'], ['intro', 'Intro'], ['imagenes', 'Imágenes'], ['pantalla', 'Pantalla'], ['diversion', 'Diversión']];
   let api = null, S = null;
 
   const D = () => window.DirectLong;
@@ -27,8 +29,15 @@
   const imageOf = id => project().images.find(i => i.id === id);
 
   // ── Tiempos: toma → video completo de la vista previa ─────────────────────
+  const groupKey = s => s.part?.group || s.id;
+  /** Primeras partes de cada sección del guion (la lista de la izquierda). */
+  const groups = () => project().sections.filter(s => !(s.part?.index > 0));
+  const partsOf = first => project().sections.filter(s => groupKey(s) === groupKey(first));
+  const currentGroup = () => { const g = groups(); return g.find(x => x.id === R.sec) || g.find(x => partsOf(x).some(p => p.take) && !x.approved) || g[0]; };
+  /** Vista previa en uso: la de la sección (modo por secciones) o la del video completo. */
+  const activePreview = () => R.mode === 'secciones' ? currentGroup()?.preview : project().preview;
   function startOf(section) {
-    const piece = project().preview?.pieces?.find(p => p.kind === 'section' && p.sectionId === section.id);
+    const piece = activePreview()?.pieces?.find(p => p.kind === 'section' && p.sectionId === section.id);
     return piece ? piece.start : null;
   }
   const rangesOf = s => L.kept(s.cuts, s.take.duration);
@@ -40,11 +49,11 @@
   }
   /** Parte (sección o subsección) que se ve en el segundo `t` de la vista previa. */
   function sectionAtTime(t) {
-    const piece = (project().preview?.pieces || []).filter(p => p.kind === 'section').find(p => t >= p.start && t < p.start + p.duration + 0.01);
+    const piece = (activePreview()?.pieces || []).filter(p => p.kind === 'section').find(p => t >= p.start && t < p.start + p.duration + 0.01);
     return piece ? project().sections.find(s => s.id === piece.sectionId) : null;
   }
   // La app compara la huella del proyecto con la de la vista previa (edit.summary).
-  const stale = () => Boolean(project().preview && R.summary?.stale);
+  const stale = () => R.mode === 'secciones' ? Boolean(currentGroup()?.preview && R.summary?.groups?.[groupKey(currentGroup())]?.stale) : Boolean(project().preview && R.summary?.stale);
   const nameOf = s => D().fullName(s);
 
   // ── Pantalla ──────────────────────────────────────────────────────────────
@@ -54,7 +63,9 @@
     if (!p.sections.some(s => s.take)) return '<div class="dl-empty"><h2>Primero graba y aprueba alguna parte</h2>' + btn('tab', 'Ir a Grabación', '', 'data-tab="grabacion"') + '</div>';
     const preview = p.preview;
     const seconds = p.settings.rhythm?.seconds || 4;
-    return '<div class="rv">' +
+    const modes = '<nav class="rv-modes">' + btn('rv-mode', 'Por secciones', R.mode === 'secciones' ? 'active' : '', 'data-mode="secciones"') + btn('rv-mode', 'Video completo', R.mode === 'video' ? 'active' : '', 'data-mode="video"') + '</nav>';
+    if (R.mode === 'secciones') return '<div class="rv">' + modes + sectionsHtml() + '</div>';
+    return '<div class="rv">' + modes +
       '<div class="rv-top">' + btn('rv-auto', preview ? '✨ Volver a editar automáticamente' : '✨ Editar automáticamente', 'rv-auto', R.busy ? 'disabled' : '') +
         '<label class="rv-rhythm">Ritmo <select id="rv-rhythm">' + [[3, 'Intenso · cambio cada 3 s'], [4, 'Normal · cada 4 s'], [5, 'Tranquilo · cada 5 s']]
           .map(([v, t]) => '<option value="' + v + '"' + (v === seconds ? ' selected' : '') + '>' + t + '</option>').join('') + '</select></label>' +
@@ -72,10 +83,19 @@
 
   function playerHtml() {
     const p = project();
+    if (R.mode === 'secciones') {
+      const g = currentGroup();
+      if (!g?.preview) return '<div class="rv-empty"><p>Pulsa «✨ Editar esta sección» y aquí verás la sección ya editada, con su intro.</p></div>';
+      return (stale() ? '<div class="rv-stale">Hiciste cambios ' + btn('rv-refresh', '↻ Actualizar vista previa', 'secondary', R.busy ? 'disabled' : '') + '</div>' : '') +
+        '<video id="rv-video" controls preload="metadata" src="' + D().fileUrl(g.preview.file) + '"></video>' + underHtml();
+    }
     if (!p.preview) return '<div class="rv-empty"><p>Aquí verás el video completo, ya editado.</p></div>';
     return (stale() ? '<div class="rv-stale">Hiciste cambios ' + btn('rv-refresh', '↻ Actualizar vista previa', 'secondary', R.busy ? 'disabled' : '') + '</div>' : '') +
-      '<video id="rv-video" controls preload="metadata" src="' + D().fileUrl(p.preview.file) + '"></video>' +
-      '<div class="rv-under"><small id="rv-where">' + esc(watching()) + '</small><span>' +
+      '<video id="rv-video" controls preload="metadata" src="' + D().fileUrl(p.preview.file) + '"></video>' + underHtml();
+  }
+
+  function underHtml() {
+    return '<div class="rv-under"><small id="rv-where">' + esc(watching()) + '</small><span>' +
         btn('rv-rerecord', '🎙 Volver a grabar esta parte', 'secondary', 'title="Graba de nuevo la sección o subsección que estás viendo"') +
         btn('rv-resume', '🎙 Regrabar desde aquí', 'secondary', 'title="Conserva lo bueno hasta este segundo y grabas solo lo que sigue"') + '</span></div>';
   }
@@ -166,6 +186,143 @@
       '</ul>' + btn('rv-export', '⬇ Exportar el video final', 'rv-auto') + '<p class="dl-note">Aquí se une todo. Después podrás publicarlo en YouTube.</p>';
   }
 
+  // ── Por secciones ─────────────────────────────────────────────────────────
+  function stateOf(g) {
+    const parts = partsOf(g);
+    if (!parts.every(x => x.take)) return ['🎙', 'Falta grabar'];
+    if (g.approved) return ['✅', 'Aprobada'];
+    if (R.busy && R.busySection === g.id) return ['⏳', 'Editando…'];
+    if (g.preview) return ['✏️', 'Por revisar'];
+    return ['⏳', 'Sin editar'];
+  }
+
+  function sectionsHtml() {
+    const g = currentGroup();
+    if (!g) return '';
+    R.sec = g.id;
+    const list = groups().map(x => {
+      const [icon, label] = stateOf(x);
+      return '<li><button data-dl="rv-sec" data-id="' + esc(x.id) + '" class="' + (x.id === g.id ? 'active' : '') + '"><span class="rv-sec-icon">' + icon + '</span><span><strong>' +
+        esc((x.intro ? 'Intro' : String(x.number).padStart(2, '0')) + ' · ' + x.title) + '</strong><small>' + esc(label) + (x.part ? ' · ' + partsOf(x).length + ' subsecciones' : '') + '</small></span></button></li>';
+    }).join('');
+    const done = groups().filter(x => x.approved).length;
+    const parts = partsOf(g);
+    const ready = parts.every(x => x.take);
+    const head = '<div class="rv-sec-head"><div><small>' + done + '/' + groups().length + ' secciones aprobadas · <button class="rv-link" data-dl="rv-fine">Ajuste fino</button></small><h2>' + esc((g.intro ? 'Intro' : String(g.number).padStart(2, '0')) + ' · ' + g.title) + '</h2></div><span>' +
+      (g.approved ? btn('rv-unapprove', '✏️ Editar de nuevo', 'secondary') :
+        btn('rv-edit-section', g.preview ? '✨ Volver a editar sola' : '✨ Editar esta sección', 'secondary', (R.busy || !ready ? 'disabled ' : '') + 'title="La app quita silencios, pone imágenes en movimiento, ritmo, reacciones e intro"') +
+        btn('rv-approve', '✅ Aprobar y seguir', 'rv-auto', (R.busy || !ready ? 'disabled ' : '') + 'title="Queda lista para el video final y pasas a la siguiente"')) + '</span></div>' +
+      (R.busy ? '<div class="rv-status" id="rv-status">' + statusHtml() + '</div>' : '<div class="rv-status" id="rv-status"></div>') +
+      (g.approved ? '<p class="rv-approved">✅ Aprobada: lista para el video final. La edición automática ya no la toca.</p>' : '') +
+      (!ready ? '<p class="dl-note">Graba todas las partes de esta sección para editarla. ' + btn('tab', 'Ir a Grabación', 'secondary', 'data-tab="grabacion"') + '</p>' : '');
+    const allDone = groups().every(x => x.approved);
+    return '<div class="rv-sections"><ol class="rv-seclist">' + list + '</ol>' + (allDone ? btn('rv-export', '⬇ Exportar el video final', 'rv-auto') : '<p class="dl-note">Cuando todas estén ✅ se exporta el video completo.</p>') + '</div>' +
+      '<div class="rv-sec-main">' + head + '<div class="rv-main"><section class="rv-player">' + playerHtml() + '</section>' +
+      '<div class="rv-panel" id="rv-panel"><nav class="rv-tabs">' + TABS.map(([id, t]) => '<button data-dl="rv-tab" data-tab="' + id + '" class="' + (R.tab === id ? 'active' : '') + '">' + t + '</button>').join('') + '</nav>' + sectionPanel(g) + '</div></div></div>';
+  }
+
+  const usedImages = parts => new Set(parts.flatMap(x => x.layouts.filter(l => l.imageId && ['B', 'C', 'D'].includes(l.layout)).map(l => l.imageId)));
+  const effectSelect = (attrs, value) => '<select class="rv-effect" ' + attrs + '>' + EFFECT_ORDER.map(e => '<option value="' + e + '"' + (e === value ? ' selected' : '') + '>' + EFFECT_NAMES[e] + '</option>').join('') + '</select>';
+
+  function sectionPanel(g) {
+    const p = project();
+    const parts = partsOf(g).filter(x => x.take);
+    if (!parts.length) return '<p class="dl-note">Aún no hay nada grabado en esta sección.</p>';
+    if (R.tab === 'silencios') {
+      const removed = parts.reduce((n, x) => n + x.take.duration - L.keptDuration(x.cuts, x.take.duration), 0);
+      const total = parts.reduce((n, x) => n + L.keptDuration(x.cuts, x.take.duration), 0);
+      const cuts = parts.flatMap(x => (x.cuts || []).map(c => ({ s: x, c })));
+      return '<p class="rv-big">Se quitaron <strong>' + clock(removed) + '</strong> · la sección dura ' + clock(total) + '</p>' +
+        btn('rv-silences', '🔇 Detectar y quitar silencios', '', R.busy ? 'disabled' : '') +
+        list(cuts.map(({ s, c }) => row({ at: outAt(s, c.start), text: c.reason || 'Corte', sub: (s.part ? s.part.label + ' · ' : '') + (c.end - c.start).toFixed(1).replace('.', ',') + ' s', off: c.enabled === false,
+          actions: c.enabled === false ? btn('rv-cut', '✓ Quitar de nuevo', 'secondary', data(s, 'data-cut="' + esc(c.id) + '" data-on="1"')) : btn('rv-cut', '✗ Dejarlo', 'secondary', data(s, 'data-cut="' + esc(c.id) + '" data-on="0"')) })), 'Sin cortes todavía.');
+    }
+    if (R.tab === 'voz') {
+      const own = g.voice || 'auto';
+      return '<p class="dl-note">Cómo suena tu voz en esta sección. «Limpia» quita el ruido con IA; «Locutor» además da más presencia.</p><div class="rv-choice">' +
+        [['auto', 'Como el proyecto'], ['natural', 'Limpia'], ['locutor', 'Locutor'], ['original', 'Original']].map(([v, t]) => '<button data-dl="rv-sec-voice" data-voice="' + v + '" class="' + (own === v ? 'active' : '') + '">' + t + '</button>').join('') + '</div>' +
+        '<div class="rv-choice">' + btn('rv-voice-sample', '▶ Antes', 'secondary', 'data-which="original"') + btn('rv-voice-sample', '▶ Después', 'secondary', 'data-which="processed"') + '</div><p class="dl-note">Escucha 8 s de esta sección sin tratar y con la voz elegida.</p>';
+    }
+    if (R.tab === 'intro') {
+      const t = g.transition;
+      const on = t.enabled !== false;
+      return '<label class="dl-check"><input type="checkbox" id="rv-intro-on" ' + (on ? 'checked' : '') + '> Poner intro (cartela) al empezar esta sección</label>' +
+        (on ? '<label class="dl-field">Título de la intro<input id="rv-intro-title" value="' + esc(t.title || g.title) + '" maxlength="140"></label>' +
+          (g.intro ? '' : '<label class="dl-check"><input type="checkbox" id="rv-intro-narrator" ' + (t.narrator !== false ? 'checked' : '') + '> 🎙 El narrador dice el título</label>') +
+          '<label class="dl-field">Música de la intro<select id="rv-intro-music"><option value="trailer"' + (t.music !== 'ninguna' ? ' selected' : '') + '>Tráiler impactante</option><option value="ninguna"' + (t.music === 'ninguna' ? ' selected' : '') + '>Sin música propia</option></select></label>' +
+          '<label class="dl-field">Sonido de entrada<select id="rv-intro-sound">' + [['impacto', 'Impacto'], ['whoosh', 'Whoosh'], ['cinematico', 'Cinematográfico'], ['estadio', 'Estadio'], ['ninguno', 'Ninguno']].map(([v, n]) => '<option value="' + v + '"' + (t.sound === v ? ' selected' : '') + '>' + n + '</option>').join('') + '</select></label>' +
+          btn('rv-intro-listen', '▶ Escuchar la intro', 'secondary') : '');
+    }
+    if (R.tab === 'imagenes') {
+      const used = usedImages(parts);
+      const ids = [...new Set([...parts.flatMap(x => x.imageIds), ...used])];
+      const effectOf = id => parts.flatMap(x => x.layouts).find(l => l.imageId === id)?.effect || 'in';
+      const cards = ids.map(id => imageOf(id)).filter(Boolean).map(img => '<div class="rv-img' + (used.has(img.id) ? ' used' : '') + '"><img src="' + D().fileUrl(img.file) + '" alt=""><small>' + esc(img.name || 'Imagen') + '</small>' +
+        '<span>' + (used.has(img.id) ? effectSelect('data-image="' + esc(img.id) + '"', effectOf(img.id)) : '<em>Sin usar</em>') + btn('rv-img-drop', '✗', 'secondary', 'data-image="' + esc(img.id) + '" title="No usar en esta sección"') + '</span></div>').join('');
+      const search = R.search ? '<div class="rv-results">' + (R.search.results || []).map(r => '<button class="rv-result" data-dl="rv-search-pick" data-title="' + esc(r.title) + '">' + (r.thumb ? '<img src="' + r.thumb + '" alt="">' : '') + '<small>' + esc(r.license || '') + '</small></button>').join('') + '</div>' : '';
+      return '<p class="rv-big"><strong>' + used.size + '</strong> en uso de ' + ids.length + ' · todas en movimiento</p>' +
+        '<div class="rv-choice">' + btn('rv-img-upload', '＋ Subir fotos', '') + btn('rv-img-paste', '📋 Pegar', 'secondary') + btn('rv-recompose', '↻ Repartir imágenes', 'secondary', 'title="Vuelve a colocar las imágenes de la sección con el ritmo"') + '</div>' +
+        '<div class="rv-search"><input id="rv-search-q" placeholder="Buscar en internet (licencia libre): ej. Messi Barcelona" value="' + esc(R.search?.query || '') + '">' + btn('rv-search', '🔎', 'secondary') + '</div>' + search +
+        (cards ? '<div class="rv-imgs">' + cards + '</div>' : '<p class="dl-note">Sin imágenes. Súbelas, pégalas o búscalas.</p>') +
+        '<p class="dl-note">Las imágenes nuevas se colocan al pulsar «↻ Repartir imágenes».</p>';
+    }
+    if (R.tab === 'pantalla') {
+      const items = parts.flatMap(x => x.layouts.map(l => ({ s: x, l })));
+      return '<p class="dl-note">Qué se ve en cada momento. Toca el minuto para verlo.</p>' + list(items.map(({ s, l }) => {
+        const img = l.imageId ? imageOf(l.imageId) : null;
+        return '<li class="rv-item rv-lay"><button class="rv-time" data-dl="rv-seek" data-t="' + (outAt(s, l.start) ?? 0).toFixed(2) + '">' + clock(outAt(s, l.start) ?? 0) + '</button>' +
+          (img && ['B', 'C', 'D'].includes(l.layout) ? '<img class="rv-thumb" src="' + D().fileUrl(img.file) + '" alt="">' : '<span class="rv-thumb rv-emoji">' + (l.punch > 1.01 ? '🔍' : '🙂') + '</span>') +
+          '<span class="rv-text"><span class="rv-layouts">' + LAYOUT_BUTTONS.map(([k, t]) => '<button data-dl="rv-layout" data-section="' + esc(s.id) + '" data-layout="' + esc(l.id) + '" data-to="' + k + '" class="' + (l.layout === k ? 'active' : '') + '">' + t + '</button>').join('') + '</span>' +
+          (img && ['B', 'C', 'D'].includes(l.layout) ? effectSelect('data-section="' + esc(s.id) + '" data-layout="' + esc(l.id) + '"', l.effect) : '') + '</span></li>';
+      }), 'Sin composición. Pulsa «✨ Editar esta sección».');
+    }
+    const fun = parts.flatMap(x => (x.reactions || []).map(r => ({ s: x, r })));
+    return list(fun.map(({ s, r }) => {
+      const meme = r.kind === 'meme' ? (p.memes || []).find(m => m.id === r.memeId) : null;
+      return '<li class="rv-item"><button class="rv-time" data-dl="rv-seek" data-t="' + (outAt(s, r.start) ?? 0).toFixed(2) + '">' + clock(outAt(s, r.start) ?? 0) + '</button><span class="rv-thumb rv-emoji">' + (meme ? '🖼' : '💥') + '</span>' +
+        '<span class="rv-text">' + (r.kind === 'texto' ? '<input class="rv-fun-text" data-section="' + esc(s.id) + '" data-reaction="' + esc(r.id) + '" value="' + esc(r.text) + '" maxlength="24">' : esc(meme?.name || 'Meme')) +
+        '<small>' + (r.sound && r.sound !== 'ninguno' ? '🔊 ' + esc(SOUND_NAMES[r.sound] || r.sound) : 'Sin sonido') + '</small></span><span class="rv-actions">' + btn('rv-fun-sound', '🔊', 'secondary', data(s, 'data-reaction="' + esc(r.id) + '"')) + btn('rv-fun-del', '✗', 'secondary', data(s, 'data-reaction="' + esc(r.id) + '"')) + '</span></li>';
+    }), 'Sin reacciones en esta sección.') + '<div class="rv-choice">' + btn('rv-fun-add', '＋ Reacción aquí', 'secondary') + btn('rv-memes', '📁 Carpeta de memes', 'secondary') + '</div>';
+  }
+
+  /** Cambia la distribución de un momento; si necesita imagen y no tiene, usa una de la sección sin usar. */
+  function changeLayout(s, layoutId, to) {
+    const list = s.layouts.map(l => ({ ...l }));
+    const l = list.find(x => x.id === layoutId);
+    if (!l) return null;
+    l.layout = to; l.source = 'manual';
+    if (['B', 'C', 'D'].includes(to) && !l.imageId) {
+      const image = freshImage(s) || (s.imageIds[0] ? imageOf(s.imageIds[0]) : null);
+      if (!image) { api.toast('Esta sección no tiene imágenes: añade alguna en «Imágenes»', true); return null; }
+      l.imageId = image.id; l.effect = l.effect || 'in';
+    }
+    if (to === 'A' || to === 'E') l.punch = 1;
+    return list;
+  }
+
+  async function nextAfterApprove() {
+    // La siguiente en orden (después de la actual) y, si no queda ninguna, la primera pendiente.
+    const list = groups();
+    const at = list.findIndex(x => x.id === R.sec);
+    const pending = x => !x.approved && partsOf(x).every(p => p.take) && x.id !== R.sec;
+    const next = list.slice(at + 1).find(pending) || list.find(pending) || null;
+    if (!next) { R.sec = null; api.render(); return api.toast('¡Todas las secciones aprobadas! Ya puedes exportar el video final.'); }
+    R.sec = next.id; R.tab = 'silencios';
+    api.render();
+    if (!next.preview) await runSection(next.id);
+  }
+
+  async function runSection(sectionId, force = false) {
+    if (R.busy) return;
+    R.busy = true; R.busySection = sectionId; R.status = 'Empezando…'; R.percent = 0;
+    api.render();
+    try {
+      const result = await api.call('edit.section', { id: project().id, sectionId, force });
+      S.project = result.project; R.summary = null;
+    } catch (error) { api.toast(error.message, true); }
+    finally { R.busy = false; R.busySection = null; api.render(); }
+  }
+
   // ── Montaje y eventos ─────────────────────────────────────────────────────
   function mount(state, a) {
     S = state; api = a;
@@ -185,6 +342,24 @@
     if (t.id === 'rv-mood') return setMood(t.value);
     if (t.id === 'rv-volume') return saveSettings({ music: { volume: Number(t.value) } });
     if (t.id === 'rv-subs') return saveSettings({ subtitles: { enabled: t.checked || project().settings.subtitles.enabled, burn: t.checked } });
+    if (t.classList.contains('rv-effect')) {
+      const g = currentGroup();
+      if (t.dataset.layout) {
+        const part = project().sections.find(x => x.id === t.dataset.section);
+        return updateSection(part.id, { layouts: part.layouts.map(l => l.id === t.dataset.layout ? { ...l, effect: t.value } : l) });
+      }
+      return (async () => { for (const x of partsOf(g)) if (x.layouts.some(l => l.imageId === t.dataset.image)) await updateSection(x.id, { layouts: x.layouts.map(l => l.imageId === t.dataset.image ? { ...l, effect: t.value } : l) }); })();
+    }
+    if (/^rv-intro-/.test(t.id)) {
+      const g = currentGroup();
+      const tr = { ...g.transition };
+      if (t.id === 'rv-intro-on') tr.enabled = t.checked;
+      if (t.id === 'rv-intro-title') tr.title = t.value.trim();
+      if (t.id === 'rv-intro-narrator') tr.narrator = t.checked;
+      if (t.id === 'rv-intro-music') tr.music = t.value;
+      if (t.id === 'rv-intro-sound') tr.sound = t.value;
+      return updateSection(g.id, { transition: tr }).then(() => { if (t.id === 'rv-intro-on') api.render(); });
+    }
     if (t.classList.contains('rv-fun-text')) {
       const s = project().sections.find(x => x.id === t.dataset.section);
       return updateSection(s.id, { reactions: s.reactions.map(r => r.id === t.dataset.reaction ? { ...r, text: t.value.trim() || r.text, source: 'manual' } : r) });
@@ -196,7 +371,10 @@
 
   function refreshPanel() {
     const panel = document.getElementById('rv-panel');
-    if (panel) panel.innerHTML = panelHtml();
+    if (panel && R.mode === 'secciones') {
+      const g = currentGroup();
+      panel.innerHTML = '<nav class="rv-tabs">' + TABS.map(([id, t]) => '<button data-dl="rv-tab" data-tab="' + id + '" class="' + (R.tab === id ? 'active' : '') + '">' + t + '</button>').join('') + '</nav>' + sectionPanel(g);
+    } else if (panel) panel.innerHTML = panelHtml();
     const player = document.querySelector('.rv-player .rv-stale');
     if (!stale()) player?.remove();
     if (stale() && !player && document.getElementById('rv-video')) document.querySelector('.rv-player').insertAdjacentHTML('afterbegin', '<div class="rv-stale">Hiciste cambios ' + btn('rv-refresh', '↻ Actualizar vista previa', 'secondary') + '</div>');
@@ -235,10 +413,111 @@
     const s = target.dataset.section ? p.sections.find(x => x.id === target.dataset.section) : null;
     const layouts = () => s.layouts.map(l => ({ ...l }));
     if (action === 'rv-step') { R.step = target.dataset.step; return api.render(); }
+    // ── Por secciones ──
+    if (action === 'rv-mode') { R.mode = target.dataset.mode; R.search = null; return api.render(); }
+    if (action === 'rv-sec') { R.sec = target.dataset.id; R.search = null; return api.render(); }
+    if (action === 'rv-tab') { R.tab = target.dataset.tab; return api.render(); }
+    const g = R.mode === 'secciones' ? currentGroup() : null;
+    if (action === 'rv-edit-section') {
+      const manual = partsOf(g).some(x => x.layouts.some(l => l.source !== 'auto'));
+      const force = manual && confirm('Cambiaste la distribución a mano. ¿Rehacerla también? (Aceptar = rehacer todo; Cancelar = conservar tus cambios)');
+      return runSection(g.id, force);
+    }
+    if (action === 'rv-approve') {
+      S.project = await api.call('section.approve', { id: p.id, sectionId: g.id, approved: true });
+      api.toast('✅ «' + g.title + '» aprobada');
+      return nextAfterApprove();
+    }
+    if (action === 'rv-unapprove') { S.project = await api.call('section.approve', { id: p.id, sectionId: g.id, approved: false }); return api.render(); }
+    if (action === 'rv-silences') {
+      for (const x of partsOf(g).filter(y => y.take)) S.project = await api.call('cuts.auto', { id: p.id, sectionId: x.id });
+      R.summary = null; api.toast('Silencios quitados. Pulsa «↻ Actualizar vista previa» para verlo.');
+      return api.render();
+    }
+    if (action === 'rv-sec-voice') {
+      for (const x of partsOf(g)) S.project = await api.call('section.update', { id: p.id, sectionId: x.id, patch: { voice: target.dataset.voice } });
+      R.summary = null; return api.render();
+    }
+    if (action === 'rv-voice-sample') {
+      const first = partsOf(g).find(x => x.take);
+      const profile = g.voice && g.voice !== 'auto' ? g.voice : p.settings.voice.profile;
+      target.disabled = true;
+      try {
+        const sample = await api.call('voice.sample', { id: p.id, sectionId: first.id, profile });
+        R.audio?.pause();
+        R.audio = new Audio(target.dataset.which === 'original' ? sample.original : sample.processed);
+        R.audio.play().catch(() => {});
+      } finally { target.disabled = false; }
+      return;
+    }
+    if (action === 'rv-intro-listen') {
+      if (g.intro || g.transition.narrator === false) {
+        if (g.transition.sound !== 'ninguno') new Audio(await api.call('audio.sample', { kind: 'sfx', name: g.transition.sound })).play().catch(() => {});
+        return;
+      }
+      target.disabled = true;
+      try {
+        const r = await api.call('narrator.preview', { id: p.id, sectionId: g.id });
+        S.project = r.project;
+        if (g.transition.sound !== 'ninguno') new Audio(await api.call('audio.sample', { kind: 'sfx', name: g.transition.sound })).play().catch(() => {});
+        if (r.sting) { const m = new Audio(r.sting); m.volume = 0.35; m.play().catch(() => {}); }
+        setTimeout(() => new Audio(r.url).play().catch(() => {}), Math.round(r.start * 1000));
+        api.toast('Intro de ' + r.length.toFixed(1).replace('.', ',') + ' s: «' + r.text + '»');
+      } finally { target.disabled = false; }
+      return;
+    }
+    if (action === 'rv-img-upload') {
+      const r = await api.call('image.import', { id: p.id, sectionId: g.id });
+      S.project = r.project;
+      if (r.added?.length) api.toast(r.added.length + ' fotos añadidas. Pulsa «↻ Repartir imágenes» para colocarlas.');
+      return api.render();
+    }
+    if (action === 'rv-img-paste') {
+      const r = await api.call('image.paste', { id: p.id });
+      S.project = await api.call('section.update', { id: p.id, sectionId: g.id, patch: { imageIds: [...g.imageIds, r.image.id] } });
+      api.toast('Imagen pegada. Pulsa «↻ Repartir imágenes» para colocarla.');
+      return api.render();
+    }
+    if (action === 'rv-recompose') {
+      target.disabled = true;
+      const r = await api.call('section.recompose', { id: p.id, sectionId: g.id });
+      S.project = r.project; R.summary = null;
+      api.toast('Imágenes repartidas con el ritmo. Pulsa «↻ Actualizar vista previa» para verlo.');
+      return api.render();
+    }
+    if (action === 'rv-search') {
+      const query = document.getElementById('rv-search-q')?.value.trim();
+      if (!query) return;
+      target.disabled = true;
+      try { R.search = { query, ...(await api.call('image.search', { query })) }; }
+      finally { target.disabled = false; }
+      return api.render();
+    }
+    if (action === 'rv-search-pick') {
+      target.disabled = true;
+      const r = await api.call('image.download', { id: p.id, title: target.dataset.title, query: R.search?.query, entity: R.search?.query, sectionId: g.id });
+      S.project = r.project;
+      api.toast('Imagen añadida a la sección. Pulsa «↻ Repartir imágenes» para colocarla.');
+      return api.render();
+    }
+    if (action === 'rv-img-drop') {
+      const id = target.dataset.image;
+      for (const x of partsOf(g)) {
+        const layouts = x.layouts.map(l => l.imageId === id ? { ...l, layout: 'A', imageId: null, punch: 1.15, source: 'manual' } : l);
+        S.project = await api.call('section.update', { id: p.id, sectionId: x.id, patch: { imageIds: x.imageIds.filter(i => i !== id), layouts } });
+      }
+      R.summary = null; return api.render();
+    }
+    if (action === 'rv-layout') {
+      const part = p.sections.find(x => x.id === target.dataset.section);
+      const list = changeLayout(part, target.dataset.layout, target.dataset.to);
+      if (list) await updateSection(part.id, { layouts: list });
+      return api.render();
+    }
     if (action === 'rv-fine') { S.fine = true; return api.render(); }
     if (action === 'rv-seek') { const v = document.getElementById('rv-video'); if (v) { v.currentTime = Number(target.dataset.t); v.play().catch(() => {}); } return; }
     if (action === 'rv-auto') return runAuto();
-    if (action === 'rv-refresh') return runPreview();
+    if (action === 'rv-refresh') return R.mode === 'secciones' ? runSectionPreview() : runPreview();
     if (action === 'rv-export') { S.tab = 'exportar'; return api.render(); }
     if (action === 'rv-voice') return saveSettings({ voice: { profile: target.dataset.voice } }, 'Voz: ' + target.textContent);
     if (action === 'rv-every') return saveSettings({ cta: { every: Number(target.dataset.every) } });
@@ -319,6 +598,18 @@
       api.toast('Edición automática lista. Revisa cada paso y cambia lo que quieras.');
     } catch (error) { api.toast(error.message, true); }
     finally { R.busy = false; api.render(); }
+  }
+
+  async function runSectionPreview() {
+    if (R.busy) return;
+    const g = currentGroup();
+    R.busy = true; R.busySection = g.id; R.status = 'Actualizando la vista previa de la sección…'; R.percent = 0;
+    api.render();
+    try {
+      await api.call('preview.section', { id: project().id, sectionId: g.id });
+      S.project = await api.call('get', { id: project().id }); R.summary = null;
+    } catch (error) { api.toast(error.message, true); }
+    finally { R.busy = false; R.busySection = null; api.render(); }
   }
 
   async function runPreview() {

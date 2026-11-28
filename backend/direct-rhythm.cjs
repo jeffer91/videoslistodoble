@@ -145,7 +145,15 @@ function apply(project, section, { seconds = project.settings.rhythm?.seconds ||
 /** Huella de todo lo que cambia el video: si difiere de la de la vista previa, está desactualizada. */
 function fingerprint(project) {
   const { autopilot, recording, ...settings } = project.settings;
-  const sections = project.sections.map(s => [s.id, s.take?.id, s.take?.master ? 1 : 0, s.cuts, s.layouts, { ...s.transition, narration: null }, s.audio, s.ctas, s.ctaOff, s.title, s.part?.title, s.reactions]);
+  const sections = project.sections.map(s => [s.id, s.take?.id, s.take?.master ? 1 : 0, s.cuts, s.layouts, { ...s.transition, narration: null }, s.audio, s.ctas, s.ctaOff, s.title, s.part?.title, s.reactions, s.voice]);
+  return require('node:crypto').createHash('sha1').update(JSON.stringify([settings, sections, (project.memes || []).map(m => m.id)])).digest('hex').slice(0, 16);
+}
+
+/** Huella de una sola sección (con sus subsecciones) para su vista previa. */
+function groupFingerprint(project, group) {
+  const key = s => s.part?.group || s.id;
+  const { autopilot, recording, ...settings } = project.settings;
+  const sections = project.sections.filter(s => key(s) === group).map(s => [s.id, s.take?.id, s.take?.master ? 1 : 0, s.cuts, s.layouts, { ...s.transition, narration: null }, s.audio, s.ctas, s.ctaOff, s.title, s.part?.title, s.reactions, s.voice]);
   return require('node:crypto').createHash('sha1').update(JSON.stringify([settings, sections, (project.memes || []).map(m => m.id)])).digest('hex').slice(0, 16);
 }
 
@@ -157,7 +165,15 @@ function summary(project) {
   const longest = recorded.reduce((max, s) => Math.max(max, longestStill(s)), 0);
   const still = recorded.flatMap(s => s.layouts.filter(l => l.imageId && !l.effect).map(l => l.id));
   const stale = Boolean(project.preview) && project.preview.fingerprint !== fingerprint(project);
-  return { longest, images: counts.size, repeated: [...counts.values()].filter(n => n > 1).length, still: still.length, stale };
+  // Por sección: vista previa al día y tramo más largo sin cambios.
+  const groups = {};
+  for (const s of project.sections) {
+    const key = s.part?.group || s.id;
+    const g = groups[key] ||= { stale: false, longest: 0, preview: null };
+    if (!s.part || s.part.index === 0) { g.preview = s.preview?.file || null; g.stale = Boolean(s.preview) && s.preview.fingerprint !== groupFingerprint(project, key); }
+    g.longest = Math.max(g.longest, longestStill(s));
+  }
+  return { longest, images: counts.size, repeated: [...counts.values()].filter(n => n > 1).length, still: still.length, stale, groups };
 }
 
-module.exports = { apply, summary, fingerprint, longestStill, poolFor, chooseEffect, takeTime, SIMPLE, ANIMATED, PUNCH };
+module.exports = { apply, summary, fingerprint, groupFingerprint, longestStill, poolFor, chooseEffect, takeTime, SIMPLE, ANIMATED, PUNCH };

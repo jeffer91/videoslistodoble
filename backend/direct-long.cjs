@@ -200,6 +200,35 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
     return found.filter(Boolean);
   }
 
+  /** Cortes de silencio por el sonido (sin transcripción): pausas de 0,7 s o más, dejando un respiro. */
+  async function silenceCuts(id, sectionId) {
+    await directStore.prepareMaster(root, { id, sectionId }, new AbortController().signal, media);
+    const project = directStore.read(root, id);
+    const section = project.sections.find(s => s.id === sectionId);
+    const file = directStore.resolveFile(root, id, section.take.master || section.take.original);
+    const r = await media.command(media.toolPath('ffmpeg'), ['-hide_banner', '-nostats', '-i', file, '-vn', '-af', 'silencedetect=noise=-38dB:d=0.7', '-f', 'null', process.platform === 'win32' ? 'NUL' : '-']);
+    const cuts = auto.silenceCuts(r.stderr, section.take.duration);
+    return directStore.updateSection(root, { id, sectionId, patch: { cuts: [...section.cuts.filter(c => !c.auto), ...cuts] } });
+  }
+
+  /** Composición de una parte: propuesta + ritmo (lo manual se respeta salvo `force`). */
+  async function composeSection(id, sectionId, notes = [], force = false) {
+    let project = directStore.read(root, id);
+    let section = project.sections.find(s => s.id === sectionId);
+    if (force) project = directStore.updateSection(root, { id, sectionId, patch: { layouts: [] } });
+    section = project.sections.find(s => s.id === sectionId);
+    if (section.layouts.length && section.layouts.some(l => l.source !== 'auto')) { notes.push('Se respetó tu composición manual'); return project; }
+    const stats = await statImages(project, section);
+    project = stats.project;
+    section = project.sections.find(s => s.id === sectionId);
+    const proposal = intel.propose(project, section, { statImages: stats.map });
+    project = directStore.updateSection(root, { id, sectionId, patch: { layouts: auto.applyMarks(project, section, proposal.layouts) } });
+    section = project.sections.find(s => s.id === sectionId);
+    const paced = rhythm.apply(project, section, { sectionIndex: project.sections.indexOf(section) });
+    notes.push(...paced.notes);
+    return paced.changed ? directStore.updateSection(root, { id, sectionId, patch: { layouts: paced.layouts } }) : project;
+  }
+
   // ── Piloto automático ───────────────────────────────────────────────────
   const pilot = { queue: [], running: false, current: null };
   function queuePilot(id, sectionId) {
@@ -232,7 +261,7 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
     const mark = (state) => { const p = directStore.read(root, id); const s = p.sections.find(x => x.id === sectionId); if (s) { s.auto = { state, at: new Date().toISOString(), notes }; directStore.write(root, p); } return p; };
     let project = directStore.read(root, id);
     let section = project.sections.find(s => s.id === sectionId);
-    if (!section?.take) return;
+    if (!section?.take || section.approved) return;
     const settings = project.settings.autopilot;
     mark('trabajando');
     step('Preparando la toma de «' + section.title + '»', 5);
@@ -599,8 +628,9 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
         cta: { enabled: true, reminders: true }, autopilot: { enabled: true, images: true, cuts: true } } });
       project = directStore.read(root, id);
       // Rehacer lo automático (lo manual se respeta dentro del piloto).
-      for (const s of project.sections) if (s.take && s.layouts.every(l => l.source === 'auto')) directStore.updateSection(root, { id, sectionId: s.id, patch: { layouts: [] } });
-      const recorded = directStore.read(root, id).sections.filter(s => s.take);
+      // Las secciones aprobadas no se tocan.
+      for (const s of project.sections) if (s.take && !s.approved && s.layouts.every(l => l.source === 'auto')) directStore.updateSection(root, { id, sectionId: s.id, patch: { layouts: [] } });
+      const recorded = directStore.read(root, id).sections.filter(s => s.take && !s.approved);
       for (const [i, s] of recorded.entries()) {
         send({ kind: 'edit', id, state: 'working', percent: Math.round(70 * i / recorded.length), message: 'Editando ' + (i + 1) + '/' + recorded.length + ' · «' + (s.part ? s.title + ' ' + s.part.label : s.title) + '»' });
         await autopilotSection(id, s.id);
@@ -608,7 +638,8 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
       // Diversión: unos pocos momentos con reacciones o memes (las manuales se conservan).
       send({ kind: 'edit', id, state: 'working', percent: 72, message: 'Buscando momentos para reacciones y memes' });
       const reactions = fun.plan(directStore.read(root, id));
-      for (const [sectionId, list] of Object.entries(reactions)) directStore.updateSection(root, { id, sectionId, patch: { reactions: list } });
+      const approved = new Set(directStore.read(root, id).sections.filter(s => s.approved).map(s => s.id));
+      for (const [sectionId, list] of Object.entries(reactions)) if (!approved.has(sectionId)) directStore.updateSection(root, { id, sectionId, patch: { reactions: list } });
       send({ kind: 'edit', id, state: 'working', percent: 75, message: 'Preparando la vista previa del video completo' });
       const preview = await handlers['preview.render']({ id });
       const latest = directStore.read(root, id);
@@ -616,6 +647,69 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
       return { project: latest, preview, summary: rhythm.summary(latest) };
     },
     'edit.summary': ({ id }) => rhythm.summary(directStore.read(root, id)),
+    // ── Edición por secciones ────────────────────────────────────────────
+    /** Edita sola una sección (con sus subsecciones) y prepara su vista previa. */
+    'edit.section': async ({ id, sectionId, force = false }) => {
+      while (pilot.running) await new Promise(r => setTimeout(r, 500));
+      let project = directStore.read(root, id);
+      const parts = directStore.groupOf(project, sectionId);
+      if (parts.some(p => p.approved)) throw Error('Esta sección ya está aprobada. Pulsa «Editar de nuevo» para cambiarla');
+      if (!parts.some(p => p.take)) throw Error('Graba esta sección primero');
+      const title = parts[0].title;
+      for (const [i, p] of parts.filter(x => x.take).entries()) {
+        send({ kind: 'edit', id, sectionId, state: 'working', percent: Math.round(70 * i / parts.length), message: 'Editando «' + title + '»' + (p.part ? ' · ' + p.part.label : '') });
+        if (force) directStore.updateSection(root, { id, sectionId: p.id, patch: { layouts: [] } });
+        await autopilotSection(id, p.id);
+      }
+      // Reacciones solo de esta sección (las del resto no se tocan).
+      const plan = fun.plan(directStore.read(root, id));
+      for (const p of parts) if (plan[p.id]) directStore.updateSection(root, { id, sectionId: p.id, patch: { reactions: plan[p.id] } });
+      send({ kind: 'edit', id, sectionId, state: 'working', percent: 75, message: 'Preparando la vista previa de «' + title + '»' });
+      await handlers['preview.section']({ id, sectionId });
+      project = directStore.read(root, id);
+      send({ kind: 'edit', id, sectionId, state: 'listo', percent: 100, message: '«' + title + '» editada: revisa y aprueba', project });
+      return { project };
+    },
+    'preview.section': async ({ id, sectionId }) => {
+      if (exportJob) throw Error('Ya hay una exportación o vista previa en curso');
+      const controller = new AbortController();
+      exportJob = controller;
+      try {
+        const project = directStore.read(root, id);
+        const s = project.sections.find(x => x.id === sectionId);
+        return await render.exportProject(root, id, { only: render.groupKey(s), signal: controller.signal, animation, send: detail => send({ kind: 'preview', id, ...detail }) }, media);
+      } finally { exportJob = null; }
+    },
+    'section.approve': data => directStore.approveSection(root, data),
+    /** Repartir otra vez imágenes y distribución de una sección (los cortes se conservan). */
+    'section.recompose': async ({ id, sectionId }) => {
+      const notes = [];
+      for (const p of directStore.groupOf(directStore.read(root, id), sectionId).filter(x => x.take)) await composeSection(id, p.id, notes, true);
+      return { project: directStore.read(root, id), notes };
+    },
+    /** Muestra de 8 s de la voz de una sección: original y con el perfil elegido. */
+    'voice.sample': async ({ id, sectionId, profile }) => {
+      await directStore.prepareMaster(root, { id, sectionId }, new AbortController().signal, media);
+      const project = directStore.read(root, id);
+      const s = project.sections.find(x => x.id === sectionId);
+      const ranges = Layout.kept(s.cuts, s.take.duration);
+      const from = ranges.find(r => r.end - r.start >= 3)?.start ?? 0;
+      const master = directStore.resolveFile(root, id, s.take.master);
+      const dir = path.join(root, 'Recursos', 'Directos', 'Muestras');
+      fs.mkdirSync(dir, { recursive: true });
+      const key = require('node:crypto').createHash('sha1').update([s.take.id, from.toFixed(2)].join('|')).digest('hex').slice(0, 16);
+      const original = path.join(dir, key + '-original.wav');
+      if (!fs.existsSync(original)) await media.command(media.toolPath('ffmpeg'), ['-hide_banner', '-loglevel', 'error', '-y', '-ss', from.toFixed(2), '-t', '8', '-i', master, '-vn', '-ac', '2', '-ar', '48000', original]);
+      const kind = ['original', 'natural', 'locutor', 'limpia', 'podcast', 'exterior'].includes(profile) ? profile : 'natural';
+      const out = path.join(dir, key + '-' + kind + '.m4a');
+      if (!fs.existsSync(out)) {
+        const cleaned = kind === 'original' ? { file: original, fallback: false } : await require('./voice-audio.cjs').cleanVoice(root, original, kind, new AbortController().signal).catch(() => ({ file: original, fallback: true }));
+        const chain = require('./editing.cjs').voiceFilter(kind, cleaned.fallback);
+        await media.command(media.toolPath('ffmpeg'), ['-hide_banner', '-loglevel', 'error', '-y', '-i', cleaned.file, '-af', 'anull' + chain + ',loudnorm=I=-16:TP=-1.5', '-c:a', 'aac', '-b:a', '192k', out]);
+      }
+      const url = f => 'records://direct/sample/' + path.basename(f);
+      return { original: url(original), processed: url(out), profile: kind };
+    },
     // Memes: eliges una carpeta y se copian al proyecto (imágenes y videos o GIF cortos).
     'memes.folder': async ({ id }) => {
       const [folder] = await pick({ title: 'Carpeta de memes', properties: ['openDirectory'] });
@@ -660,7 +754,9 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
     'cuts.auto': ({ id, sectionId }) => {
       const project = directStore.read(root, id);
       const section = project.sections.find(s => s.id === sectionId);
-      if (!section?.transcript || section.transcript.takeId !== section.take?.id) throw Error('Transcribe la sección para detectar silencios y repeticiones');
+      if (!section?.take) throw Error('Graba la sección primero');
+      // Sin transcripción se detectan las pausas por el sonido (las repeticiones necesitan Whisper).
+      if (!section.transcript || section.transcript.takeId !== section.take.id) return silenceCuts(id, sectionId);
       return directStore.updateSection(root, { id, sectionId, patch: { cuts: [...section.cuts.filter(c => !c.auto), ...auto.autocut(section)] } });
     },
     'cta.plan': ({ id }) => {
@@ -746,6 +842,7 @@ function serve(root, request, url) {
   else if (kind === 'graphic' && pieces.length === 1 && /^[a-f0-9]{20}\.png$/.test(pieces[0])) file = path.join(graphics.cacheDir(root), pieces[0]);
   else if (kind === 'photo' && pieces.length === 1 && /^[a-f0-9-]{36}\.jpg$/.test(pieces[0])) file = path.join(library.dir(root), pieces[0]);
   else if (kind === 'thumb' && pieces.length === 1 && /^[a-f0-9]{24}\.jpg$/.test(pieces[0])) file = path.join(root, 'Recursos', 'Directos', 'Miniaturas', pieces[0]);
+  else if (kind === 'sample' && pieces.length === 1 && /^[a-f0-9]{16}-[a-z]+\.(wav|m4a)$/.test(pieces[0])) file = path.join(root, 'Recursos', 'Directos', 'Muestras', pieces[0]);
   else if (kind === 'narrator' && pieces.length === 1 && /^[a-f0-9]{24}\.m4a$/.test(pieces[0])) file = narrator.fileFor(root, pieces[0].slice(0, 24));
   else if (kind === 'sting' && pieces.length === 1 && /^\d{2,3}$/.test(pieces[0])) file = audio.stingFile(root, Number(pieces[0]) / 10);
   else if (kind === 'library' && pieces.length === 2 && ['music', 'sfx'].includes(pieces[0])) {

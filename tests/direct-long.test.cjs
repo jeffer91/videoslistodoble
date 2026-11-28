@@ -447,6 +447,7 @@ test('exportación: imágenes en movimiento, zoom a la cara y vista previa que n
 
 // ── Diversión: reacciones y memes ──────────────────────────────────────────
 const fun = require('../backend/direct-fun.cjs');
+const auto = require('../backend/direct-auto.cjs');
 
 test('diversión: pocos momentos bien separados, sin reacciones en partes emotivas y memes una sola vez', () => {
   const said = (text, from, step = 0.5) => text.split(' ').map((t, k) => ({ text: t, start: from + k * step, end: from + k * step + 0.4 }));
@@ -520,6 +521,64 @@ test('carpeta de memes y exportación con texto que salta, meme y sus sonidos', 
     // Tras quitar un meme, sus reacciones desaparecen.
     project = directStore.deleteMeme(root, { id: p.id, memeId: image.id });
     assert.equal(project.sections[0].reactions.filter(r => r.kind === 'meme').length, 1);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+// ── Edición por secciones ───────────────────────────────────────────────────
+test('por secciones: aprobar con sus subsecciones, una toma nueva la desaprueba y silencios sin transcripción', async () => {
+  const root = tempRoot();
+  try {
+    const p = directStore.createProject(root, { title: 'Aprobar' });
+    let project = directStore.importScript(root, { id: p.id, text: 'Gancho.\n\nSECCIÓN 01 · FAMILIA\n\n▸ SUBSECCIÓN 1.1 · PAPÁ\nUno.\n\n▸ SUBSECCIÓN 1.2 · MAMÁ\nDos.' });
+    const [, a, b] = project.sections;
+    assert.deepEqual(directStore.groupOf(project, b.id).map(x => x.id), [a.id, b.id]);
+    const file = path.join(root, 'toma.webm');
+    await makeTake(file, 2);
+    const first = await addTake(root, p.id, a.id, file);
+    await directStore.commitTake(root, { id: p.id, takeId: first.id });
+    assert.throws(() => directStore.approveSection(root, { id: p.id, sectionId: a.id }), /Graba todas las partes/);
+    const second = await addTake(root, p.id, b.id, file);
+    await directStore.commitTake(root, { id: p.id, takeId: second.id });
+    project = directStore.approveSection(root, { id: p.id, sectionId: b.id });
+    assert.ok(project.sections[1].approved && project.sections[2].approved, 'Se aprueba la sección entera');
+    // Regrabar una parte deshace la aprobación de toda la sección.
+    const again = await addTake(root, p.id, a.id, file);
+    await directStore.commitTake(root, { id: p.id, takeId: again.id });
+    project = directStore.read(root, p.id);
+    assert.ok(!project.sections[1].approved && !project.sections[2].approved);
+    project = directStore.updateSection(root, { id: p.id, sectionId: a.id, patch: { voice: 'locutor' } });
+    assert.equal(project.sections[1].voice, 'locutor');
+    assert.equal(directStore.updateSection(root, { id: p.id, sectionId: a.id, patch: { voice: 'raro' } }).sections[1].voice, 'auto');
+    // Silencios detectados por el sonido.
+    const cuts = auto.silenceCuts('silence_start: 0\nsilence_end: 1.2\nsilence_start: 5.0\nsilence_end: 6.5\nsilence_start: 9.6', 10);
+    assert.deepEqual(cuts.map(c => [c.start, c.end]), [[0, 1.05], [5.15, 6.35]]);
+    assert.ok(cuts.every(c => c.auto && /Silencio/.test(c.reason)));
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('vista previa de una sola sección (con su intro) que no toca la del video ni las exportaciones', { timeout: 300000 }, async () => {
+  const root = tempRoot();
+  try {
+    const file = path.join(root, 'toma.webm');
+    await makeTake(file, 3);
+    const p = directStore.createProject(root, { title: 'Una' });
+    let project = directStore.importScript(root, { id: p.id, text: 'Gancho.\n\nSECCIÓN 01 · FAMILIA\n\n▸ SUBSECCIÓN 1.1 · PAPÁ\nUno.\n\n▸ SUBSECCIÓN 1.2 · MAMÁ\nDos.\n\nSECCIÓN 02 · OTRA\n\nTres.' });
+    for (const s of project.sections) { const d = await addTake(root, p.id, s.id, file); await directStore.commitTake(root, { id: p.id, takeId: d.id }); }
+    directStore.saveSettings(root, { id: p.id, settings: { transitions: { duration: 2 }, cta: { endscreen: false }, music: { enabled: false } } });
+    for (const s of directStore.read(root, p.id).sections) directStore.updateSection(root, { id: p.id, sectionId: s.id, patch: { transition: { duration: 2 }, voice: s.part?.index === 1 ? 'original' : 'auto' } });
+    project = directStore.read(root, p.id);
+    const first = project.sections[1];
+    const entry = await render.exportProject(root, p.id, { only: render.groupKey(first), send: () => {} });
+    assert.deepEqual(entry.pieces.map(x => x.kind), ['transition', 'section', 'section'], 'Su intro y sus dos subsecciones');
+    project = directStore.read(root, p.id);
+    assert.ok(project.sections[1].preview?.file && !project.preview && project.exports.length === 0);
+    const info = await media.probe(directStore.resolveFile(root, p.id, project.sections[1].preview.file));
+    assert.ok(Math.abs(info.duration - 8) < 0.4, 'Duración ' + info.duration);
+    const sum = rhythm.summary(project);
+    assert.equal(sum.groups[render.groupKey(first)].stale, false);
+    project = directStore.updateSection(root, { id: p.id, sectionId: project.sections[2].id, patch: { voice: 'locutor' } });
+    assert.equal(rhythm.summary(project).groups[render.groupKey(first)].stale, true, 'Un cambio en la sección la deja desactualizada');
+    assert.equal(rhythm.summary(project).groups[project.sections[3].id].stale, false, 'Las demás no');
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 

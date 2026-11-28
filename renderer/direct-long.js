@@ -1241,6 +1241,8 @@
     if (detail.id && S.project && detail.id !== S.project.id) return;
     // Durante «Editar automáticamente» todo el avance va a la barra de la edición sencilla.
     if ((detail.kind === 'edit' || detail.kind === 'preview' || detail.kind === 'auto') && window.DirectReview?.progress(detail)) return;
+    // El avance de la edición y de las vistas previas solo se muestra en la propia edición (nunca como aviso flotante).
+    if (detail.kind === 'edit' || detail.kind === 'preview' || detail.kind === 'memes') { view().querySelector('.dl-progress-float')?.remove(); S.progress = null; return; }
     if (detail.kind === 'auto') {
       if (detail.project && S.project) {
         // Solo se actualizan los datos que el piloto cambia; la toma en revisión y los textos abiertos se conservan.

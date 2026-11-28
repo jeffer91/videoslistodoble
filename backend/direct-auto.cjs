@@ -140,6 +140,22 @@ function question(project) {
 }
 
 /**
+ * Cortes de silencio a partir de la salida de silencedetect (sin transcripción).
+ * Deja 0,15 s de respiro a cada lado; al principio y al final corta casi todo.
+ */
+function silenceCuts(stderr, duration) {
+  const starts = [...String(stderr).matchAll(/silence_start:\s*(-?[0-9.]+)/g)].map(m => Math.max(0, Number(m[1])));
+  const ends = [...String(stderr).matchAll(/silence_end:\s*([0-9.]+)/g)].map(m => Number(m[1]));
+  const cuts = [];
+  starts.forEach((start, i) => {
+    const end = Math.min(duration, ends[i] ?? duration);
+    const a = start <= 0.05 ? 0 : start + 0.15, b = end >= duration - 0.05 ? duration : end - 0.15;
+    if (b - a >= 0.4) cuts.push({ start: a, end: b, reason: 'Silencio de ' + (end - start).toFixed(1).replace('.', ',') + ' s', auto: true, enabled: true });
+  });
+  return cuts;
+}
+
+/**
  * Llamados a la acción por sección, en tiempo de la toma.
  * Fuentes: frases dichas, marcas [CTA]/[PREGUNTA], recordatorios automáticos y los añadidos a mano.
  */
@@ -301,4 +317,4 @@ async function review(root, project, entry, file, media = require('./media.cjs')
   return { at: new Date().toISOString(), ok: !items.some(i => i.level === 'error'), items };
 }
 
-module.exports = { markStat, statKey, imageTagged, applyMarks, sectionDirectives, alignWords, wordTimes, timedMarks, autocut, plannedCtas, question, suggestMetadata, review, CTA_LENGTH };
+module.exports = { silenceCuts, markStat, statKey, imageTagged, applyMarks, sectionDirectives, alignWords, wordTimes, timedMarks, autocut, plannedCtas, question, suggestMetadata, review, CTA_LENGTH };

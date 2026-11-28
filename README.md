@@ -110,7 +110,15 @@ Este apartado sirve para documentales, historias y análisis de varios minutos g
    - pone **reacciones** en unos pocos momentos (≈ 1 cada 2 min, entre 3 y 8): textos de cómic que saltan («¡INCREÍBLE!», «¡672!», «¿EN SERIO?», «NOOO») con sonidos creados por la app (ding, boing, ba-dum-tss, rasguño de disco, trombón triste, pop) y, si eliges una **📁 Carpeta de memes**, tus memes (imágenes, GIF o videos de hasta 6 s, cada uno una sola vez). Las partes emotivas no llevan reacciones;
    - prepara una **vista previa del video completo**.
 
-   Después revisas en 5 pasos (**Limpiar → Imágenes → Diversión → Música → Exportar**). Cada paso es una lista de lo que hizo la app, con ✓ dejar, ✗ quitar y ✎ cambiar; al tocar un momento, el video salta ahí. **🎙 Volver a grabar esta parte** y **🎙 Regrabar desde aquí** te llevan a grabar lo que no te gustó. Tras aprobar, la app vuelve a editar solo esa parte. Nada se exporta hasta que lo pidas.
+   **Por secciones** (la vista principal de Edición): a la izquierda está la lista de secciones con su estado (⏳ sin editar, ✏️ por revisar, ✅ aprobada). Entras en una y pulsas **✨ Editar esta sección**: la app la edita sola y prepara la vista previa de esa sección, con su intro. Después ajustas en pestañas:
+   - **Silencios**: detectarlos y quitarlos (también sin Whisper, por el sonido), o recuperar un trozo;
+   - **Voz**: Limpia, Locutor u Original solo para esa sección, con ▶ Antes y ▶ Después;
+   - **Intro**: ponerla o no, su título, narrador, música de tráiler y sonido de entrada, con ▶ Escuchar;
+   - **Imágenes**: ver cuáles se usan, subir, pegar o buscar más, elegir su efecto y **↻ Repartir imágenes**;
+   - **Pantalla**: en cada momento, Solo yo, Los dos, Yo pequeño, Solo imagen o Yo + fondo;
+   - **Diversión**: las reacciones de esa sección.
+
+   **✅ Aprobar y seguir** deja la sección lista para el video final (la edición automática ya no la toca) y pasa a la siguiente, que se edita sola. **✏️ Editar de nuevo** la desbloquea, y regrabar una parte también la desaprueba. En **Video completo** revisas todo el video junto, en 5 pasos (**Limpiar → Imágenes → Diversión → Música → Exportar**). Cada paso es una lista de lo que hizo la app, con ✓ dejar, ✗ quitar y ✎ cambiar; al tocar un momento, el video salta ahí. **🎙 Volver a grabar esta parte** y **🎙 Regrabar desde aquí** te llevan a grabar lo que no te gustó. Tras aprobar, la app vuelve a editar solo esa parte. Nada se exporta hasta que lo pidas.
    En **Ajuste fino** queda el editor detallado, donde cambias la distribución en cualquier momento de la toma:
    - A · presentador grande;
    - B · presentador e imagen;
