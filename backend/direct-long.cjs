@@ -298,6 +298,13 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
       const paced = rhythm.apply(project, section, { sectionIndex: project.sections.indexOf(section) });
       if (paced.changed) directStore.updateSection(root, { id, sectionId, patch: { layouts: paced.layouts } });
       notes.push(...paced.notes);
+      // Si el proyecto ya pasó por «Editar automáticamente», las reacciones de esta parte se rehacen para la toma nueva.
+      project = directStore.read(root, id);
+      section = project.sections.find(s => s.id === sectionId);
+      if (project.preview && (section.reactions || []).some(r => r.source === 'auto' || r.start > section.take.duration)) {
+        const fresh = fun.plan(project)[sectionId] || [];
+        directStore.updateSection(root, { id, sectionId, patch: { reactions: fresh.filter(r => r.start <= section.take.duration) } });
+      }
     } else notes.push('Se respetó tu composición manual');
     const directives = auto.sectionDirectives(section);
     const patch = {};

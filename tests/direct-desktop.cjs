@@ -158,6 +158,7 @@ async function run() {
     }
     // Diversión: añadir una reacción en el segundo que se está viendo y cambiarle el texto.
     await page.getByRole('button', { name: '③ Diversión' }).click();
+    await page.waitForFunction(() => document.querySelector('#rv-video')?.readyState >= 1 && isFinite(document.querySelector('#rv-video').duration));
     await page.evaluate(() => { const v = document.querySelector('#rv-video'); v.currentTime = Math.min(v.duration - 1, 7); });
     await page.waitForFunction(() => document.querySelector('#rv-video').currentTime > 6);
     const funBefore = await page.evaluate(() => window.DirectLong.state.project.sections.reduce((n, s) => n + (s.reactions || []).length, 0));
@@ -174,11 +175,20 @@ async function run() {
     await page.locator('.rv-checks').getByText(/Tramo más largo sin cambios/).waitFor();
     await page.locator('.rv-stale').waitFor();
     // Volver a grabar desde la edición lleva a la parte que se está viendo.
+    await page.waitForFunction(() => document.querySelector('#rv-video')?.readyState >= 1 && isFinite(document.querySelector('#rv-video').duration));
     await page.evaluate(() => { const v = document.querySelector('#rv-video'); v.currentTime = Math.min(v.duration - 0.5, 6); });
     await page.waitForFunction(() => document.querySelector('#rv-video').currentTime > 5);
     await page.getByRole('button', { name: '🎙 Volver a grabar esta parte' }).click();
     await page.locator('#dl-live').waitFor();
     assert.equal(await page.evaluate(() => window.DirectLong.state.tab), 'grabacion');
+    // «Regrabar desde aquí»: abre la toma en ese segundo y deja lista la continuación («Bueno hasta aquí»).
+    await page.getByRole('button', { name: '3 · Edición' }).click();
+    await page.waitForFunction(() => document.querySelector('#rv-video')?.readyState >= 1 && isFinite(document.querySelector('#rv-video').duration));
+    await page.evaluate(() => { const v = document.querySelector('#rv-video'); v.currentTime = Math.min(v.duration - 0.5, 6); });
+    await page.waitForFunction(() => document.querySelector('#rv-video').currentTime > 5);
+    await page.getByRole('button', { name: '🎙 Regrabar desde aquí' }).click();
+    await page.locator('#dl-splicebar').waitFor({ state: 'visible', timeout: 30000 });
+    await page.getByRole('button', { name: 'Cancelar' }).click();
     // El editor detallado sigue en «Ajuste fino».
     await page.getByRole('button', { name: '3 · Edición' }).click();
     await page.getByRole('button', { name: 'Ajuste fino' }).click();
