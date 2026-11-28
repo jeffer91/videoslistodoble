@@ -285,3 +285,19 @@ details.dl-panel video,.dl-export video{width:100%;border-radius:12px;background
 .rv-layouts button{padding:3px 7px;font-size:11px;border-radius:6px;border:1px solid rgba(255,255,255,.14);background:transparent;color:#c9d6cf}
 .rv-layouts button.active{background:#31c870;color:#05150b;border-color:#31c870}
 .rv-lay .rv-text{gap:2px}
+
+/* Editor de onda por sección (igual que Mis récords) */
+.rv-views{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:8px}
+.rv-views button{padding:6px 12px;border-radius:8px;border:1px solid rgba(255,255,255,.14);background:transparent;color:#c9d6cf;font-weight:700}
+.rv-views button.active{background:#173523;border-color:#31c870;color:#fff}
+.rv-parts{display:flex;gap:4px;margin-left:auto}
+.rv-parts button{padding:4px 10px}
+#rv-live{width:100%;border-radius:12px;background:#000;aspect-ratio:1/1;max-height:46vh;display:block;margin:0 auto}
+#rv-wave .wave-editor{margin-top:8px}
+.wave-edit-range.rv-cut-on{background:rgba(207,71,83,.38);cursor:pointer}
+.wave-edit-range.rv-cut-off{background:repeating-linear-gradient(45deg,rgba(150,160,155,.22) 0 6px,transparent 6px 12px);cursor:pointer}
+.wave-edit-range.rv-cut-picked{outline:2px solid #f2d79f;outline-offset:-2px}
+#rv-wave .wave-edit-range{pointer-events:auto}
+.rv-wave-row{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:6px 0}
+.rv-wave-row label{display:flex;align-items:center;gap:4px;color:#c9d6cf}
+.rv-wave-row input{width:84px;padding:5px;border-radius:6px;border:1px solid #375741;background:#0b160f;color:#fff}

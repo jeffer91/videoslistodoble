@@ -15,7 +15,7 @@
   const SOUND_NAMES = { ding: 'Ding', boing: 'Boing', rasguno: 'Rasguño de disco', trombon: 'Trombón triste', pop: 'Pop', tambor: 'Ba-dum-tss', impacto: 'Impacto', whoosh: 'Whoosh' };
   const SOUND_ORDER = ['ding', 'boing', 'tambor', 'rasguno', 'trombon', 'pop', 'impacto', 'whoosh', 'ninguno'];
   const MOODS = [['epica', 'Épica'], ['emotiva', 'Emotiva'], ['tension', 'Tensión'], ['ambiental', 'Ambiental'], ['ninguna', 'Sin música']];
-  const R = { step: 'limpiar', busy: false, status: '', percent: 0, summary: null, mode: 'secciones', sec: null, tab: 'silencios', search: null, busySection: null };
+  const R = { step: 'limpiar', busy: false, status: '', percent: 0, summary: null, mode: 'secciones', sec: null, tab: 'silencios', search: null, busySection: null, view: 'editar', part: null };
   const LAYOUT_BUTTONS = [['A', 'Solo yo'], ['B', 'Los dos'], ['C', 'Yo pequeño'], ['D', 'Solo imagen'], ['E', 'Yo + fondo']];
   const TABS = [['silencios', 'Silencios'], ['voz', 'Voz'], ['intro', 'Intro'], ['imagenes', 'Imágenes'], ['pantalla', 'Pantalla'], ['diversion', 'Diversión']];
   let api = null, S = null;
@@ -34,6 +34,8 @@
   const groups = () => project().sections.filter(s => !(s.part?.index > 0));
   const partsOf = first => project().sections.filter(s => groupKey(s) === groupKey(first));
   const currentGroup = () => { const g = groups(); return g.find(x => x.id === R.sec) || g.find(x => partsOf(x).some(p => p.take) && !x.approved) || g[0]; };
+  /** Parte que se edita en vivo (la elegida o la primera grabada de la sección). */
+  const editingPart = g => { const parts = partsOf(g); return parts.find(x => x.id === R.part && x.take) || parts.find(x => x.take) || parts[0]; };
   /** Vista previa en uso: la de la sección (modo por secciones) o la del video completo. */
   const activePreview = () => R.mode === 'secciones' ? currentGroup()?.preview : project().preview;
   function startOf(section) {
@@ -85,8 +87,16 @@
     const p = project();
     if (R.mode === 'secciones') {
       const g = currentGroup();
-      if (!g?.preview) return '<div class="rv-empty"><p>Pulsa «✨ Editar esta sección» y aquí verás la sección ya editada, con su intro.</p></div>';
-      return (stale() ? '<div class="rv-stale">Hiciste cambios ' + btn('rv-refresh', '↻ Actualizar vista previa', 'secondary', R.busy ? 'disabled' : '') + '</div>' : '') +
+      const parts = partsOf(g);
+      const views = '<div class="rv-views">' + btn('rv-view', '✂ Editar en vivo', R.view === 'editar' ? 'active' : '', 'data-view="editar"') + btn('rv-view', '🎬 Resultado final', R.view === 'resultado' ? 'active' : '', 'data-view="resultado" title="El video ya montado (intro, imágenes animadas, narrador)"') +
+        (R.view === 'editar' && parts.length > 1 ? '<span class="rv-parts">' + parts.map(x => btn('rv-part', esc(x.part.label), x.id === editingPart(g)?.id ? 'active' : '', 'data-id="' + esc(x.id) + '" title="' + esc(x.part.title) + '"')).join('') + '</span>' : '') + '</div>';
+      if (R.view === 'editar') {
+        const p = editingPart(g);
+        return views + (window.DirectWave ? window.DirectWave.html(p, S) : '') + (p?.take ? '<div class="rv-under"><small>' + esc(nameOf(p)) + ' · en vivo, sin lo cortado</small><span>' +
+          btn('rv-rerecord', '🎙 Volver a grabar esta parte', 'secondary') + btn('rv-resume', '🎙 Regrabar desde aquí', 'secondary') + '</span></div>' : '');
+      }
+      if (!g?.preview) return views + '<div class="rv-empty"><p>Pulsa «✨ Editar esta sección» y aquí verás la sección ya editada, con su intro.</p></div>';
+      return views + (stale() ? '<div class="rv-stale">Hiciste cambios ' + btn('rv-refresh', '↻ Actualizar vista previa', 'secondary', R.busy ? 'disabled' : '') + '</div>' : '') +
         '<video id="rv-video" controls preload="metadata" src="' + D().fileUrl(g.preview.file) + '"></video>' + underHtml();
     }
     if (!p.preview) return '<div class="rv-empty"><p>Aquí verás el video completo, ya editado.</p></div>';
@@ -326,6 +336,7 @@
   // ── Montaje y eventos ─────────────────────────────────────────────────────
   function mount(state, a) {
     S = state; api = a;
+    window.DirectWave?.mount(S, api, () => { R.summary = null; refreshPanel(); });
     const v = document.getElementById('rv-video');
     if (v && !v.dataset.bound) v.dataset.bound = '1', v.addEventListener('timeupdate', () => { const w = document.getElementById('rv-where'); if (w) w.textContent = watching(v.currentTime); });
     if (!R.summary || R.summaryFor !== project().updatedAt) {
@@ -406,16 +417,19 @@
     return candidates[0] || null;
   }
 
-  function handles(action) { return /^rv-/.test(action); }
+  function handles(action) { return /^(rv|wv)-/.test(action); }
 
   async function click(action, target) {
     const p = project();
     const s = target.dataset.section ? p.sections.find(x => x.id === target.dataset.section) : null;
     const layouts = () => s.layouts.map(l => ({ ...l }));
+    if (window.DirectWave?.handles(action)) return window.DirectWave.click(action, target);
     if (action === 'rv-step') { R.step = target.dataset.step; return api.render(); }
+    if (action === 'rv-view') { R.view = target.dataset.view; return api.render(); }
+    if (action === 'rv-part') { R.part = target.dataset.id; return api.render(); }
     // ── Por secciones ──
     if (action === 'rv-mode') { R.mode = target.dataset.mode; R.search = null; return api.render(); }
-    if (action === 'rv-sec') { R.sec = target.dataset.id; R.search = null; return api.render(); }
+    if (action === 'rv-sec') { R.sec = target.dataset.id; R.part = null; R.search = null; return api.render(); }
     if (action === 'rv-tab') { R.tab = target.dataset.tab; return api.render(); }
     const g = R.mode === 'secciones' ? currentGroup() : null;
     if (action === 'rv-edit-section') {
@@ -521,7 +535,7 @@
     if (action === 'rv-export') { S.tab = 'exportar'; return api.render(); }
     if (action === 'rv-voice') return saveSettings({ voice: { profile: target.dataset.voice } }, 'Voz: ' + target.textContent);
     if (action === 'rv-every') return saveSettings({ cta: { every: Number(target.dataset.every) } });
-    if (action === 'rv-cut') return updateSection(s.id, { cuts: s.cuts.map(c => c.id === target.dataset.cut ? { ...c, enabled: target.dataset.on === '1' } : c) });
+    if (action === 'rv-cut') { await updateSection(s.id, { cuts: s.cuts.map(c => c.id === target.dataset.cut ? { ...c, enabled: target.dataset.on === '1' } : c) }); return window.DirectWave?.refresh(); }
     if (action === 'rv-effect') {
       const list = layouts(), l = list.find(x => x.id === target.dataset.layout);
       l.effect = EFFECT_ORDER[(EFFECT_ORDER.indexOf(l.effect) + 1) % EFFECT_ORDER.length];
@@ -575,6 +589,15 @@
     }
     if (action === 'rv-transition') return updateSection(s.id, { transition: { ...s.transition, enabled: s.transition.enabled === false } });
     if (action === 'rv-narrator') return updateSection(s.id, { transition: { ...s.transition, narrator: s.transition.narrator === false } });
+    if ((action === 'rv-rerecord' || action === 'rv-resume') && R.mode === 'secciones' && R.view === 'editar') {
+      const part = editingPart(currentGroup());
+      const v = document.getElementById('rv-live');
+      v?.pause();
+      S.sectionId = part.id;
+      S.tab = 'grabacion';
+      if (action === 'rv-resume') S.resumeAt = { sectionId: part.id, at: v ? v.currentTime : 1 };
+      return api.render();
+    }
     if (action === 'rv-rerecord' || action === 'rv-resume') {
       const v = document.getElementById('rv-video');
       const t = v ? v.currentTime : 0;

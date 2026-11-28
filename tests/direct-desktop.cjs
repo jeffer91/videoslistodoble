@@ -195,8 +195,41 @@ async function run() {
     await page.getByRole('button', { name: 'Por secciones' }).click();
     await page.locator('.rv-seclist button').nth(1).click();
     await page.getByRole('button', { name: /✨ (Editar esta sección|Volver a editar sola)/ }).click();
-    await page.waitForFunction(() => !window.DirectReview.busy() && document.querySelector('#rv-video'), null, { timeout: 300000 });
+    await page.waitForFunction(() => !window.DirectReview.busy() && window.DirectLong.state.project.sections[1].preview?.file, null, { timeout: 300000 });
+    // Editor de onda (como Mis récords): la onda se dibuja y se corta audio y video.
+    await page.waitForFunction(() => document.querySelectorAll('#rv-wave svg rect').length > 20, null, { timeout: 60000 });
+    const cutsOf = () => page.evaluate(() => window.DirectLong.state.project.sections[1].cuts.map(c => ({ id: c.id, start: c.start, end: c.end, auto: c.auto, enabled: c.enabled })));
+    const cutsBefore = (await cutsOf()).length;
+    const box = await page.locator('#rv-wave-content').boundingBox();
+    await page.mouse.move(box.x + box.width * 0.30, box.y + 70);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width * 0.45, box.y + 70, { steps: 6 });
+    await page.mouse.up();
+    const sel = await page.evaluate(() => [Number(document.querySelector('#rv-wave-a').value), Number(document.querySelector('#rv-wave-b').value)]);
+    assert.ok(sel[1] - sel[0] > 0.3, 'Arrastrar sobre la onda selecciona: ' + sel);
+    await page.getByRole('button', { name: '✂ Cortar (audio y video)' }).click();
+    await page.waitForFunction(n => window.DirectLong.state.project.sections[1].cuts.length === n + 1, cutsBefore);
+    const manual = (await cutsOf()).find(c => !c.auto);
+    assert.ok(Math.abs(manual.start - sel[0]) < 0.06 && Math.abs(manual.end - sel[1]) < 0.06);
+    assert.ok(await page.locator('#rv-wave .rv-cut-on').count() >= 1, 'El corte se ve en rojo sobre la onda');
+    await page.getByRole('button', { name: '↶ Deshacer' }).click();
+    await page.waitForFunction(n => window.DirectLong.state.project.sections[1].cuts.length === n, cutsBefore);
+    await page.getByRole('button', { name: '↷ Rehacer' }).click();
+    await page.waitForFunction(n => window.DirectLong.state.project.sections[1].cuts.length === n + 1, cutsBefore);
+    // Tocar el corte lo selecciona y «Restaurar este corte» recupera el trozo.
+    const cutBox = await page.locator('#rv-wave .rv-cut-on').last().boundingBox();
+    await page.mouse.click(cutBox.x + cutBox.width / 2, cutBox.y + 20);
+    await page.getByRole('button', { name: '↶ Restaurar este corte' }).click();
+    await page.waitForFunction(n => window.DirectLong.state.project.sections[1].cuts.length === n, cutsBefore);
+    // Tocar la onda mueve el video en vivo.
+    await page.mouse.click(box.x + box.width * 0.6, box.y + 70);
+    await page.waitForFunction(() => document.querySelector('#rv-live').readyState >= 1);
+    await page.mouse.click(box.x + box.width * 0.6, box.y + 70);
+    await page.waitForFunction(() => document.querySelector('#rv-live').currentTime > 0.5);
+    await page.getByRole('button', { name: '🎬 Resultado final' }).click();
+    await page.locator('#rv-video').waitFor();
     assert.ok(await page.evaluate(() => Boolean(window.DirectLong.state.project.sections[1].preview?.file)), 'Vista previa de la sección');
+    await page.getByRole('button', { name: '✂ Editar en vivo' }).click();
     await page.getByRole('button', { name: 'Pantalla', exact: true }).click();
     await page.locator('.rv-lay').first().getByRole('button', { name: 'Yo + fondo' }).click();
     await page.waitForFunction(() => window.DirectLong.state.project.sections[1].layouts.some(l => l.layout === 'E' && l.source === 'manual'));
@@ -208,6 +241,7 @@ async function run() {
     await page.waitForFunction(() => window.DirectLong.state.project.sections[1].transition.sound === 'whoosh');
     await page.getByRole('button', { name: 'Silencios', exact: true }).click();
     await page.getByRole('button', { name: '🔇 Detectar y quitar silencios' }).click();
+    await page.getByRole('button', { name: '🎬 Resultado final' }).click();
     await page.locator('.rv-stale').waitFor();
     await page.getByRole('button', { name: '✅ Aprobar y seguir' }).click();
     await page.waitForFunction(() => window.DirectLong.state.project.sections[1].approved);
@@ -230,7 +264,7 @@ async function run() {
     await page.waitForTimeout(800);
 
     // Exportación rápida y verificación del MP4.
-    await page.getByRole('button', { name: '6 · Exportar y publicar' }).click();
+    await page.getByRole('button', { name: '5 · Exportar y publicar' }).click();
     await page.getByRole('button', { name: 'Vista previa rápida (960 × 540)' }).click();
     await page.getByText(/Vista previa lista/).waitFor({ timeout: 240000 });
     const exported = JSON.parse(fs.readFileSync(path.join(root, 'Directos', projectId, 'proyecto.json'), 'utf8')).exports.at(-1);

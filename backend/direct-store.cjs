@@ -140,7 +140,7 @@ function defaults() {
     music: { enabled: true, volume: 0.22, ducking: true, defaultMood: 'epica' },
     transitions: { enabled: true, duration: 4, narrator: true },
     voice: { gain: 1, profile: 'natural' },
-    autopilot: { enabled: true, export: false, publish: false, images: true, cuts: true },
+    autopilot: { enabled: true, export: false, publish: false, images: true, cuts: true, transcribe: false },
     cta: { enabled: true, reminders: true, endscreen: true, endscreenDuration: 20, every: 3 },
     // Ritmo: nunca más de `seconds` sin un cambio en pantalla (3 intenso · 4 normal · 5 tranquilo).
     rhythm: { seconds: 4 },
@@ -198,7 +198,7 @@ function progress(project) {
   const transcribed = project.sections.filter(s => s.take && s.transcript?.takeId === s.take.id).length;
   const edited = project.sections.filter(s => s.take && s.layouts.length).length;
   const exported = (project.exports || []).length > 0;
-  const steps = [total > 0, total > 0 && recorded === total, transcribed === total && total > 0, edited === total && total > 0, exported];
+  const steps = [total > 0, total > 0 && recorded === total, edited === total && total > 0, exported];
   return { total, recorded, transcribed, edited, exported, percent: Math.round(100 * steps.filter(Boolean).length / steps.length),
     duration: project.sections.reduce((sum, s) => sum + (s.take?.duration || 0), 0) };
 }
@@ -396,7 +396,7 @@ function saveSettings(root, { id, settings = {}, youtube }) {
     s.transitions = { enabled: t.enabled !== false, duration: clamp(t.duration, 2, 10, 4), narrator: t.narrator !== false };
   }
   if (settings.voice) { const x = { ...s.voice, ...settings.voice }; s.voice = { gain: clamp(x.gain, 0.3, 3, 1), profile: pick(x.profile, ['original', 'natural', 'locutor', 'limpia', 'podcast', 'exterior'], 'natural') }; }
-  if (settings.autopilot) { const x = { ...s.autopilot, ...settings.autopilot }; s.autopilot = { enabled: x.enabled !== false, export: x.export !== false, publish: x.publish === true, images: x.images !== false, cuts: x.cuts !== false }; }
+  if (settings.autopilot) { const x = { ...s.autopilot, ...settings.autopilot }; s.autopilot = { enabled: x.enabled !== false, export: x.export !== false, publish: x.publish === true, images: x.images !== false, cuts: x.cuts !== false, transcribe: x.transcribe === true }; }
   if (settings.cta) { const x = { ...s.cta, ...settings.cta }; s.cta = { enabled: x.enabled !== false, reminders: x.reminders !== false, endscreen: x.endscreen !== false, endscreenDuration: clamp(x.endscreenDuration, 5, 20, 20), every: pick(Number(x.every), [2, 3, 4], 3) }; }
   if (settings.rhythm) s.rhythm = { seconds: pick(Number(settings.rhythm.seconds), [3, 4, 5], 4) };
   if (settings.recording) { const x = { ...s.recording, ...settings.recording }; s.recording = { continuous: x.continuous !== false, autoStop: x.autoStop !== false }; }

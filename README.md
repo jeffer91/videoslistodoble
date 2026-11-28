@@ -112,6 +112,7 @@ Este apartado sirve para documentales, historias y análisis de varios minutos g
 
    **Por secciones** (la vista principal de Edición): a la izquierda está la lista de secciones con su estado (⏳ sin editar, ✏️ por revisar, ✅ aprobada). Entras en una y pulsas **✨ Editar esta sección**: la app la edita sola y prepara la vista previa de esa sección, con su intro. Después ajustas en pestañas:
    - **Silencios**: detectarlos y quitarlos (también sin Whisper, por el sonido), o recuperar un trozo;
+   - **Onda de voz (como en Mis récords)**: en «✂ Editar en vivo» ves la onda de cada parte con el video al lado. Arrastra sobre la onda para elegir un tramo (o ajusta A y B), escúchalo y pulsa **✂ Cortar (audio y video)**. Los cortes salen en rojo; toca uno para restaurarlo. Hay deshacer, rehacer y zoom, y el video en vivo salta los cortes. «🎬 Resultado final» muestra la vista previa compuesta;
    - **Voz**: Limpia, Locutor u Original solo para esa sección, con ▶ Antes y ▶ Después;
    - **Intro**: ponerla o no, su título, narrador, música de tráiler y sonido de entrada, con ▶ Escuchar;
    - **Imágenes**: ver cuáles se usan, subir, pegar o buscar más, elegir su efecto y **↻ Repartir imágenes**;
@@ -127,14 +128,14 @@ Este apartado sirve para documentales, historias y análisis de varios minutos g
    - E · fondo deportivo.
    **Narrador en las transiciones**: en cada sección (no en la introducción) una voz dice el título de la transición, por ejemplo «Padres de la Patria», mientras corre la cartela con una **música de tráiler impactante**. Esa música es gratis porque la app la crea en tu equipo. La voz entra a los 0,7 s, después del golpe inicial; la música baja sola mientras habla y la cartela se alarga si hace falta para que la frase quepa (máximo 10 s). Pulsa **🎙 Escuchar narrador** en la transición para oírlo. La voz es Piper (es_MX «ald», libre y gratuita): se descarga una sola vez (≈ 85 MB) y después funciona sin internet. Puedes desactivar el narrador o la música en cada transición.
    **Proponer composición** analiza la narración y sugiere cambios editables. **Detectar menciones** busca fotos con licencia libre en Wikimedia Commons; también puedes subir las tuyas. Configura además la transición de cada sección.
-5. En **Música y efectos**, elige la música de cada sección. Studio crea la música y los efectos en tu equipo y añade ducking automático. En **Subtítulos**, transcribe con Whisper, corrige el texto y elige si quieres el .srt o los subtítulos integrados.
+5. En **Música y efectos**, elige la música de cada sección. Studio crea la música y los efectos en tu equipo y añade ducking automático. La **transcripción es opcional y está apagada**: no hace falta Whisper. Si la activas en **Configurar** del piloto, aparece la pestaña **Subtítulos** para transcribir, corregir y elegir el .srt o los subtítulos integrados.
 6. En **Exportar y publicar**, genera una vista previa rápida o el MP4 final de 1920 × 1080 con los capítulos calculados. Después puedes publicarlo en YouTube con la autorización oficial de Google.
 
 Con el **piloto automático** solo tienes que pasar el guion y grabar:
 
 - **Tú marcas el ritmo**: cada toma, se detenga sola o con «Detener», queda en revisión. **✓ Aprobar** la guarda y deja lista la siguiente parte, con un aviso de descanso y **sin cuenta atrás**: toma agua o lee el texto. No se graba nada hasta que pulses **● Grabar**; entonces hay una cuenta de 3 s que puedes cancelar.
 - **Al guardar cada toma**, Studio:
-  - transcribe la voz y corta silencios, muletillas y frases repetidas (se conserva el último intento);
+  - corta los silencios por el sonido, sin transcribir (con la transcripción opcional activada también quita muletillas y frases repetidas);
   - limpia la voz;
   - busca fotos, primero en tu **biblioteca de fotos** y después en internet;
   - crea los gráficos de las cifras y compone la sección;

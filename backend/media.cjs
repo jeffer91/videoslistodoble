@@ -61,10 +61,11 @@ async function detectSilences(file,threshold,signal){
  const ends=[...r.stderr.matchAll(/silence_end:\s*([0-9.]+)/g)].map(m=>Number(m[1]));
  return starts.map((s,i)=>({start:Math.max(0,s),end:Math.min(duration,ends[i]??duration),remove:true})).filter(s=>s.end-s.start>=sec-.05);
 }
-async function waveform(file){
+// Onda de voz: `perSecond` barras por segundo durante como máximo `seconds` (por defecto 10 y 180 s).
+async function waveform(file,{seconds=180,perSecond=10}={}){
  return new Promise((resolve,reject)=>{
-  const sampleRate=16000,samplesPerBar=sampleRate/10;
-  const child=spawn(toolPath('ffmpeg'),['-hide_banner','-loglevel','error','-i',file,'-map','0:a:0','-vn','-ac','1','-ar',String(sampleRate),'-t','180','-c:a','pcm_s16le','-f','s16le','pipe:1'],{windowsHide:true});
+  const sampleRate=16000,samplesPerBar=Math.round(sampleRate/perSecond);
+  const child=spawn(toolPath('ffmpeg'),['-hide_banner','-loglevel','error','-i',file,'-map','0:a:0','-vn','-ac','1','-ar',String(sampleRate),'-t',String(seconds),'-c:a','pcm_s16le','-f','s16le','pipe:1'],{windowsHide:true});
   const parts=[];
   let errors='';
   child.stdout.on('data',chunk=>parts.push(chunk));
@@ -78,7 +79,7 @@ async function waveform(file){
     for(let j=k;j<Math.min(bytes.length-1,k+samplesPerBar*2);j+=2){const v=bytes.readInt16LE(j)/32768;sum+=v*v;n++}
     out.push(Math.min(1,Math.sqrt(Math.sqrt(sum/Math.max(1,n)))*1.3));
    }
-   resolve(out.slice(0,1800));
+   resolve(out.slice(0,Math.ceil(seconds*perSecond)));
   });
  });
 }

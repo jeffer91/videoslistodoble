@@ -56,6 +56,7 @@ Los proyectos se guardan en una carpeta propia (`Directos/`), separada de `Proye
 
 **Edición por secciones.** Es la vista principal de Edición. Cada sección del guion (con sus subsecciones) tiene estado: sin grabar, sin editar, por revisar o aprobada (`approved` en todas sus partes, con `approveSection`). Una toma nueva en cualquiera de sus partes la desaprueba. `edit.section` espera al piloto y pasa cada parte por él (con `force` rehace también la composición manual). Además rehace solo las reacciones de esa sección y prepara su vista previa: `preview.section`, que es `exportProject({ only: groupKey })` con su intro y sus partes, sin recordatorios ni pantalla final, en `Vista previa/seccion-…`, con la huella `groupFingerprint` para el aviso de desactualizada. Las secciones aprobadas no las tocan ni «Editar automáticamente» ni el piloto. Pestañas:
 - **Silencios**: `cuts.auto`; sin transcripción usa silencedetect (`auto.silenceCuts`, pausas de 0,7 s o más con 0,15 s de respiro).
+- **Onda de voz** (`renderer/direct-wave.js`, vista «✂ Editar en vivo»): `take.waveform` devuelve los picos de la copia limpia (10 por segundo, hasta 30 min, `media.waveform` con opciones). Reutiliza las clases `.wave-*` y `WaveZoom` de Mis récords: regla, barras SVG, selección A–B con asas, zoom, escuchar la selección, «✂ Cortar (audio y video)» (corte manual `auto:false` en `cuts`, no destructivo), tocar un corte para restaurarlo (el manual se borra, el automático queda `enabled:false`) y deshacer/rehacer (40 pasos por parte). El video `#rv-live` salta los cortes activos. «🎬 Resultado final» muestra la vista previa compuesta de la sección.
 - **Voz**: `section.voice` (auto, limpia, locutor u original), aplicada al exportar, con muestra de 8 s antes y después (`voice.sample`).
 - **Intro**: activar, título, narrador, música y sonido, con escucha mediante `narrator.preview`.
 - **Imágenes**: en uso y sin usar, subir, pegar, buscar en Commons, efecto por imagen, quitar, y `section.recompose` para repartirlas otra vez con el ritmo.
@@ -108,6 +109,8 @@ Sin Whisper instalado, el modo B funciona solo con el detector de voz y lo indic
 | Publicación en YouTube | Internet: OAuth de Google y YouTube Data API v3 |
 
 No hay claves privadas en la interfaz. El cliente OAuth de escritorio se guarda cifrado con `safeStorage`, en la misma bóveda que Estadísticas → Conexiones. Wikimedia Commons no requiere clave.
+
+**Transcripción opcional.** `settings.autopilot.transcribe` es `false` por defecto: el piloto no llama a Whisper, no pide instalarlo y corta los silencios con silencedetect. La pestaña Subtítulos solo aparece si se activa, y el avance del proyecto ya no cuenta «transcrito». Con la opción activada vuelve el flujo con Whisper (cortes de muletillas y repeticiones, subtítulos).
 
 ## 5. Limitaciones conocidas
 

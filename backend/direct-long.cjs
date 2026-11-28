@@ -266,13 +266,20 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
     mark('trabajando');
     step('Preparando la toma de «' + section.title + '»', 5);
     await directStore.prepareMaster(root, { id, sectionId }, new AbortController().signal, media);
-    if (intel.whisperConfig(root).ready) {
+    // La transcripción es opcional (desactivada por defecto): sin ella los silencios se detectan por el sonido.
+    if (settings.transcribe && intel.whisperConfig(root).ready) {
       step('Transcribiendo «' + section.title + '» en tu PC', 20);
       await transcribeSection(id, sectionId);
-    } else notes.push('Instala Whisper en Configuración para transcribir, cortar errores y subtitular automáticamente.');
+    }
     project = directStore.read(root, id);
     section = project.sections.find(s => s.id === sectionId);
-    if (settings.cuts && section.transcript?.takeId === section.take.id) {
+    if (settings.cuts && !(section.transcript?.takeId === section.take.id)) {
+      step('Quitando silencios', 45);
+      project = await silenceCuts(id, sectionId);
+      section = project.sections.find(s => s.id === sectionId);
+      const removed = section.take.duration - Layout.keptDuration(section.cuts, section.take.duration);
+      if (removed > 0.2) notes.push('Recortados ' + removed.toFixed(1).replace('.', ',') + ' s de silencios');
+    } else if (settings.cuts) {
       step('Quitando silencios y frases repetidas', 45);
       const manual = (section.cuts || []).filter(c => !c.auto);
       const cuts = [...manual, ...auto.autocut(section)];
@@ -359,6 +366,7 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
     send({ kind: 'auto', id, state: 'terminado', percent: 100, message: 'Todo grabado y preparado. Revisa y edita lo que quieras; el video se une al pulsar «Exportar»', project: directStore.read(root, id) });
   }
 
+  const waves = new Map();
   const handlers = {
     'list': () => ({ projects: directStore.listProjects(root), storage: directStore.storageInfo(root) }),
     'create': data => directStore.createProject(root, data),
@@ -681,6 +689,15 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
       } finally { exportJob = null; }
     },
     'section.approve': data => directStore.approveSection(root, data),
+    /** Onda de voz de la toma de una parte (20 barras por segundo, hasta 30 min), en caché por toma. */
+    'take.waveform': async ({ id, sectionId }) => {
+      await directStore.prepareMaster(root, { id, sectionId }, new AbortController().signal, media);
+      const s = directStore.read(root, id).sections.find(x => x.id === sectionId);
+      const key = s.take.id;
+      if (!waves.has(key)) waves.set(key, await media.waveform(directStore.resolveFile(root, id, s.take.master || s.take.original), { seconds: 1800, perSecond: 20 }));
+      if (waves.size > 40) waves.delete(waves.keys().next().value);
+      return { takeId: key, perSecond: 20, duration: s.take.duration, peaks: waves.get(key) };
+    },
     /** Repartir otra vez imágenes y distribución de una sección (los cortes se conservan). */
     'section.recompose': async ({ id, sectionId }) => {
       const notes = [];

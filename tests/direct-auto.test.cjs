@@ -141,7 +141,7 @@ test('piloto automático: compone cada sección pero nunca une ni exporta el vid
   try {
     const take = path.join(root, 'toma.webm');
     await media.command(media.toolPath('ffmpeg'), ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=s=640x480:r=30:d=4', '-f', 'lavfi', '-i', 'sine=f=220:d=4',
-      '-c:v', 'libvpx', '-b:v', '500k', '-c:a', 'libopus', take]);
+      '-af', "volume=enable='between(t,1.4,3)':volume=0", '-c:v', 'libvpx', '-b:v', '500k', '-c:a', 'libopus', take]);
     const photo = await require('sharp')({ create: { width: 1920, height: 1080, channels: 3, background: '#a33' } }).png().toBuffer();
     // Fotos ya conocidas: el piloto no necesita internet.
     for (const tag of ['Harry Kane', 'Tottenham', 'Bayern Múnich']) await library.add(root, photo, { name: tag, tags: [tag] });
@@ -166,6 +166,10 @@ test('piloto automático: compone cada sección pero nunca une ni exporta el vid
     let final = directStore.read(root, p.id);
     assert.ok(events.some(e => e.state === 'terminado'), 'El piloto terminó: ' + JSON.stringify(events.filter(e => e.state === 'error')));
     assert.ok(final.sections.every(s => s.auto?.state === 'listo'));
+    // Sin transcripción (por defecto): los silencios se cortan por el sonido y no se pide Whisper.
+    assert.ok(final.sections.every(s => !s.transcript), 'No transcribe por defecto');
+    assert.ok(final.sections.every(s => s.cuts.some(c => c.auto && c.end - c.start > 0.5)), 'Silencio cortado sin transcripción');
+    assert.ok(!final.sections.some(s => (s.auto.notes || []).some(n => /Whisper/.test(n))), 'No pide instalar Whisper');
     assert.ok(final.sections.every(s => s.layouts.length > 0), 'Composición aplicada');
     assert.ok(final.sections[0].imageIds.length >= 2, 'Fotos de la biblioteca y gráfico del dato');
     assert.ok(final.images.some(i => i.source?.stat === '280|goles'));

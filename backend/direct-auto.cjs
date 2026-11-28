@@ -300,7 +300,7 @@ async function review(root, project, entry, file, media = require('./media.cjs')
   if (entry.missing?.length) add('error', 'Secciones sin grabar: ' + entry.missing.join(', '));
   const nameOf = s => s.part ? s.title + ' · ' + s.part.label : s.title;
   const untranscribed = project.sections.filter(s => s.take && !transcriptOf(s).length).map(nameOf);
-  if (project.settings.subtitles.enabled && untranscribed.length) add('aviso', 'Sin subtítulos en: ' + untranscribed.join(', ') + ' (transcribe con Whisper).');
+  if (project.settings.autopilot?.transcribe && project.settings.subtitles.enabled && untranscribed.length) add('aviso', 'Sin subtítulos en: ' + untranscribed.join(', ') + ' (transcribe con Whisper).');
   else if (project.settings.subtitles.enabled) add('ok', 'Subtítulos sincronizados' + (entry.burnedSubtitles ? ' e integrados.' : ' en archivo .srt.'));
   const ctas = entry.ctas || 0;
   if (!ctas) add('aviso', 'No hay llamados a la acción (suscribirse, like, comentar).');

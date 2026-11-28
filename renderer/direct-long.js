@@ -11,6 +11,9 @@
     saving: '', progress: null, preview: null, proposal: null, search: null, entities: null, youtube: null, catalog: null, whisper: null,
     pending: [], segmentId: null, time: 0, exportBusy: false, uploadBusy: false
   };
+  // Sin transcripción (por defecto) no hay pestaña de subtítulos.
+  const tabs = () => TABS.filter(([id]) => id !== 'subtitulos' || S.project?.settings?.autopilot?.transcribe || S.tab === 'subtitulos')
+    .map(([id, text], i) => [id, (i + 1) + ' · ' + text.replace(/^\d+ · /, '')]);
   const TABS = [['guion', '1 · Guion'], ['grabacion', '2 · Grabación'], ['edicion', '3 · Edición'], ['audio', '4 · Música y efectos'], ['subtitulos', '5 · Subtítulos'], ['exportar', '6 · Exportar y publicar']];
   const MOODS = { auto: 'Automática según el contenido', epica: 'Épica', emotiva: 'Emotiva', tension: 'Tensión', ambiental: 'Ambiental deportiva', ninguna: 'Sin música' };
   const SOUND_NAMES = { ninguno: 'Sin sonido', impacto: 'Impacto', whoosh: 'Transición (whoosh)', estadio: 'Sonido de estadio', multitud: 'Multitud que celebra', cinematico: 'Efecto cinematográfico', musica: 'Música deportiva breve' };
@@ -141,8 +144,7 @@
   function homePage() {
     const cards = S.projects.map(p => {
       const pr = p.progress;
-      const chips = [['Guion', pr.total > 0], ['Grabado ' + pr.recorded + '/' + pr.total, pr.total > 0 && pr.recorded === pr.total], ['Transcrito', pr.total > 0 && pr.transcribed === pr.total],
-        ['Editado', pr.total > 0 && pr.edited === pr.total], ['Exportado', pr.exported]];
+      const chips = [['Guion', pr.total > 0], ['Grabado ' + pr.recorded + '/' + pr.total, pr.total > 0 && pr.recorded === pr.total], ['Editado', pr.total > 0 && pr.edited === pr.total], ['Exportado', pr.exported]];
       return '<article class="dl-card"><div class="dl-card-head"><span class="dl-badge">' + pr.percent + '%</span><small>' + new Date(p.updatedAt).toLocaleString('es-EC') + '</small></div>' +
         '<h3>' + esc(p.title) + '</h3><div class="dl-progress"><span style="width:' + pr.percent + '%"></span></div>' +
         '<div class="dl-chips">' + chips.map(([text, ok]) => '<span class="dl-chip ' + (ok ? 'ok' : '') + '">' + (ok ? '✓ ' : '') + esc(text) + '</span>').join('') + '</div>' +
@@ -173,7 +175,7 @@
     return '<header class="dl-top"><div class="dl-row">' + btn('home', '← Proyectos', 'secondary') + '<div><span class="dl-kicker">VIDEOS LARGOS DIRECTOS</span><h1>' + esc(p.title) + '</h1></div></div>' +
       '<div class="dl-top-meta"><span>' + p.sections.length + ' secciones · ' + recorded + ' grabadas · ' + clock(p.sections.reduce((n, s) => n + (s.take?.duration || 0), 0)) + '</span>' +
       '<span class="dl-save" id="dl-save">' + esc(S.saving || 'Guardado automáticamente') + '</span></div></header>' +
-      '<nav class="dl-tabs">' + TABS.map(([id, text]) => '<button data-dl="tab" data-tab="' + id + '" class="' + (S.tab === id ? 'active' : '') + '">' + text + '</button>').join('') + '</nav>' + (S.tab === 'edicion' && !S.fine ? '' : pilotBar());
+      '<nav class="dl-tabs">' + tabs().map(([id, text]) => '<button data-dl="tab" data-tab="' + id + '" class="' + (S.tab === id ? 'active' : '') + '">' + text + '</button>').join('') + '</nav>' + (S.tab === 'edicion' && !S.fine ? '' : pilotBar());
   }
 
   function pilotBar() {
@@ -182,7 +184,7 @@
     const working = S.project.sections.find(s => s.auto?.state === 'trabajando');
     const notes = [...new Set(S.project.sections.flatMap(s => s.auto?.notes || []))].slice(0, 3);
     return '<section class="dl-pilot ' + (a.enabled ? 'on' : '') + '"><div><strong>⚡ Piloto automático ' + (a.enabled ? 'activado' : 'desactivado') + '</strong>' +
-      '<small>' + (a.enabled ? 'Al guardar cada toma: transcribe, corta silencios y repeticiones, busca imágenes, compone, añade llamados a la acción' + '. El video se une solo al pulsar «Exportar».' : 'Activa el piloto para que el video se arme solo mientras grabas.') +
+      '<small>' + (a.enabled ? 'Al guardar cada toma: corta silencios, busca imágenes, compone, añade llamados a la acción' + '. El video se une solo al pulsar «Exportar».' : 'Activa el piloto para que el video se arme solo mientras grabas.') +
       (a.enabled && S.project.sections.length ? ' · ' + done + '/' + S.project.sections.length + ' secciones listas' + (working ? ' · trabajando en «' + esc(working.title) + '»' : '') : '') + '</small>' +
       notes.map(n => '<small class="dl-warn">' + esc(n) + '</small>').join('') + '</div>' +
       '<div class="dl-row">' + btn('pilot-run', 'Procesar ahora', 'secondary', S.project.sections.some(s => s.take) ? '' : 'disabled') + btn('pilot-settings', 'Configurar', 'secondary') + '</div></section>';
@@ -193,7 +195,8 @@
     const check = (id, value, label) => '<label class="dl-check"><input type="checkbox" id="' + id + '" ' + (value ? 'checked' : '') + '> ' + label + '</label>';
     const root = modal('<h2>Piloto automático</h2>' +
       check('ps-enabled', st.autopilot.enabled, 'Procesar cada toma al guardarla') +
-      check('ps-cuts', st.autopilot.cuts, 'Cortar silencios, muletillas y frases repetidas (se conserva el último intento)') +
+      check('ps-cuts', st.autopilot.cuts, 'Cortar silencios (se detectan por el sonido)') +
+      check('ps-transcribe', st.autopilot.transcribe, 'Transcribir con Whisper (opcional: subtítulos y quitar frases repetidas)') +
       check('ps-images', st.autopilot.images, 'Buscar imágenes: primero en tu biblioteca, luego en Wikimedia Commons') +
       '<p class="dl-note">El piloto nunca une ni exporta el video: eso se hace al final, cuando pulses «Exportar».</p>' +
       '<h3>Grabación</h3>' + check('ps-autostop', st.recording.autoStop, 'Detener sola al terminar el texto y dejar de hablar (siempre pasa a revisión; nunca graba lo siguiente sin que pulses «Grabar»)') +
@@ -209,7 +212,7 @@
       const v = id => root.querySelector('#' + id);
       try {
         setProject(await call('settings.save', { id: S.project.id, settings: {
-          autopilot: { enabled: v('ps-enabled').checked, cuts: v('ps-cuts').checked, images: v('ps-images').checked, export: false, publish: false },
+          autopilot: { enabled: v('ps-enabled').checked, cuts: v('ps-cuts').checked, transcribe: v('ps-transcribe').checked, images: v('ps-images').checked, export: false, publish: false },
           recording: { continuous: false, autoStop: v('ps-autostop').checked },
           cta: { enabled: v('ps-cta').checked, reminders: v('ps-reminders').checked, endscreen: v('ps-endscreen').checked, endscreenDuration: Number(v('ps-end-dur').value) },
           voice: { profile: v('ps-voice').value } } }));
