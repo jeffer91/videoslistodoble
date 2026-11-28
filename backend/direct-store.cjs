@@ -68,10 +68,34 @@ function newSection(input = {}, index = 0) {
     id: uid(), number: Number.isFinite(Number(input.number)) ? Number(input.number) : index + 1,
     title, text: text(input.text, 200000), intro: input.intro === true,
     take: null, transcript: null, layouts: [], imageIds: [], cuts: [], ctas: [], ctaOff: [], auto: null,
+    part: normalizePart(input.part),
     transition: defaultTransition(),
     audio: { musicId: null, mood: 'auto', volume: null }
   };
 }
+
+// ── Subsecciones ─────────────────────────────────────────────────────────────
+// Una sección con «▸ SUBSECCIÓN 1.1 · …» se guarda como varias partes que se
+// graban, aprueban y editan por separado (toma, ruido, imágenes, cortes) y solo
+// se unen al exportar. Todas comparten `part.group`, número y título de sección;
+// la transición, el narrador, el capítulo y la música van con la primera.
+function normalizePart(part) {
+  if (!part || typeof part !== 'object') return null;
+  const label = String(part.label ?? '');
+  if (!/^\d{1,3}(?:\.\d{1,3})?$/.test(label) || !store.safeId(part.group)) return null;
+  return { group: part.group, label, title: text(part.title, 140).trim(), index: Math.max(0, Math.floor(Number(part.index) || 0)), count: Math.max(1, Math.floor(Number(part.count) || 1)) };
+}
+
+/** Divide una sección del guion en sus subsecciones (o la deja igual si no tiene). */
+function splitParts(item) {
+  const parts = Layout.subsections(item.text);
+  if (!parts.length) return [item];
+  const group = uid();
+  return parts.map((p, index) => ({ ...item, text: p.text, part: { group, label: p.label, title: p.title, index, count: parts.length } }));
+}
+
+/** ¿Pertenecen dos secciones a la misma sección del guion? */
+const sameGroup = (a, b) => Boolean(a?.part && b?.part && a.part.group === b.part.group);
 
 function defaults() {
   return {
@@ -80,7 +104,7 @@ function defaults() {
     music: { enabled: true, volume: 0.22, ducking: true, defaultMood: 'epica' },
     transitions: { enabled: true, duration: 4, narrator: true },
     voice: { gain: 1, profile: 'natural' },
-    autopilot: { enabled: true, export: true, publish: false, images: true, cuts: true },
+    autopilot: { enabled: true, export: false, publish: false, images: true, cuts: true },
     cta: { enabled: true, reminders: true, endscreen: true, endscreenDuration: 20 },
     recording: { continuous: true, autoStop: true }
   };
@@ -89,8 +113,22 @@ function defaults() {
 function read(root, id) {
   const project = store.readJSON(projectFile(root, id));
   project.settings = mergeSettings(defaults(), project.settings || {});
+  // Proyectos con subsecciones dentro del texto de una sección aún sin grabar:
+  // se separan en partes una sola vez (las secciones ya grabadas no se tocan).
+  if ((project.sections || []).some(s => !s.part && !s.take && !s.intro && Layout.subsections(s.text).length)) {
+    project.sections = project.sections.flatMap(s => {
+      if (s.part || s.take || s.intro || !Layout.subsections(s.text).length) return [s];
+      return splitParts({ number: s.number, title: s.title, text: s.text }).map((input, i) => {
+        const fresh = newSection(input, i);
+        return i ? fresh : { ...fresh, id: s.id, transition: s.transition, audio: s.audio, imageIds: s.imageIds };
+      });
+    });
+    renumber(project);
+    store.atomic(projectFile(root, id), project);
+  }
   for (const section of project.sections || []) {
     section.cuts ||= []; section.ctas ||= []; section.ctaOff ||= [];
+    if (section.part === undefined) section.part = null;
     if (section.auto === undefined) section.auto = null;
     if (section.transition && !section.transition.image) section.transition.image = 'auto';
     if (section.transition && section.transition.narrator === undefined) Object.assign(section.transition, { narrator: true, music: 'trailer', narration: null });
@@ -113,8 +151,7 @@ function mergeSettings(target, source) {
 
 function progress(project) {
   const total = project.sections.length;
-  // Una sección grabada por subsecciones cuenta cuando tiene todas.
-  const recorded = project.sections.filter(s => Layout.chainProgress(s).complete).length;
+  const recorded = project.sections.filter(s => s.take).length;
   const transcribed = project.sections.filter(s => s.take && s.transcript?.takeId === s.take.id).length;
   const edited = project.sections.filter(s => s.take && s.layouts.length).length;
   const exported = (project.exports || []).length > 0;
@@ -167,7 +204,7 @@ function importScript(root, { id, text: input, source, mode = 'replace', at }) {
   const project = read(root, id);
   const parsed = scripts.parseSections(input);
   if (!parsed.length) throw Error('El texto está vacío');
-  const created = parsed.map((item, index) => newSection({ ...item, title: scripts.chapterTitle(item.title, input) }, index));
+  const created = parsed.flatMap(item => splitParts({ ...item, title: scripts.chapterTitle(item.title, input) })).map((item, index) => newSection(item, index));
   if (mode === 'replace') {
     if (project.sections.some(s => s.take)) throw Error('Hay secciones grabadas. Usa «Añadir al final» o elimina antes las grabaciones');
     project.sections = created;
@@ -184,8 +221,12 @@ function importScript(root, { id, text: input, source, mode = 'replace', at }) {
 }
 
 function renumber(project) {
-  let n = 1;
-  for (const section of project.sections) section.number = section.intro ? 0 : n++;
+  let n = 0;
+  project.sections.forEach((section, i) => {
+    // Las subsecciones comparten el número de su sección.
+    if (!section.intro && !sameGroup(section, project.sections[i - 1])) n++;
+    section.number = section.intro ? 0 : n;
+  });
 }
 
 function section(project, sectionId) {
@@ -212,7 +253,12 @@ function normalizeLayouts(list, duration) {
 function updateSection(root, { id, sectionId, patch = {} }) {
   const project = read(root, id);
   const s = section(project, sectionId);
-  if (patch.title !== undefined) s.title = text(patch.title, 140).trim() || s.title;
+  if (patch.title !== undefined) {
+    // El título es de la sección: se aplica a todas sus subsecciones.
+    s.title = text(patch.title, 140).trim() || s.title;
+    for (const other of project.sections) if (sameGroup(other, s)) other.title = s.title;
+  }
+  if (patch.partTitle !== undefined && s.part) s.part.title = text(patch.partTitle, 140).trim();
   if (patch.text !== undefined) s.text = text(patch.text, 200000);
   if (patch.layouts !== undefined) s.layouts = normalizeLayouts(patch.layouts, s.take?.duration);
   if (patch.imageIds !== undefined) s.imageIds = [...new Set((patch.imageIds || []).filter(x => project.images.some(i => i.id === x)))];
@@ -359,30 +405,12 @@ function setNarration(root, { id, sectionId, narration }) {
   return project;
 }
 
-// ── Subsecciones en cadena ───────────────────────────────────────────────────
-// Una toma grabada por subsecciones guarda `chain`: [{ label: '1.2', start }],
-// el segundo de la toma en que empieza cada subsección. Así se sabe por dónde
-// seguir y desde dónde repetir una subsección sin rehacer las anteriores.
-const partLabel = value => /^\d{1,3}(?:\.\d{1,3})?$/.test(String(value ?? '')) ? String(value) : null;
-function normalizeChain(list, duration = Infinity) {
-  if (!Array.isArray(list)) return null;
-  const out = [];
-  for (const item of list.slice(0, 200)) {
-    const label = partLabel(item?.label);
-    const start = frame(item?.start);
-    if (!label || !(start < duration) || (out.length && start <= out.at(-1).start)) continue;
-    out.push({ label, start });
-  }
-  return out.length ? out : null;
-}
-
-function beginTake(root, { id, sectionId, part }) {
+function beginTake(root, { id, sectionId }) {
   const project = read(root, id);
   section(project, sectionId);
   ensureSpace(root);
   const takeId = uid();
-  const label = partLabel(part);
-  const draft = { id: takeId, projectId: id, sectionId, at: now(), chunks: 0, bytes: 0, ...(label ? { chain: [{ label, start: 0 }] } : {}) };
+  const draft = { id: takeId, projectId: id, sectionId, at: now(), chunks: 0, bytes: 0 };
   store.atomic(path.join(tempDir(root, id, takeId), 'toma.json'), draft);
   return draft;
 }
@@ -488,9 +516,8 @@ async function commitTake(root, { id, takeId }, media = require('./media.cjs')) 
   const project = read(root, id);
   const target = section(project, draft.sectionId);
   const previous = target.take;
-  const chain = normalizeChain(draft.chain, frame(info.duration));
   target.take = { id: takeId, original: relative, master: null, duration: frame(info.duration), width: info.width, height: info.height,
-    size: copied, recordedAt: draft.at, ...(chain ? { chain } : {}) };
+    size: copied, recordedAt: draft.at };
   if (target.transcript?.takeId !== takeId) target.transcript = null;
   target.cuts = [];
   target.ctaOff = [];
@@ -514,12 +541,12 @@ function spliceSource(root, id, source) {
     const draft = draftOf(root, id, source.takeId);
     const file = takeFile(root, id, source.takeId);
     if (!fs.existsSync(file)) throw Error('La toma de referencia ya no existe');
-    return { file, sectionId: draft.sectionId, chain: draft.chain || null };
+    return { file, sectionId: draft.sectionId };
   }
   if (source?.kind === 'active') {
     const s = section(read(root, id), source.sectionId);
     if (!s.take) throw Error('La sección no tiene toma activa');
-    return { file: resolveFile(root, id, s.take.original), sectionId: s.id, chain: s.take.chain || null };
+    return { file: resolveFile(root, id, s.take.original), sectionId: s.id };
   }
   throw Error('Origen de la toma inválido');
 }
@@ -550,35 +577,7 @@ async function resumePoint(root, { id, source, at }, media = require('./media.cj
   return { cut, wanted: frame(wanted), duration: frame(info.duration), snapped: Math.abs(cut - wanted) > 0.02 };
 }
 
-/**
- * Final de la voz en la toma: para «Grabar la siguiente subsección» se corta en
- * el silencio final (dejando un respiro) y no en el último fotograma.
- */
-async function tailPoint(root, { id, source }, media = require('./media.cjs')) {
-  const { file } = spliceSource(root, id, source);
-  const info = await media.probe(file);
-  if (!info.duration) throw Error('No se pudo leer la duración de la toma');
-  const from = Math.max(0, info.duration - 8);
-  const r = await media.command(media.toolPath('ffmpeg'), ['-hide_banner', '-nostats', '-ss', from.toFixed(3), '-i', file,
-    '-vn', '-af', 'silencedetect=noise=-35dB:d=0.3', '-f', 'null', process.platform === 'win32' ? 'NUL' : '-']);
-  return { cut: frame(endOfVoice(info.duration, silenceList(r.stderr, from, info.duration))), duration: frame(info.duration) };
-}
-
-function silenceList(stderr, from, until) {
-  const starts = [...String(stderr).matchAll(/silence_start:\s*(-?[0-9.]+)/g)].map(m => Math.max(0, Number(m[1])) + from);
-  const ends = [...String(stderr).matchAll(/silence_end:\s*([0-9.]+)/g)].map(m => Number(m[1]) + from);
-  return starts.map((start, i) => ({ start, end: ends[i] ?? until }));
-}
-
-/** Si la toma termina en silencio, corta dentro de él dejando 0,4 s de respiro. */
-function endOfVoice(duration, silences, breath = 0.4) {
-  const last = silences.at(-1);
-  const minimum = SPLICE_FADE + 0.5;
-  if (!last || last.end < duration - 0.1) return duration;
-  return Math.max(minimum, Math.min(duration, last.start + Math.min(breath, (last.end - last.start) / 2)));
-}
-
-async function joinTake(root, { id, source, cut, takeId, part }, media = require('./media.cjs')) {
+async function joinTake(root, { id, source, cut, takeId }, media = require('./media.cjs')) {
   const base = spliceSource(root, id, source);
   const continuation = draftOf(root, id, takeId);
   if (continuation.sectionId !== base.sectionId) throw Error('La continuación es de otra sección');
@@ -603,13 +602,7 @@ async function joinTake(root, { id, source, cut, takeId, part }, media = require
     fs.renameSync(partial, out);
     const result = await inspectTake(root, { id, takeId: joined.id }, media);
     if (!result.ok) throw Error('La unión no se pudo verificar');
-    // Subsecciones: se conservan las que empiezan antes del corte y, si se grabó
-    // una subsección nueva, empieza donde arranca el fundido.
-    const label = partLabel(part);
-    let chain = base.chain ? base.chain.filter(p => p.start < c - 0.05) : null;
-    if (chain && label && chain.at(-1)?.label !== label) chain = [...chain, { label, start: frame(c - D) }];
-    chain = normalizeChain(chain, result.duration);
-    const draft = { ...joined, chunks: 1, bytes: result.size, joined: { cut: frame(c), from: source.kind }, ...(chain ? { chain } : {}) };
+    const draft = { ...joined, chunks: 1, bytes: result.size, joined: { cut: frame(c), from: source.kind } };
     store.atomic(path.join(tempDir(root, id, joined.id), 'toma.json'), draft);
     discardTake(root, { id, takeId });
     return { ...draft, duration: result.duration, size: result.size, cut: frame(c) };
@@ -837,9 +830,10 @@ function importBackup(root, { file }) {
 }
 
 module.exports = {
+  splitParts, sameGroup,
   DIR, LAYOUTS, BACKGROUNDS, MOODS, SOUNDS, SUB_STYLES, FRAME, frame,
   projectDir, resolveFile, listProjects, createProject, getProject, renameProject, deleteProject, write, read,
   importScript, updateSection, addSection, removeSection, moveSection, saveSettings, normalizeLayouts, normalizeWords, progress, summary,
-  storageInfo, ensureSpace, beginTake, appendTake, pendingTakes, inspectTake, discardTake, commitTake, resumePoint, tailPoint, setNarration, endOfVoice, normalizeChain, joinTake, spliceFile, indexTake, snapToPause, SPLICE_FADE, prepareMaster, takeFile,
+  storageInfo, ensureSpace, beginTake, appendTake, pendingTakes, inspectTake, discardTake, commitTake, resumePoint, setNarration, joinTake, spliceFile, indexTake, snapToPause, SPLICE_FADE, prepareMaster, takeFile,
   saveImage, importImageFile, removeImage, importAudioFile, removeAudio, exportBackup, importBackup
 };

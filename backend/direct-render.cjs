@@ -42,13 +42,17 @@ function sectionLabel(section) {
 }
 
 /** Piezas del video en orden: transición + sección para cada sección grabada. */
+/** Las subsecciones de una misma sección comparten capítulo, música y transición. */
+const groupKey = section => section?.part?.group || section?.id;
+
 function plan(project) {
   const styles = intel.resolvedStyles(project);
   const pieces = [];
   const missing = [];
   project.sections.forEach((section, index) => {
-    if (!section.take) { missing.push(section.title); return; }
-    const transition = project.settings.transitions.enabled && section.transition.enabled;
+    if (!section.take) { missing.push(section.part ? section.title + ' · ' + section.part.label : section.title); return; }
+    // Las subsecciones se unen a la anterior sin cartela: la transición es solo la de la primera.
+    const transition = project.settings.transitions.enabled && section.transition.enabled && !(section.part?.index > 0);
     if (transition) {
       // Con narrador, la cartela dura lo necesario para que la voz quepa entera.
       const base = section.transition.duration || project.settings.transitions.duration;
@@ -256,7 +260,7 @@ async function renderAudio(ctx, timeline, total, output) {
       graph.push('[' + index + ':a]aresample=48000,aformat=channel_layouts=stereo,atrim=0:' + len.toFixed(4) + ',asetpts=N/SR/TB,afade=t=out:st=' + (len - 1.1).toFixed(3) + ':d=1.1,volume=' + volume.toFixed(3) +
         ',adelay=' + offset + '|' + offset + '[sting' + music.length + ']');
       music.push('[sting' + music.length + ']');
-      const group = ctx.sectionsOnTimeline.find(g => g.section.id === item.section.id);
+      const group = ctx.sectionsOnTimeline.find(g => groupKey(g.section) === groupKey(item.section));
       if (group && group.start === item.start) group.start = item.start + item.duration - 0.3;
     }
     for (const group of ctx.sectionsOnTimeline) {
@@ -333,8 +337,8 @@ async function renderAudio(ctx, timeline, total, output) {
 function chapterList(timeline, project) {
   const chapters = [];
   for (const item of timeline) {
-    if (chapters.some(c => c.sectionId === item.section.id)) continue;
-    chapters.push({ sectionId: item.section.id, start: item.start, title: item.section.transition.title || item.section.title });
+    if (chapters.some(c => c.group === groupKey(item.section))) continue;
+    chapters.push({ sectionId: item.section.id, group: groupKey(item.section), start: item.start, title: item.section.transition.title || item.section.title });
   }
   if (chapters.length) chapters[0].start = 0;
   const end = timeline.at(-1) ? timeline.at(-1).start + timeline.at(-1).duration : 0;
@@ -426,7 +430,7 @@ async function exportProject(root, id, { quality = 'final', signal = new AbortCo
     const total = frames / FPS;
     ctx.sectionsOnTimeline = [];
     for (const item of timeline) {
-      const current = ctx.sectionsOnTimeline.find(g => g.section.id === item.section.id);
+      const current = ctx.sectionsOnTimeline.find(g => groupKey(g.section) === groupKey(item.section));
       if (current) current.end = item.start + item.duration;
       else ctx.sectionsOnTimeline.push({ section: item.section, start: item.start, end: item.start + item.duration });
     }
@@ -466,7 +470,7 @@ async function exportProject(root, id, { quality = 'final', signal = new AbortCo
       fs.writeFileSync(directStore.resolveFile(root, id, srtRel), '﻿' + captions.srt(blocks), 'utf8');
     }
     const entry = { file: relative, srt: srtRel, at: new Date().toISOString(), quality, duration: info.duration, width: info.width, height: info.height,
-      size: fs.statSync(destination).size, chapters: chapters.chapters.map(({ sectionId, ...c }) => c), chaptersText: chapters.text, chaptersValid: chapters.valid,
+      size: fs.statSync(destination).size, chapters: chapters.chapters.map(({ sectionId, group, ...c }) => c), chaptersText: chapters.text, chaptersValid: chapters.valid,
       chapterProblems: chapters.problems, missing, burnedSubtitles: Boolean(project.settings.subtitles.enabled && project.settings.subtitles.burn),
       ctas: ctaCount, pieces: timeline.map(t => ({ kind: t.kind, sectionId: t.section.id, start: t.start, duration: t.duration })) };
     if (quality === 'final') {
@@ -483,4 +487,4 @@ async function exportProject(root, id, { quality = 'final', signal = new AbortCo
   }
 }
 
-module.exports = { exportProject, plan, chapterList, transitionImage, transitionBackground, renderTransition, renderSegment, renderEndscreen, renderAudio, QUALITY, safeName };
+module.exports = { groupKey, exportProject, plan, chapterList, transitionImage, transitionBackground, renderTransition, renderSegment, renderEndscreen, renderAudio, QUALITY, safeName };

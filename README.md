@@ -101,7 +101,7 @@ Este apartado sirve para documentales, historias y análisis de varios minutos g
    - **A · Automático**: con velocidad, pausa, retroceso y avance.
    - **B · Seguimiento por voz**: avanza mientras hablas. Con Whisper instalado, recoloca la posición también cuando repites una frase.
    Cada sección guarda una sola toma. Si grabas otra, la anterior se conserva hasta que la nueva queda verificada.
-   **Subsecciones para tomas cortas**: si una sección es larga, divídela en el guion con líneas `▸ SUBSECCIÓN 1.1 · PAPÁ Y MAMÁ`, `▸ SUBSECCIÓN 1.2 · LOS HERMANOS`… (1.x en la sección 01, 2.x en la 02). El teleprompter muestra solo la subsección que toca y la grabas sola; **Grabar 1.2 (sigue la toma)** continúa la toma con 3 s de preroll y un fundido suave. Si te equivocas, repites solo esa subsección con **↺ Repetir** (las siguientes se vuelven a grabar a continuación). Las subsecciones solo te guían: no se leen, no salen en el video ni crean capítulos.
+   **Subsecciones para tomas cortas**: si una sección es larga, divídela en el guion con líneas `▸ SUBSECCIÓN 1.1 · PAPÁ Y MAMÁ`, `▸ SUBSECCIÓN 1.2 · LOS HERMANOS`… (1.x en la sección 01, 2.x en la 02). Al aplicar el guion, cada subsección queda como una parte propia, agrupada bajo su sección: la grabas, la apruebas, la limpias de ruido y la editas (imágenes, cortes, composición, subtítulos) **por separado**, y puedes repetir cualquiera sin tocar las demás. Nada se une mientras grabas ni editas: las partes se juntan solo al **exportar**, una detrás de otra, con una sola transición, un solo capítulo y la música continua de su sección. El título de la subsección no se lee ni sale en el video.
 4. En **Edición**, cambia la distribución en cualquier momento de la toma:
    - A · presentador grande;
    - B · presentador e imagen;
@@ -122,7 +122,7 @@ Con el **piloto automático** solo tienes que pasar el guion y grabar:
   - busca fotos, primero en tu **biblioteca de fotos** y después en internet;
   - crea los gráficos de las cifras y compone la sección;
   - añade los llamados a la acción.
-- **Con todo grabado**, exporta el MP4 final con pantalla final, título, descripción, etiquetas y revisión final, y puede publicarlo en YouTube o programarlo.
+- **Con todo grabado**, rellena el título, la descripción y las etiquetas de YouTube y te avisa. **Nunca une ni exporta por su cuenta**: el video final se arma al pulsar **Exportar**, cuando ya revisaste y editaste todo.
 
 Pide el guion a Claude con el botón **📋 Copiar formato del guion**: copia al portapapeles de Windows las instrucciones con el tema del proyecto, las subsecciones 1.1, 1.2… y marcas como `[IMAGEN: Harry Kane Bayern]`, `[DATO: 44 goles]` o `[PREGUNTA: ¿Kane ganará la Champions?]`.
 

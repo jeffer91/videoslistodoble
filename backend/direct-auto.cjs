@@ -278,9 +278,8 @@ async function review(root, project, entry, file, media = require('./media.cjs')
   if (entry.chaptersValid) add('ok', entry.chapters.length + ' capítulos válidos para YouTube.');
   else add('aviso', 'Capítulos: ' + entry.chapterProblems.join(' · '));
   if (entry.missing?.length) add('error', 'Secciones sin grabar: ' + entry.missing.join(', '));
-  const unfinished = project.sections.map(s => ({ s, c: Layout.chainProgress(s) })).filter(x => x.s.take && !x.c.complete);
-  if (unfinished.length) add('aviso', 'Subsecciones sin grabar: ' + unfinished.map(x => x.s.title + ' (' + x.c.parts.slice(x.c.done).map(p => p.label).join(', ') + ')').join(' · '));
-  const untranscribed = project.sections.filter(s => s.take && !transcriptOf(s).length).map(s => s.title);
+  const nameOf = s => s.part ? s.title + ' · ' + s.part.label : s.title;
+  const untranscribed = project.sections.filter(s => s.take && !transcriptOf(s).length).map(nameOf);
   if (project.settings.subtitles.enabled && untranscribed.length) add('aviso', 'Sin subtítulos en: ' + untranscribed.join(', ') + ' (transcribe con Whisper).');
   else if (project.settings.subtitles.enabled) add('ok', 'Subtítulos sincronizados' + (entry.burnedSubtitles ? ' e integrados.' : ' en archivo .srt.'));
   const ctas = entry.ctas || 0;
@@ -288,8 +287,8 @@ async function review(root, project, entry, file, media = require('./media.cjs')
   else add('ok', ctas + ' llamados a la acción en pantalla.');
   for (const s of project.sections.filter(x => x.take)) {
     const ids = s.layouts.map(l => l.imageId).filter(Boolean);
-    if (ids.length >= 3 && new Set(ids).size === 1) add('aviso', '«' + s.title + '» usa siempre la misma imagen.');
-    if (!s.layouts.length) add('aviso', '«' + s.title + '» no tiene cambios de composición (puede resultar monótona).');
+    if (ids.length >= 3 && new Set(ids).size === 1) add('aviso', '«' + nameOf(s) + '» usa siempre la misma imagen.');
+    if (!s.layouts.length) add('aviso', '«' + nameOf(s) + '» no tiene cambios de composición (puede resultar monótona).');
   }
   if (entry.duration < 480) add('info', 'El video dura ' + Layout.stamp(entry.duration) + '. Desde 8 minutos YouTube permite anuncios en mitad del video.');
   const title = project.youtube.title || project.title;

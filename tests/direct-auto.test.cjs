@@ -124,7 +124,7 @@ test('YouTube: publicación programada y primer comentario', async () => {
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
-test('piloto automático: al guardar las tomas compone la sección y exporta el video solo', { timeout: 600000 }, async () => {
+test('piloto automático: compone cada sección pero nunca une ni exporta el video por su cuenta', { timeout: 600000 }, async () => {
   const root = tempRoot();
   try {
     const take = path.join(root, 'toma.webm');
@@ -151,7 +151,7 @@ test('piloto automático: al guardar las tomas compone la sección y exporta el 
     }
     const deadline = Date.now() + 540000;
     while (!events.some(e => e.kind === 'auto' && (e.state === 'terminado' || (e.state === 'error' && !e.sectionId))) && Date.now() < deadline) await new Promise(r => setTimeout(r, 500));
-    const final = directStore.read(root, p.id);
+    let final = directStore.read(root, p.id);
     assert.ok(events.some(e => e.state === 'terminado'), 'El piloto terminó: ' + JSON.stringify(events.filter(e => e.state === 'error')));
     assert.ok(final.sections.every(s => s.auto?.state === 'listo'));
     assert.ok(final.sections.every(s => s.layouts.length > 0), 'Composición aplicada');
@@ -159,6 +159,10 @@ test('piloto automático: al guardar las tomas compone la sección y exporta el 
     assert.ok(final.images.some(i => i.source?.stat === '280|goles'));
     assert.equal(final.sections[0].audio.mood, 'tension');
     assert.equal(final.sections[1].transition.style, 'tunel');
+    assert.equal(final.exports.length, 0, 'El piloto no une ni exporta: eso se hace al final, al pulsar Exportar');
+    assert.match(events.find(e => e.state === 'terminado').message, /Exportar/);
+    await callDirect('export.start', { id: p.id, quality: 'final' });
+    final = directStore.read(root, p.id);
     const exported = final.exports.at(-1);
     assert.equal(exported.quality, 'final');
     assert.equal(exported.width, 1920);

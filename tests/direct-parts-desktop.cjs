@@ -1,10 +1,10 @@
 'use strict';
 process.env.RECORDS_PIPER ??= 'off'; // el narrador (Piper) se prueba aparte: sin descargas
 /**
- * Prueba de extremo a extremo de las subsecciones en cadena (Videos largos
- * directos) en Electron con cámara y micrófono simulados:
- * guion con 1.1, 1.2, 1.3 → grabar cada una a continuación de la anterior →
- * repetir 1.2 → copiar el formato del guion al portapapeles de Windows.
+ * Prueba de extremo a extremo de las subsecciones (Videos largos directos) en
+ * Electron con cámara y micrófono simulados: guion con 1.1, 1.2, 1.3 → cada una
+ * se graba y aprueba por separado → repetir 1.1 sin tocar las demás → nada se
+ * une ni se exporta antes de tiempo → formato del guion al portapapeles.
  */
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -68,15 +68,17 @@ async function run() {
 
     await page.evaluate(() => window.DirectLong.call('settings.save', { id: window.DirectLong.state.project.id,
       settings: { autopilot: { enabled: false }, recording: { continuous: true, autoStop: false } } }).then(p => { window.DirectLong.state.project = p; }));
+    // Al aplicar, cada subsección es una parte propia agrupada bajo su sección.
+    const parts = () => page.evaluate(() => window.DirectLong.state.project.sections.map(s => ({ label: s.part?.label || null, take: s.take?.id || null, duration: s.take?.duration || 0 })));
+    assert.deepEqual((await parts()).map(x => x.label), [null, '1.1', '1.2', '1.3']);
     await page.getByRole('button', { name: '2 · Grabación' }).click();
+    await page.locator('.dl-sections li.dl-group').getByText(/La historia de wayne rooney/i).waitFor();
     await page.locator('.dl-sections button').nth(1).click();
-    await page.locator('.dl-parts').waitFor();
     const prompterText = () => page.locator('#dl-prompter-host').innerText();
-    const chain = () => page.evaluate(() => (window.DirectLong.state.project.sections[1].take?.chain || []).map(p => p.label));
     let text = await prompterText();
     assert.match(text, /puerto de Liverpool/);
     assert.ok(!/hermanos|Croxteth|SUBSECCI/.test(text), 'El teleprompter solo muestra la subsección 1.1: ' + text);
-    assert.match(await page.locator('.dl-part-now').innerText(), /1\.1 · Papá y mamá/);
+    assert.match(await page.locator('.dl-stage-wrap h2').innerText(), /1\.1 Papá y mamá/);
 
     await page.getByRole('button', { name: 'Activar cámara y micrófono' }).click();
     await page.waitForFunction(() => document.querySelector('#dl-camera')?.videoWidth > 0);
@@ -87,49 +89,51 @@ async function run() {
       await page.locator('#dl-reviewbar').waitFor({ state: 'visible', timeout: 90000 });
     };
 
-    // 1.1
-    await page.getByRole('button', { name: '● Grabar 1.1' }).click();
+    // 1.1: se graba y se aprueba sola.
+    await page.getByRole('button', { name: '● Iniciar grabación' }).click();
     await recordFor(2600);
-    await page.getByRole('button', { name: 'Guardar 1.1' }).click();
-    await page.waitForFunction(() => window.DirectLong.state.project.sections[1].take?.chain?.length === 1, null, { timeout: 30000 });
-    const first = await page.evaluate(() => window.DirectLong.state.project.sections[1].take);
+    await page.getByRole('button', { name: 'Guardar esta toma' }).click();
+    await page.waitForFunction(() => window.DirectLong.state.project.sections[1].take, null, { timeout: 30000 });
+    const first = (await parts())[1];
 
-    // 1.2 sigue la toma (preroll + fundido) y «Guardar y seguir» arranca 1.3 solo.
-    await page.getByRole('button', { name: '● Grabar 1.2 (sigue la toma)' }).click();
+    // 1.2: su propia toma; no se une a 1.1. «Guardar y seguir» pasa a 1.3.
+    await page.locator('.dl-stage-wrap h2').getByText(/1\.2 Los hermanos/).waitFor();
     text = await prompterText();
     assert.match(text, /hermanos menores/);
     assert.ok(!/Liverpool|Croxteth/.test(text), 'Teleprompter en 1.2: ' + text);
+    await page.getByRole('button', { name: '● Iniciar grabación' }).click();
     await recordFor(2600);
-    await page.getByText(/1\.2 unida/).waitFor();
     await page.getByRole('button', { name: 'Guardar y seguir' }).click();
-    await page.locator('#dl-countdown').getByText(/Siguiente: 1\.3 · Croxteth/).waitFor({ timeout: 30000 });
-    assert.deepEqual(await chain(), ['1.1', '1.2']);
+    await page.locator('#dl-countdown').getByText(/Siguiente: .*1\.3 Croxteth/).waitFor({ timeout: 30000 });
     await recordFor(2600);
     assert.match(await prompterText(), /Croxteth/);
-    await page.getByRole('button', { name: 'Guardar 1.3' }).click();
-    await page.waitForFunction(() => window.DirectLong.state.project.sections[1].take?.chain?.length === 3, null, { timeout: 30000 });
-    const full = await page.evaluate(() => window.DirectLong.state.project.sections[1].take);
-    assert.ok(full.duration > first.duration + 3, 'La toma creció con cada subsección: ' + first.duration + ' → ' + full.duration);
-    await page.getByText(/3\/3 subsecc\./).first().waitFor();
+    await page.getByRole('button', { name: 'Guardar esta toma' }).click();
+    await page.waitForFunction(() => window.DirectLong.state.project.sections[3].take, null, { timeout: 30000 });
+    let now = await parts();
+    assert.equal(new Set(now.slice(1).map(x => x.take)).size, 3, 'Tres tomas separadas');
+    assert.equal(now[1].take, first.take, 'La toma de 1.1 no cambió ni se unió');
+    assert.ok(Math.abs(now[1].duration - first.duration) < 0.05);
+    await page.locator('.dl-sections li.dl-group').getByText(/3\/3 subsecciones/).waitFor();
 
-    // Repetir 1.2: se conserva 1.1 y la cadena vuelve a 1.2 (1.3 queda pendiente).
-    // Con la sección completa se pasa a la siguiente sin grabar; se vuelve a la 01.
-    assert.equal(await page.evaluate(() => window.DirectLong.state.sectionId === window.DirectLong.state.project.sections[0].id), true);
+    // Repetir 1.1 cuando ya están 1.2 y 1.3: solo cambia 1.1.
     await page.locator('.dl-sections button').nth(1).click();
-    await page.locator('.dl-parts li').nth(1).getByRole('button', { name: '↺ Repetir' }).click();
-    await page.locator('#dl-splicebar').waitFor({ state: 'visible' });
-    assert.match(await page.locator('#dl-splice-info').innerText(), /Grabas 1\.2 a continuación/);
-    assert.match(await prompterText(), /hermanos menores/);
-    await page.getByRole('button', { name: '● Grabar desde aquí' }).click();
-    await recordFor(2600);
-    await page.getByRole('button', { name: 'Guardar 1.2' }).click();
-    await page.waitForFunction(() => window.DirectLong.state.project.sections[1].take?.chain?.length === 2, null, { timeout: 30000 });
-    assert.deepEqual(await chain(), ['1.1', '1.2']);
-    await page.getByRole('button', { name: '● Grabar 1.3 (sigue la toma)' }).waitFor();
+    await page.getByRole('button', { name: '● Iniciar grabación' }).click();
+    await recordFor(2000);
+    await page.getByRole('button', { name: 'Reemplazar la toma activa' }).click();
+    await page.waitForFunction(id => window.DirectLong.state.project.sections[1].take?.id !== id, first.take, { timeout: 30000 });
+    const after = await parts();
+    assert.equal(after[2].take, now[2].take);
+    assert.equal(after[3].take, now[3].take);
+
+    // Edición: cada subsección tiene su editor; las siguientes no llevan cartela.
+    await page.getByRole('button', { name: '3 · Edición' }).click();
+    await page.locator('.dl-sections button').nth(2).click();
+    await page.getByText(/Las subsecciones se unen a la anterior sin cartela al exportar/).waitFor();
     assert.equal(await page.evaluate(() => window.DirectLong.call('take.pending', { id: window.DirectLong.state.project.id }).then(l => l.length)), 0, 'Sin borradores sobrantes');
+    assert.equal(await page.evaluate(() => (window.DirectLong.state.project.exports || []).length), 0, 'Nada se exportó solo');
     if (process.env.DIRECT_SHOT) await page.screenshot({ path: process.env.DIRECT_SHOT });
     assert.deepEqual(errors, []);
-    console.log('Subsecciones en cadena: flujo completo verificado en Electron');
+    console.log('Subsecciones por separado: flujo completo verificado en Electron');
   } catch (error) {
     if (process.env.DIRECT_DEBUG && page) {
       await page.screenshot({ path: process.env.DIRECT_DEBUG }).catch(() => {});

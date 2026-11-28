@@ -16,6 +16,7 @@ const intel = require('../backend/direct-intel.cjs');
 const captions = require('../backend/direct-captions.cjs');
 const render = require('../backend/direct-render.cjs');
 const directAudio = require('../backend/direct-audio.cjs');
+const narrator = require('../backend/direct-narrator.cjs');
 const { createYouTube } = require('../backend/direct-youtube.cjs');
 const Layout = require('../renderer/direct-layout.js');
 
@@ -266,7 +267,7 @@ const ROONEY = ['Gancho.', '', '━━━━━━━━━━━━━━━━
   '▸ SUBSECCIÓN 1.2 · LOS HERMANOS', 'Tenía dos hermanos menores.', '', '**Subsección 1.3: Croxteth**', 'Creció en Croxteth.', '',
   '━━━━━━━━━━━━━━━━━━', 'SECCIÓN 02 · EVERTON', '━━━━━━━━━━━━━━━━━━', '', 'Debutó a los 16 años.'].join('\n');
 
-test('reconoce subsecciones 1.1, 1.2… que guían la grabación sin leerse ni salir en el video', async () => {
+test('reconoce subsecciones 1.1, 1.2… sin leer su título ni sacarlo en el video', async () => {
   const sections = scripts.parseSections(ROONEY);
   assert.deepEqual(sections.map(s => s.title), ['Introducción', 'LA HISTORIA DE WAYNE ROONEY', 'EVERTON'], 'SUBSECCIÓN no abre una sección nueva');
   const parts = Layout.subsections(sections[1].text);
@@ -291,79 +292,91 @@ test('reconoce subsecciones 1.1, 1.2… que guían la grabación sin leerse ni s
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
-test('progreso de la cadena: cuántas subsecciones tiene la toma y cuál sigue', () => {
-  const text = scripts.parseSections(ROONEY)[1].text;
-  let c = Layout.chainProgress({ text, take: null });
-  assert.equal(c.done, 0); assert.equal(c.next.label, '1.1'); assert.equal(c.complete, false);
-  c = Layout.chainProgress({ text, take: { chain: [{ label: '1.1', start: 0 }, { label: '1.2', start: 20 }] } });
-  assert.equal(c.done, 2); assert.equal(c.next.label, '1.3');
-  c = Layout.chainProgress({ text, take: { chain: [{ label: '1.1', start: 0 }, { label: '1.2', start: 20 }, { label: '1.3', start: 41 }] } });
-  assert.equal(c.complete, true); assert.equal(c.next, null);
-  assert.equal(Layout.chainProgress({ text, take: { duration: 90 } }).complete, true, 'Una toma antigua sin cadena cuenta como completa');
-  assert.equal(Layout.chainProgress({ text: 'Sin subsecciones.', take: { duration: 9 } }).complete, true);
-  assert.equal(Layout.chainProgress({ text: 'Sin subsecciones.', take: null }).complete, false);
-  // El corte de «siguiente subsección» deja un respiro en el silencio final.
-  assert.equal(directStore.endOfVoice(30, [{ start: 27.5, end: 30 }]), 27.9);
-  assert.equal(directStore.endOfVoice(30, [{ start: 10, end: 11 }]), 30, 'Sin silencio al final se usa toda la toma');
-  assert.deepEqual(directStore.normalizeChain([{ label: '1.1', start: 0 }, { label: 'x', start: 3 }, { label: '1.2', start: 0 }, { label: '1.3', start: 12 }], 10), [{ label: '1.1', start: 0 }]);
-});
-
-test('grabación en cadena: cada subsección sigue la toma y se puede repetir desde una', { timeout: 180000 }, async () => {
+test('cada subsección es una parte propia: se graba, aprueba y edita por separado', async () => {
   const root = tempRoot();
   try {
-    const part = path.join(root, 'parte.webm'), quiet = path.join(root, 'parte-silencio.webm');
-    await makeTake(part, 3);
-    // 3 s de voz y 2 s de silencio al final (como tras la parada automática).
-    await media.command(media.toolPath('ffmpeg'), ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=s=640x480:r=30:d=5',
-      '-f', 'lavfi', '-i', 'sine=f=220:d=5,volume=enable=gt(t\\,3):volume=0', '-c:v', 'libvpx', '-b:v', '600k', '-c:a', 'libopus', quiet]);
     const p = directStore.createProject(root, { title: 'Rooney' });
     let project = directStore.importScript(root, { id: p.id, text: ROONEY });
-    const sectionId = project.sections[1].id;
-    const add = async (file, label) => {
-      const draft = directStore.beginTake(root, { id: p.id, sectionId, part: label });
-      const data = fs.readFileSync(file);
-      directStore.appendTake(root, { id: p.id, takeId: draft.id, sequence: 0, data: data.toString('base64') });
-      return draft;
-    };
-    // 1.1
-    const first = await add(quiet, '1.1');
+    assert.deepEqual(project.sections.map(s => [s.number, s.part?.label || null, s.part?.title || null]),
+      [[0, null, null], [1, '1.1', 'PAPÁ Y MAMÁ'], [1, '1.2', 'LOS HERMANOS'], [1, '1.3', 'Croxteth'], [2, null, null]]);
+    const parts = project.sections.slice(1, 4);
+    assert.ok(parts.every(s => s.title === 'La historia de Wayne Rooney' && s.part.group === parts[0].part.group && s.part.count === 3));
+    assert.match(parts[0].text, /^\[MÚSICA: emotiva\]/, 'Las marcas de la sección van con la primera subsección');
+    assert.equal(Layout.stripMarks(parts[1].text), 'Tenía dos hermanos menores.', 'El teleprompter de 1.2 solo tiene su texto');
+    assert.ok(parts.every(s => !/SUBSECCI/i.test(s.text)));
+    // El título de la sección se comparte; el de la subsección es propio.
+    project = directStore.updateSection(root, { id: p.id, sectionId: parts[2].id, patch: { title: 'Rooney', partTitle: 'El barrio' } });
+    assert.deepEqual(project.sections.slice(1, 4).map(s => s.title), ['Rooney', 'Rooney', 'Rooney']);
+    assert.equal(project.sections[3].part.title, 'El barrio');
+    // Cada parte tiene su propia toma: grabar 1.2 no toca 1.1.
+    const file = path.join(root, 'toma.webm');
+    await makeTake(file, 2);
+    const first = await addTake(root, p.id, parts[0].id, file);
     await directStore.commitTake(root, { id: p.id, takeId: first.id });
-    let take = directStore.read(root, p.id).sections[1].take;
-    assert.deepEqual(take.chain, [{ label: '1.1', start: 0 }]);
-    assert.equal(directStore.progress(directStore.read(root, p.id)).recorded, 0, 'Con subsecciones pendientes la sección no cuenta como grabada');
-    // 1.2 a continuación: se corta en el silencio final, no en el último fotograma.
-    const active = { kind: 'active', sectionId };
-    const tail = await directStore.tailPoint(root, { id: p.id, source: active });
-    assert.ok(tail.cut > 3 && tail.cut < 3.6, 'Corte tras la voz: ' + tail.cut);
-    const second = await add(part);
-    const joined = await directStore.joinTake(root, { id: p.id, source: active, cut: tail.cut, takeId: second.id, part: '1.2' });
-    assert.deepEqual(joined.chain.map(x => x.label), ['1.1', '1.2']);
-    assert.ok(Math.abs(joined.chain[1].start - (tail.cut - directStore.SPLICE_FADE)) < 0.05);
-    await directStore.commitTake(root, { id: p.id, takeId: joined.id });
-    // 1.3
-    const third = await add(part);
-    const tail2 = await directStore.tailPoint(root, { id: p.id, source: active });
-    const joined3 = await directStore.joinTake(root, { id: p.id, source: active, cut: tail2.cut, takeId: third.id, part: '1.3' });
-    await directStore.commitTake(root, { id: p.id, takeId: joined3.id });
+    const second = await addTake(root, p.id, parts[1].id, file);
+    await directStore.commitTake(root, { id: p.id, takeId: second.id });
     project = directStore.read(root, p.id);
-    take = project.sections[1].take;
-    assert.deepEqual(take.chain.map(x => x.label), ['1.1', '1.2', '1.3']);
-    assert.ok(Layout.chainProgress(project.sections[1]).complete);
-    assert.equal(directStore.progress(project).recorded, 1);
-    // Repetir 1.2: se conserva 1.1 entera y la cadena vuelve a quedar en 1.2.
-    const start12 = take.chain[1].start;
-    const redo = await add(part);
-    const again = await directStore.joinTake(root, { id: p.id, source: active, cut: start12, takeId: redo.id, part: '1.2' });
-    assert.deepEqual(again.chain.map(x => x.label), ['1.1', '1.2']);
-    assert.ok(Math.abs(again.duration - (start12 + 3 - directStore.SPLICE_FADE)) < 0.25, 'Duración: ' + again.duration);
-    // «Bueno hasta aquí» dentro de 1.2 no añade otra subsección.
-    await directStore.commitTake(root, { id: p.id, takeId: again.id });
-    const fix = await add(part);
-    const fixed = await directStore.joinTake(root, { id: p.id, source: active, cut: start12 + 1.5, takeId: fix.id, part: '1.2' });
-    assert.deepEqual(fixed.chain.map(x => x.label), ['1.1', '1.2']);
-    // Sin `part` (sección sin subsecciones) la toma no lleva cadena.
-    const plain = directStore.beginTake(root, { id: p.id, sectionId: project.sections[2].id });
-    assert.equal(plain.chain, undefined);
+    assert.ok(project.sections[1].take && project.sections[2].take && project.sections[1].take.id !== project.sections[2].take.id);
+    assert.ok(Math.abs(project.sections[1].take.duration - 2) < 0.2, 'La toma de 1.1 sigue intacta (no se unió)');
+    // Repetir 1.1 cuando ya está 1.2: solo cambia 1.1.
+    const redo = await addTake(root, p.id, parts[0].id, file);
+    await directStore.commitTake(root, { id: p.id, takeId: redo.id });
+    const after = directStore.read(root, p.id);
+    assert.equal(after.sections[2].take.id, project.sections[2].take.id);
+    // Plan de exportación: una sola cartela y un solo capítulo por sección; las partes van seguidas.
+    after.sections[3].take = { id: 'x', original: 'x', duration: 2 };
+    after.sections[0].take = { id: 'y', original: 'y', duration: 2 };
+    after.sections[4].take = { id: 'z', original: 'z', duration: 2 };
+    const pieces = render.plan(after).pieces.filter(x => x.kind !== 'endscreen').map(x => x.kind + ':' + (x.section.part?.label || x.section.number));
+    assert.deepEqual(pieces, ['transition:0', 'section:0', 'transition:1.1', 'section:1.1', 'section:1.2', 'section:1.3', 'transition:2', 'section:2']);
+    let t = 0;
+    const timeline = render.plan(after).pieces.map(piece => { const item = { ...piece, start: t }; t += piece.duration; return item; });
+    assert.deepEqual(render.chapterList(timeline, after).chapters.map(c => c.title), ['Introducción', 'Rooney', 'Everton']);
+    assert.equal(narrator.wants(after, after.sections[1]), true);
+    assert.equal(narrator.wants(after, after.sections[2]), false, 'Sin narrador entre subsecciones');
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('exportación: las subsecciones aprobadas se unen solo al final, sin cartela entre ellas', { timeout: 300000 }, async () => {
+  const root = tempRoot();
+  try {
+    const file = path.join(root, 'toma.webm');
+    await makeTake(file, 3);
+    const p = directStore.createProject(root, { title: 'Partes' });
+    const project = directStore.importScript(root, { id: p.id, text: 'Gancho.\n\nSECCIÓN 01 · LA FAMILIA\n\n▸ SUBSECCIÓN 1.1 · PAPÁ\nSu padre.\n\n▸ SUBSECCIÓN 1.2 · MAMÁ\nSu madre.' });
+    for (const section of project.sections) {
+      const draft = await addTake(root, p.id, section.id, file);
+      await directStore.commitTake(root, { id: p.id, takeId: draft.id });
+    }
+    directStore.saveSettings(root, { id: p.id, settings: { transitions: { duration: 2 }, cta: { enabled: false, endscreen: false } } });
+    for (const s of directStore.read(root, p.id).sections) directStore.updateSection(root, { id: p.id, sectionId: s.id, patch: { transition: { duration: 2 } } });
+    const entry = await render.exportProject(root, p.id, { quality: 'draft', send: () => {} });
+    const info = await media.probe(directStore.resolveFile(root, p.id, entry.file));
+    assert.ok(Math.abs(info.duration - (2 + 3 + 2 + 3 + 3)) < 0.3, 'Duración ' + info.duration);
+    assert.deepEqual(entry.chapters.map(c => [c.start, c.title]), [[0, 'Introducción'], [5, 'La familia']]);
+    assert.deepEqual(entry.pieces.map(x => x.kind), ['transition', 'section', 'transition', 'section', 'section']);
+    // Las tomas de cada subsección siguen separadas en el proyecto.
+    assert.equal(new Set(directStore.read(root, p.id).sections.map(s => s.take.id)).size, 3);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('proyectos importados antes: las secciones sin grabar se separan en subsecciones', () => {
+  const root = tempRoot();
+  try {
+    const p = directStore.createProject(root, { title: 'Antiguo' });
+    const project = directStore.importScript(root, { id: p.id, text: 'Gancho.\n\nSECCIÓN 01 · EVERTON\n\nDebutó.' });
+    // Simula un proyecto guardado con las subsecciones dentro del texto de una sección.
+    const file = path.join(root, 'Directos', p.id, 'proyecto.json');
+    const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
+    raw.sections.push({ ...raw.sections[1], id: 'seccionvieja1', number: 2, title: 'La familia', text: '▸ SUBSECCIÓN 2.1 · PAPÁ\nSu padre.\n\n▸ SUBSECCIÓN 2.2 · MAMÁ\nSu madre.' });
+    raw.sections.push({ ...raw.sections[1], id: 'seccionvieja2', number: 3, title: 'Grabada', text: '▸ SUBSECCIÓN 3.1 · A\nUno.\n\n▸ SUBSECCIÓN 3.2 · B\nDos.', take: { id: 't', original: 'x', duration: 9 } });
+    for (const s of raw.sections) delete s.part;
+    fs.writeFileSync(file, JSON.stringify(raw));
+    const read = directStore.read(root, p.id);
+    assert.deepEqual(read.sections.map(s => [s.number, s.part?.label || null]), [[0, null], [1, null], [2, '2.1'], [2, '2.2'], [3, null]]);
+    assert.equal(read.sections[2].id, 'seccionvieja1', 'La primera parte conserva la sección original');
+    assert.equal(read.sections[4].take.id, 't', 'Lo ya grabado no se toca');
+    assert.deepEqual(directStore.read(root, p.id).sections.map(s => s.id), read.sections.map(s => s.id), 'Se separa una sola vez');
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
@@ -507,7 +520,6 @@ test('subtítulos SRT y ASS con resaltado de palabra', () => {
 });
 
 // ── Narrador de las transiciones ───────────────────────────────────────────
-const narrator = require('../backend/direct-narrator.cjs');
 
 test('narrador: solo el título, nunca en la intro, y la transición se alarga para que quepa la voz', () => {
   const root = tempRoot();

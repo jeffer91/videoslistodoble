@@ -155,25 +155,6 @@
     });
   }
 
-  /**
-   * Estado de la grabación en cadena de una sección:
-   * { parts, done, next, complete }. `done` es cuántas subsecciones (en orden)
-   * ya tiene la toma activa. Una toma grabada sin subsecciones cuenta como completa.
-   */
-  function chainProgress(section) {
-    const parts = subsections(section?.text);
-    const take = section?.take;
-    if (!parts.length) return { parts, done: 0, next: null, complete: Boolean(take) };
-    let done = 0;
-    if (take && !Array.isArray(take.chain)) done = parts.length;
-    else if (take) {
-      const last = take.chain.at(-1)?.label;
-      const index = parts.findIndex(p => p.label === last);
-      done = index >= 0 ? index + 1 : Math.min(parts.length, take.chain.length);
-    }
-    return { parts, done, next: parts[done] || null, complete: done >= parts.length };
-  }
-
   /** Separa las marcas del texto narrable. `word` es el número de palabras narrables previas. */
   function marks(text) {
     const raw = subheaders(text);
@@ -305,5 +286,5 @@
     return (h ? h + ':' + String(m).padStart(2, '0') : String(m).padStart(2, '0')) + ':' + String(r).padStart(2, '0');
   }
 
-  return { W, H, FPS, NAMES, BACKGROUND_NAMES, effective, boxes, cover, fill, frames, at, normalize, tokens, similar, align, stamp, marks, stripMarks, subsections, chainProgress, SUBHEADER, kept, keptDuration, mapTime, skip, pieces, ctaBox };
+  return { W, H, FPS, NAMES, BACKGROUND_NAMES, effective, boxes, cover, fill, frames, at, normalize, tokens, similar, align, stamp, marks, stripMarks, subsections, SUBHEADER, kept, keptDuration, mapTime, skip, pieces, ctaBox };
 });

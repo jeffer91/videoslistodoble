@@ -30,7 +30,13 @@
   }
 
   function section(id = S.sectionId) { return S.project?.sections.find(s => s.id === id) || null; }
-  function label(s) { return s.intro ? 'Intro' : String(s.number).padStart(2, '0'); }
+  function label(s) { return s.intro ? 'Intro' : s.part ? s.part.label : String(s.number).padStart(2, '0'); }
+  /** Lo siguiente por grabar: primero lo que viene después (1.1 → 1.2 → 1.3), luego lo que quedó atrás. */
+  function nextPending(fromId = S.sectionId) {
+    const list = S.project.sections;
+    const at = list.findIndex(s => s.id === fromId);
+    return list.slice(at + 1).find(s => !s.take) || list.find(s => !s.take) || null;
+  }
   /** «PAPÁ Y MAMÁ» → «Papá y mamá» (los títulos en mayúsculas se leen mejor así). */
   function niceTitle(title) {
     const t = String(title || '').trim();
@@ -39,6 +45,10 @@
     const lower = t.toLocaleLowerCase('es');
     return lower.charAt(0).toLocaleUpperCase('es') + lower.slice(1);
   }
+  /** Nombre visible: las subsecciones muestran su propio título («Los hermanos»). */
+  function name(s) { return s.part ? (niceTitle(s.part.title) || 'Subsección ' + s.part.label) : s.title; }
+  /** Nombre completo: «Wayne Rooney · 1.2 Los hermanos». */
+  function fullName(s) { return s.part ? s.title + ' · ' + s.part.label + ' ' + name(s) : s.title; }
 
   // ── Activación del apartado ────────────────────────────────────────────────
   async function activate() {
@@ -154,7 +164,7 @@
     const working = S.project.sections.find(s => s.auto?.state === 'trabajando');
     const notes = [...new Set(S.project.sections.flatMap(s => s.auto?.notes || []))].slice(0, 3);
     return '<section class="dl-pilot ' + (a.enabled ? 'on' : '') + '"><div><strong>⚡ Piloto automático ' + (a.enabled ? 'activado' : 'desactivado') + '</strong>' +
-      '<small>' + (a.enabled ? 'Al guardar cada toma: transcribe, corta silencios y repeticiones, busca imágenes, compone, añade llamados a la acción' + (a.export ? ' y, con todo grabado, exporta el MP4 final' : '') + (a.publish ? ' y lo publica en YouTube' : '') + '.' : 'Activa el piloto para que el video se arme solo mientras grabas.') +
+      '<small>' + (a.enabled ? 'Al guardar cada toma: transcribe, corta silencios y repeticiones, busca imágenes, compone, añade llamados a la acción' + '. El video se une solo al pulsar «Exportar».' : 'Activa el piloto para que el video se arme solo mientras grabas.') +
       (a.enabled && S.project.sections.length ? ' · ' + done + '/' + S.project.sections.length + ' secciones listas' + (working ? ' · trabajando en «' + esc(working.title) + '»' : '') : '') + '</small>' +
       notes.map(n => '<small class="dl-warn">' + esc(n) + '</small>').join('') + '</div>' +
       '<div class="dl-row">' + btn('pilot-run', 'Procesar ahora', 'secondary', S.project.sections.some(s => s.take) ? '' : 'disabled') + btn('pilot-settings', 'Configurar', 'secondary') + '</div></section>';
@@ -167,8 +177,7 @@
       check('ps-enabled', st.autopilot.enabled, 'Procesar cada toma al guardarla') +
       check('ps-cuts', st.autopilot.cuts, 'Cortar silencios, muletillas y frases repetidas (se conserva el último intento)') +
       check('ps-images', st.autopilot.images, 'Buscar imágenes: primero en tu biblioteca, luego en Wikimedia Commons') +
-      check('ps-export', st.autopilot.export, 'Exportar el MP4 final cuando todas las secciones estén listas') +
-      check('ps-publish', st.autopilot.publish, 'Publicar en YouTube automáticamente tras la revisión final') +
+      '<p class="dl-note">El piloto nunca une ni exporta el video: eso se hace al final, cuando pulses «Exportar».</p>' +
       '<h3>Grabación</h3>' + check('ps-continuous', st.recording.continuous, 'Grabación seguida: cuando la grabación se detiene sola, guarda la toma y pasa a la siguiente sección tras 3 s (con «Detener» siempre revisas)') +
       check('ps-autostop', st.recording.autoStop, 'Detener sola al terminar el texto y dejar de hablar') +
       '<h3>Llamados a la acción</h3>' + check('ps-cta', st.cta.enabled, 'Mostrar «Suscríbete», «Dale like» y la pregunta para comentar') +
@@ -183,7 +192,7 @@
       const v = id => root.querySelector('#' + id);
       try {
         setProject(await call('settings.save', { id: S.project.id, settings: {
-          autopilot: { enabled: v('ps-enabled').checked, cuts: v('ps-cuts').checked, images: v('ps-images').checked, export: v('ps-export').checked, publish: v('ps-publish').checked },
+          autopilot: { enabled: v('ps-enabled').checked, cuts: v('ps-cuts').checked, images: v('ps-images').checked, export: false, publish: false },
           recording: { continuous: v('ps-continuous').checked, autoStop: v('ps-autostop').checked },
           cta: { enabled: v('ps-cta').checked, reminders: v('ps-reminders').checked, endscreen: v('ps-endscreen').checked, endscreenDuration: Number(v('ps-end-dur').value) },
           voice: { profile: v('ps-voice').value } } }));
@@ -205,14 +214,17 @@
   }
 
   function sectionList(selectable = true) {
-    return '<ol class="dl-sections">' + S.project.sections.map(s => '<li class="' + (s.id === S.sectionId ? 'active' : '') + '">' +
-      '<button data-dl="select" data-id="' + esc(s.id) + '" ' + (selectable ? '' : 'disabled') + '><span class="dl-num">' + label(s) + '</span><span class="dl-sec-title">' + esc(s.title) + '</span>' +
-      '<span class="dl-sec-state ' + (s.take ? 'ok' : '') + '">' + (s.take ? '● ' + clock(s.take.duration) + partsChip(s) + autoChip(s) : 'Sin grabar' + partsChip(s)) + '</span></button></li>').join('') + '</ol>';
+    return '<ol class="dl-sections">' + S.project.sections.map(s => groupHead(s) + '<li class="' + (s.id === S.sectionId ? 'active' : '') + (s.part ? ' dl-subpart' : '') + '">' +
+      '<button data-dl="select" data-id="' + esc(s.id) + '" ' + (selectable ? '' : 'disabled') + '><span class="dl-num">' + label(s) + '</span><span class="dl-sec-title">' + esc(name(s)) + '</span>' +
+      '<span class="dl-sec-state ' + (s.take ? 'ok' : '') + '">' + (s.take ? '● ' + clock(s.take.duration) + autoChip(s) : 'Sin grabar') + '</span></button></li>').join('') + '</ol>';
   }
 
-  function partsChip(s) {
-    const c = L.chainProgress(s);
-    return c.parts.length ? ' · ' + c.done + '/' + c.parts.length + ' subsecc.' : '';
+  /** Encabezado de una sección con subsecciones, encima de la primera. */
+  function groupHead(s) {
+    if (!s.part || s.part.index > 0) return '';
+    const parts = S.project.sections.filter(x => x.part?.group === s.part.group);
+    const done = parts.filter(x => x.take).length;
+    return '<li class="dl-group"><span class="dl-num">' + String(s.number).padStart(2, '0') + '</span> ' + esc(s.title) + ' <small>' + done + '/' + parts.length + ' subsecciones · se unen al exportar</small></li>';
   }
 
   function autoChip(s) {
@@ -282,7 +294,7 @@
     const p = S.project;
     const preview = S.preview;
     const importer = '<section class="dl-panel"><h2>Importar guion</h2><p class="dl-note">PDF, Word (.docx), texto (.txt) o Markdown (.md). Los separadores ━━━ y los encabezados «SECCIÓN 01 · TÍTULO» se reconocen solos y no pasan al teleprompter.</p>' +
-      '<p class="dl-note">Para grabar en tomas cortas, divide una sección con líneas <code>▸ SUBSECCIÓN 1.1 · TÍTULO</code>, <code>▸ SUBSECCIÓN 1.2 · …</code> (1.x en la sección 01, 2.x en la 02). Solo te guían al grabar: no se leen ni salen en el video.</p>' +
+      '<p class="dl-note">Para grabar en tomas cortas, divide una sección con líneas <code>▸ SUBSECCIÓN 1.1 · TÍTULO</code>, <code>▸ SUBSECCIÓN 1.2 · …</code> (1.x en la sección 01, 2.x en la 02). Cada subsección se graba, se aprueba y se edita por separado (ruido, imágenes, cortes); se unen solo al exportar. El título no se lee ni sale en el video.</p>' +
       '<details class="dl-marks"><summary>Marcas para automatizar el video</summary><p class="dl-note">Escríbelas dentro del texto, donde deben ocurrir. No se leen en el teleprompter.</p><ul>' +
       '<li><code>[IMAGEN: Harry Kane Bayern 2024]</code> muestra esa foto en ese momento</li><li><code>[DATO: 44 goles]</code> crea un gráfico de la cifra</li>' +
       '<li><code>[MÚSICA: épica | emotiva | tensión | ambiental]</code> música de la sección</li><li><code>[TRANSICIÓN: estadio | túnel | césped | luces | gráfico | movimiento]</code></li>' +
@@ -298,8 +310,11 @@
         preview.sections.map(s => '<li><strong>' + (s.intro ? 'Introducción' : 'Sección ' + String(s.number).padStart(2, '0')) + ' · ' + esc(s.title) + '</strong><small>' + esc(s.text.slice(0, 140)) + (s.text.length > 140 ? '…' : '') + ' · ' + s.text.split(/\s+/).filter(Boolean).length + ' palabras' + partsNote(s.text) + '</small></li>').join('') +
         '</ol><div class="dl-row">' + btn('script-apply', 'Aplicar al proyecto') + btn('script-cancel', 'Descartar', 'secondary') + '</div></div>' : '') + '</section>';
     const list = '<section class="dl-panel"><div class="dl-row between"><h2>Secciones</h2>' + btn('section-add', '＋ Añadir sección', 'secondary') + '</div>' +
-      (p.sections.length ? p.sections.map((s, i) => '<article class="dl-script-sec" data-section="' + esc(s.id) + '"><div class="dl-row between"><span class="dl-num">' + label(s) + '</span>' +
-        '<input class="dl-title-input" data-field="title" value="' + esc(s.title) + '" maxlength="140" aria-label="Título de la sección">' +
+      (p.sections.length ? p.sections.map((s, i) => '<article class="dl-script-sec' + (s.part ? ' dl-subpart' : '') + '" data-section="' + esc(s.id) + '">' +
+        (s.part && s.part.index === 0 ? '<div class="dl-row"><span class="dl-num">' + String(s.number).padStart(2, '0') + '</span><input class="dl-title-input" data-field="title" value="' + esc(s.title) + '" maxlength="140" aria-label="Título de la sección"></div>' : '') +
+        '<div class="dl-row between"><span class="dl-num">' + label(s) + '</span>' +
+        (s.part ? '<input class="dl-title-input" data-field="partTitle" value="' + esc(s.part.title) + '" maxlength="140" aria-label="Título de la subsección" placeholder="Título de la subsección">' :
+          '<input class="dl-title-input" data-field="title" value="' + esc(s.title) + '" maxlength="140" aria-label="Título de la sección">') +
         '<div class="dl-row">' + btn('section-up', '↑', 'secondary', 'data-id="' + esc(s.id) + '" ' + (i ? '' : 'disabled') + ' title="Subir"') +
         btn('section-down', '↓', 'secondary', 'data-id="' + esc(s.id) + '" ' + (i < p.sections.length - 1 ? '' : 'disabled') + ' title="Bajar"') +
         btn('section-remove', '✕', 'danger', 'data-id="' + esc(s.id) + '" title="Eliminar sección"') + '</div></div>' +
@@ -313,24 +328,19 @@
     if (!S.project.sections.length) return '<div class="dl-empty"><h2>Primero importa el guion</h2><div class="dl-row">' + btn('tab', 'Ir al guion', '', 'data-tab="guion"') + btn('copy-template', '📋 Copiar formato del guion', 'secondary', 'title="Copia al portapapeles las instrucciones para pedir el guion a Claude"') + '</div></div>';
     const s = section();
     const pending = S.pending.filter(t => S.project.sections.some(x => x.id === t.sectionId));
-    const plan = Recorder.partFor(s);
-    const part = plan.part;
-    const startLabel = !part ? (plan.mode === 'again' ? '● Grabar la sección de nuevo' : '● Iniciar grabación') :
-      plan.mode === 'next' ? '● Grabar ' + part.label + ' (sigue la toma)' : plan.mode === 'again' ? '● Grabar de nuevo desde ' + part.label : '● Grabar ' + part.label;
     return '<div class="dl-record">' +
       '<div class="dl-panel">' + '<h2>Secciones</h2>' + sectionList() + (pending.length ? '<div class="dl-recover"><h3>Tomas recuperables</h3>' + pending.map(t => {
         const sec = S.project.sections.find(x => x.id === t.sectionId);
         return '<div class="dl-recover-item"><small>' + esc(sec?.title || '') + ' · ' + new Date(t.at).toLocaleString('es-EC') + '</small><video controls preload="none" src="records://direct/take/' + encodeURIComponent(S.project.id) + '/' + encodeURIComponent(t.id) + '"></video>' +
           '<div class="dl-row">' + btn('recover-use', 'Usar', '', 'data-id="' + esc(t.id) + '"') + btn('recover-discard', 'Descartar', 'secondary', 'data-id="' + esc(t.id) + '"') + '</div></div>';
       }).join('') + '</div>' : '') + '</div>' +
-      '<section class="dl-stage-wrap"><div class="dl-row between"><h2>' + esc(label(s) + ' · ' + s.title) + (part ? ' <span class="dl-part-now">' + esc(part.label + ' · ' + niceTitle(part.title)) + '</span>' : '') + '</h2><span class="dl-take-state">' + (s.take ? 'Toma activa: ' + clock(s.take.duration) + (s.take.master ? '' : ' · preparando copia MP4') : 'Sin toma') + '</span></div>' +
+      '<section class="dl-stage-wrap"><div class="dl-row between"><h2>' + esc(s.part ? fullName(s) : label(s) + ' · ' + s.title) + '</h2><span class="dl-take-state">' + (s.take ? 'Toma activa: ' + clock(s.take.duration) + (s.take.master ? '' : ' · preparando copia MP4') : 'Sin toma') + '</span></div>' +
       '<div class="dl-stage" id="dl-stage"><video id="dl-camera" autoplay muted playsinline></video><video id="dl-review" controls playsinline hidden></video>' +
       '<div class="dl-prompter-host" id="dl-prompter-host"></div><div class="dl-rec-badge" id="dl-rec-badge" hidden>● REC <span id="dl-clock">0:00</span></div>' +
       '<div class="dl-stage-empty" id="dl-stage-empty"><p>La cámara se mostrará en formato cuadrado 1:1, centrada.</p>' + btn('camera-on', 'Activar cámara y micrófono') + '</div></div>' +
-      partsPanel(s, plan) +
-      '<div class="dl-controls"><div class="dl-row wrap" id="dl-live">' + btn('rec-start', startLabel, 'dl-rec', 'disabled') + btn('rec-stop', '■ Detener', 'danger', 'disabled') +
+      '<div class="dl-controls"><div class="dl-row wrap" id="dl-live">' + btn('rec-start', '● Iniciar grabación', 'dl-rec', 'disabled') + btn('rec-stop', '■ Detener', 'danger', 'disabled') +
       '<span class="dl-mic"><meter id="dl-meter" min="0" max="60" low="25" high="55" optimum="45"></meter><small id="dl-meter-text">Micrófono</small></span><small id="dl-write"></small></div>' +
-      '<div class="dl-row wrap" id="dl-reviewbar" hidden><strong id="dl-review-info"></strong>' + btn('rec-keep', part ? 'Guardar ' + part.label : s.take ? 'Reemplazar la toma activa' : 'Guardar esta toma') + btn('rec-keep-next', 'Guardar y seguir', 'secondary', 'title="Guarda la toma y graba lo siguiente (subsección o sección) tras 3 s"') + btn('rec-retry', 'Descartar y repetir', 'secondary') +
+      '<div class="dl-row wrap" id="dl-reviewbar" hidden><strong id="dl-review-info"></strong>' + btn('rec-keep', s.take ? 'Reemplazar la toma activa' : 'Guardar esta toma') + btn('rec-keep-next', 'Guardar y seguir', 'secondary', 'title="Guarda la toma y graba la siguiente sección tras 3 s"') + btn('rec-retry', 'Descartar y repetir', 'secondary') +
         btn('rec-mark', '✂ Bueno hasta aquí', 'secondary', 'title="Pausa el video en el último momento bueno: se conserva hasta ahí y grabas solo lo que sigue"') + '</div>' +
       '<div class="dl-row wrap dl-splice" id="dl-splicebar" hidden><span id="dl-splice-info"></span>' + btn('rec-splice-start', '● Grabar desde aquí', 'dl-rec') + btn('rec-splice-cancel', 'Cancelar', 'secondary') + '</div>' +
       (s.take ? '<p class="dl-note">Una sola toma por sección. Si grabas de nuevo, la toma actual se conserva hasta que la nueva quede verificada en el disco.</p>' : '') +
@@ -347,24 +357,6 @@
       '<p class="dl-note">Modo B: se detiene cuando dejas de hablar. Con Whisper instalado (Configuración) reconoce tu voz en el equipo cada 2 s y recoloca el texto, incluso si repites una frase.</p></div></div>';
   }
 
-  /** Subsecciones de la sección: se graban en cadena, cada una a continuación de la anterior. */
-  function partsPanel(s, plan) {
-    const c = plan.chain;
-    if (!c.parts.length) return '';
-    const legacy = s.take && !Array.isArray(s.take.chain);
-    const items = c.parts.map((p, i) => {
-      const done = i < c.done;
-      const now = plan.part && plan.part.label === p.label;
-      const words = L.stripMarks(p.text).split(/\s+/).filter(Boolean).length;
-      return '<li class="' + (now ? 'now' : done ? 'done' : '') + '"><span class="dl-part-label">' + esc(p.label) + '</span><span class="dl-part-title">' + esc(niceTitle(p.title) || 'Sin título') + '</span>' +
-        '<small>' + (done ? '✓ grabada' : now ? '● ahora' : 'pendiente') + ' · ≈ ' + clock(words / 2.5) + '</small>' +
-        (done && !legacy ? btn('part-repeat', '↺ Repetir', 'secondary', 'data-part="' + esc(p.label) + '" title="Repite esta subsección. Las siguientes se vuelven a grabar a continuación"') : '') + '</li>';
-    }).join('');
-    return '<div class="dl-parts"><div class="dl-row between"><strong>Subsecciones · ' + c.done + '/' + c.parts.length + ' grabadas</strong>' +
-      '<small class="dl-note">El teleprompter muestra solo la subsección actual. Cada una se une a la anterior con 3 s de preroll y un fundido suave.</small></div>' +
-      '<ol>' + items + '</ol>' + (legacy ? '<p class="dl-note">Esta toma se grabó entera, sin subsecciones. Para usarlas, graba la sección de nuevo desde ' + esc(c.parts[0].label) + '.</p>' : '') + '</div>';
-  }
-
   function audioTab() {
     const p = S.project, m = p.settings.music;
     const cat = S.catalog || { music: [], sounds: [] };
@@ -376,7 +368,7 @@
       '<label class="dl-field">Volumen general de la música <output>' + Math.round(m.volume * 100) + '%</output><input type="range" id="dl-music-volume" min="0" max="0.6" step="0.01" value="' + m.volume + '"></label>' +
       '<label class="dl-field">Estilo por defecto<select id="dl-music-default">' + ['epica', 'emotiva', 'tension', 'ambiental'].map(k => '<option value="' + k + '"' + (m.defaultMood === k ? ' selected' : '') + '>' + MOODS[k] + '</option>').join('') + '</select></label>' +
       '<h3>Por sección</h3><table class="dl-table"><thead><tr><th>Sección</th><th>Música</th><th>Volumen</th></tr></thead><tbody>' +
-      p.sections.map(s => '<tr data-section="' + esc(s.id) + '"><td>' + esc(label(s) + ' · ' + s.title) + '</td><td><select data-audio="music">' +
+      p.sections.filter(s => !(s.part?.index > 0)).map(s => '<tr data-section="' + esc(s.id) + '"><td>' + esc((s.part ? String(s.number).padStart(2, '0') : label(s)) + ' · ' + s.title) + (s.part ? ' <small>(' + S.project.sections.filter(x => x.part?.group === s.part.group).length + ' subsecciones, música continua)</small>' : '') + '</td><td><select data-audio="music">' +
         Object.entries(MOODS).map(([k, v]) => '<option value="mood:' + k + '"' + (!s.audio.musicId && s.audio.mood === k ? ' selected' : '') + '>' + esc(v) + '</option>').join('') +
         music.map(a => '<option value="own:' + esc(a.id) + '"' + (s.audio.musicId === a.id ? ' selected' : '') + '>Propia · ' + esc(a.name) + '</option>').join('') + '</select></td>' +
         '<td><input type="number" data-audio="volume" min="0" max="100" step="1" placeholder="General" value="' + (s.audio.volume === null || s.audio.volume === undefined ? '' : Math.round(s.audio.volume * 100)) + '"></td></tr>').join('') + '</tbody></table>' +
@@ -415,7 +407,7 @@
       '<label class="dl-field">Posición<select id="dl-sub-pos">' + [['bottom', 'Abajo'], ['middle', 'Centro'], ['top', 'Arriba']].map(([k, v]) => '<option value="' + k + '"' + (st.position === k ? ' selected' : '') + '>' + v + '</option>').join('') + '</select></label>' +
       '<label class="dl-check"><input type="checkbox" id="dl-sub-highlight" ' + (st.highlight ? 'checked' : '') + '> Resaltar la palabra que se pronuncia</label>' +
       '<p class="dl-note">Los subtítulos salen de la transcripción local (Whisper). Corrígela a la derecha; el resultado se usa en el .srt y en el video.</p></section>' +
-      '<section class="dl-panel"><div class="dl-row between"><h2>Transcripción editable</h2><select id="dl-sub-section">' + S.project.sections.map(x => '<option value="' + esc(x.id) + '"' + (x.id === S.sectionId ? ' selected' : '') + '>' + esc(label(x) + ' · ' + x.title) + '</option>').join('') + '</select></div>' +
+      '<section class="dl-panel"><div class="dl-row between"><h2>Transcripción editable</h2><select id="dl-sub-section">' + S.project.sections.map(x => '<option value="' + esc(x.id) + '"' + (x.id === S.sectionId ? ' selected' : '') + '>' + esc(x.part ? fullName(x) : label(x) + ' · ' + x.title) + '</option>').join('') + '</select></div>' +
       (!s?.take ? '<p class="dl-note">Graba esta sección para transcribirla.</p>' : s.transcript?.takeId === s.take.id ? '<div class="dl-cues">' + cueLines(s) + '</div>' + btn('cues-save', 'Guardar correcciones') :
         '<p class="dl-note">Sin transcripción.</p>' + btn('transcribe', 'Transcribir esta sección en el equipo', '', 'data-scope="one"')) +
       '<div class="dl-row">' + btn('transcribe', 'Transcribir todas las secciones', 'secondary', 'data-scope="all"') + '</div></section></div>';
@@ -430,7 +422,7 @@
     const chapters = last?.chaptersText ? '<pre class="dl-pre">' + esc(last.chaptersText) + '</pre>' + (last.chaptersValid ? '' : '<p class="dl-warn">' + esc(last.chapterProblems.join(' · ')) + '</p>') : '<p class="dl-note">Se calculan al exportar, con la duración real de cada sección y transición.</p>';
     return '<div class="dl-two"><section class="dl-panel"><h2>Exportar el video</h2>' +
       '<ul class="dl-specs"><li>16:9 · 1920 × 1080 · 30 FPS</li><li>MP4 H.264 + AAC 48 kHz</li><li>Secciones, composiciones, imágenes, títulos y transiciones</li><li>Música con ducking, efectos y subtítulos ' + (p.settings.subtitles.burn ? 'integrados' : 'en .srt') + '</li></ul>' +
-      (missing.length ? '<p class="dl-warn">Sin grabar: ' + missing.map(s => esc(s.title)).join(', ') + '. Se exportarán solo las secciones grabadas.</p>' : '') +
+      (missing.length ? '<p class="dl-warn">Sin grabar: ' + missing.map(s => esc(fullName(s))).join(', ') + '. Se exportarán solo las secciones grabadas.</p>' : '') +
       '<div class="dl-row wrap">' + btn('export', 'Vista previa rápida (960 × 540)', 'secondary', 'data-quality="draft"') + btn('export', 'Exportar MP4 final', '', 'data-quality="final"') + '</div>' +
       (last ? '<div class="dl-export"><h3>' + (last.quality === 'final' ? 'Último MP4 final' : 'Última vista previa') + ' · ' + clock(last.duration) + ' · ' + last.width + '×' + last.height + '</h3>' +
         '<video controls preload="metadata" src="' + fileUrl(last.file) + '"></video><div class="dl-row wrap">' + btn('export-show', 'Mostrar en la carpeta', 'secondary', 'data-file="' + esc(last.file) + '"') +
@@ -473,36 +465,16 @@
   const Recorder = (function () {
     let stream = null, recorder = null, draw = 0, meter = 0, audioCtx = null, take = null, writes = Promise.resolve(), sequence = 0, writeError = null, started = 0, inspecting = false;
     let lastVoice = 0, watcher = 0, countdown = 0, session = true;
-    // Continuación: { source, sectionId, cut, snapped, heard, index, drafts, part, baseChain } mientras se graba «desde aquí».
+    // Continuación: { source, sectionId, cut, snapped, heard, index, drafts } mientras se graba «desde aquí».
     let splice = null;
-    // Subsecciones en cadena: etiqueta de la subsección elegida a mano («↺ Repetir 1.2»).
-    let focus = null, focusSection = null;
     const PREROLL = 3;
     const MIN_AUTO_SAVE = 3;
 
     function busy() { return Boolean(recorder); }
 
-    /**
-     * Qué toca grabar en una sección con subsecciones:
-     * { chain, part, mode } con mode 'first' (sin toma), 'next' (sigue la toma),
-     * 'repeat' (repetir desde una subsección ya grabada) o 'again' (todo grabado).
-     */
-    function partFor(s) {
-      const chain = L.chainProgress(s);
-      if (!chain.parts.length) return { chain, part: null, mode: null };
-      if (focusSection !== s.id) { focus = null; focusSection = s.id; }
-      const chosen = focus && chain.parts.find(p => p.label === focus);
-      if (chosen) return { chain, part: chosen, mode: s.take && chosen === chain.parts[0] ? 'again' : chosen === chain.next ? (s.take ? 'next' : 'first') : 'repeat' };
-      if (!s.take) return { chain, part: chain.parts[0], mode: 'first' };
-      if (chain.next) return { chain, part: chain.next, mode: Array.isArray(s.take.chain) ? 'next' : 'again' };
-      // Todo grabado (o una toma antigua sin subsecciones): se puede empezar de nuevo desde la primera.
-      return { chain, part: chain.parts[0], mode: 'again' };
-    }
-
     function mountStage() {
       const s = section();
-      const { part } = s ? partFor(s) : {};
-      DirectPrompter.mount(q('#dl-prompter-host'), part ? part.text : s?.text || '');
+      DirectPrompter.mount(q('#dl-prompter-host'), s?.text || '');
       if (splice && splice.sectionId !== s?.id) splice = null;
       if (stream) attach();
       applySplice();
@@ -517,12 +489,6 @@
       const setup = Boolean(splice) && !take && !recorder;
       bar.hidden = !setup;
       if (!setup) { DirectPrompter.pickable(false); return; }
-      if (splice.part && splice.index === 0 && !splice.heard) {
-        q('#dl-splice-info').textContent = 'Grabas ' + splice.part + ' a continuación (se conserva hasta ' + clock(splice.cut) + '). Antes escucharás los últimos ' + PREROLL + ' s.';
-        DirectPrompter.seek(0);
-        DirectPrompter.pickable(true, i => { if (splice) splice.index = i; });
-        return;
-      }
       q('#dl-splice-info').textContent = 'Se conserva hasta ' + clock(splice.cut) + (splice.snapped ? ' (ajustado a la pausa)' : '') + '. ' +
         (splice.heard ? 'El teleprompter quedó en la frase siguiente; si no es ahí, toca la palabra correcta.' : 'Toca en el teleprompter la palabra desde la que sigues.') +
         ' Antes de grabar escucharás los últimos ' + PREROLL + ' s.';
@@ -541,25 +507,11 @@
       const source = kind === 'active' ? { kind: 'active', sectionId: s.id } : { kind: 'draft', takeId: take.id };
       toast('Buscando la pausa más cercana…');
       const point = await call('take.resume', { id: S.project.id, source, at: video.currentTime });
-      // Con subsecciones, el teleprompter muestra la subsección donde cae el corte.
-      const baseChain = source.kind === 'active' ? s.take?.chain : take?.chain;
-      const parts = L.subsections(s.text);
-      let from = 0, until = point.duration || point.cut, part = null;
-      if (Array.isArray(baseChain) && parts.length) {
-        const i = baseChain.reduce((n, p, k) => p.start < point.cut ? k : n, 0);
-        part = parts.find(p => p.label === baseChain[i].label) || null;
-        if (part) {
-          from = baseChain[i].start;
-          until = baseChain[i + 1]?.start ?? until;
-          focus = part.label; focusSection = s.id;
-          DirectPrompter.mount(q('#dl-prompter-host'), part.text);
-        }
-      }
       const words = DirectPrompter.state().words;
-      const guess = Math.round(words * Math.min(1, Math.max(0, point.cut - from) / Math.max(0.1, until - from)));
+      const guess = Math.round(words * Math.min(1, point.cut / (point.duration || point.cut)));
       const found = point.heard ? DirectPrompter.locate(point.heard, guess) : -1;
       const drafts = [...(splice?.drafts || []), ...(source.kind === 'draft' ? [source.takeId] : [])];
-      splice = { source, sectionId: s.id, cut: point.cut, snapped: point.snapped, heard: found >= 0, index: found >= 0 ? found : guess, drafts, part: part?.label || null, baseChain: baseChain || null };
+      splice = { source, sectionId: s.id, cut: point.cut, snapped: point.snapped, heard: found >= 0, index: found >= 0 ? found : guess, drafts };
       // El borrador marcado pasa a ser la base: no se borra hasta guardar la toma unida.
       take = null;
       closeReview();
@@ -606,18 +558,16 @@
 
     function cancelSplice() {
       if (!splice) return;
-      const cancelled = splice;
       const base = splice.source;
       splice = null;
-      focus = null;
       DirectPrompter.pickable(false);
       DirectPrompter.reset();
       q('#dl-splicebar').hidden = true;
-      if (base.kind === 'draft') reviewDraft(base.takeId, 'Toma en revisión', 0, cancelled.baseChain);
+      if (base.kind === 'draft') reviewDraft(base.takeId, 'Toma en revisión');
     }
 
-    async function reviewDraft(takeId, label, at = 0, chain = null) {
-      take = { id: takeId, ...(chain ? { chain } : {}) };
+    async function reviewDraft(takeId, label, at = 0) {
+      take = { id: takeId };
       q('#dl-live').hidden = true;
       q('#dl-reviewbar').hidden = false;
       q('#dl-review-info').textContent = label;
@@ -708,9 +658,7 @@
       const camera = q('#dl-camera');
       if (!camera?.videoWidth || !stream.getAudioTracks().length) throw Error('La cámara y el micrófono deben estar listos');
       const s = section();
-      // La primera subsección abre la cadena; las siguientes se unen en take.join.
-      const { part } = splice ? {} : partFor(s);
-      take = await call('take.begin', { id: S.project.id, sectionId: s.id, part: part?.label });
+      take = await call('take.begin', { id: S.project.id, sectionId: s.id });
       sequence = 0; writeError = null; writes = Promise.resolve();
       // Lienzo cuadrado 1080 × 1080: solo recibe la imagen de la cámara (nunca el teleprompter).
       const canvas = document.createElement('canvas');
@@ -783,11 +731,12 @@
           const w = q('#dl-write');
           if (w) w.textContent = 'Uniendo con la parte buena… (unos segundos por cada minuto grabado)';
           let joined;
-          try { joined = await call('take.join', { id: S.project.id, source: splice.source, cut: splice.cut, takeId: take.id, part: splice.part }); }
+          try { joined = await call('take.join', { id: S.project.id, source: splice.source, cut: splice.cut, takeId: take.id }); }
           catch (error) { take = null; showCamera(); applySplice(); throw error; }
           finally { if (w) w.textContent = ''; }
+          take = { id: joined.id };
           DirectPrompter.reset();
-          await reviewDraft(joined.id, (splice.part ? splice.part + ' unida · toma de ' : 'Toma unida de ') + clock(joined.duration) + ' · revisa la unión en ' + clock(joined.cut), Math.max(0, joined.cut - PREROLL), joined.chain);
+          await reviewDraft(joined.id, 'Toma unida de ' + clock(joined.duration) + ' · revisa la unión en ' + clock(joined.cut), Math.max(0, joined.cut - PREROLL));
           return;
         }
         q('#dl-live').hidden = true;
@@ -811,14 +760,12 @@
 
     function next() {
       const current = section();
-      const here = current && partFor(current);
-      const target = here?.part && current.take ? current : S.project.sections.find(s => !L.chainProgress(s).complete);
+      const target = current && !current.take ? current : nextPending();
       if (!target || !stream || !session) return;
-      const nextLabel = target === current && here.part ? here.part.label + ' · ' + niceTitle(here.part.title) : target.title;
       let n = 3;
       const stage = q('#dl-stage');
       if (!stage) return;
-      stage.insertAdjacentHTML('beforeend', '<div class="dl-countdown" id="dl-countdown"><small>Siguiente: ' + esc(nextLabel) + '</small><strong>3</strong>' + btn('rec-pause-session', 'Pausar la sesión', 'secondary') + '</div>');
+      stage.insertAdjacentHTML('beforeend', '<div class="dl-countdown" id="dl-countdown"><small>Siguiente: ' + esc(fullName(target)) + '</small><strong>3</strong>' + btn('rec-pause-session', 'Pausar la sesión', 'secondary') + '</div>');
       clearInterval(countdown);
       countdown = setInterval(() => {
         n--;
@@ -827,7 +774,7 @@
         if (n > 0) { el.textContent = String(n); return; }
         clearInterval(countdown);
         q('#dl-countdown')?.remove();
-        begin().catch(e => toast(e.message, true));
+        start().catch(e => toast(e.message, true));
       }, 1000);
     }
 
@@ -847,12 +794,8 @@
       }
       setProject(result.project);
       S.saving = 'Toma guardada';
-      focus = null;
-      const here = S.project.sections.find(x => x.id === result.sectionId);
-      const pending = here && L.chainProgress(here);
-      const next = pending?.next ? here : S.project.sections.find(s => !L.chainProgress(s).complete);
-      if (pending?.next) toast('Subsección guardada. Siguiente: ' + pending.next.label + ' · ' + niceTitle(pending.next.title));
-      else toast('Toma guardada' + (next ? '. Siguiente: ' + next.title : '. ¡Todas las secciones están grabadas!'));
+      const next = nextPending(result.sectionId);
+      toast('Toma guardada' + (next ? '. Siguiente: ' + fullName(next) : '. ¡Todas las secciones están grabadas!'));
       if (next) S.sectionId = next.id;
       closeReview();
       render();
@@ -860,40 +803,6 @@
     }
 
     function keepAndNext() { session = true; return keep(true); }
-
-    /** «Iniciar grabación»: con subsecciones, la siguiente se graba a continuación de la toma. */
-    async function begin() {
-      if (recorder || inspecting) return;
-      if (splice && !take) return startSplice();
-      const s = section();
-      const { part, mode } = partFor(s);
-      if (part && mode === 'next') {
-        const source = { kind: 'active', sectionId: s.id };
-        const point = await call('take.tail', { id: S.project.id, source });
-        splice = { source, sectionId: s.id, cut: point.cut, snapped: false, heard: false, index: 0, drafts: [], part: part.label, baseChain: s.take.chain };
-        return startSplice();
-      }
-      if (mode === 'repeat') { focus = null; return begin(); }
-      if (mode === 'again' && s.take && !focus && !confirm('Vas a grabar la sección de nuevo desde el principio' + (part ? ' (' + part.label + ')' : '') + '. La toma actual se conserva hasta que guardes la nueva. ¿Seguir?')) return;
-      return start();
-    }
-
-    /** «↺ Repetir 1.2»: se conserva la toma hasta el inicio de esa subsección y se graba desde ahí. */
-    function repeat(label) {
-      if (recorder || inspecting || take) return;
-      const s = section();
-      const { chain } = partFor(s);
-      const index = chain.parts.findIndex(p => p.label === label);
-      if (index < 0) return;
-      const later = chain.parts.slice(index + 1, chain.done).map(p => p.label);
-      if (later.length && !confirm('Al repetir ' + label + ' también tendrás que volver a grabar ' + later.join(', ') + ' (van en cadena). La toma actual no cambia hasta que guardes. ¿Seguir?')) return;
-      focus = label; focusSection = s.id;
-      splice = null;
-      const at = s.take?.chain?.find(p => p.label === label)?.start;
-      if (index > 0 && at > 0) splice = { source: { kind: 'active', sectionId: s.id }, sectionId: s.id, cut: at, snapped: false, heard: false, index: 0, drafts: [], part: label, baseChain: s.take.chain };
-      render();
-      if (splice) toast('Pulsa «Grabar desde aquí»: escucharás el final de ' + chain.parts[index - 1].label + ' y grabas ' + label + '.');
-    }
 
     async function retry() {
       if (take) await call('take.discard', { id: S.project.id, takeId: take.id }).catch(() => {});
@@ -921,7 +830,7 @@
       splice = null;
     }
 
-    return { mountStage, open, start, begin, repeat, partFor, stop, keep, keepAndNext, retry, close, busy, next, cancelSession, mark, startSplice, cancelSplice, splicing: () => Boolean(splice) && !take, stream: () => stream };
+    return { mountStage, open, start, stop, keep, keepAndNext, retry, close, busy, next, cancelSession, mark, startSplice, cancelSplice, splicing: () => Boolean(splice) && !take, stream: () => stream };
   })();
 
   // ── Eventos ───────────────────────────────────────────────────────────────
@@ -975,7 +884,7 @@
     if (action === 'section-up' || action === 'section-down') { setProject(await call('section.move', { id: S.project.id, sectionId: id, delta: action === 'section-up' ? -1 : 1 })); return render(); }
     if (action === 'section-remove') {
       const s = section(id);
-      if (!confirm('¿Eliminar la sección «' + s.title + '»' + (s.take ? ' y su grabación' : '') + '?')) return;
+      if (!confirm('¿Eliminar «' + fullName(s) + '»' + (s.take ? ' y su grabación' : '') + '?')) return;
       setProject(await call('section.remove', { id: S.project.id, sectionId: id, confirm: true }));
       return render();
     }
@@ -1008,8 +917,7 @@
     }
     if (action === 'lib-add') { const r = await call('library.add', { tags: q('#dl-lib-tags').value }); if (r.errors.length) toast(r.errors[0], true); S.library = r.items; return render(); }
     if (action === 'lib-remove') { if (!confirm('¿Quitar esta foto de la biblioteca?')) return; S.library = await call('library.remove', { id }); return render(); }
-    if (action === 'rec-start') return Recorder.begin();
-    if (action === 'part-repeat') return Recorder.repeat(target.dataset.part);
+    if (action === 'rec-start') return Recorder.splicing() ? Recorder.startSplice() : Recorder.start();
     if (action === 'rec-mark') return Recorder.mark('review');
     if (action === 'rec-mark-active') return Recorder.mark('active');
     if (action === 'rec-splice-start') return Recorder.startSplice();
@@ -1244,7 +1152,11 @@
     const sec = t.closest('[data-section]');
     if (S.tab === 'guion' && sec && t.dataset.field) {
       const s = section(sec.dataset.section);
-      if (t.dataset.field === 'title') s.title = t.value; else s.text = t.value;
+      if (t.dataset.field === 'partTitle' && s.part) { s.part.title = t.value; return autosave(s.id, { partTitle: t.value, text: s.text }); }
+      if (t.dataset.field === 'title') {
+        s.title = t.value;
+        for (const x of S.project.sections) if (s.part && x.part?.group === s.part.group) x.title = t.value;
+      } else s.text = t.value;
       return autosave(s.id, { title: s.title, text: s.text });
     }
     if (t.id === 'dl-speed') DirectPrompter.setSpeed(t.value);
@@ -1326,5 +1238,5 @@
     else if (S.page === 'project') { view().querySelector('.dl-shell')?.insertAdjacentHTML('beforeend', progressPanel()); }
   });
 
-  window.DirectLong = { activate, deactivate, state: S, call, render, refresh, section, fileUrl, esc, clock, btn, label, toast };
+  window.DirectLong = { activate, deactivate, state: S, call, render, refresh, section, fileUrl, esc, clock, btn, label, name, fullName, toast };
 })();

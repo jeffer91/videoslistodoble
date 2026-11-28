@@ -53,7 +53,7 @@ function narratorText(section) {
 
 /** ¿Lleva narrador esta transición? Nunca en la introducción. */
 function wants(project, section) {
-  return Boolean(section && !section.intro && project.settings.transitions?.narrator !== false &&
+  return Boolean(section && !section.intro && !(section.part?.index > 0) && project.settings.transitions?.narrator !== false &&
     section.transition?.enabled !== false && section.transition?.narrator !== false && narratorText(section));
 }
 

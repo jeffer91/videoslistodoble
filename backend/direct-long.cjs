@@ -256,28 +256,19 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
     send({ kind: 'auto', id, sectionId, state: 'listo', percent: 100, message: '«' + section.title + '» lista', project });
   }
 
-  /** Cuando todo está grabado y procesado: exporta, prepara YouTube y, si se pidió, publica. */
+  /**
+   * Cuando todo está grabado y procesado, el piloto solo prepara los datos de
+   * YouTube y avisa. Nunca une ni exporta por su cuenta: el video final se arma
+   * al pulsar «Exportar», cuando ya revisaste y aprobaste cada parte.
+   */
   async function autopilotProject(id) {
-    let project = directStore.read(root, id);
-    const settings = project.settings.autopilot;
-    if (!settings.enabled || !settings.export || !project.sections.length) return;
+    const project = directStore.read(root, id);
+    if (!project.settings.autopilot.enabled || !project.sections.length) return;
     if (!project.sections.every(s => s.take && s.auto?.state === 'listo')) return;
-    const signature = project.sections.map(s => s.take.id + ':' + s.auto.at).join('|');
-    if (project.autopilot?.exported === signature) return;
-    if (exportJob) return;
     const meta = auto.suggestMetadata(project);
     directStore.saveSettings(root, { id, youtube: { title: project.youtube.title || meta.title, description: project.youtube.description || meta.description,
       tags: project.youtube.tags?.length ? project.youtube.tags : meta.tags, comment: project.youtube.comment || meta.comment, privacy: project.youtube.privacy } });
-    send({ kind: 'auto', id, state: 'working', percent: 0, message: 'Piloto automático: exportando el video final' });
-    const entry = await handlers['export.start']({ id, quality: 'final' });
-    project = directStore.read(root, id);
-    project.autopilot = { exported: signature, at: new Date().toISOString(), file: entry.file };
-    directStore.write(root, project);
-    let published = null;
-    if (settings.publish && youtube.status().connected && entry.review?.ok !== false) {
-      published = await youtube.upload({ id, file: entry.file }, detail => send({ kind: 'youtube', id, ...detail })).catch(error => { send({ kind: 'auto', id, state: 'error', message: 'YouTube: ' + error.message }); return null; });
-    }
-    send({ kind: 'auto', id, state: 'terminado', percent: 100, message: published ? 'Video publicado en YouTube' : 'Video listo para revisar y publicar', entry, project: directStore.read(root, id) });
+    send({ kind: 'auto', id, state: 'terminado', percent: 100, message: 'Todo grabado y preparado. Revisa y edita lo que quieras; el video se une al pulsar «Exportar»', project: directStore.read(root, id) });
   }
 
   const handlers = {
@@ -321,12 +312,9 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
       return point;
     },
     'take.join': data => directStore.joinTake(root, data, media),
-    'take.tail': data => directStore.tailPoint(root, data, media),
     'take.commit': async data => {
       const result = await directStore.commitTake(root, data, media);
-      // Con subsecciones pendientes la toma aún crecerá: el piloto espera a la última.
-      const partial = !Layout.chainProgress(result.project.sections.find(x => x.id === result.sectionId)).complete;
-      if (result.project.settings.autopilot.enabled && !partial) queuePilot(data.id, result.sectionId);
+      if (result.project.settings.autopilot.enabled) queuePilot(data.id, result.sectionId);
       else queueMaster(data.id, result.sectionId);
       return result;
     },

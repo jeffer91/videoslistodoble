@@ -32,8 +32,9 @@
     const p = state.project;
     if (!p.sections.length) return '<div class="dl-empty"><h2>Importa el guion y graba las secciones</h2></div>';
     const s = window.DirectLong.section();
-    const list = '<div class="dl-panel"><h2>Secciones</h2><ol class="dl-sections">' + p.sections.map(x => '<li class="' + (x.id === s.id ? 'active' : '') + '"><button data-dl="select" data-id="' + esc(x.id) + '">' +
-      '<span class="dl-num">' + window.DirectLong.label(x) + '</span><span class="dl-sec-title">' + esc(x.title) + '</span><span class="dl-sec-state ' + (x.take ? 'ok' : '') + '">' + (x.take ? (x.layouts.length ? '✎ ' : '') + clock(x.take.duration) : 'Sin grabar') + '</span></button></li>').join('') + '</ol>' +
+    const list = '<div class="dl-panel"><h2>Secciones</h2><ol class="dl-sections">' + p.sections.map(x => (x.part?.index === 0 ? '<li class="dl-group"><span class="dl-num">' + String(x.number).padStart(2, '0') + '</span> ' + esc(x.title) + '</li>' : '') +
+      '<li class="' + (x.id === s.id ? 'active' : '') + (x.part ? ' dl-subpart' : '') + '"><button data-dl="select" data-id="' + esc(x.id) + '">' +
+      '<span class="dl-num">' + window.DirectLong.label(x) + '</span><span class="dl-sec-title">' + esc(window.DirectLong.name(x)) + '</span><span class="dl-sec-state ' + (x.take ? 'ok' : '') + '">' + (x.take ? (x.layouts.length ? '✎ ' : '') + clock(x.take.duration) : 'Sin grabar') + '</span></button></li>').join('') + '</ol>' +
       '<h3>Fondo del proyecto</h3><label class="dl-field"><select id="ed-bg-style">' + Object.entries(L.BACKGROUND_NAMES).map(([k, v]) => '<option value="' + k + '"' + (p.settings.background.style === k ? ' selected' : '') + '>' + esc(v) + '</option>').join('') + '</select></label>' +
       '<label class="dl-field">O una imagen propia de fondo<select id="ed-bg-image"><option value="">— Ninguna —</option>' + p.images.map(i => '<option value="' + esc(i.id) + '"' + (p.settings.background.imageId === i.id ? ' selected' : '') + '>' + esc(i.name) + '</option>').join('') + '</select></label></div>';
     if (!s.take) return '<div class="dl-editor">' + list + '<section class="dl-panel dl-empty"><h2>Esta sección no está grabada</h2>' + btn('tab', 'Ir a Grabación', '', 'data-tab="grabacion"') + '</section></div>';
@@ -59,7 +60,7 @@
     return '<div class="dl-timeline" id="ed-timeline"><div class="dl-tl-labels"><span>Tiempo</span><span>Transición</span><span>Composición</span><span>Imágenes</span><span>Subtítulos</span><span>Voz</span><span>Música</span><span>Cortes</span><span>Llamados</span></div>' +
       '<div class="dl-tl-scroll"><div class="dl-tl-inner" style="width:' + width + 'px">' +
       '<div class="dl-tl-ruler">' + ticks.join('') + '</div>' +
-      '<div class="dl-tl-track">' + (S.project.settings.transitions.enabled && s.transition.enabled ? '<span class="dl-tl-block trans" style="left:0;width:' + Math.min(width, 120) + 'px" title="Entra antes de la sección">◆ ' + esc(s.transition.style === 'auto' ? 'Automática' : L.BACKGROUND_NAMES[s.transition.style]) + ' · ' + trLength(s) + ' s' + (trLength(s) !== s.transition.duration ? ' 🎙' : '') + '</span>' : '<span class="dl-tl-empty">Sin transición</span>') + '</div>' +
+      '<div class="dl-tl-track">' + (S.project.settings.transitions.enabled && s.transition.enabled && !(s.part?.index > 0) ? '<span class="dl-tl-block trans" style="left:0;width:' + Math.min(width, 120) + 'px" title="Entra antes de la sección">◆ ' + esc(s.transition.style === 'auto' ? 'Automática' : L.BACKGROUND_NAMES[s.transition.style]) + ' · ' + trLength(s) + ' s' + (trLength(s) !== s.transition.duration ? ' 🎙' : '') + '</span>' : '<span class="dl-tl-empty">Sin transición</span>') + '</div>' +
       '<div class="dl-tl-track">' + segs.map((g, i) => '<button data-dl="ed-seg" data-index="' + i + '" class="dl-tl-block seg ' + (g.filler ? 'filler ' : '') + ((current() === g || (g.id && g.id === E.segment)) ? 'sel' : '') + '" style="left:' + px(g.start) + 'px;width:' + px(g.end - g.start) + 'px;--c:' + COLORS[L.effective(g, hasImage(g))] + '" title="' + esc(L.NAMES[g.layout] + (g.reason ? ' · ' + g.reason : '')) + '">' +
         '<b>' + L.effective(g, hasImage(g)) + '</b> ' + esc(L.NAMES[L.effective(g, hasImage(g))]) + (g.source === 'auto' ? ' · IA' : '') + '</button>' + (i < segs.length - 1 && !g.filler && !segs[i + 1].filler ? '<span class="dl-tl-handle" data-handle="' + i + '" style="left:' + px(g.end) + 'px"></span>' : '')).join('') + '</div>' +
       '<div class="dl-tl-track">' + segs.filter(g => hasImage(g)).map(g => '<span class="dl-tl-block img" style="left:' + px(g.start) + 'px;width:' + px(g.end - g.start) + 'px">▧ ' + esc(S.project.images.find(i => i.id === g.imageId).name) + '</span>').join('') + '</div>' +
@@ -157,6 +158,8 @@
 
   function transitionPanel() {
     const s = section(), t = s.transition;
+    // Las subsecciones siguientes van pegadas a la anterior: la cartela es la de la primera.
+    if (s.part?.index > 0) return '<section class="dl-panel"><h2>Transición de entrada</h2><p class="dl-note">Las subsecciones se unen a la anterior sin cartela al exportar. La transición, el narrador y la música de «' + esc(s.title) + '» se configuran en su primera subsección.</p></section>';
     return '<section class="dl-panel"><h2>Transición de entrada</h2>' +
       '<label class="dl-check"><input type="checkbox" id="ed-tr-on" ' + (t.enabled ? 'checked' : '') + '> Mostrar transición antes de esta sección</label>' +
       '<label class="dl-field">Estilo<select id="ed-tr-style"><option value="auto">Automático según el contenido</option>' + Object.entries(L.BACKGROUND_NAMES).map(([k, v]) => '<option value="' + k + '"' + (t.style === k ? ' selected' : '') + '>' + esc(v) + '</option>').join('') + '</select></label>' +
