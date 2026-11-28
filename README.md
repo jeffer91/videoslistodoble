@@ -115,7 +115,7 @@ Este apartado sirve para documentales, historias y análisis de varios minutos g
 
 Con el **piloto automático** solo tienes que pasar el guion y grabar:
 
-- **Grabación seguida**: al detener, la toma se guarda y la siguiente sección empieza tras 3 segundos.
+- **Tú marcas el ritmo**: cada toma, se detenga sola o con «Detener», queda en revisión. **✓ Aprobar** la guarda y deja lista la siguiente parte, con un aviso de descanso y **sin cuenta atrás**: toma agua o lee el texto. No se graba nada hasta que pulses **● Grabar**; entonces hay una cuenta de 3 s que puedes cancelar.
 - **Al guardar cada toma**, Studio:
   - transcribe la voz y corta silencios, muletillas y frases repetidas (se conserva el último intento);
   - limpia la voz;

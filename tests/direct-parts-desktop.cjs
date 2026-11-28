@@ -67,7 +67,7 @@ async function run() {
     await page.locator('.dl-script-sec').nth(1).waitFor();
 
     await page.evaluate(() => window.DirectLong.call('settings.save', { id: window.DirectLong.state.project.id,
-      settings: { autopilot: { enabled: false }, recording: { continuous: true, autoStop: false } } }).then(p => { window.DirectLong.state.project = p; }));
+      settings: { autopilot: { enabled: false }, recording: { autoStop: false } } }).then(p => { window.DirectLong.state.project = p; }));
     // Al aplicar, cada subsección es una parte propia agrupada bajo su sección.
     const parts = () => page.evaluate(() => window.DirectLong.state.project.sections.map(s => ({ label: s.part?.label || null, take: s.take?.id || null, duration: s.take?.duration || 0 })));
     assert.deepEqual((await parts()).map(x => x.label), [null, '1.1', '1.2', '1.3']);
@@ -90,24 +90,26 @@ async function run() {
     };
 
     // 1.1: se graba y se aprueba sola.
-    await page.getByRole('button', { name: '● Iniciar grabación' }).click();
+    await page.locator('#dl-live [data-dl="rec-start"]').click();
     await recordFor(2600);
-    await page.getByRole('button', { name: 'Guardar esta toma' }).click();
+    await page.getByRole('button', { name: '✓ Aprobar' }).click();
     await page.waitForFunction(() => window.DirectLong.state.project.sections[1].take, null, { timeout: 30000 });
     const first = (await parts())[1];
 
-    // 1.2: su propia toma; no se une a 1.1. «Guardar y seguir» pasa a 1.3.
+    // 1.2: su propia toma; no se une a 1.1. Tras aprobar, 1.3 queda lista sin grabarse sola.
     await page.locator('.dl-stage-wrap h2').getByText(/1\.2 Los hermanos/).waitFor();
     text = await prompterText();
     assert.match(text, /hermanos menores/);
     assert.ok(!/Liverpool|Croxteth/.test(text), 'Teleprompter en 1.2: ' + text);
-    await page.getByRole('button', { name: '● Iniciar grabación' }).click();
+    await page.locator('#dl-rest').getByRole('button', { name: '● Grabar' }).click();
     await recordFor(2600);
-    await page.getByRole('button', { name: 'Guardar y seguir' }).click();
-    await page.locator('#dl-countdown').getByText(/Siguiente: .*1\.3 Croxteth/).waitFor({ timeout: 30000 });
+    await page.getByRole('button', { name: '✓ Aprobar' }).click();
+    await page.locator('#dl-rest').getByText(/Lista para grabar: 1\.3 Croxteth/).waitFor({ timeout: 30000 });
+    await page.locator('#dl-rest').getByRole('button', { name: '● Grabar' }).click();
+    await page.locator('#dl-countdown').getByText(/1\.3 Croxteth/).waitFor();
     await recordFor(2600);
     assert.match(await prompterText(), /Croxteth/);
-    await page.getByRole('button', { name: 'Guardar esta toma' }).click();
+    await page.getByRole('button', { name: '✓ Aprobar' }).click();
     await page.waitForFunction(() => window.DirectLong.state.project.sections[3].take, null, { timeout: 30000 });
     let now = await parts();
     assert.equal(new Set(now.slice(1).map(x => x.take)).size, 3, 'Tres tomas separadas');
@@ -117,9 +119,9 @@ async function run() {
 
     // Repetir 1.1 cuando ya están 1.2 y 1.3: solo cambia 1.1.
     await page.locator('.dl-sections button').nth(1).click();
-    await page.getByRole('button', { name: '● Iniciar grabación' }).click();
+    await page.locator('#dl-live [data-dl="rec-start"]').click();
     await recordFor(2000);
-    await page.getByRole('button', { name: 'Reemplazar la toma activa' }).click();
+    await page.getByRole('button', { name: '✓ Aprobar (reemplaza la toma activa)' }).click();
     await page.waitForFunction(id => window.DirectLong.state.project.sections[1].take?.id !== id, first.take, { timeout: 30000 });
     const after = await parts();
     assert.equal(after[2].take, now[2].take);

@@ -49,6 +49,8 @@
   function name(s) { return s.part ? (niceTitle(s.part.title) || 'Subsección ' + s.part.label) : s.title; }
   /** Nombre completo: «Wayne Rooney · 1.2 Los hermanos». */
   function fullName(s) { return s.part ? s.title + ' · ' + s.part.label + ' ' + name(s) : s.title; }
+  /** Nombre corto: «1.2 Los hermanos» o el título de la sección. */
+  function shortName(s) { return s.part ? s.part.label + ' ' + name(s) : s.title; }
 
   // ── Activación del apartado ────────────────────────────────────────────────
   async function activate() {
@@ -178,8 +180,7 @@
       check('ps-cuts', st.autopilot.cuts, 'Cortar silencios, muletillas y frases repetidas (se conserva el último intento)') +
       check('ps-images', st.autopilot.images, 'Buscar imágenes: primero en tu biblioteca, luego en Wikimedia Commons') +
       '<p class="dl-note">El piloto nunca une ni exporta el video: eso se hace al final, cuando pulses «Exportar».</p>' +
-      '<h3>Grabación</h3>' + check('ps-continuous', st.recording.continuous, 'Grabación seguida: cuando la grabación se detiene sola, guarda la toma y pasa a la siguiente sección tras 3 s (con «Detener» siempre revisas)') +
-      check('ps-autostop', st.recording.autoStop, 'Detener sola al terminar el texto y dejar de hablar') +
+      '<h3>Grabación</h3>' + check('ps-autostop', st.recording.autoStop, 'Detener sola al terminar el texto y dejar de hablar (siempre pasa a revisión; nunca graba lo siguiente sin que pulses «Grabar»)') +
       '<h3>Llamados a la acción</h3>' + check('ps-cta', st.cta.enabled, 'Mostrar «Suscríbete», «Dale like» y la pregunta para comentar') +
       check('ps-reminders', st.cta.reminders, 'Recordatorios automáticos hacia el minuto 1:30 y al final') +
       check('ps-endscreen', st.cta.endscreen, 'Pantalla final con espacio para los elementos de YouTube') +
@@ -193,7 +194,7 @@
       try {
         setProject(await call('settings.save', { id: S.project.id, settings: {
           autopilot: { enabled: v('ps-enabled').checked, cuts: v('ps-cuts').checked, images: v('ps-images').checked, export: false, publish: false },
-          recording: { continuous: v('ps-continuous').checked, autoStop: v('ps-autostop').checked },
+          recording: { continuous: false, autoStop: v('ps-autostop').checked },
           cta: { enabled: v('ps-cta').checked, reminders: v('ps-reminders').checked, endscreen: v('ps-endscreen').checked, endscreenDuration: Number(v('ps-end-dur').value) },
           voice: { profile: v('ps-voice').value } } }));
         closeModal(); render(); toast('Piloto automático guardado');
@@ -338,9 +339,9 @@
       '<div class="dl-stage" id="dl-stage"><video id="dl-camera" autoplay muted playsinline></video><video id="dl-review" controls playsinline hidden></video>' +
       '<div class="dl-prompter-host" id="dl-prompter-host"></div><div class="dl-rec-badge" id="dl-rec-badge" hidden>● REC <span id="dl-clock">0:00</span></div>' +
       '<div class="dl-stage-empty" id="dl-stage-empty"><p>La cámara se mostrará en formato cuadrado 1:1, centrada.</p>' + btn('camera-on', 'Activar cámara y micrófono') + '</div></div>' +
-      '<div class="dl-controls"><div class="dl-row wrap" id="dl-live">' + btn('rec-start', '● Iniciar grabación', 'dl-rec', 'disabled') + btn('rec-stop', '■ Detener', 'danger', 'disabled') +
+      '<div class="dl-controls"><div class="dl-row wrap" id="dl-live">' + btn('rec-start', '● Grabar', 'dl-rec', 'disabled title="Empieza a grabar tras una cuenta de 3 s"') + btn('rec-stop', '■ Detener', 'danger', 'disabled') +
       '<span class="dl-mic"><meter id="dl-meter" min="0" max="60" low="25" high="55" optimum="45"></meter><small id="dl-meter-text">Micrófono</small></span><small id="dl-write"></small></div>' +
-      '<div class="dl-row wrap" id="dl-reviewbar" hidden><strong id="dl-review-info"></strong>' + btn('rec-keep', s.take ? 'Reemplazar la toma activa' : 'Guardar esta toma') + btn('rec-keep-next', 'Guardar y seguir', 'secondary', 'title="Guarda la toma y graba la siguiente sección tras 3 s"') + btn('rec-retry', 'Descartar y repetir', 'secondary') +
+      '<div class="dl-row wrap" id="dl-reviewbar" hidden><strong id="dl-review-info"></strong>' + btn('rec-keep', s.take ? '✓ Aprobar (reemplaza la toma activa)' : '✓ Aprobar') + btn('rec-retry', 'Descartar y repetir', 'secondary') +
         btn('rec-mark', '✂ Bueno hasta aquí', 'secondary', 'title="Pausa el video en el último momento bueno: se conserva hasta ahí y grabas solo lo que sigue"') + '</div>' +
       '<div class="dl-row wrap dl-splice" id="dl-splicebar" hidden><span id="dl-splice-info"></span>' + btn('rec-splice-start', '● Grabar desde aquí', 'dl-rec') + btn('rec-splice-cancel', 'Cancelar', 'secondary') + '</div>' +
       (s.take ? '<p class="dl-note">Una sola toma por sección. Si grabas de nuevo, la toma actual se conserva hasta que la nueva quede verificada en el disco.</p>' : '') +
@@ -464,11 +465,10 @@
   // ── Grabación ─────────────────────────────────────────────────────────────
   const Recorder = (function () {
     let stream = null, recorder = null, draw = 0, meter = 0, audioCtx = null, take = null, writes = Promise.resolve(), sequence = 0, writeError = null, started = 0, inspecting = false;
-    let lastVoice = 0, watcher = 0, countdown = 0, session = true;
+    let lastVoice = 0, watcher = 0, countdown = 0;
     // Continuación: { source, sectionId, cut, snapped, heard, index, drafts } mientras se graba «desde aquí».
     let splice = null;
     const PREROLL = 3;
-    const MIN_AUTO_SAVE = 3;
 
     function busy() { return Boolean(recorder); }
 
@@ -696,19 +696,18 @@
       for (const id of ['#dl-cam', '#dl-mic']) if (q(id)) q(id).disabled = true;
       if (DirectPrompter.state().mode === 'voice') await DirectPrompter.setMode('voice', stream).catch(e => toast(e.message, true));
       DirectPrompter.start();
-      session = true;
       lastVoice = performance.now();
       // Detención automática: texto terminado y 2 s sin voz.
       clearInterval(watcher);
       watcher = setInterval(() => {
         if (!recorder || !S.project.settings.recording.autoStop) return;
-        if (Date.now() - started > 4000 && DirectPrompter.atEnd() && performance.now() - lastVoice > 2000) { clearInterval(watcher); stop(true).catch(e => toast(e.message, true)); }
+        if (Date.now() - started > 4000 && DirectPrompter.atEnd() && performance.now() - lastVoice > 2000) { clearInterval(watcher); stop().catch(e => toast(e.message, true)); }
       }, 250);
     }
 
-    // auto = true solo cuando se detiene sola (texto terminado y silencio).
-    // «Detener» pulsado a mano siempre deja la toma en revisión.
-    async function stop(auto = false) {
+    // Se detenga sola (texto terminado y silencio) o con «Detener», la toma
+    // siempre queda en revisión: nada se guarda ni se graba sin tu clic.
+    async function stop() {
       const active = recorder;
       if (!active) return;
       inspecting = true;
@@ -747,25 +746,19 @@
         review.hidden = false;
         review.src = 'records://direct/take/' + encodeURIComponent(S.project.id) + '/' + encodeURIComponent(take.id);
       } finally { inspecting = false; }
-      // Grabación seguida: solo tras la parada automática y con una toma de al menos 3 s.
-      if (auto && S.project.settings.recording.continuous && session && take && info?.duration >= MIN_AUTO_SAVE) await keep(true);
     }
 
-    function cancelSession() {
-      session = false;
-      clearInterval(countdown);
-      q('#dl-countdown')?.remove();
-      toast('Grabación seguida en pausa. Pulsa «Iniciar grabación» para continuar.');
-    }
-
-    function next() {
-      const current = section();
-      const target = current && !current.take ? current : nextPending();
-      if (!target || !stream || !session) return;
-      let n = 3;
+    /** «● Grabar»: cuenta de 3 s para acomodarte (se puede cancelar) y empieza a grabar. */
+    function begin() {
+      if (recorder || inspecting || take || !stream) return;
+      if (splice) return startSplice(); // «Bueno hasta aquí» ya tiene su preroll.
       const stage = q('#dl-stage');
       if (!stage) return;
-      stage.insertAdjacentHTML('beforeend', '<div class="dl-countdown" id="dl-countdown"><small>Siguiente: ' + esc(fullName(target)) + '</small><strong>3</strong>' + btn('rec-pause-session', 'Pausar la sesión', 'secondary') + '</div>');
+      q('#dl-rest')?.remove();
+      q('#dl-countdown')?.remove();
+      let n = 3;
+      stage.insertAdjacentHTML('beforeend', '<div class="dl-countdown" id="dl-countdown"><small>Grabando ' + esc(shortName(section())) + ' en…</small><strong>3</strong>' + btn('rec-count-cancel', 'Cancelar', 'secondary') + '</div>');
+      for (const el of document.querySelectorAll('[data-dl="rec-start"], [data-dl="rec-rest-start"]')) el.disabled = true;
       clearInterval(countdown);
       countdown = setInterval(() => {
         n--;
@@ -778,7 +771,22 @@
       }, 1000);
     }
 
-    async function keep(chained = false) {
+    function cancelCount() {
+      clearInterval(countdown);
+      q('#dl-countdown')?.remove();
+      for (const el of document.querySelectorAll('[data-dl="rec-start"]')) el.disabled = !stream;
+    }
+
+    /** Tras aprobar: pantalla de descanso, sin cuenta atrás, hasta que pulses «Grabar». */
+    function rest(approved, next) {
+      const stage = q('#dl-stage');
+      if (!stage || !stream) return;
+      stage.insertAdjacentHTML('beforeend', '<div class="dl-rest" id="dl-rest"><span>✓ ' + esc(approved) + ' aprobada</span>' +
+        (next ? '<strong>Lista para grabar: ' + esc(shortName(next)) + '</strong><small>Descansa lo que necesites. No se grabará nada hasta que pulses «Grabar».</small>' + btn('rec-rest-start', '● Grabar', 'dl-rec')
+          : '<strong>¡Todo grabado!</strong><small>Revisa y edita cada parte; el video se une al pulsar «Exportar».</small>') + '</div>');
+    }
+
+    async function keep() {
       if (!take) return;
       const current = take;
       S.saving = 'Verificando y guardando la toma…';
@@ -794,15 +802,13 @@
       }
       setProject(result.project);
       S.saving = 'Toma guardada';
+      const approved = S.project.sections.find(x => x.id === result.sectionId);
       const next = nextPending(result.sectionId);
-      toast('Toma guardada' + (next ? '. Siguiente: ' + fullName(next) : '. ¡Todas las secciones están grabadas!'));
       if (next) S.sectionId = next.id;
       closeReview();
       render();
-      if (chained && next) Recorder.next();
+      rest(approved ? shortName(approved) : 'Toma', next);
     }
-
-    function keepAndNext() { session = true; return keep(true); }
 
     async function retry() {
       if (take) await call('take.discard', { id: S.project.id, takeId: take.id }).catch(() => {});
@@ -830,7 +836,7 @@
       splice = null;
     }
 
-    return { mountStage, open, start, stop, keep, keepAndNext, retry, close, busy, next, cancelSession, mark, startSplice, cancelSplice, splicing: () => Boolean(splice) && !take, stream: () => stream };
+    return { mountStage, open, start, begin, cancelCount, stop, keep, retry, close, busy, mark, startSplice, cancelSplice, splicing: () => Boolean(splice) && !take, stream: () => stream };
   })();
 
   // ── Eventos ───────────────────────────────────────────────────────────────
@@ -890,7 +896,6 @@
     }
     // Grabación
     if (action === 'camera-on') return Recorder.open();
-    if (action === 'rec-pause-session') return Recorder.cancelSession();
     if (action === 'pilot-settings') return pilotSettings();
     if (action === 'pilot-run') { const r = await call('auto.run', { id: S.project.id }); toast('Piloto automático: procesando ' + r.queued + ' sección(es)'); return; }
     if (action === 'copy-template') { await copyTemplate(); return; }
@@ -917,14 +922,14 @@
     }
     if (action === 'lib-add') { const r = await call('library.add', { tags: q('#dl-lib-tags').value }); if (r.errors.length) toast(r.errors[0], true); S.library = r.items; return render(); }
     if (action === 'lib-remove') { if (!confirm('¿Quitar esta foto de la biblioteca?')) return; S.library = await call('library.remove', { id }); return render(); }
-    if (action === 'rec-start') return Recorder.splicing() ? Recorder.startSplice() : Recorder.start();
+    if (action === 'rec-start' || action === 'rec-rest-start') return Recorder.begin();
+    if (action === 'rec-count-cancel') return Recorder.cancelCount();
     if (action === 'rec-mark') return Recorder.mark('review');
     if (action === 'rec-mark-active') return Recorder.mark('active');
     if (action === 'rec-splice-start') return Recorder.startSplice();
     if (action === 'rec-splice-cancel') return Recorder.cancelSplice();
     if (action === 'rec-stop') return Recorder.stop();
     if (action === 'rec-keep') return Recorder.keep();
-    if (action === 'rec-keep-next') return Recorder.keepAndNext();
     if (action === 'rec-retry') return Recorder.retry();
     if (action === 'recover-use') { const r = await call('take.commit', { id: S.project.id, takeId: id }); setProject(r.project); S.pending = await call('take.pending', { id: S.project.id }); toast('Toma recuperada'); return render(); }
     if (action === 'recover-discard') { await call('take.discard', { id: S.project.id, takeId: id }); S.pending = await call('take.pending', { id: S.project.id }); return render(); }

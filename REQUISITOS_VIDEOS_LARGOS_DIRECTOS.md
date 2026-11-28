@@ -112,7 +112,7 @@ No hay claves privadas en la interfaz. El cliente OAuth de escritorio se guarda 
 | **Guion con marcas** | `[IMAGEN: …]`, `[DATO: 44 goles]`, `[MÚSICA: …]`, `[TRANSICIÓN: …]`, `[COMPOSICIÓN: A–E]`, `[PREGUNTA: …]`, `[CTA: …]`. No se leen en el teleprompter. Se sitúan en el tiempo según la palabra en la que van. El botón «Copiar instrucciones para pedir el guion a Claude» da el formato listo para usar. |
 | **Voz con calidad de estudio** | Reutiliza la limpieza con IA de Studio (DeepFilterNet, se descarga verificada una vez) y los perfiles de voz existentes (natural, locutor, podcast…). Sin IA aplica filtros clásicos. |
 | **Biblioteca de fotos** (`backend/direct-library.cjs`) | Fotos etiquetadas por jugador, club o estadio, compartidas entre proyectos. El piloto las usa antes que internet. Las descargadas de Commons y las etiquetadas en un proyecto se guardan solas en la biblioteca. |
-| **Grabación seguida** | Al detener, la toma se guarda y, tras una cuenta atrás de 3 s (que se puede pausar), empieza la siguiente sección. Opcionalmente se detiene sola cuando el teleprompter llega al final y hay 2 s sin voz. |
+| **Grabar a tu ritmo** | Nada se graba ni se guarda sin un clic. Al detenerse (sola al terminar el texto, o con «Detener»), la toma queda en revisión. «✓ Aprobar» la guarda y muestra la pantalla de descanso con la siguiente parte lista, sin cuenta atrás. «● Grabar» inicia una cuenta de 3 s cancelable. La opción antigua «Grabación seguida» ya no se usa. |
 | **Llamados a la acción** | Tarjetas animadas «Suscríbete» con campana, «Dale like» y «Comenta» con tu pregunta, con un clic sonoro. Salen cuando dices «suscríbete», «like» o «comenta», en las marcas `[CTA]` y `[PREGUNTA]`, en recordatorios automáticos (hacia 1:30 y al final, sin repetir) o donde las añadas. Se colocan arriba, del lado contrario al presentador, sin tapar los subtítulos. Cada una se puede quitar desde la pista «Llamados». |
 | **Pantalla final** | De 5 a 20 s, con espacio para el video recomendado y el botón de suscripción. YouTube no permite colocar esos elementos por la API: se añaden en YouTube Studio. |
 | **YouTube automático** | Título, descripción (gancho, pregunta, llamado y hashtags), etiquetas por entidades y primer comentario con la pregunta. Publicación programada (`publishAt`). El comentario se publica cuando el video es público; si es programado, queda pendiente y se envía al comprobar el estado. Fijarlo arriba solo es posible desde YouTube. |
@@ -142,7 +142,7 @@ Para publicar el comentario, YouTube exige el permiso `youtube.force-ssl`. La co
 | MP4 final reproducible | `direct-long.test.cjs`: 1920 × 1080, H.264 + AAC, duración verificada |
 | Publicación en YouTube | `direct-long.test.cjs`: subida reanudable por bloques con corte de red simulado, capítulos y aviso de privacidad |
 | Automatización completa | `direct-auto.test.cjs`: marcas, corte de errores, llamados a la acción, metadatos, biblioteca, publicación programada con comentario, y el piloto automático: procesa cada toma pero no exporta hasta pulsar «Exportar» |
-| Grabación seguida | `tests/direct-desktop.cjs`: tres secciones encadenadas con una sola pulsación de «Iniciar grabación» |
+| Grabar a tu ritmo | `tests/direct-desktop.cjs`: cuenta atrás cancelable, cada toma en revisión, «Aprobar» sin guardar antes, descanso sin grabación automática y «Grabar» para seguir |
 
 Ejecución local:
 

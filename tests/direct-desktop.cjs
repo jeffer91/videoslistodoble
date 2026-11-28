@@ -60,10 +60,11 @@ async function run() {
     const texts = await page.locator('.dl-script-sec textarea').evaluateAll(list => list.map(i => i.value).join('\n'));
     assert.ok(!texts.includes('━') && !texts.includes('SECCIÓN 0'), 'Separadores y encabezados fuera del texto narrable');
 
-    // «Detener» a mano siempre deja la toma en revisión; «Guardar y seguir» la guarda y tras 3 s graba la siguiente.
+    // Cada toma queda en revisión; «Aprobar» la guarda y deja la siguiente lista,
+    // pero nada se graba hasta pulsar «Grabar» (cuenta de 3 s cancelable).
     // (El piloto automático se prueba en tests/direct-auto.test.cjs; aquí se desactiva para no exportar dos veces.)
     await page.evaluate(() => window.DirectLong.call('settings.save', { id: window.DirectLong.state.project.id,
-      settings: { autopilot: { enabled: false }, recording: { continuous: true, autoStop: false } } }).then(p => { window.DirectLong.state.project = p; }));
+      settings: { autopilot: { enabled: false }, recording: { autoStop: false } } }).then(p => { window.DirectLong.state.project = p; }));
     await page.getByRole('button', { name: '2 · Grabación' }).click();
     await page.getByText('Piloto automático desactivado').waitFor();
     await page.locator('#dl-prompter-host .dl-prompter-text').waitFor();
@@ -71,7 +72,13 @@ async function run() {
     assert.ok(!prompt.includes('━') && !prompt.includes('SECCIÓN') && !prompt.includes('IMAGEN'), 'El teleprompter solo muestra texto narrable');
     await page.getByRole('button', { name: 'Activar cámara y micrófono' }).click();
     await page.waitForFunction(() => document.querySelector('#dl-camera')?.videoWidth > 0);
-    await page.getByRole('button', { name: '● Iniciar grabación' }).click();
+    // La cuenta atrás se puede cancelar.
+    await page.locator('#dl-live [data-dl="rec-start"]').click();
+    await page.locator('#dl-countdown').waitFor();
+    await page.getByRole('button', { name: 'Cancelar' }).click();
+    await page.waitForTimeout(3500);
+    assert.equal(await page.getByText(/Guardando en disco/).count(), 0, 'Cancelar la cuenta no graba');
+    await page.locator('#dl-live [data-dl="rec-start"]').click();
     for (let index = 0; index < 3; index++) {
       await page.getByText(/Guardando en disco/).waitFor({ timeout: 25000 });
       await page.waitForTimeout(2600);
@@ -80,9 +87,14 @@ async function run() {
       await page.waitForTimeout(3500);
       assert.equal(await page.evaluate(() => window.DirectLong.state.project.sections.filter(s => s.take).length), index, 'Detener no guarda la toma por su cuenta');
       assert.equal(await page.locator('#dl-countdown').count(), 0, 'Detener no arranca la siguiente sección');
-      await page.getByRole('button', { name: 'Guardar y seguir' }).click();
+      await page.getByRole('button', { name: '✓ Aprobar' }).click();
       await page.waitForFunction(n => window.DirectLong.state.project.sections.filter(s => s.take).length === n, index + 1, { timeout: 30000 });
-      if (index < 2) await page.locator('#dl-countdown').waitFor();
+      // Descanso: la siguiente queda lista, pero no se graba sola.
+      await page.locator('#dl-rest').getByText(index < 2 ? /Lista para grabar/ : /Todo grabado/).waitFor();
+      await page.waitForTimeout(4500);
+      assert.equal(await page.locator('#dl-countdown').count(), 0, 'Sin cuenta atrás automática');
+      assert.equal(await page.locator('#dl-rec-badge').isVisible(), false, 'No graba hasta pulsar «Grabar»');
+      if (index < 2) await page.locator('#dl-rest').getByRole('button', { name: '● Grabar' }).click();
     }
     const state = await page.evaluate(() => window.DirectLong.state.project.sections.map(s => ({ take: Boolean(s.take), duration: s.take?.duration })));
     assert.ok(state.every(s => s.take && s.duration > 1), 'Las tres secciones tienen su toma');
@@ -124,7 +136,7 @@ async function run() {
       // Primer intento: «Descartar y repetir» vuelve a la misma marca, no al principio.
       if (!attempt) { await page.getByRole('button', { name: 'Descartar y repetir' }).click(); await page.locator('#dl-splicebar').waitFor({ state: 'visible' }); }
     }
-    await page.getByRole('button', { name: 'Reemplazar la toma activa' }).click();
+    await page.getByRole('button', { name: '✓ Aprobar (reemplaza la toma activa)' }).click();
     await page.waitForFunction(id => window.DirectLong.state.project.sections[1].take.id !== id, before.id, { timeout: 30000 });
     const spliced = await page.evaluate(() => window.DirectLong.state.project.sections[1].take);
     assert.ok(spliced.duration > 3 && spliced.duration < before.duration + 3.5, 'Toma unida: ' + spliced.duration + ' s (antes ' + before.duration + ' s)');

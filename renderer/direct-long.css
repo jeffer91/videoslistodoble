@@ -189,3 +189,10 @@ details.dl-panel video,.dl-export video{width:100%;border-radius:12px;background
 .dl-sections li.dl-group small{font-weight:400;color:#8aa293;margin-left:4px}
 .dl-sections li.dl-subpart{margin-left:14px}
 .dl-script-sec.dl-subpart{margin-left:14px;border-left:3px solid rgba(212,177,95,.5)}
+
+/* Descanso entre tomas: nada se graba hasta pulsar «Grabar» */
+.dl-rest{position:absolute;left:50%;bottom:18px;transform:translateX(-50%);z-index:4;display:grid;justify-items:center;gap:6px;padding:14px 20px;border-radius:14px;background:rgba(6,20,14,.88);border:1px solid rgba(212,177,95,.6);text-align:center;max-width:88%}
+.dl-rest span{color:#7ee2a0;font-weight:700}
+.dl-rest strong{font-size:20px;color:#fff}
+.dl-rest small{color:#c9d6cf}
+.dl-rest button{font-size:18px;padding:10px 26px}
