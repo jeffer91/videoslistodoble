@@ -129,6 +129,7 @@ async function run() {
 
     // Edición: cada subsección tiene su editor; las siguientes no llevan cartela.
     await page.getByRole('button', { name: '3 · Edición' }).click();
+    await page.getByRole('button', { name: 'Ajuste fino' }).click();
     await page.locator('.dl-sections button').nth(2).click();
     await page.getByText(/Las subsecciones se unen a la anterior sin cartela al exportar/).waitFor();
     assert.equal(await page.evaluate(() => window.DirectLong.call('take.pending', { id: window.DirectLong.state.project.id }).then(l => l.length)), 0, 'Sin borradores sobrantes');

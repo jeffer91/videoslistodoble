@@ -16,6 +16,8 @@ const DIR = 'Directos';
 const LAYOUTS = ['A', 'B', 'C', 'D', 'E'];
 const CORNERS = ['tl', 'tr', 'bl', 'br'];
 const SIDES = ['left', 'right'];
+// Movimiento de cada imagen (nunca quieta): simples con FFmpeg y animados con el motor de Shorts.
+const EFFECTS = ['in', 'out', 'pan', 'pan-r', 'lapiz', 'pintura', 'profundidad', 'destacado', 'impacto'];
 const BACKGROUNDS = ['estadio', 'tunel', 'cesped', 'luces', 'grafico', 'movimiento'];
 const TRANSITION_STYLES = ['auto', ...BACKGROUNDS];
 const MOODS = ['epica', 'emotiva', 'tension', 'ambiental'];
@@ -105,7 +107,9 @@ function defaults() {
     transitions: { enabled: true, duration: 4, narrator: true },
     voice: { gain: 1, profile: 'natural' },
     autopilot: { enabled: true, export: false, publish: false, images: true, cuts: true },
-    cta: { enabled: true, reminders: true, endscreen: true, endscreenDuration: 20 },
+    cta: { enabled: true, reminders: true, endscreen: true, endscreenDuration: 20, every: 3 },
+    // Ritmo: nunca más de `seconds` sin un cambio en pantalla (3 intenso · 4 normal · 5 tranquilo).
+    rhythm: { seconds: 4 },
     recording: { continuous: true, autoStop: true }
   };
 }
@@ -244,7 +248,8 @@ function normalizeLayouts(list, duration) {
     layout: pick(item.layout, LAYOUTS, 'A'), side: pick(item.side, SIDES, 'left'), corner: pick(item.corner, CORNERS, 'br'),
     scale: clamp(item.scale, 0.3, 1.25, 1), offsetX: clamp(item.offsetX, -0.5, 0.5, 0), offsetY: clamp(item.offsetY, -0.5, 0.5, 0),
     imageId: store.safeId(item.imageId) ? item.imageId : null, background: pick(item.background, ['', ...BACKGROUNDS], ''),
-    zoom: item.zoom === false ? false : true, source: item.source === 'auto' ? 'auto' : 'manual', reason: text(item.reason, 160)
+    zoom: item.zoom === false ? false : true, source: item.source === 'auto' ? 'auto' : 'manual', reason: text(item.reason, 160),
+    effect: pick(item.effect, EFFECTS, 'in'), punch: clamp(item.punch, 1, 1.5, 1)
   })).filter(item => item.end - item.start >= FRAME * 15).sort((a, b) => a.start - b.start);
   for (let i = 1; i < items.length; i++) if (items[i].start < items[i - 1].end) items[i].start = items[i - 1].end;
   return items.filter(item => item.end - item.start >= FRAME * 15);
@@ -350,7 +355,8 @@ function saveSettings(root, { id, settings = {}, youtube }) {
   }
   if (settings.voice) { const x = { ...s.voice, ...settings.voice }; s.voice = { gain: clamp(x.gain, 0.3, 3, 1), profile: pick(x.profile, ['original', 'natural', 'locutor', 'limpia', 'podcast', 'exterior'], 'natural') }; }
   if (settings.autopilot) { const x = { ...s.autopilot, ...settings.autopilot }; s.autopilot = { enabled: x.enabled !== false, export: x.export !== false, publish: x.publish === true, images: x.images !== false, cuts: x.cuts !== false }; }
-  if (settings.cta) { const x = { ...s.cta, ...settings.cta }; s.cta = { enabled: x.enabled !== false, reminders: x.reminders !== false, endscreen: x.endscreen !== false, endscreenDuration: clamp(x.endscreenDuration, 5, 20, 20) }; }
+  if (settings.cta) { const x = { ...s.cta, ...settings.cta }; s.cta = { enabled: x.enabled !== false, reminders: x.reminders !== false, endscreen: x.endscreen !== false, endscreenDuration: clamp(x.endscreenDuration, 5, 20, 20), every: pick(Number(x.every), [2, 3, 4], 3) }; }
+  if (settings.rhythm) s.rhythm = { seconds: pick(Number(settings.rhythm.seconds), [3, 4, 5], 4) };
   if (settings.recording) { const x = { ...s.recording, ...settings.recording }; s.recording = { continuous: x.continuous !== false, autoStop: x.autoStop !== false }; }
   if (youtube) {
     project.youtube = { ...project.youtube, title: text(youtube.title ?? project.youtube.title, 100).trim(),
@@ -614,7 +620,19 @@ async function joinTake(root, { id, source, cut, takeId }, media = require('./me
 }
 
 /** Copia MP4 indexada (H.264 CFR 30 FPS + AAC 48 kHz) para buscar con precisión y exportar. */
-async function prepareMaster(root, { id, sectionId }, signal, media = require('./media.cjs')) {
+// Copias MP4 en preparación: una segunda petición para la misma toma espera a la primera
+// (el piloto, la exportación y la cola de fondo pueden pedirla a la vez).
+const mastering = new Map();
+function prepareMaster(root, { id, sectionId }, signal, media = require('./media.cjs')) {
+  const s = section(read(root, id), sectionId);
+  const key = root + '|' + id + '|' + sectionId + '|' + (s.take?.id || '');
+  if (mastering.has(key)) return mastering.get(key);
+  const task = prepareMasterNow(root, { id, sectionId }, signal, media).finally(() => mastering.delete(key));
+  mastering.set(key, task);
+  return task;
+}
+
+async function prepareMasterNow(root, { id, sectionId }, signal, media) {
   let project = read(root, id);
   let s = section(project, sectionId);
   if (!s.take) throw Error('La sección no tiene grabación');
@@ -830,6 +848,7 @@ function importBackup(root, { file }) {
 }
 
 module.exports = {
+  EFFECTS,
   splitParts, sameGroup,
   DIR, LAYOUTS, BACKGROUNDS, MOODS, SOUNDS, SUB_STYLES, FRAME, frame,
   projectDir, resolveFile, listProjects, createProject, getProject, renameProject, deleteProject, write, read,

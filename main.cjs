@@ -258,7 +258,11 @@ app.whenReady().then(()=>{
   mobileRecording.install({app,root:ROOT,register,safeStorage,clipboard});
   workflow.installWorkflow({app,shell,dialog,safeStorage,root:ROOT,window:()=>win,register,runMedia,send:broadcast});
   // Apartado 3 · Videos largos directos (módulo independiente).
-  directLong.install({app,root:ROOT,register,dialog,shell,clipboard,safeStorage,window:()=>win});
+  // Motor de animación de fotos (lápiz, pintura, profundidad…) también para los videos largos.
+  const animation=async signal=>app.isPackaged
+    ? {exe:path.join(process.resourcesPath,'animation','records-animation.exe'),args:[]}
+    : require('./backend/source-animation.cjs').sourceAnimation(__dirname,path.join(app.getPath('userData'),'motor-animacion'),signal);
+  directLong.install({app,root:ROOT,register,dialog,shell,clipboard,safeStorage,window:()=>win,animation});
 
   register('review:export',async x=>{
     if(activeJob)throw Error('Hay otra operación multimedia en curso');

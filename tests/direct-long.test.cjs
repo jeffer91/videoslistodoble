@@ -360,6 +360,91 @@ test('exportación: las subsecciones aprobadas se unen solo al final, sin cartel
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
+// ── Edición automática: ritmo, imágenes en movimiento y vista previa ─────
+const rhythm = require('../backend/direct-rhythm.cjs');
+const motion = require('../backend/direct-motion.cjs');
+const sharpLib = require('sharp');
+const ENGINE = require('node:child_process').spawnSync(process.env.RECORDS_PYTHON || 'python3', ['-c', 'import cv2, numpy'], { encoding: 'utf8' }).status === 0;
+const engine = async () => ({ exe: process.env.RECORDS_PYTHON || 'python3', args: [path.join(__dirname, '..', 'animation', 'worker.py')] });
+
+test('ritmo: nunca más de N s sin cambio, ninguna imagen repetida y siempre en movimiento', () => {
+  const img = (id, tags = []) => ({ id, tags, source: {} });
+  const words = Array.from({ length: 120 }, (_, k) => ({ text: 'p', start: k * 0.5, end: k * 0.5 + 0.4 }));
+  const mk = (id, layouts, imageIds, extra = {}) => ({ id, text: 'Messi y Cristiano', imageIds, audio: { mood: 'auto' }, cuts: [{ start: 5, end: 7 }],
+    take: { id: 't' + id, duration: 60 }, transcript: { takeId: 't' + id, words }, layouts, ...extra });
+  const s1 = mk('a', [{ id: 'l1', start: 0, end: 30, layout: 'A', source: 'auto' }, { id: 'l2', start: 30, end: 60, layout: 'B', imageId: 'i1', source: 'auto', reason: 'Menciona a Messi' }], ['i1', 'i2', 'i3', 'i4']);
+  const s2 = mk('b', [{ id: 'm1', start: 0, end: 60, layout: 'A', source: 'auto' }], ['i2', 'i5']);
+  s1.text = 'Messi en Barcelona';
+  const project = { settings: { rhythm: { seconds: 4 } }, images: ['i1', 'i2', 'i3', 'i4', 'i5', 'i6'].map(i => img(i, i === 'i6' ? ['cristiano'] : [])), sections: [s1, s2] };
+  s1.layouts = rhythm.apply(project, s1).layouts;
+  const r2 = rhythm.apply(project, s2);
+  s2.layouts = r2.layouts;
+  for (const s of [s1, s2]) {
+    assert.ok(rhythm.longestStill(s) <= 4.05, 'Tramo más largo ' + rhythm.longestStill(s));
+    for (let i = 1; i < s.layouts.length; i++) {
+      const a = s.layouts[i - 1], b = s.layouts[i];
+      assert.ok(a.layout !== b.layout || (a.imageId || null) !== (b.imageId || null) || a.punch !== b.punch, 'Dos trozos seguidos iguales en ' + a.start);
+    }
+    const effects = s.layouts.filter(l => l.imageId).map(l => l.effect);
+    assert.ok(effects.every(Boolean), 'Toda imagen lleva movimiento');
+    for (let i = 1; i < effects.length; i++) assert.notEqual(effects[i], effects[i - 1], 'Efectos seguidos distintos');
+  }
+  const used1 = new Set(s1.layouts.map(l => l.imageId).filter(Boolean)), used2 = new Set(s2.layouts.map(l => l.imageId).filter(Boolean));
+  assert.deepEqual([...used1].filter(i => used2.has(i)), [], 'Ninguna imagen se repite entre secciones');
+  assert.ok(used2.has('i5') && used2.has('i6'), 'Usa sus fotos y las etiquetadas con lo que se dice: ' + [...used2]);
+  assert.ok(s1.layouts.some(l => l.effect === 'profundidad' || l.effect === 'destacado'), 'El jugador mencionado lleva profundidad o destacado');
+  assert.ok(s1.layouts.some(l => l.effect === 'lapiz' || l.effect === 'pintura'), 'Una imagen dibujada por sección');
+  assert.ok(s2.layouts.some(l => l.punch > 1), 'Sin imágenes suficientes, zoom a la cara en vez de repetir');
+  // Lo hecho a mano se respeta.
+  const manual = mk('c', [{ id: 'x', start: 0, end: 60, layout: 'A', source: 'manual' }], []);
+  assert.equal(rhythm.apply({ ...project, sections: [manual] }, manual).changed, false);
+  const sum = rhythm.summary(project);
+  assert.ok(sum.longest <= 4.05 && sum.repeated === 0 && sum.images >= 4);
+});
+
+test('exportación: imágenes en movimiento, zoom a la cara y vista previa que no cuenta como exportación', { timeout: 600000 }, async () => {
+  const root = tempRoot();
+  try {
+    const file = path.join(root, 'toma.webm');
+    await makeTake(file, 6);
+    const p = directStore.createProject(root, { title: 'Ritmo' });
+    let project = directStore.importScript(root, { id: p.id, text: 'SECCIÓN 01 · PRUEBA\n\nTexto.' });
+    const sec = project.sections[0];
+    const draft = await addTake(root, p.id, sec.id, file);
+    await directStore.commitTake(root, { id: p.id, takeId: draft.id });
+    const photo = await sharpLib({ create: { width: 1600, height: 900, channels: 3, background: '#224488' } })
+      .composite([{ input: Buffer.from('<svg width="1600" height="900"><circle cx="300" cy="300" r="200" fill="#ffcc00"/><rect x="1000" y="500" width="400" height="300" fill="#ff3355"/></svg>') }]).png().toBuffer();
+    const saved = await directStore.saveImage(root, p.id, photo, { name: 'Foto', source: { provider: 'prueba' } });
+    const effect = ENGINE ? 'pintura' : 'pan';
+    directStore.saveSettings(root, { id: p.id, settings: { transitions: { enabled: false }, cta: { enabled: false, endscreen: false }, music: { enabled: false } } });
+    directStore.updateSection(root, { id: p.id, sectionId: sec.id, patch: { layouts: [
+      { start: 0, end: 2, layout: 'A', punch: 1.3, source: 'auto' },
+      { start: 2, end: 6, layout: 'D', imageId: saved.image.id, effect, source: 'auto' }] } });
+    const entry = await render.exportProject(root, p.id, { preview: true, animation: ENGINE ? engine : null, send: () => {} });
+    project = directStore.read(root, p.id);
+    assert.equal(project.exports.length, 0, 'La vista previa no es una exportación');
+    assert.ok(project.preview && /^Vista previa\//.test(project.preview.file));
+    const output = directStore.resolveFile(root, p.id, project.preview.file);
+    assert.ok(fs.existsSync(output) && entry.preview);
+    // La imagen se mueve: dos fotogramas de la parte con imagen son distintos.
+    const frameAt = async t => {
+      const out = path.join(root, 'f' + t + '.png');
+      await media.command(media.toolPath('ffmpeg'), ['-hide_banner', '-loglevel', 'error', '-y', '-ss', String(t), '-i', output, '-frames:v', '1', out]);
+      return sharpLib(out).resize(96, 54).raw().toBuffer();
+    };
+    const [a, b] = [await frameAt(2.6), await frameAt(5.4)];
+    const diff = a.reduce((n, v, i) => n + Math.abs(v - b[i]), 0) / a.length;
+    assert.ok(diff > 2, 'La imagen no está quieta (diferencia ' + diff.toFixed(2) + ')');
+    if (ENGINE) assert.ok(motion.cached(root, directStore.resolveFile(root, p.id, project.images[0].file), 'pintura', 4), 'Clip pintado en caché');
+    // Una segunda vista previa reemplaza a la primera.
+    await new Promise(r => setTimeout(r, 1100));
+    await render.exportProject(root, p.id, { preview: true, send: () => {} });
+    const again = directStore.read(root, p.id);
+    assert.notEqual(again.preview.file, project.preview.file);
+    assert.ok(!fs.existsSync(output), 'La vista previa anterior se borra');
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
 test('proyectos importados antes: las secciones sin grabar se separan en subsecciones', () => {
   const root = tempRoot();
   try {

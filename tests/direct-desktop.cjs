@@ -143,7 +143,33 @@ async function run() {
     assert.equal(await page.evaluate(() => window.DirectLong.call('take.pending', { id: window.DirectLong.state.project.id }).then(l => l.length)), 0, 'Sin borradores sobrantes');
 
     // Edición con propuesta inteligente.
+    // Edición sencilla: «Editar automáticamente» lo hace todo y deja una vista previa del video completo.
     await page.getByRole('button', { name: '3 · Edición' }).click();
+    await page.getByRole('button', { name: '✨ Editar automáticamente' }).click();
+    await page.waitForFunction(() => document.querySelector('#rv-video') || !window.DirectReview.busy(), null, { timeout: 300000 });
+    if (!(await page.locator('#rv-video').count())) throw Error('Sin vista previa: ' + await page.locator('#toast').innerText().catch(() => ''));
+    const edited = await page.evaluate(() => window.DirectLong.state.project);
+    assert.equal(edited.exports.length, 0, 'La vista previa no es una exportación');
+    assert.ok(edited.preview?.file, 'Hay vista previa');
+    assert.ok(edited.sections.every(x => x.layouts.length), 'Todas las partes tienen composición');
+    for (const step of ['② Imágenes', '③ Diversión', '④ Música', '⑤ Exportar', '① Limpiar']) {
+      await page.getByRole('button', { name: step }).click();
+      await page.locator('#rv-panel h2').waitFor();
+    }
+    await page.getByRole('button', { name: 'Locutor' }).click();
+    await page.waitForFunction(() => window.DirectLong.state.project.settings.voice.profile === 'locutor');
+    await page.getByRole('button', { name: '⑤ Exportar' }).click();
+    await page.locator('.rv-checks').getByText(/Tramo más largo sin cambios/).waitFor();
+    await page.locator('.rv-stale').waitFor();
+    // Volver a grabar desde la edición lleva a la parte que se está viendo.
+    await page.evaluate(() => { const v = document.querySelector('#rv-video'); v.currentTime = Math.min(v.duration - 0.5, 6); });
+    await page.waitForFunction(() => document.querySelector('#rv-video').currentTime > 5);
+    await page.getByRole('button', { name: '🎙 Volver a grabar esta parte' }).click();
+    await page.locator('#dl-live').waitFor();
+    assert.equal(await page.evaluate(() => window.DirectLong.state.tab), 'grabacion');
+    // El editor detallado sigue en «Ajuste fino».
+    await page.getByRole('button', { name: '3 · Edición' }).click();
+    await page.getByRole('button', { name: 'Ajuste fino' }).click();
     await page.locator('#ed-canvas').waitFor();
     await page.locator('.dl-sections button').nth(1).click();
     await page.getByRole('button', { name: 'Proponer composición' }).click();

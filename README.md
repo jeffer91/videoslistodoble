@@ -102,7 +102,15 @@ Este apartado sirve para documentales, historias y análisis de varios minutos g
    - **B · Seguimiento por voz**: avanza mientras hablas. Con Whisper instalado, recoloca la posición también cuando repites una frase.
    Cada sección guarda una sola toma. Si grabas otra, la anterior se conserva hasta que la nueva queda verificada.
    **Subsecciones para tomas cortas**: si una sección es larga, divídela en el guion con líneas `▸ SUBSECCIÓN 1.1 · PAPÁ Y MAMÁ`, `▸ SUBSECCIÓN 1.2 · LOS HERMANOS`… (1.x en la sección 01, 2.x en la 02). Al aplicar el guion, cada subsección queda como una parte propia, agrupada bajo su sección: la grabas, la apruebas, la limpias de ruido y la editas (imágenes, cortes, composición, subtítulos) **por separado**, y puedes repetir cualquiera sin tocar las demás. Nada se une mientras grabas ni editas: las partes se juntan solo al **exportar**, una detrás de otra, con una sola transición, un solo capítulo y la música continua de su sección. El título de la subsección no se lee ni sale en el video.
-4. En **Edición**, cambia la distribución en cualquier momento de la toma:
+4. En **Edición**, pulsa **✨ Editar automáticamente** y la app lo hace todo sola:
+   - quita silencios y repeticiones, y limpia la voz;
+   - aplica el **ritmo**: nunca más de 3, 4 o 5 s (Intenso, Normal o Tranquilo) sin un cambio en pantalla;
+   - pone imágenes distintas (ninguna se repite en el video) y **siempre en movimiento** (acercar, alejar, paneo, lápiz, pintura, profundidad 2.5D, jugador destacado e impacto) y, si faltan fotos, zooms a tu cara;
+   - añade transiciones con narrador, **Suscríbete** cada 2, 3 o 4 minutos, música y subtítulos;
+   - prepara una **vista previa del video completo**.
+
+   Después revisas en 5 pasos (**Limpiar → Imágenes → Diversión → Música → Exportar**). Cada paso es una lista de lo que hizo la app, con ✓ dejar, ✗ quitar y ✎ cambiar; al tocar un momento, el video salta ahí. **🎙 Volver a grabar esta parte** y **🎙 Regrabar desde aquí** te llevan a grabar lo que no te gustó. Tras aprobar, la app vuelve a editar solo esa parte. Nada se exporta hasta que lo pidas.
+   En **Ajuste fino** queda el editor detallado, donde cambias la distribución en cualquier momento de la toma:
    - A · presentador grande;
    - B · presentador e imagen;
    - C · presentador en una esquina;

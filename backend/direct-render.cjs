@@ -15,6 +15,7 @@ const Layout = require('../renderer/direct-layout.js');
 const graphics = require('./direct-graphics.cjs');
 const audio = require('./direct-audio.cjs');
 const narrator = require('./direct-narrator.cjs');
+const motion = require('./direct-motion.cjs');
 const captions = require('./direct-captions.cjs');
 const intel = require('./direct-intel.cjs');
 const directStore = require('./direct-store.cjs');
@@ -135,6 +136,21 @@ function imageFile(root, project, imageId) {
   return image ? directStore.resolveFile(root, project.id, image.file) : null;
 }
 
+/**
+ * Movimiento de cámara sobre una foto (acercar, alejar, paneo) continuo entre
+ * los trozos de un mismo tramo: p0→p1 es el avance dentro del tramo completo.
+ * Se amplía al doble antes de zoompan para evitar temblores.
+ */
+function cameraMove(effect, w, h, p0, p1, frames, index = 0) {
+  const kind = ['in', 'out', 'pan', 'pan-r'].includes(effect) ? effect : (index % 2 ? 'pan' : 'in');
+  const n = Math.max(1, frames);
+  const p = '(' + p0.toFixed(5) + '+' + (p1 - p0).toFixed(5) + '*on/' + n + ')';
+  const zoom = kind === 'in' ? '1+0.16*' + p : kind === 'out' ? '1.16-0.16*' + p : '1.14';
+  const x = kind === 'pan' ? '(iw-iw/zoom)*' + p : kind === 'pan-r' ? '(iw-iw/zoom)*(1-' + p + ')' : 'iw/2-(iw/zoom/2)';
+  return 'scale=' + 2 * w + ':' + 2 * h + ':force_original_aspect_ratio=increase,crop=' + 2 * w + ':' + 2 * h + ',setsar=1,' +
+    "zoompan=z='" + zoom + "':x='" + x + "':y='ih/2-(ih/zoom/2)':d=" + (n + 2) + ':s=' + w + 'x' + h + ':fps=' + FPS;
+}
+
 async function backgroundFor(root, project, segment) {
   const style = segment.background || project.settings.background.style;
   const own = !segment.background && project.settings.background.imageId && imageFile(root, project, project.settings.background.imageId);
@@ -159,11 +175,16 @@ async function renderSegment(ctx, section, segment, index, output, outStart = nu
   let last = 'base';
   if (box.image && hasImage) {
     const w = box.image.w, h = box.image.h;
-    const zoom = segment.zoom === false ? 1 : 1.08;
-    const bw = Math.ceil(w * zoom / 2) * 2, bh = Math.ceil(h * zoom / 2) * 2;
-    graph.push(still(image, 'scale=' + bw + ':' + bh + ':force_original_aspect_ratio=increase,crop=' + bw + ':' + bh + ',setsar=1') + ',' +
-      'crop=' + w + ':' + h + ':x=\'(iw-ow)*' + (index % 2 ? '(1-t/' + length.toFixed(3) + ')' : 't/' + length.toFixed(3)) + '\':y=\'(ih-oh)/2\'' +
-      (box.image.radius ? ',format=yuva420p[imgc];' + still(await graphics.mask(root, w, h, box.image.radius), 'format=gray,scale=' + w + ':' + h) + '[imgm];[imgc][imgm]alphamerge[img]' : '[img]'));
+    // Ninguna imagen queda quieta: clip animado (lápiz, pintura, profundidad…) o movimiento de cámara.
+    const span = Math.max(0.1, (segment.end ?? start + length) - (segment.start ?? start));
+    const p0 = Math.min(1, Math.max(0, (start - (segment.start ?? start)) / span)), p1 = Math.min(1, p0 + length / span);
+    const clip = motion.cached(root, image, segment.effect, span);
+    let source;
+    if (clip) {
+      const offset = Math.max(0, Math.min(p0 * span, (await media.probe(clip)).duration - length - 0.05));
+      source = '[' + add(['-ss', offset.toFixed(3), '-t', (length + 0.5).toFixed(3), '-i', clip]) + ':v]fps=' + FPS + ',scale=' + w + ':' + h + ':force_original_aspect_ratio=increase,crop=' + w + ':' + h + ',setsar=1';
+    } else source = '[' + add(['-i', image]) + ':v]' + cameraMove(segment.effect, w, h, p0, p1, segment.frames ?? Math.round(length * FPS), index);
+    graph.push(source + (box.image.radius ? ',format=yuva420p[imgc];' + still(await graphics.mask(root, w, h, box.image.radius), 'format=gray,scale=' + w + ':' + h) + '[imgm];[imgc][imgm]alphamerge[img]' : '[img]'));
     graph.push('[' + last + '][img]overlay=' + box.image.x + ':' + box.image.y + ':shortest=0[withimg]');
     last = 'withimg';
   }
@@ -171,7 +192,10 @@ async function renderSegment(ctx, section, segment, index, output, outStart = nu
     const p = box.presenter;
     const take = add(['-ss', start.toFixed(3), '-t', (length + 0.5).toFixed(3), '-i', master]);
     const maskFile = await graphics.mask(root, p.size, p.size, box.radius);
-    graph.push('[' + take + ':v]fps=' + FPS + ',scale=' + p.size + ':' + p.size + ',setsar=1,format=yuva420p[pv]',
+    // Zoom a la cara: recorte centrado algo arriba (donde está el rostro).
+    const punch = Math.min(1.5, Math.max(1, Number(segment.punch) || 1));
+    const zoomFace = punch > 1.001 ? 'crop=iw/' + punch.toFixed(3) + ':ih/' + punch.toFixed(3) + ':(iw-iw/' + punch.toFixed(3) + ')/2:(ih-ih/' + punch.toFixed(3) + ')*0.3,' : '';
+    graph.push('[' + take + ':v]fps=' + FPS + ',' + zoomFace + 'scale=' + p.size + ':' + p.size + ',setsar=1,format=yuva420p[pv]',
       still(maskFile, 'format=gray,scale=' + p.size + ':' + p.size) + '[pm]', '[pv][pm]alphamerge[pres]',
       '[' + last + '][pres]overlay=' + p.x + ':' + p.y + ':eof_action=repeat[withp]');
     last = 'withp';
@@ -354,7 +378,13 @@ function safeName(title) {
 }
 
 /** Exporta el proyecto completo. `send` recibe el progreso. */
-async function exportProject(root, id, { quality = 'final', signal = new AbortController().signal, send = () => {} } = {}, media = require('./media.cjs')) {
+/**
+ * Exporta el video. Con `preview` se hace un borrador rápido para revisar en la
+ * edición: no cuenta como exportación ni se publica (se reemplaza cada vez).
+ * `animation` es el motor de las imágenes animadas (lápiz, pintura, profundidad…).
+ */
+async function exportProject(root, id, { quality = 'final', signal = new AbortController().signal, send = () => {}, animation = null, preview = false } = {}, media = require('./media.cjs')) {
+  if (preview) quality = 'draft';
   let project = directStore.read(root, id);
   const { pieces, missing } = plan(project);
   if (!pieces.length) throw Error('Graba al menos una sección para exportar');
@@ -368,6 +398,7 @@ async function exportProject(root, id, { quality = 'final', signal = new AbortCo
   const narration = await narrator.prepare(root, id, { signal, send }, media);
   if (narration.warning) send({ stage: 'prepare', percent: 5, message: narration.warning, warning: narration.warning });
   project = directStore.read(root, id);
+  if (animation) await motion.prepareProject(root, project, imageId => imageFile(root, project, imageId), animation, { signal, send, media });
   const fresh = plan(project).pieces;
   const temp = media.temporary(root);
   const ctx = { root, project, media, signal, quality, temp, counter: 0,
@@ -445,7 +476,7 @@ async function exportProject(root, id, { quality = 'final', signal = new AbortCo
     send({ stage: 'mux', percent: 95, message: 'Escribiendo el MP4 final' });
     const stamp = new Date().toISOString().replace(/[:T]/g, '-').slice(0, 16);
     const name = safeName(project.title) + (quality === 'draft' ? '-borrador-' : '-') + stamp + '.mp4';
-    const relative = 'Exportaciones/' + name;
+    const relative = preview ? 'Vista previa/vista-previa-' + Date.now() + '.mp4' : 'Exportaciones/' + name;
     const destination = directStore.resolveFile(root, id, relative);
     fs.mkdirSync(path.dirname(destination), { recursive: true });
     const partial = destination.replace(/\.mp4$/, '.parcial.mp4');
@@ -473,6 +504,17 @@ async function exportProject(root, id, { quality = 'final', signal = new AbortCo
       size: fs.statSync(destination).size, chapters: chapters.chapters.map(({ sectionId, group, ...c }) => c), chaptersText: chapters.text, chaptersValid: chapters.valid,
       chapterProblems: chapters.problems, missing, burnedSubtitles: Boolean(project.settings.subtitles.enabled && project.settings.subtitles.burn),
       ctas: ctaCount, pieces: timeline.map(t => ({ kind: t.kind, sectionId: t.section.id, start: t.start, duration: t.duration })) };
+    if (preview) {
+      // La vista previa no es una exportación: se guarda aparte y reemplaza a la anterior.
+      const latest = directStore.read(root, id);
+      const old = latest.preview?.file;
+      latest.preview = { file: relative, at: new Date().toISOString(), duration: info.duration, pieces: entry.pieces, chapters: entry.chapters, fingerprint: require('./direct-rhythm.cjs').fingerprint(project) };
+      directStore.write(root, latest);
+      if (old && old !== relative) fs.rmSync(directStore.resolveFile(root, id, old), { force: true });
+      for (const ext of ['.capitulos.txt', '.srt']) fs.rmSync(destination.replace(/\.mp4$/, ext), { force: true });
+      send({ stage: 'done', percent: 100, message: 'Vista previa lista' });
+      return { ...entry, preview: true };
+    }
     if (quality === 'final') {
       send({ stage: 'review', percent: 98, message: 'Revisión final del video' });
       entry.review = await auto.review(root, directStore.read(root, id), entry, destination, media).catch(error => ({ ok: true, items: [{ level: 'info', text: 'No se pudo completar la revisión: ' + error.message }] }));

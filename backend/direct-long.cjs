@@ -19,6 +19,7 @@ const { createYouTube } = require('./direct-youtube.cjs');
 const auto = require('./direct-auto.cjs');
 const Layout = require('../renderer/direct-layout.js');
 const library = require('./direct-library.cjs');
+const rhythm = require('./direct-rhythm.cjs');
 
 const TYPES = { '.webm': 'video/webm', '.mp4': 'video/mp4', '.m4a': 'audio/mp4', '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.ogg': 'audio/ogg', '.flac': 'audio/flac', '.aac': 'audio/aac',
   '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.srt': 'text/plain; charset=utf-8', '.txt': 'text/plain; charset=utf-8' };
@@ -42,7 +43,7 @@ function streamFile(file, request) {
   return new Response(body, { status, headers });
 }
 
-function install({ app, root, register, dialog, shell, clipboard, safeStorage, window }) {
+function install({ app, root, register, dialog, shell, clipboard, safeStorage, window, animation = null }) {
   const media = require('./media.cjs');
   const send = detail => { const win = window(); if (win && !win.isDestroyed()) win.webContents.send('direct:progress', detail); };
   const clients = require('./network-clients.cjs');
@@ -160,6 +161,44 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
     }
   }
 
+  /**
+   * Varias fotos distintas de un mismo tema (para no repetir ninguna en el
+   * video): primero de tu biblioteca y luego de Wikimedia Commons (licencia libre).
+   */
+  async function imagesFor(id, query, count, notes) {
+    const found = [];
+    let project = directStore.read(root, id);
+    const have = new Set(project.images.map(i => i.libraryId).filter(Boolean));
+    for (const own of library.find(root, query, [...have]).slice(0, count)) found.push(await fromLibrary(id, own, [query]));
+    if (found.length >= count) return found.filter(Boolean);
+    try {
+      const results = (await intel.searchImages(query, { limit: count + 6 })).results;
+      project = directStore.read(root, id);
+      const known = new Set(project.images.flatMap(i => [i.source?.pageUrl, i.source?.title, i.name]).filter(Boolean));
+      for (const best of results) {
+        if (found.length >= count) break;
+        if (known.has(best.pageUrl) || known.has(best.title)) continue;
+        const { buffer, item } = await intel.downloadImage({ title: best.title }).catch(() => ({}));
+        if (!buffer) continue;
+        const source = { provider: item.provider, title: item.title, pageUrl: item.pageUrl, author: item.author, license: item.license, licenseUrl: item.licenseUrl,
+          restrictions: item.restrictions, attribution: intel.attribution(item), query, year: item.year };
+        const entry = await library.add(root, buffer, { name: item.title, tags: [query], source }).catch(() => null);
+        const saved = await directStore.saveImage(root, id, buffer, { name: item.title, source });
+        const latest = saved.project;
+        const image = latest.images.find(i => i.id === saved.image.id);
+        image.tags = [query];
+        if (entry) image.libraryId = entry.id;
+        directStore.write(root, latest);
+        known.add(item.pageUrl); known.add(item.title);
+        found.push(image);
+      }
+      if (!found.length) notes.push('Sin foto libre para «' + query + '»');
+    } catch (error) {
+      notes.push('Imágenes de internet no disponibles (' + String(error.message).slice(0, 80) + ')');
+    }
+    return found.filter(Boolean);
+  }
+
   // ── Piloto automático ───────────────────────────────────────────────────
   const pilot = { queue: [], running: false, current: null };
   function queuePilot(id, sectionId) {
@@ -219,10 +258,17 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
       const spoken = section.transcript?.takeId === section.take.id ? section.transcript.words.map(w => w.text).join(' ') : '';
       const names = intel.entities(Layout.stripMarks(section.text) + ' ' + spoken).filter(e => e.known && e.type !== 'competicion');
       for (const e of names) if (!queries.some(q => Layout.normalize(q).includes(Layout.normalize(e.name)))) queries.push(e.name);
+      // Hacen falta muchas fotos distintas: una nueva cada ~2 cambios de ritmo.
+      const seconds = project.settings.rhythm?.seconds || 4;
+      const length = Layout.keptDuration(section.cuts, section.take.duration);
+      const target = Math.min(24, Math.max(3, Math.ceil(length / (seconds * 2))));
+      const have = section.imageIds.length;
       const ids = [];
-      for (const query of queries.slice(0, 6)) {
-        const image = await imageFor(id, query, notes);
-        if (image) ids.push(image.id);
+      const topics = queries.slice(0, 8);
+      for (const [i, query] of topics.entries()) {
+        const want = Math.ceil(Math.max(0, target - have - ids.length) / (topics.length - i));
+        if (want <= 0) { const image = await imageFor(id, query, notes); if (image) ids.push(image.id); continue; }
+        for (const image of await imagesFor(id, query, want, notes)) ids.push(image.id);
       }
       for (const m of marks.filter(x => x.type === 'dato')) {
         const stat = auto.markStat(m.value);
@@ -245,7 +291,12 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
       project = stats.project;
       section = project.sections.find(s => s.id === sectionId);
       const proposal = intel.propose(project, section, { statImages: stats.map });
-      directStore.updateSection(root, { id, sectionId, patch: { layouts: auto.applyMarks(project, section, proposal.layouts) } });
+      project = directStore.updateSection(root, { id, sectionId, patch: { layouts: auto.applyMarks(project, section, proposal.layouts) } });
+      // Ritmo: nunca más de 3-5 s sin un cambio, imágenes sin repetir y siempre en movimiento.
+      section = project.sections.find(s => s.id === sectionId);
+      const paced = rhythm.apply(project, section, { sectionIndex: project.sections.indexOf(section) });
+      if (paced.changed) directStore.updateSection(root, { id, sectionId, patch: { layouts: paced.layouts } });
+      notes.push(...paced.notes);
     } else notes.push('Se respetó tu composición manual');
     const directives = auto.sectionDirectives(section);
     const patch = {};
@@ -510,11 +561,49 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
       const controller = new AbortController();
       exportJob = controller;
       try {
-        return await render.exportProject(root, id, { quality: quality === 'draft' ? 'draft' : 'final', signal: controller.signal,
+        return await render.exportProject(root, id, { quality: quality === 'draft' ? 'draft' : 'final', signal: controller.signal, animation,
           send: detail => send({ kind: 'export', id, ...detail }) }, media);
       } finally { exportJob = null; }
     },
     'export.cancel': () => { exportJob?.abort(); return true; },
+    // Vista previa rápida del video completo para revisar en la edición (no es una exportación).
+    'preview.render': async ({ id }) => {
+      if (exportJob) throw Error('Ya hay una exportación o vista previa en curso');
+      const controller = new AbortController();
+      exportJob = controller;
+      try {
+        return await render.exportProject(root, id, { preview: true, signal: controller.signal, animation, send: detail => send({ kind: 'preview', id, ...detail }) }, media);
+      } finally { exportJob = null; }
+    },
+    /**
+     * «Editar automáticamente»: limpia, compone con ritmo, pone transiciones,
+     * Suscríbete, música y subtítulos en todas las partes grabadas, y prepara la
+     * vista previa. Lo hecho a mano se respeta.
+     */
+    'edit.auto': async ({ id, seconds }) => {
+      // Si el piloto está procesando una toma recién grabada, se espera a que termine.
+      while (pilot.running) await new Promise(r => setTimeout(r, 500));
+      let project = directStore.read(root, id);
+      if (!project.sections.some(s => s.take)) throw Error('Graba al menos una parte');
+      directStore.saveSettings(root, { id, settings: {
+        ...(seconds ? { rhythm: { seconds } } : {}),
+        music: { enabled: true }, subtitles: { enabled: true, burn: true }, transitions: { enabled: true, narrator: true },
+        cta: { enabled: true, reminders: true }, autopilot: { enabled: true, images: true, cuts: true } } });
+      project = directStore.read(root, id);
+      // Rehacer lo automático (lo manual se respeta dentro del piloto).
+      for (const s of project.sections) if (s.take && s.layouts.every(l => l.source === 'auto')) directStore.updateSection(root, { id, sectionId: s.id, patch: { layouts: [] } });
+      const recorded = directStore.read(root, id).sections.filter(s => s.take);
+      for (const [i, s] of recorded.entries()) {
+        send({ kind: 'edit', id, state: 'working', percent: Math.round(70 * i / recorded.length), message: 'Editando ' + (i + 1) + '/' + recorded.length + ' · «' + (s.part ? s.title + ' ' + s.part.label : s.title) + '»' });
+        await autopilotSection(id, s.id);
+      }
+      send({ kind: 'edit', id, state: 'working', percent: 75, message: 'Preparando la vista previa del video completo' });
+      const preview = await handlers['preview.render']({ id });
+      const latest = directStore.read(root, id);
+      send({ kind: 'edit', id, state: 'listo', percent: 100, message: 'Edición automática lista: revisa y cambia lo que quieras', project: latest });
+      return { project: latest, preview, summary: rhythm.summary(latest) };
+    },
+    'edit.summary': ({ id }) => rhythm.summary(directStore.read(root, id)),
     'export.plan': ({ id }) => {
       const project = directStore.read(root, id);
       const { pieces, missing } = render.plan(project);

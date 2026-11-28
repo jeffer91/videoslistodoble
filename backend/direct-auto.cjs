@@ -178,7 +178,7 @@ function plannedCtas(project, outputStarts = null) {
     for (const manual of section.ctas || []) push(section, { ...manual, text: manual.type === 'comentar' ? manual.text || ask : '', source: 'manual' });
     for (const item of bySection[section.id] || []) item.end = Math.min(duration, item.start + CTA_LENGTH[item.type]);
   }
-  // Recordatorios automáticos: uno hacia el minuto 1:30 y otro al final.
+  // Recordatorios automáticos: Suscríbete periódico y, al final, comenta o like.
   if (settings.reminders !== false && outputStarts) {
     const recorded = project.sections.filter(s => s.take);
     const near = (type, at) => all.some(c => c.type === type && Math.abs((outputStarts[c.sectionId] ?? 0) + c.start - at) < 45);
@@ -193,7 +193,11 @@ function plannedCtas(project, outputStarts = null) {
       }
     };
     const total = recorded.length ? (outputStarts[recorded.at(-1).id] ?? 0) + recorded.at(-1).take.duration : 0;
-    if (total > 70 && !near('suscribir', 90)) place('suscribir', Math.min(90, total * 0.25), '');
+    // Suscríbete: el primero a los ~40 s (ya enganchado) y luego cada 2, 3 o 4 min, sin pisar los dichos en voz.
+    if (total > 70) {
+      const every = [2, 3, 4].includes(Number(settings.every)) ? Number(settings.every) * 60 : 180;
+      for (let at = 40; at < total - 45; at += every) if (!near('suscribir', at)) place('suscribir', at, '');
+    }
     const finalType = ask ? 'comentar' : 'like';
     if (total > 25 && !near(finalType, total - 18)) place(finalType, Math.max(5, total - 20), ask);
   }

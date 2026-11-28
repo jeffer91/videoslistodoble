@@ -108,8 +108,24 @@
   function after() {
     if (S.page !== 'project') return;
     if (S.tab === 'grabacion') Recorder.mountStage();
-    if (S.tab === 'edicion') window.DirectEditor?.mount(S, { call, refresh, render, toast, section });
+    if (S.tab === 'edicion') {
+      if (S.fine) window.DirectEditor?.mount(S, { call, refresh, render, toast, section });
+      else window.DirectReview?.mount(S, { call, render, toast });
+    }
     if (S.tab === 'guion') loadCards();
+    // «Regrabar desde aquí» desde la edición: se abre la toma en ese segundo y se marca «Bueno hasta aquí».
+    if (S.tab === 'grabacion' && S.resumeAt && S.resumeAt.sectionId === S.sectionId) {
+      const at = S.resumeAt.at;
+      S.resumeAt = null;
+      const details = view().querySelector('details.dl-panel');
+      const video = view().querySelector('#dl-active-video');
+      if (details && video) {
+        details.open = true;
+        const go = () => { video.currentTime = Math.max(1, at); video.addEventListener('seeked', () => Recorder.mark('active').catch(e => toast(e.message, true)), { once: true }); };
+        if (video.readyState >= 1) go(); else video.addEventListener('loadedmetadata', go, { once: true });
+        toast('Activa la cámara y pulsa «● Grabar desde aquí»: se conserva lo anterior.');
+      }
+    }
   }
 
   function storagePanel() {
@@ -157,7 +173,7 @@
     return '<header class="dl-top"><div class="dl-row">' + btn('home', '← Proyectos', 'secondary') + '<div><span class="dl-kicker">VIDEOS LARGOS DIRECTOS</span><h1>' + esc(p.title) + '</h1></div></div>' +
       '<div class="dl-top-meta"><span>' + p.sections.length + ' secciones · ' + recorded + ' grabadas · ' + clock(p.sections.reduce((n, s) => n + (s.take?.duration || 0), 0)) + '</span>' +
       '<span class="dl-save" id="dl-save">' + esc(S.saving || 'Guardado automáticamente') + '</span></div></header>' +
-      '<nav class="dl-tabs">' + TABS.map(([id, text]) => '<button data-dl="tab" data-tab="' + id + '" class="' + (S.tab === id ? 'active' : '') + '">' + text + '</button>').join('') + '</nav>' + pilotBar();
+      '<nav class="dl-tabs">' + TABS.map(([id, text]) => '<button data-dl="tab" data-tab="' + id + '" class="' + (S.tab === id ? 'active' : '') + '">' + text + '</button>').join('') + '</nav>' + (S.tab === 'edicion' && !S.fine ? '' : pilotBar());
   }
 
   function pilotBar() {
@@ -203,7 +219,9 @@
   }
 
   function projectPage() {
-    const body = { guion: scriptTab, grabacion: recordTab, edicion: () => window.DirectEditor ? window.DirectEditor.html(S) : '', audio: audioTab, subtitulos: subtitlesTab, exportar: exportTab }[S.tab]();
+    // Edición sencilla (revisión en 5 pasos) o, si se pide, el editor detallado («Ajuste fino»).
+    const editing = () => S.fine ? '<div class="dl-row"><button class="rv-link" data-dl="rv-back">← Volver a la edición sencilla</button></div>' + (window.DirectEditor ? window.DirectEditor.html(S) : '') : (window.DirectReview ? window.DirectReview.html(S) : '');
+    const body = { guion: scriptTab, grabacion: recordTab, edicion: editing, audio: audioTab, subtitulos: subtitlesTab, exportar: exportTab }[S.tab]();
     return '<div class="dl-shell">' + projectHeader() + body + progressPanel() + '</div>';
   }
 
@@ -990,6 +1008,8 @@
       return;
     }
     if (action === 'yt-check') { await call('youtube.check', { id: S.project.id }); await refresh(); return render(); }
+    if (action === 'rv-back') { S.fine = false; return render(); }
+    if (window.DirectReview?.handles(action)) return window.DirectReview.click(action, target);
     if (window.DirectEditor?.handles(action)) return window.DirectEditor.click(action, target);
   }
 
@@ -1219,6 +1239,8 @@
       return;
     }
     if (detail.id && S.project && detail.id !== S.project.id) return;
+    // Durante «Editar automáticamente» todo el avance va a la barra de la edición sencilla.
+    if ((detail.kind === 'edit' || detail.kind === 'preview' || detail.kind === 'auto') && window.DirectReview?.progress(detail)) return;
     if (detail.kind === 'auto') {
       if (detail.project && S.project) {
         // Solo se actualizan los datos que el piloto cambia; la toma en revisión y los textos abiertos se conservan.

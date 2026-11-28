@@ -65,6 +65,18 @@ test('llamados a la acción: por la voz, por marcas, manuales, recordatorios y d
   assert.deepEqual(auto.plannedCtas(project, {}), {});
 });
 
+test('Suscríbete periódico: a los 40 s y luego cada 2, 3 o 4 minutos', () => {
+  const s1 = { id: 's1', title: 'Largo', text: 'Texto.', take: { id: 'a', duration: 600 }, ctas: [], ctaOff: [], transcript: null };
+  const project = { settings: { cta: { enabled: true, reminders: true, every: 3 } }, sections: [s1] };
+  const at = () => auto.plannedCtas(project, { s1: 0 }).s1.filter(c => c.type === 'suscribir').map(c => Math.round(c.start));
+  assert.deepEqual(at(), [40, 220, 400]);
+  project.settings.cta.every = 2;
+  assert.deepEqual(at(), [40, 160, 280, 400, 520]);
+  // Uno dicho en voz evita el automático cercano.
+  s1.transcript = { takeId: 'a', words: words('Suscríbete ahora', 150) };
+  assert.deepEqual(auto.plannedCtas(project, { s1: 0 }).s1.filter(c => c.type === 'suscribir').map(c => c.source + ':' + Math.round(c.start)), ['automático:40', 'voz:150', 'automático:280', 'automático:400', 'automático:520']);
+});
+
 test('metadatos de YouTube y biblioteca de fotos que aprende', async () => {
   const root = tempRoot();
   try {
