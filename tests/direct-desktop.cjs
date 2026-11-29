@@ -222,10 +222,15 @@ async function run() {
     await page.getByRole('button', { name: '↶ Restaurar este corte' }).click();
     await page.waitForFunction(n => window.DirectLong.state.project.sections[1].cuts.length === n, cutsBefore);
     // Tocar la onda mueve el video en vivo.
-    await page.mouse.click(box.x + box.width * 0.6, box.y + 70);
-    await page.waitForFunction(() => document.querySelector('#rv-live').readyState >= 1);
-    await page.mouse.click(box.x + box.width * 0.6, box.y + 70);
-    await page.waitForFunction(() => document.querySelector('#rv-live').currentTime > 0.5);
+    await page.waitForFunction(() => document.querySelector('#rv-live').readyState >= 1, null, { timeout: 60000 });
+    // La posición de la onda se vuelve a medir (el panel puede haber cambiado de alto).
+    let seeked = false;
+    for (let i = 0; i < 4 && !seeked; i++) {
+      const now = await page.locator('#rv-wave-content').boundingBox();
+      await page.mouse.click(now.x + now.width * 0.6, now.y + Math.min(70, now.height / 2));
+      seeked = await page.waitForFunction(() => document.querySelector('#rv-live').currentTime > 0.5, null, { timeout: 8000 }).then(() => true, () => false);
+    }
+    assert.ok(seeked, 'Tocar la onda mueve el video en vivo: ' + await page.evaluate(() => { const v = document.querySelector('#rv-live'); return v.currentTime + ' rs=' + v.readyState + ' dur=' + v.duration + ' seekable=' + v.seekable.length; }));
     await page.getByRole('button', { name: '🎬 Resultado final' }).click();
     await page.locator('#rv-video').waitFor();
     assert.ok(await page.evaluate(() => Boolean(window.DirectLong.state.project.sections[1].preview?.file)), 'Vista previa de la sección');
