@@ -217,7 +217,10 @@ async function run() {
     await page.getByRole('button', { name: '↷ Rehacer' }).click();
     await page.waitForFunction(n => window.DirectLong.state.project.sections[1].cuts.length === n + 1, cutsBefore);
     // Tocar el corte lo selecciona y «Restaurar este corte» recupera el trozo.
-    const cutBox = await page.locator('#rv-wave .rv-cut-on').last().boundingBox();
+    const manualId = (await cutsOf()).find(c => !c.auto).id;
+    const cutEl = page.locator('#rv-wave [data-cut="' + manualId + '"]');
+    await cutEl.scrollIntoViewIfNeeded();
+    const cutBox = await cutEl.boundingBox();
     await page.mouse.click(cutBox.x + cutBox.width / 2, cutBox.y + 20);
     await page.getByRole('button', { name: '↶ Restaurar este corte' }).click();
     await page.waitForFunction(n => window.DirectLong.state.project.sections[1].cuts.length === n, cutsBefore);
@@ -248,6 +251,7 @@ async function run() {
     const layOf = () => page.evaluate(() => window.DirectLong.state.project.sections[1].layouts.map(l => ({ start: l.start, end: l.end, layout: l.layout, imageId: l.imageId })));
     await page.locator('#rv-wave [data-track="lay"] .rv-blk:not(.rv-blk-filler)').first().waitFor();
     const real = page.locator('#rv-wave [data-track="lay"] .rv-blk:not(.rv-blk-filler)');
+    await real.nth(1).scrollIntoViewIfNeeded();
     const blkBox = await real.nth(1).boundingBox();
     await page.mouse.click(blkBox.x + blkBox.width / 2, blkBox.y + blkBox.height / 2);
     await page.locator('#rv-wave .rv-blkbar').waitFor();
@@ -274,10 +278,12 @@ async function run() {
     const dur = await page.evaluate(() => window.DirectLong.state.project.sections[1].take.duration);
     await page.mouse.move(trayBox.x + trayBox.width / 2, trayBox.y + trayBox.height / 2);
     await page.mouse.down();
-    await page.mouse.move(content.x + content.width * 0.7, track.y + track.height / 2, { steps: 10 });
+    const view = await page.locator('#rv-wave-scroll').boundingBox();
+    const dropX = Math.min(content.x + content.width * 0.7, view.x + view.width - 30);
+    await page.mouse.move(dropX, track.y + track.height / 2, { steps: 10 });
     assert.ok(await page.locator('#rv-tray-ghost').count() === 1, 'La foto sigue al ratón');
     await page.mouse.up();
-    const dropAt = dur * 0.7;
+    const dropAt = dur * (dropX - content.x) / content.width;
     await page.waitForFunction(([id, t]) => window.DirectLong.state.project.sections[1].layouts.some(l => l.imageId === id && l.start <= t + 0.1 && l.end >= t - 0.1 && ['B', 'C', 'D'].includes(l.layout)), [imageId, dropAt]);
     assert.equal(await page.locator('#rv-tray-ghost').count(), 0);
     // Partir el bloque elegido en el cursor y quitar uno.
