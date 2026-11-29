@@ -88,7 +88,8 @@
     W.seg = null;
     return '<div class="rv-stage' + (W.comp ? ' comp' : '') + '" id="rv-stage"><div class="rv-st-bg" id="rv-st-bg"></div><div class="rv-st-img" id="rv-st-img"><img alt="" draggable="false"></div>' +
       '<div class="rv-st-pres" id="rv-st-pres"><video id="rv-live" preload="metadata" playsinline src="' + src + '"></video></div><div class="rv-st-fun" id="rv-st-fun"></div><div class="rv-st-badge" id="rv-st-badge"></div></div>' +
-      '<div class="rv-st-bar">' + btn('wv-pp', '▶', '', 'id="rv-st-pp" title="Reproducir o pausar"') + '<span id="rv-st-time">0:00</span>' +
+      '<div class="rv-st-bar">' + btn('wv-play-v', '▶ Reproducir', '', 'id="rv-st-play" title="Reproducir (barra espaciadora)"') + btn('wv-pause', '⏸ Pausa', 'secondary', 'id="rv-st-pause" disabled title="Pausar (barra espaciadora)"') +
+        btn('wv-stop', '⏹ Detener', 'secondary', 'id="rv-st-stop" title="Detener y volver al inicio de la parte"') + '<span id="rv-st-time">0:00</span>' +
       '<span class="rv-st-modes">' + btn('wv-comp', '🎬 Composición', W.comp ? '' : 'secondary', 'data-on="1"') + btn('wv-comp', '🎥 Solo cámara', W.comp ? 'secondary' : '', 'data-on="0"') + '</span></div>' +
       '<div id="rv-wave" class="rv-step-' + esc(state?.rvStep || 'limpiar') + '">' + waveHtml(p) + '</div>';
   }
@@ -100,7 +101,7 @@
     const zoom = WaveZoom.clampZoom(W.zoom);
     const width = WaveZoom.widthFor(d, 600, zoom);
     const sel = selection(p);
-    const cuts = (p.cuts || []).filter(c => c.end > c.start);
+    const cuts = (p.cuts || []).filter(c => c.end > c.start && !c.deleted);
     const overlays = cuts.map(c => '<div class="wave-edit-range ' + (c.enabled === false ? 'rv-cut-off' : 'rv-cut-on') + (W.picked[p.id] === c.id ? ' rv-cut-picked' : '') + '" data-cut="' + esc(c.id) + '" title="' + esc((c.reason || 'Corte') + (c.enabled === false ? ' · restaurado' : '')) + '" style="left:' + (100 * c.start / d) + '%;width:' + (100 * (c.end - c.start) / d) + '%"></div>').join('');
     const removed = d - L.keptDuration(p.cuts, d);
     const picked = cuts.find(c => c.id === W.picked[p.id]);
@@ -122,6 +123,7 @@
         '<label>B <input id="rv-wave-b" type="number" step=".01" min="0" max="' + d + '" value="' + sel.end.toFixed(2) + '"></label>' + btn('wv-here', '⤓ B aquí', 'secondary', 'data-which="end"') +
         '<small>' + (sel.end - sel.start).toFixed(2).replace('.', ',') + ' s</small></div>' +
       '<div class="row wrap cut-actions">' + btn('wv-play', '▶ Escuchar selección', 'secondary') + btn('wv-cut', '✂ Cortar (audio y video)', '') +
+        (picked ? btn('wv-del-cut', '🗑 Eliminar corte', 'secondary', 'data-cut="' + esc(picked.id) + '" title="Quita este corte por completo (si está mal)"') : '') +
         (picked ? btn('wv-try', '▶ Probar', 'secondary', 'data-cut="' + esc(picked.id) + '" title="Escucha 1,5 s antes y después, sin el trozo cortado"') : '') +
         (picked ? (picked.enabled === false ? btn('wv-toggle', '✂ Volver a cortar', 'secondary', 'data-cut="' + esc(picked.id) + '"') : btn('wv-toggle', '↶ Restaurar este corte', 'secondary', 'data-cut="' + esc(picked.id) + '"')) : '') +
         (cuts.length ? btn('wv-clear', 'Restaurar todos', 'secondary') : '') + '</div></div>';
@@ -204,6 +206,8 @@
       v.addEventListener('play', () => requestAnimationFrame(loop));
       v.addEventListener('seeked', tick);
       v.addEventListener('pause', tick);
+      v.addEventListener('play', tick);
+      v.addEventListener('ended', tick);
       v.addEventListener('loadedmetadata', tick);
       v.addEventListener('click', () => click('wv-pp'));
     }
@@ -251,8 +255,8 @@
     const t = v.currentTime;
     const time = document.getElementById('rv-st-time');
     if (time) time.textContent = dec(t) + ' / ' + fmt(p.take.duration);
-    const pp = document.getElementById('rv-st-pp');
-    if (pp) pp.textContent = v.paused ? '▶' : '⏸';
+    const play = document.getElementById('rv-st-play'), pause = document.getElementById('rv-st-pause');
+    if (play) { play.disabled = !v.paused; pause.disabled = v.paused; }
     const pres = document.getElementById('rv-st-pres'), imgBox = document.getElementById('rv-st-img'), bg = document.getElementById('rv-st-bg');
     const k = stage.clientWidth / L.W;
     if (!W.comp) {
@@ -472,6 +476,10 @@
       return;
     }
     if (['wv-lay', 'wv-noimg', 'wv-split', 'wv-del', 'wv-blk-close'].includes(action)) return blockAction(p, action, target);
+    if (action === 'wv-play-v') { if (v) { W.playSel = false; W.stopAt = null; v.play().catch(() => {}); } return tick(); }
+    if (action === 'wv-pause') { v?.pause(); return tick(); }
+    if (action === 'wv-stop') { if (v) { v.pause(); W.playSel = false; W.stopAt = null; v.currentTime = 0; } return tick(); }
+    if (action === 'wv-del-cut') return deleteCut(target.dataset.cut);
     if (action === 'wv-pp') { if (v) { if (v.paused) { W.playSel = false; v.play().catch(() => {}); } else v.pause(); } return tick(); }
     if (action === 'wv-comp') {
       W.comp = target.dataset.on === '1';
@@ -551,5 +559,21 @@
     refresh();
   }
 
-  window.DirectWave = { tryCut, html, mount, refresh, handles, click, state: W };
+  /** Eliminar un corte que está mal. Uno automático queda marcado como borrado para que no vuelva al detectar otra vez. */
+  function deleteCut(id) {
+    const p = part(), c = p?.cuts.find(x => x.id === id);
+    if (!c) return;
+    delete W.picked[p.id];
+    const cuts = c.auto ? p.cuts.map(x => x.id === id ? { ...x, enabled: false, deleted: true } : x) : p.cuts.filter(x => x.id !== id);
+    return save(p, cuts, '🗑 Corte eliminado (puedes deshacerlo)');
+  }
+  // Barra espaciadora: reproducir o pausar el video en vivo (fuera de los campos de texto).
+  document.addEventListener('keydown', e => {
+    if (e.code !== 'Space' || !live() || !part() || e.target?.closest?.('input, textarea, select, button')) return;
+    e.preventDefault();
+    const v = live();
+    if (v.paused) { W.playSel = false; W.stopAt = null; v.play().catch(() => {}); } else v.pause();
+  });
+
+  window.DirectWave = { deleteCut, tryCut, html, mount, refresh, handles, click, state: W };
 })();

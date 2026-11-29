@@ -327,7 +327,7 @@ function updateSection(root, { id, sectionId, patch = {} }) {
     if (!Array.isArray(patch.cuts)) throw Error('Cortes inválidos');
     const end = s.take?.duration || 0;
     s.cuts = patch.cuts.slice(0, 2000).map(c => ({ id: store.safeId(c.id) ? c.id : uid(), start: frame(Math.min(end, c.start)), end: frame(Math.min(end, c.end)),
-      reason: text(c.reason, 160), enabled: c.enabled !== false, auto: c.auto === true })).filter(c => c.end - c.start >= FRAME * 3).sort((a, b) => a.start - b.start);
+      reason: text(c.reason, 160), enabled: c.enabled !== false && c.deleted !== true, auto: c.auto === true, ...(c.deleted === true ? { deleted: true } : {}) })).filter(c => c.end - c.start >= FRAME * 3).sort((a, b) => a.start - b.start);
   }
   if (patch.ctas !== undefined) {
     if (!Array.isArray(patch.ctas)) throw Error('Llamados inválidos');

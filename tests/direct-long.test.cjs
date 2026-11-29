@@ -973,3 +973,20 @@ test('publica en YouTube con subida reanudable, capítulos y aviso de privacidad
     assert.equal(directStore.read(root, p.id).youtube.session, undefined);
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
+
+test('un corte eliminado no se aplica ni vuelve al detectar otra vez', () => {
+  const root = tempRoot();
+  try {
+    const p = directStore.createProject(root, { title: 'Borrar corte' });
+    const project = directStore.importScript(root, { id: p.id, text: 'Gancho.' });
+    const s = project.sections[0];
+    s.take = { id: 't1', original: 'x.webm', master: null, duration: 10, width: 1280, height: 720, size: 1, recordedAt: '' };
+    directStore.write(root, project);
+    const next = directStore.updateSection(root, { id: p.id, sectionId: s.id, patch: { cuts: [{ start: 1, end: 2, auto: true, reason: 'Silencio', deleted: true, enabled: true }, { start: 4, end: 5, auto: true, reason: 'Silencio' }] } });
+    const [gone, kept] = next.sections[0].cuts;
+    assert.equal(gone.deleted, true);
+    assert.equal(gone.enabled, false, 'Un corte eliminado no corta');
+    assert.equal(kept.deleted, undefined);
+    assert.ok(Math.abs(Layout.keptDuration(next.sections[0].cuts, 10) - 9) < 0.01);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});

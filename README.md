@@ -115,10 +115,10 @@ Este apartado sirve para documentales, historias y análisis de varios minutos g
      - **Suave**: solo pausas largas;
      - **Normal**: pausas de más de 0,65 s;
      - **Fuerte**: ritmo ágil, pausas de más de 0,45 s.
-     Con **▶** escuchas cómo queda cada corte (1,5 s antes y después). «✗ Dejarlo» lo conserva y se respeta aunque vuelvas a detectar; para cortar a mano arrastras sobre la onda y pulsas **✂ Cortar (audio y video)**;
+     Con **▶** escuchas cómo queda cada corte (1,5 s antes y después). «✗ Dejarlo» lo conserva y **🗑** lo elimina si está mal (también «🗑 Eliminar corte» al tocarlo en la onda; se puede deshacer). Las dos cosas se respetan aunque vuelvas a detectar; para cortar a mano arrastras sobre la onda y pulsas **✂ Cortar (audio y video)**;
    - **2 · 🖼 Imágenes y pantalla**: añades fotos con **📋 Pegar** (o Ctrl+V), **📁 Examinar…** o la búsqueda en internet. Van a la 🖼 Bandeja, debajo de la onda; las arrastras a la pista y tocas un bloque para elegir la pantalla y el efecto;
    - **3 · ⭐ Extras**: reacciones en el segundo donde está el video, y tu carpeta de memes.
-   Deshacer y rehacer están siempre arriba de la onda.
+   Deshacer y rehacer están siempre arriba de la onda. Bajo el video tienes **▶ Reproducir**, **⏸ Pausa** y **⏹ Detener**, que vuelve al inicio de la parte; la barra espaciadora también reproduce y pausa.
    Debajo de la onda:
    - **Onda de voz (como en Mis récords)**: arrastra sobre la onda para elegir un tramo (o ajusta A y B), escúchalo y pulsa **✂ Cortar (audio y video)**. Los cortes salen en rojo; toca uno para restaurarlo. Hay zoom, y el video en vivo salta los cortes. «🎬 Resultado final» → **🎬 Montar la sección** muestra la sección montada (intro, imágenes animadas, narrador);
    - **Pistas de pantalla e imágenes**: bajo la onda, en el mismo eje de tiempo, la pista **Pantalla** muestra qué se ve en cada momento (solo yo, los dos, yo pequeño, solo imagen, yo + fondo) y la pista **Imágenes** qué foto sale. Toca un bloque para cambiar la distribución, el efecto o quitar la imagen; estíralo por los bordes, arrástralo para moverlo, pártelo en el cursor o quítalo. Arrastra una foto de la **🖼 Bandeja** a la pista (o tócala con un bloque elegido) para ponerla en ese momento. Deshacer y rehacer valen también para la pantalla;

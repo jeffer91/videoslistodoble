@@ -222,6 +222,14 @@ async function run() {
     await page.waitForFunction(n => window.DirectLong.state.project.sections[1].cuts.length === n, cutsBefore);
     await page.getByRole('button', { name: '↷ Rehacer' }).click();
     await page.waitForFunction(n => window.DirectLong.state.project.sections[1].cuts.length === n + 1, cutsBefore);
+    // Eliminar un corte que está mal (🗑) y deshacerlo.
+    {
+      const n = (await cutsOf()).length;
+      await page.locator('[data-dl="rv-cut-del"]').first().click();
+      await page.waitForFunction(k => window.DirectLong.state.project.sections[1].cuts.filter(c => !c.deleted).length === k - 1, n);
+      await page.getByRole('button', { name: '↶ Deshacer' }).click();
+      await page.waitForFunction(k => window.DirectLong.state.project.sections[1].cuts.filter(c => !c.deleted).length === k, n);
+    }
     // Tocar el corte lo selecciona y «Restaurar este corte» recupera el trozo.
     const manualId = (await cutsOf()).find(c => !c.auto).id;
     const cutEl = page.locator('#rv-wave [data-cut="' + manualId + '"]');
@@ -231,6 +239,15 @@ async function run() {
     await page.mouse.click(cutBox.x + cutBox.width / 2, cutBox.y + 20);
     await page.getByRole('button', { name: '↶ Restaurar este corte' }).click();
     await page.waitForFunction(n => window.DirectLong.state.project.sections[1].cuts.length === n, cutsBefore);
+    // Reproducir, pausa y detener.
+    await page.waitForFunction(() => document.querySelector('#rv-live').readyState >= 1, null, { timeout: 60000 });
+    await page.getByRole('button', { name: '▶ Reproducir' }).click();
+    await page.waitForFunction(() => !document.querySelector('#rv-live').paused && !document.querySelector('#rv-st-pause').disabled);
+    await page.getByRole('button', { name: '⏸ Pausa' }).click();
+    await page.waitForFunction(() => document.querySelector('#rv-live').paused && document.querySelector('#rv-st-pause').disabled);
+    await page.evaluate(() => { document.querySelector('#rv-live').currentTime = 1.2; });
+    await page.getByRole('button', { name: '⏹ Detener' }).click();
+    await page.waitForFunction(() => document.querySelector('#rv-live').paused && document.querySelector('#rv-live').currentTime < 0.05);
     // Tocar la onda mueve el video en vivo.
     await page.waitForFunction(() => document.querySelector('#rv-live').readyState >= 1, null, { timeout: 60000 });
     // La posición de la onda se vuelve a medir (el panel puede haber cambiado de alto).

@@ -211,7 +211,10 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
     const cuts = auto.voiceCuts(levels, 100, section.take.duration, { mode: mode || project.settings.silence?.mode || 'normal' });
     // Lo que dejaste a mano («Dejarlo») se respeta al volver a detectar.
     const kept = section.cuts.filter(c => c.auto && c.enabled === false);
-    for (const c of cuts) if (kept.some(k => Math.min(k.end, c.end) - Math.max(k.start, c.start) > 0.5 * (c.end - c.start))) c.enabled = false;
+    for (const c of cuts) {
+      const k = kept.find(x => Math.min(x.end, c.end) - Math.max(x.start, c.start) > 0.5 * (c.end - c.start));
+      if (k) { c.enabled = false; if (k.deleted) c.deleted = true; }
+    }
     return directStore.updateSection(root, { id, sectionId, patch: { cuts: [...section.cuts.filter(c => !c.auto), ...cuts] } });
   }
 
