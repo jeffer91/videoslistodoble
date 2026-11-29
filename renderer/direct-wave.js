@@ -5,9 +5,15 @@
  * onda), ▶ escuchar la selección, ✂ cortar audio y video, restaurar un corte,
  * deshacer/rehacer y video en vivo que se salta lo cortado. Los cortes son los
  * mismos de siempre (`section.cuts`, no destructivos).
+ *
+ * Debajo de la onda, en el mismo eje de tiempo: pista «Pantalla» (qué se ve:
+ * solo yo, los dos, yo pequeño, solo imagen, yo + fondo) y pista «Imágenes».
+ * Los bloques se tocan para editarlos, se estiran por los bordes y se mueven
+ * arrastrándolos. Las fotos de la bandeja se arrastran a la pista (o se tocan
+ * con un bloque elegido). Deshacer y rehacer cubren cortes y pantalla.
  */
 (() => {
-  const W = { zoom: 1, sel: {}, picked: {}, undo: {}, redo: {}, peaks: {}, loading: {}, error: {}, drag: null, playSel: false };
+  const W = { zoom: 1, sel: {}, picked: {}, undo: {}, redo: {}, peaks: {}, loading: {}, error: {}, drag: null, playSel: false, blk: {} };
   let api = null, S = null, onChange = () => {};
   const D = () => window.DirectLong;
   const L = window.DirectLayout;
@@ -17,6 +23,15 @@
   const live = () => document.getElementById('rv-live');
   const fmt = t => { const n = Math.max(0, t); return Math.floor(n / 60) + ':' + String(Math.floor(n % 60)).padStart(2, '0'); };
   const dec = t => fmt(t) + ',' + Math.floor((Math.max(0, t) % 1) * 10);
+  const LAYS = [['A', 'Solo yo'], ['B', 'Los dos'], ['C', 'Yo pequeño'], ['D', 'Solo imagen'], ['E', 'Yo + fondo']];
+  const LAY_NAME = Object.fromEntries(LAYS);
+  const EFFECTS = [['in', 'Acercar'], ['out', 'Alejar'], ['pan', 'Paneo →'], ['pan-r', 'Paneo ←'], ['lapiz', 'Lápiz'], ['pintura', 'Pintura'], ['profundidad', 'Profundidad 2.5D'], ['destacado', 'Jugador destacado'], ['impacto', 'Impacto']];
+  const MIN = 0.5; // un tramo nunca dura menos de 15 fotogramas
+  const withImage = l => ['B', 'C', 'D'].includes(l.layout) && l.imageId;
+  const imageOf = id => S.project.images.find(i => i.id === id);
+  const segments = p => L.fill(p.layouts || [], p.take.duration);
+  const clean = list => list.filter(l => !l.filler).map(({ filler, startFrame, frames, ...rest }) => rest);
+  const pickedBlock = p => { const at = W.blk[p.id]; return at === undefined ? null : segments(p).find(x => Math.abs(x.start - at) < 0.02) || null; };
 
   function ticks(duration, width) {
     const pps = width / Math.max(0.01, duration);
@@ -85,11 +100,12 @@
       (W.error[p.take.id] ? '<p class="wave-error">' + esc(W.error[p.take.id]) + '</p>' : !peaks ? '<p class="muted mini" role="status">Calculando la onda de voz…</p>' : '') +
       '<div class="wave-scroll" id="rv-wave-scroll"><div class="wave-content" id="rv-wave-content" style="width:' + width + 'px;min-width:100%">' +
         '<div class="wave-ruler">' + ticks(d, width) + '</div><div class="wave-bars"><svg viewBox="0 0 ' + width + ' 66" preserveAspectRatio="none">' + bars(peaks, d, width) + '</svg></div>' +
-        overlays + '<div id="rv-wave-playhead" class="wave-playhead" style="left:0%"></div>' +
+        tracksHtml(p) + overlays + '<div id="rv-wave-playhead" class="wave-playhead" style="left:0%"></div>' +
         '<div id="rv-wave-sel" class="wave-current-selection" style="left:' + (100 * sel.start / d) + '%;width:' + (100 * (sel.end - sel.start) / d) + '%"></div>' +
         '<button type="button" class="wave-handle" data-wave-handle="a" style="left:' + (100 * sel.start / d) + '%" title="Arrastra el inicio">A</button>' +
         '<button type="button" class="wave-handle" data-wave-handle="b" style="left:' + (100 * sel.end / d) + '%" title="Arrastra el final">B</button>' +
       '</div></div>' +
+      blockBar(p) + trayHtml(p) +
       '<div class="row between wave-legend"><span>Rojo: se corta (audio y video) · Gris: corte restaurado · Arrastra sobre la onda para seleccionar</span><span>Se quitan ' + fmt(removed) + ' · quedan ' + fmt(d - removed) + '</span></div>' +
       '<div class="rv-wave-row"><label>A <input id="rv-wave-a" type="number" step=".01" min="0" max="' + d + '" value="' + sel.start.toFixed(2) + '"></label>' + btn('wv-here', '⤓ A aquí', 'secondary', 'data-which="start" title="Pon A donde está el video"') +
         '<label>B <input id="rv-wave-b" type="number" step=".01" min="0" max="' + d + '" value="' + sel.end.toFixed(2) + '"></label>' + btn('wv-here', '⤓ B aquí', 'secondary', 'data-which="end"') +
@@ -99,6 +115,64 @@
         btn('wv-undo', '↶ Deshacer', 'secondary', u.length ? '' : 'disabled') + btn('wv-redo', '↷ Rehacer', 'secondary', r.length ? '' : 'disabled') +
         btn('wv-silences', '🔇 Detectar silencios', 'secondary') + (cuts.length ? btn('wv-clear', 'Restaurar todos', 'secondary') : '') + '</div></div>';
   }
+
+  /** Pistas de pantalla e imágenes (mismo eje que la onda). */
+  function tracksHtml(p) {
+    const d = p.take.duration, at = W.blk[p.id];
+    const box = (x, i, inner, cls) => '<div class="rv-blk ' + cls + (at !== undefined && Math.abs(x.start - at) < 0.02 ? ' rv-blk-on' : '') + '" data-blk="' + i + '" style="left:' + (100 * x.start / d) + '%;width:' + (100 * (x.end - x.start) / d) + '%" title="' + esc(LAY_NAME[x.layout] + ' · ' + dec(x.start) + '–' + dec(x.end)) + '">' + inner +
+      (x.filler ? '' : '<span class="rv-blk-edge" data-edge="start"></span><span class="rv-blk-edge" data-edge="end"></span>') + '</div>';
+    const segs = segments(p);
+    const lay = segs.map((x, i) => box(x, i, '<b>' + x.layout + '</b><small>' + esc(LAY_NAME[x.layout]) + (x.punch > 1.01 ? ' 🔍' : '') + '</small>', 'rv-lay-' + x.layout + (x.filler ? ' rv-blk-filler' : ''))).join('');
+    const img = segs.map((x, i) => {
+      const image = withImage(x) ? imageOf(x.imageId) : null;
+      return image ? box(x, i, '<img src="' + D().fileUrl(image.file) + '" alt="" draggable="false"><small>' + esc(image.name || 'Imagen') + '</small>', 'rv-blk-img') : '';
+    }).join('');
+    return '<div class="rv-track" data-track="lay"><span class="rv-track-name">Pantalla</span>' + lay + '</div>' +
+      '<div class="rv-track rv-track-img" data-track="img"><span class="rv-track-name">Imágenes</span>' + (img || '<span class="rv-track-empty">Arrastra aquí una foto de la bandeja</span>') + '</div>';
+  }
+
+  /** Barra del bloque elegido: distribución, efecto, imagen, partir y quitar. */
+  function blockBar(p) {
+    const b = pickedBlock(p);
+    if (!b) return '<p class="rv-blk-hint">Toca un bloque de «Pantalla» para cambiar lo que se ve; estíralo por los bordes o arrástralo para moverlo.</p>';
+    const image = withImage(b) ? imageOf(b.imageId) : null;
+    return '<div class="rv-blkbar"><strong>' + dec(b.start) + '–' + dec(b.end) + '</strong>' +
+      '<span class="rv-layouts">' + LAYS.map(([k, t]) => '<button data-dl="wv-lay" data-to="' + k + '" class="' + (b.layout === k ? 'active' : '') + '">' + t + '</button>').join('') + '</span>' +
+      (image ? '<label class="rv-blk-effect">Efecto <select id="wv-effect">' + EFFECTS.map(([k, t]) => '<option value="' + k + '"' + (b.effect === k ? ' selected' : '') + '>' + t + '</option>').join('') + '</select></label>' + btn('wv-noimg', 'Quitar imagen', 'secondary') : '') +
+      btn('wv-split', '✂ Partir en el cursor', 'secondary') + (b.filler ? '' : btn('wv-del', '🗑 Quitar bloque', 'secondary')) + btn('wv-blk-close', '✕', 'secondary', 'title="Cerrar"') + '</div>';
+  }
+
+  /** Bandeja de fotos: primero las de la parte, luego otras del proyecto sin usar. */
+  function trayHtml(p) {
+    const used = new Set(S.project.sections.flatMap(x => (x.layouts || []).map(l => l.imageId)).filter(Boolean));
+    const own = (p.imageIds || []).map(imageOf).filter(Boolean);
+    const others = S.project.images.filter(i => !own.includes(i) && !used.has(i.id) && !i.source?.stat).slice(0, Math.max(0, 24 - own.length));
+    const list = [...own, ...others];
+    return '<div class="rv-tray"><span class="rv-tray-name">🖼 Bandeja</span>' + (list.length ? list.map(i => '<img class="rv-tray-img' + (used.has(i.id) ? ' used' : '') + '" data-image="' + esc(i.id) + '" src="' + D().fileUrl(i.file) + '" alt="' + esc(i.name || 'Imagen') + '" title="' + esc((i.name || 'Imagen') + ' · arrástrala a la pista') + '" draggable="false">').join('') :
+      '<small>Sin fotos: añádelas en la pestaña «Imágenes».</small>') + '</div>';
+  }
+
+  /** Pone una foto en el momento `t`: si allí solo se ve al presentador, crea un bloque «Los dos» de ~4 s. */
+  function dropImage(p, imageId, t) {
+    const segs = segments(p);
+    const at = segs.find(x => t >= x.start && t < x.end) || segs.at(-1);
+    if (!at) return;
+    const list = segs.map(x => ({ ...x }));
+    const target = list[segs.indexOf(at)];
+    if (target.filler) {
+      const start = Math.max(target.start, Math.min(t - 2, target.end - 4)), end = Math.min(target.end, start + 4);
+      if (end - start < MIN) return api.toast('No cabe aquí: elige otro momento', true);
+      list.splice(segs.indexOf(at), 1, ...[target.start < start - 0.01 ? { ...target, end: start } : null, { layout: 'B', start, end, imageId, effect: 'in', source: 'manual', side: 'left', corner: 'br', scale: 1 }, end < target.end - 0.01 ? { ...target, start: end } : null].filter(Boolean));
+      W.blk[p.id] = start;
+    } else {
+      Object.assign(target, { imageId, source: 'manual', effect: target.effect || 'in' });
+      if (!['B', 'C', 'D'].includes(target.layout)) target.layout = 'B';
+      W.blk[p.id] = target.start;
+    }
+    return saveLayouts(p, list, '🖼 Imagen puesta en ' + dec(t));
+  }
+
+  function saveLayouts(p, list, label) { return save(p, { layouts: clean(list) }, label); }
 
   function refresh() {
     const host = document.getElementById('rv-wave');
@@ -157,17 +231,65 @@
     return WaveZoom.timeAtPointer(e.clientX, rect.left, rect.width, part().take.duration);
   };
 
+  const ghost = () => document.getElementById('rv-tray-ghost');
   document.addEventListener('pointerdown', e => {
-    if (!part() || !e.target.closest?.('#rv-wave-content')) return;
+    if (!part()) return;
+    const tray = e.target.closest?.('.rv-tray-img');
+    if (tray && document.getElementById('rv-wave')?.contains(tray)) {
+      W.drag = { kind: 'tray', imageId: tray.dataset.image, x: e.clientX, y: e.clientY, moved: false, src: tray.src };
+      e.preventDefault(); return;
+    }
+    if (!e.target.closest?.('#rv-wave-content')) return;
+    const blk = e.target.closest('.rv-blk');
+    if (blk) {
+      const seg = segments(part())[Number(blk.dataset.blk)];
+      if (!seg) return;
+      const edge = e.target.closest('.rv-blk-edge')?.dataset.edge;
+      W.drag = { kind: edge ? 'edge' : 'block', edge, seg: { ...seg }, from: timeAt(e), x: e.clientX, moved: false, el: blk };
+      e.preventDefault(); return;
+    }
+    if (e.target.closest('.rv-track')) return;
     const handle = e.target.closest('[data-wave-handle]');
     const cut = e.target.closest('[data-cut]');
     if (cut && !handle) { W.drag = { kind: 'cut', id: cut.dataset.cut, x: e.clientX }; return; }
     W.drag = handle ? { kind: handle.dataset.waveHandle, x: e.clientX } : { kind: 'new', from: timeAt(e), x: e.clientX, moved: false };
     e.preventDefault();
   });
+
+  /** Límites para mover o estirar un bloque: no pisa a sus vecinos reales. */
+  function bounds(p, seg) {
+    const real = (p.layouts || []).filter(l => l.end > l.start).sort((a, b) => a.start - b.start);
+    const prev = real.filter(l => l.end <= seg.start + 0.01 && Math.abs(l.start - seg.start) > 0.01).at(-1);
+    const next = real.find(l => l.start >= seg.end - 0.01 && Math.abs(l.start - seg.start) > 0.01);
+    return { lo: prev ? prev.end : 0, hi: next ? next.start : p.take.duration };
+  }
+  function dragged(p, drag, t) {
+    const { lo, hi } = bounds(p, drag.seg), len = drag.seg.end - drag.seg.start;
+    if (drag.kind === 'block') { const start = Math.min(hi - len, Math.max(lo, drag.seg.start + t - drag.from)); return { start, end: start + len }; }
+    if (drag.edge === 'start') return { start: Math.min(drag.seg.end - MIN, Math.max(lo, t)), end: drag.seg.end };
+    return { start: drag.seg.start, end: Math.max(drag.seg.start + MIN, Math.min(hi, t)) };
+  }
+
   document.addEventListener('pointermove', e => {
     if (!W.drag || !part()) return;
-    const sel = selection(part()), t = timeAt(e);
+    const p = part();
+    if (W.drag.kind === 'tray') {
+      if (!W.drag.moved && Math.hypot(e.clientX - W.drag.x, e.clientY - W.drag.y) > 5) {
+        W.drag.moved = true;
+        document.body.insertAdjacentHTML('beforeend', '<img id="rv-tray-ghost" src="' + W.drag.src + '" alt="">');
+      }
+      const g = ghost();
+      if (g) { g.style.left = e.clientX + 'px'; g.style.top = e.clientY + 'px'; }
+      return;
+    }
+    if (W.drag.kind === 'block' || W.drag.kind === 'edge') {
+      if (W.drag.seg.filler || (!W.drag.moved && Math.abs(e.clientX - W.drag.x) < 4)) return;
+      W.drag.moved = true;
+      const r = dragged(p, W.drag, timeAt(e)), d = p.take.duration;
+      for (const el of document.querySelectorAll('.rv-blk[data-blk="' + W.drag.el.dataset.blk + '"]')) { el.style.left = (100 * r.start / d) + '%'; el.style.width = (100 * (r.end - r.start) / d) + '%'; }
+      return;
+    }
+    const sel = selection(p), t = timeAt(e);
     if (W.drag.kind === 'a') sel.start = Math.min(t, sel.end - 0.05);
     else if (W.drag.kind === 'b') sel.end = Math.max(t, sel.start + 0.05);
     else if (W.drag.kind === 'new' && Math.abs(e.clientX - W.drag.x) > 4) { W.drag.moved = true; sel.start = Math.min(W.drag.from, t); sel.end = Math.max(W.drag.from, t); }
@@ -179,6 +301,29 @@
     W.drag = null;
     if (!drag || !part()) return;
     const p = part();
+    if (drag.kind === 'tray') {
+      ghost()?.remove();
+      if (!drag.moved) {
+        // Tocar una foto la pone en el bloque elegido.
+        const b = pickedBlock(p);
+        if (!b) return api.toast('Elige un bloque de «Pantalla» o arrastra la foto a la pista');
+        return dropImage(p, drag.imageId, b.start + 0.01);
+      }
+      const over = document.elementFromPoint(e.clientX, e.clientY);
+      if (!over?.closest('#rv-wave-content')) return;
+      return dropImage(p, drag.imageId, timeAt(e));
+    }
+    if (drag.kind === 'block' || drag.kind === 'edge') {
+      if (!drag.moved) {
+        W.blk[p.id] = drag.seg.start;
+        const v = live(); if (v) { v.currentTime = drag.seg.start; tick(); }
+        return refresh();
+      }
+      const r = dragged(p, drag, timeAt(e));
+      const list = (p.layouts || []).map(l => Math.abs(l.start - drag.seg.start) < 0.01 ? { ...l, ...r, source: 'manual' } : l);
+      W.blk[p.id] = r.start;
+      return saveLayouts(p, list, drag.kind === 'block' ? 'Bloque movido a ' + dec(r.start) : 'Bloque de ' + dec(r.start) + ' a ' + dec(r.end));
+    }
     if (drag.kind === 'cut' && Math.abs(e.clientX - drag.x) < 5) {
       // Tocar un corte lo selecciona (para restaurarlo o volver a cortarlo).
       const c = p.cuts.find(x => x.id === drag.id);
@@ -190,6 +335,12 @@
     if (drag.kind !== 'new' || drag.moved) refresh();
   });
   document.addEventListener('change', e => {
+    if (e.target?.id !== 'wv-effect' || !part()) return;
+    const p = part(), b = pickedBlock(p);
+    if (!b) return;
+    saveLayouts(p, (p.layouts || []).map(l => Math.abs(l.start - b.start) < 0.01 ? { ...l, effect: e.target.value, source: 'manual' } : l), 'Efecto cambiado');
+  });
+  document.addEventListener('change', e => {
     if (!part() || !['rv-wave-a', 'rv-wave-b'].includes(e.target?.id)) return;
     const sel = selection(part()), v = Number(e.target.value);
     if (!Number.isFinite(v)) return;
@@ -197,15 +348,19 @@
     refresh();
   });
 
-  async function save(p, cuts, label) {
-    (W.undo[p.id] ||= []).push(JSON.stringify(p.cuts || []));
+  const snapshot = p => JSON.stringify({ cuts: p.cuts || [], layouts: p.layouts || [] });
+  /** Guarda un cambio (cortes y/o pantalla) dejando un paso para deshacer. */
+  async function save(p, patch, label) {
+    if (Array.isArray(patch)) patch = { cuts: patch };
+    (W.undo[p.id] ||= []).push(snapshot(p));
     if (W.undo[p.id].length > 40) W.undo[p.id].shift();
     W.redo[p.id] = [];
-    await commit(p, cuts);
+    await commit(p, patch);
     if (label) api.toast(label);
   }
-  async function commit(p, cuts) {
-    S.project = await api.call('section.update', { id: S.project.id, sectionId: p.id, patch: { cuts } });
+  async function commit(p, patch) {
+    try { S.project = await api.call('section.update', { id: S.project.id, sectionId: p.id, patch }); }
+    catch (error) { W.undo[p.id]?.pop(); api.toast(error.message, true); }
     onChange();
     refresh();
   }
@@ -223,6 +378,7 @@
       if (sc && content) sc.scrollLeft = WaveZoom.scrollForTime((sel.start + sel.end) / 2, p.take.duration, content.scrollWidth, sc.clientWidth);
       return;
     }
+    if (['wv-lay', 'wv-noimg', 'wv-split', 'wv-del', 'wv-blk-close'].includes(action)) return blockAction(p, action, target);
     if (action === 'wv-here') { if (v) { sel[target.dataset.which] = v.currentTime; if (sel.end < sel.start) [sel.start, sel.end] = [sel.end, sel.start]; refresh(); } return; }
     if (action === 'wv-play') { if (v) { W.playSel = true; v.currentTime = sel.start; v.play().catch(() => {}); } return; }
     if (action === 'wv-cut') {
@@ -243,15 +399,44 @@
     if (action === 'wv-undo' || action === 'wv-redo') {
       const from = action === 'wv-undo' ? W.undo[p.id] : W.redo[p.id], to = action === 'wv-undo' ? (W.redo[p.id] ||= []) : (W.undo[p.id] ||= []);
       if (!from?.length) return;
-      to.push(JSON.stringify(p.cuts || []));
-      return commit(p, JSON.parse(from.pop()));
+      to.push(snapshot(p));
+      const back = JSON.parse(from.pop());
+      return commit(p, Array.isArray(back) ? { cuts: back } : back);
     }
     if (action === 'wv-silences') {
-      (W.undo[p.id] ||= []).push(JSON.stringify(p.cuts || []));
+      (W.undo[p.id] ||= []).push(snapshot(p));
       S.project = await api.call('cuts.auto', { id: S.project.id, sectionId: p.id });
       onChange(); refresh();
       return api.toast('Silencios detectados y marcados en rojo');
     }
+  }
+
+  function blockAction(p, action, target) {
+    const b = pickedBlock(p);
+    if (action === 'wv-blk-close' || !b) { delete W.blk[p.id]; return refresh(); }
+    const list = segments(p).map(x => ({ ...x }));
+    const i = list.findIndex(x => Math.abs(x.start - b.start) < 0.02), seg = list[i];
+    if (action === 'wv-lay') {
+      const to = target.dataset.to;
+      Object.assign(seg, { layout: to, source: 'manual', filler: false });
+      if (['B', 'C', 'D'].includes(to) && !seg.imageId) {
+        const near = new Set([list[i - 1]?.imageId, list[i + 1]?.imageId]);
+        const image = (p.imageIds || []).map(imageOf).find(x => x && !near.has(x.id)) || imageOf(p.imageIds?.[0]) || S.project.images.find(x => !x.source?.stat);
+        if (!image) return api.toast('Esta parte no tiene fotos: añádelas en «Imágenes» o arrastra una a la pista', true);
+        Object.assign(seg, { imageId: image.id, effect: seg.effect || 'in' });
+      }
+      if (to === 'A' || to === 'E') seg.punch = 1;
+      return saveLayouts(p, list, 'Pantalla: ' + LAY_NAME[to]);
+    }
+    if (action === 'wv-noimg') { Object.assign(seg, { imageId: null, layout: 'A', source: 'manual' }); return saveLayouts(p, list, 'Imagen quitada: se ve solo al presentador'); }
+    if (action === 'wv-split') {
+      const t = live()?.currentTime ?? (seg.start + seg.end) / 2;
+      if (t - seg.start < MIN || seg.end - t < MIN) return api.toast('Pon el cursor dentro del bloque, a más de 0,5 s de sus bordes', true);
+      list.splice(i, 1, { ...seg, end: t, filler: false, source: 'manual' }, { ...seg, start: t, id: undefined, filler: false, source: 'manual' });
+      W.blk[p.id] = t;
+      return saveLayouts(p, list, 'Bloque partido en ' + dec(t));
+    }
+    if (action === 'wv-del') { list.splice(i, 1); delete W.blk[p.id]; return saveLayouts(p, list, 'Bloque quitado: ahí se ve solo al presentador'); }
   }
 
   window.DirectWave = { html, mount, refresh, handles, click, state: W };

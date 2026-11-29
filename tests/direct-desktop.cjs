@@ -231,6 +231,64 @@ async function run() {
       seeked = await page.waitForFunction(() => document.querySelector('#rv-live').currentTime > 0.5, null, { timeout: 8000 }).then(() => true, () => false);
     }
     assert.ok(seeked, 'Tocar la onda mueve el video en vivo: ' + await page.evaluate(() => { const v = document.querySelector('#rv-live'); return v.currentTime + ' rs=' + v.readyState + ' dur=' + v.duration + ' seekable=' + v.seekable.length; }));
+    // Pistas «Pantalla» e «Imágenes» bajo la onda (fase 2). Tres fotos propias (sin internet).
+    for (const [r, g, b] of [[200, 40, 40], [40, 160, 60], [40, 70, 200]]) {
+      await app.evaluate(({ clipboard, nativeImage }, c) => {
+        const w = 320, h = 180, buf = Buffer.alloc(w * h * 4);
+        for (let i = 0; i < w * h; i++) { buf[i * 4] = c[2]; buf[i * 4 + 1] = c[1]; buf[i * 4 + 2] = c[0]; buf[i * 4 + 3] = 255; }
+        clipboard.writeImage(nativeImage.createFromBitmap(buf, { width: w, height: h }));
+      }, [r, g, b]);
+      await page.evaluate(async () => {
+        const D = window.DirectLong, s = D.state.project.sections[1];
+        const result = await D.call('image.paste', { id: D.state.project.id });
+        D.state.project = await D.call('section.update', { id: D.state.project.id, sectionId: s.id, patch: { imageIds: [...s.imageIds, result.image.id] } });
+      });
+    }
+    await page.evaluate(() => window.DirectWave.refresh());
+    const layOf = () => page.evaluate(() => window.DirectLong.state.project.sections[1].layouts.map(l => ({ start: l.start, end: l.end, layout: l.layout, imageId: l.imageId })));
+    await page.locator('#rv-wave [data-track="lay"] .rv-blk:not(.rv-blk-filler)').first().waitFor();
+    const real = page.locator('#rv-wave [data-track="lay"] .rv-blk:not(.rv-blk-filler)');
+    const blkBox = await real.nth(1).boundingBox();
+    await page.mouse.click(blkBox.x + blkBox.width / 2, blkBox.y + blkBox.height / 2);
+    await page.locator('#rv-wave .rv-blkbar').waitFor();
+    const picked = await page.evaluate(() => window.DirectWave.state.blk[window.DirectLong.state.project.sections[1].id]);
+    await page.locator('#rv-wave .rv-blkbar').getByRole('button', { name: 'Solo imagen' }).click();
+    await page.waitForFunction(t => window.DirectLong.state.project.sections[1].layouts.some(l => Math.abs(l.start - t) < 0.02 && l.layout === 'D' && l.imageId), picked);
+    // Estirar el borde inicial hacia la derecha acorta el bloque; deshacer lo devuelve.
+    const lay1 = (await layOf()).find(l => Math.abs(l.start - picked) < 0.02);
+    const edge = await page.locator('#rv-wave [data-track="lay"] .rv-blk-on .rv-blk-edge[data-edge="start"]').boundingBox();
+    const pxPerSec = (await page.locator('#rv-wave-content').boundingBox()).width / (await page.evaluate(() => window.DirectLong.state.project.sections[1].take.duration));
+    await page.mouse.move(edge.x + edge.width / 2, edge.y + edge.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(edge.x + edge.width / 2 + Math.min(pxPerSec * (lay1.end - lay1.start) * 0.4, 120), edge.y + edge.height / 2, { steps: 6 });
+    await page.mouse.up();
+    await page.waitForFunction(([t, end]) => window.DirectLong.state.project.sections[1].layouts.some(l => l.start > t + 0.2 && Math.abs(l.end - end) < 0.02), [picked, lay1.end]);
+    await page.getByRole('button', { name: '↶ Deshacer' }).click();
+    await page.waitForFunction(([t, end]) => window.DirectLong.state.project.sections[1].layouts.some(l => Math.abs(l.start - t) < 0.02 && Math.abs(l.end - end) < 0.02), [picked, lay1.end]);
+    // Arrastrar una foto de la bandeja a la pista la pone en ese momento.
+    const tray = page.locator('#rv-wave .rv-tray-img').first();
+    const imageId = await tray.getAttribute('data-image');
+    const trayBox = await tray.boundingBox();
+    const track = await page.locator('#rv-wave [data-track="img"]').boundingBox();
+    const content = await page.locator('#rv-wave-content').boundingBox();
+    const dur = await page.evaluate(() => window.DirectLong.state.project.sections[1].take.duration);
+    await page.mouse.move(trayBox.x + trayBox.width / 2, trayBox.y + trayBox.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(content.x + content.width * 0.7, track.y + track.height / 2, { steps: 10 });
+    assert.ok(await page.locator('#rv-tray-ghost').count() === 1, 'La foto sigue al ratón');
+    await page.mouse.up();
+    const dropAt = dur * 0.7;
+    await page.waitForFunction(([id, t]) => window.DirectLong.state.project.sections[1].layouts.some(l => l.imageId === id && l.start <= t + 0.1 && l.end >= t - 0.1 && ['B', 'C', 'D'].includes(l.layout)), [imageId, dropAt]);
+    assert.equal(await page.locator('#rv-tray-ghost').count(), 0);
+    // Partir el bloque elegido en el cursor y quitar uno.
+    const chosen = (await layOf()).find(l => l.imageId === imageId && l.start <= dropAt + 0.1 && l.end >= dropAt - 0.1);
+    const count = (await layOf()).length;
+    await page.evaluate(t => { document.querySelector('#rv-live').currentTime = t; }, (chosen.start + chosen.end) / 2);
+    await page.waitForFunction(t => Math.abs(document.querySelector('#rv-live').currentTime - t) < 0.2, (chosen.start + chosen.end) / 2);
+    await page.locator('#rv-wave .rv-blkbar').getByRole('button', { name: '✂ Partir en el cursor' }).click();
+    await page.waitForFunction(n => window.DirectLong.state.project.sections[1].layouts.length === n + 1, count);
+    await page.locator('#rv-wave .rv-blkbar').getByRole('button', { name: '🗑 Quitar bloque' }).click();
+    await page.waitForFunction(n => window.DirectLong.state.project.sections[1].layouts.length === n, count);
     await page.getByRole('button', { name: '🎬 Resultado final' }).click();
     await page.locator('#rv-video').waitFor();
     assert.ok(await page.evaluate(() => Boolean(window.DirectLong.state.project.sections[1].preview?.file)), 'Vista previa de la sección');

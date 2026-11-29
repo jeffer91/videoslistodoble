@@ -301,3 +301,33 @@ details.dl-panel video,.dl-export video{width:100%;border-radius:12px;background
 .rv-wave-row{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:6px 0}
 .rv-wave-row label{display:flex;align-items:center;gap:4px;color:#c9d6cf}
 .rv-wave-row input{width:84px;padding:5px;border-radius:6px;border:1px solid #375741;background:#0b160f;color:#fff}
+
+/* Pistas de pantalla e imágenes bajo la onda (fase 2) */
+#rv-wave .rv-track{position:relative;height:34px;margin-top:4px;background:#0d1a13;border-top:1px solid #23402f}
+#rv-wave .rv-track-img{height:42px}
+#rv-wave .rv-track-name{position:sticky;left:0;z-index:5;display:inline-block;padding:2px 6px;font-size:10px;color:#9fc4ae;background:#0d1a13cc;pointer-events:none}
+#rv-wave .rv-track-empty{position:absolute;left:90px;top:12px;font-size:11px;color:#6f8f7c;pointer-events:none}
+#rv-wave .rv-blk{position:absolute;top:2px;bottom:2px;border-radius:5px;overflow:hidden;cursor:grab;display:flex;align-items:center;gap:4px;padding:0 6px;font-size:11px;color:#fff;border:1px solid #ffffff33;box-sizing:border-box;touch-action:none;z-index:3}
+#rv-wave .rv-blk small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;opacity:.85}
+#rv-wave .rv-blk.rv-blk-on{outline:2px solid #ffd76a;z-index:4}
+#rv-wave .rv-blk-filler{background:repeating-linear-gradient(45deg,#1f3a2b,#1f3a2b 6px,#1a3125 6px,#1a3125 12px);color:#a8c8b5;cursor:pointer}
+#rv-wave .rv-lay-A{background:#2f6d4a}
+#rv-wave .rv-lay-B{background:#2f5f9e}
+#rv-wave .rv-lay-C{background:#7a4fa3}
+#rv-wave .rv-lay-D{background:#b2632a}
+#rv-wave .rv-lay-E{background:#2a8a8a}
+#rv-wave .rv-blk-img{background:#20262b;padding:0 4px}
+#rv-wave .rv-blk-img img{height:32px;width:48px;object-fit:cover;border-radius:3px;pointer-events:none}
+#rv-wave .rv-blk-edge{position:absolute;top:0;bottom:0;width:8px;cursor:ew-resize;background:#ffffff22}
+#rv-wave .rv-blk-edge[data-edge="start"]{left:0}
+#rv-wave .rv-blk-edge[data-edge="end"]{right:0}
+#rv-wave .rv-blkbar{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:8px 0;padding:8px;border-radius:8px;background:#13261b;border:1px solid #ffd76a55}
+#rv-wave .rv-blkbar .rv-layouts button{padding:4px 8px;font-size:12px}
+#rv-wave .rv-blkbar .rv-layouts button.active{outline:2px solid #ffd76a}
+#rv-wave .rv-blk-hint{margin:6px 0;font-size:12px;color:#8fb09c}
+#rv-wave .rv-tray{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:6px 0;padding:6px;border-radius:8px;background:#0f1d15}
+#rv-wave .rv-tray-name{font-size:12px;color:#9fc4ae;margin-right:4px}
+#rv-wave .rv-tray-img{width:72px;height:44px;object-fit:cover;border-radius:4px;cursor:grab;border:2px solid transparent;touch-action:none}
+#rv-wave .rv-tray-img:hover{border-color:#ffd76a}
+#rv-wave .rv-tray-img.used{opacity:.6}
+#rv-tray-ghost{position:fixed;z-index:9999;width:96px;height:58px;object-fit:cover;border-radius:6px;pointer-events:none;transform:translate(-50%,-50%);box-shadow:0 6px 18px #000a;opacity:.9}
