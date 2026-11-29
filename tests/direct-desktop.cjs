@@ -66,7 +66,7 @@ async function run() {
     await page.evaluate(() => window.DirectLong.call('settings.save', { id: window.DirectLong.state.project.id,
       settings: { autopilot: { enabled: false }, recording: { autoStop: false } } }).then(p => { window.DirectLong.state.project = p; }));
     await page.getByRole('button', { name: '2 · Grabación' }).click();
-    await page.getByText('Piloto automático desactivado').waitFor();
+    assert.equal(await page.getByText(/Piloto automático/).count(), 0, 'Sin barra del piloto (edición a mano)');
     await page.locator('#dl-prompter-host .dl-prompter-text').waitFor();
     const prompt = await page.locator('#dl-prompter-host').innerText();
     assert.ok(!prompt.includes('━') && !prompt.includes('SECCIÓN') && !prompt.includes('IMAGEN'), 'El teleprompter solo muestra texto narrable');
@@ -190,12 +190,16 @@ async function run() {
     await page.getByRole('button', { name: '🎙 Regrabar desde aquí' }).click();
     await page.locator('#dl-splicebar').waitFor({ state: 'visible', timeout: 30000 });
     await page.getByRole('button', { name: 'Cancelar' }).click();
-    // Por secciones: editar una sección, ajustar pantalla, voz e intro, aprobar y pasar a la siguiente.
+    // Por subsecciones, a mano: limpiar, imágenes y pantalla, extras, aprobar y pasar a la siguiente.
     await page.getByRole('button', { name: '3 · Edición' }).click();
     await page.getByRole('button', { name: 'Por secciones' }).click();
-    await page.locator('.rv-seclist button').nth(1).click();
-    await page.getByRole('button', { name: /✨ (Editar esta sección|Volver a editar sola)/ }).click();
-    await page.waitForFunction(() => !window.DirectReview.busy() && window.DirectLong.state.project.sections[1].preview?.file, null, { timeout: 300000 });
+    const secId = await page.evaluate(() => window.DirectLong.state.project.sections[1].id);
+    await page.locator('.rv-seclist button[data-id="' + secId + '"]').click();
+    assert.equal(await page.getByRole('button', { name: /✨ (Editar esta sección|Volver a editar sola)/ }).count(), 0, 'Sin edición automática');
+    await page.getByRole('button', { name: '1 · ✂ Limpiar' }).waitFor();
+    // (El modo «Video completo» de arriba la editó sola; aquí se empieza de cero, como una parte nueva.)
+    await page.evaluate(async () => { const D = window.DirectLong, s = D.state.project.sections[1]; D.state.project = await D.call('section.update', { id: D.state.project.id, sectionId: s.id, patch: { layouts: [], cuts: [], reactions: [] } }); });
+    await page.locator('.rv-seclist button[data-id="' + secId + '"]').click();
     // Editor de onda (como Mis récords): la onda se dibuja y se corta audio y video.
     await page.waitForFunction(() => document.querySelectorAll('#rv-wave svg rect').length > 20, null, { timeout: 60000 });
     const center = sel => page.evaluate(q => document.querySelector(q).scrollIntoView({ block: 'center', inline: 'nearest' }), sel);
@@ -247,27 +251,37 @@ async function run() {
       seeked = await page.waitForFunction(() => document.querySelector('#rv-live').currentTime > 0.5, null, { timeout: 8000 }).then(() => true, () => false);
     }
     assert.ok(seeked, 'Tocar la onda mueve el video en vivo: ' + await page.evaluate(() => { const v = document.querySelector('#rv-live'); return v.currentTime + ' rs=' + v.readyState + ' dur=' + v.duration + ' seekable=' + v.seekable.length; }));
-    // Pistas «Pantalla» e «Imágenes» bajo la onda (fase 2). Tres fotos propias (sin internet).
-    for (const [r, g, b] of [[200, 40, 40], [40, 160, 60], [40, 70, 200]]) {
+    // En «Limpiar» no se ven las pistas; la subsección empieza sin composición.
+    assert.equal(await page.locator('#rv-wave [data-track="lay"]').isVisible(), false);
+    assert.equal(await page.evaluate(() => window.DirectLong.state.project.sections[1].layouts.length), 0, 'Nada se compone solo');
+    // Paso 2: tres fotos propias (sin internet): Ctrl+V y «📋 Pegar».
+    await page.getByRole('button', { name: '2 · 🖼 Imágenes y pantalla' }).click();
+    await page.locator('#rv-wave [data-track="lay"]').waitFor();
+    const imagesOf = () => page.evaluate(() => window.DirectLong.state.project.sections[1].imageIds.length);
+    for (const [i, [r, g, b]] of [[200, 40, 40], [40, 160, 60], [40, 70, 200]].entries()) {
       await app.evaluate(({ clipboard, nativeImage }, c) => {
         const w = 320, h = 180, buf = Buffer.alloc(w * h * 4);
         for (let i = 0; i < w * h; i++) { buf[i * 4] = c[2]; buf[i * 4 + 1] = c[1]; buf[i * 4 + 2] = c[0]; buf[i * 4 + 3] = 255; }
         clipboard.writeImage(nativeImage.createFromBitmap(buf, { width: w, height: h }));
       }, [r, g, b]);
-      await page.evaluate(async () => {
-        const D = window.DirectLong, s = D.state.project.sections[1];
-        const result = await D.call('image.paste', { id: D.state.project.id });
-        D.state.project = await D.call('section.update', { id: D.state.project.id, sectionId: s.id, patch: { imageIds: [...s.imageIds, result.image.id] } });
-      });
+      const n = await imagesOf();
+      if (i === 0) { await page.locator('.rv-sec-head h2').click(); await page.keyboard.press('Control+V'); }
+      else await page.getByRole('button', { name: '📋 Pegar' }).click();
+      await page.waitForFunction(k => window.DirectLong.state.project.sections[1].imageIds.length === k + 1, n, { timeout: 30000 });
     }
-    await page.evaluate(() => window.DirectWave.refresh());
+    assert.equal(await page.locator('#rv-wave .rv-tray-img').count() >= 3, true, 'Las fotos están en la bandeja');
     const layOf = () => page.evaluate(() => window.DirectLong.state.project.sections[1].layouts.map(l => ({ start: l.start, end: l.end, layout: l.layout, imageId: l.imageId })));
-    await page.locator('#rv-wave [data-track="lay"] .rv-blk:not(.rv-blk-filler)').first().waitFor();
-    const real = page.locator('#rv-wave [data-track="lay"] .rv-blk:not(.rv-blk-filler)');
-    await center('#rv-wave [data-track="lay"]');
-    await real.nth(1).scrollIntoViewIfNeeded();
-    const blkBox = await real.nth(1).boundingBox();
-    await page.mouse.click(blkBox.x + blkBox.width / 2, blkBox.y + blkBox.height / 2);
+    // Arrastrar la primera foto a la pista crea un bloque «Los dos» y queda elegido.
+    {
+      await center('#rv-wave .rv-tray');
+      const t0 = await page.locator('#rv-wave .rv-tray-img').first().boundingBox();
+      const tr = await page.locator('#rv-wave [data-track="img"]').boundingBox(), ct = await page.locator('#rv-wave-content').boundingBox(), vw = await page.locator('#rv-wave-scroll').boundingBox();
+      await page.mouse.move(t0.x + t0.width / 2, t0.y + t0.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(Math.min(ct.x + ct.width * 0.35, vw.x + vw.width - 30), tr.y + tr.height / 2, { steps: 10 });
+      await page.mouse.up();
+      await page.waitForFunction(() => window.DirectLong.state.project.sections[1].layouts.some(l => l.layout === 'B' && l.imageId));
+    }
     await page.locator('#rv-wave .rv-blkbar').waitFor();
     const picked = await page.evaluate(() => window.DirectWave.state.blk[window.DirectLong.state.project.sections[1].id]);
     await page.locator('#rv-wave .rv-blkbar').getByRole('button', { name: 'Solo imagen' }).click();
@@ -334,35 +348,39 @@ async function run() {
     await page.waitForFunction(n => window.DirectLong.state.project.sections[1].layouts.length === n + 1, count);
     await page.locator('#rv-wave .rv-blkbar').getByRole('button', { name: '🗑 Quitar bloque' }).click();
     await page.waitForFunction(n => window.DirectLong.state.project.sections[1].layouts.length === n, count);
+    await page.screenshot({ path: path.join(os.tmpdir(), 'rv-paso2.png') });
+    // Extras: una reacción donde está el video.
+    await page.getByRole('button', { name: '3 · ⭐ Extras' }).click();
+    await page.evaluate(() => { document.querySelector('#rv-live').currentTime = 1.5; });
+    const funN = await page.evaluate(() => window.DirectLong.state.project.sections[1].reactions.length);
+    await page.getByRole('button', { name: '＋ Reacción aquí' }).click();
+    await page.waitForFunction(n => window.DirectLong.state.project.sections[1].reactions.length === n + 1, funN);
+    assert.ok(Math.abs(await page.evaluate(() => window.DirectLong.state.project.sections[1].reactions.at(-1).start) - 1.5) < 0.3);
+    // Limpiar: detectar silencios (umbral propio, inicio y final).
+    await page.getByRole('button', { name: '1 · ✂ Limpiar' }).click();
+    await page.getByRole('button', { name: '🔇 Detectar silencios' }).click();
+    await page.locator('#toast').getByText(/silencios marcados|No se encontraron silencios/).waitFor({ timeout: 60000 });
+    await center('.rv-sec-head');
+    await page.screenshot({ path: path.join(os.tmpdir(), 'rv-paso1.png') });
+    // La sección montada se ve en «🎬 Resultado final» cuando se pide.
     await page.getByRole('button', { name: '🎬 Resultado final' }).click();
-    await page.locator('#rv-video').waitFor();
+    await page.getByRole('button', { name: '🎬 Montar la sección' }).click();
+    await page.locator('#rv-video').waitFor({ timeout: 300000 });
     assert.ok(await page.evaluate(() => Boolean(window.DirectLong.state.project.sections[1].preview?.file)), 'Vista previa de la sección');
     await page.getByRole('button', { name: '✂ Editar en vivo' }).click();
-    await page.getByRole('button', { name: 'Pantalla', exact: true }).click();
-    await page.locator('.rv-lay').first().getByRole('button', { name: 'Yo + fondo' }).click();
-    await page.waitForFunction(() => window.DirectLong.state.project.sections[1].layouts.some(l => l.layout === 'E' && l.source === 'manual'));
-    await page.getByRole('button', { name: 'Voz', exact: true }).click();
-    await page.getByRole('button', { name: 'Locutor' }).click();
-    await page.waitForFunction(() => window.DirectLong.state.project.sections[1].voice === 'locutor');
-    await page.getByRole('button', { name: 'Intro', exact: true }).click();
-    await page.locator('#rv-intro-sound').selectOption('whoosh');
-    await page.waitForFunction(() => window.DirectLong.state.project.sections[1].transition.sound === 'whoosh');
-    await page.getByRole('button', { name: 'Silencios', exact: true }).click();
-    await page.getByRole('button', { name: '🔇 Detectar y quitar silencios' }).click();
-    await page.getByRole('button', { name: '🎬 Resultado final' }).click();
-    await page.locator('.rv-stale').waitFor();
+    // Aprobar solo esta parte y pasar sola a la siguiente parte grabada.
     await page.getByRole('button', { name: '✅ Aprobar y seguir' }).click();
     await page.waitForFunction(() => window.DirectLong.state.project.sections[1].approved);
-    // Pasa sola a la siguiente y la edita.
-    await page.waitForFunction(() => document.querySelector('.rv-seclist button.active')?.textContent.includes('02'));
-    await page.waitForFunction(() => !window.DirectReview.busy() && window.DirectLong.state.project.sections[2].preview, null, { timeout: 300000 });
+    const nextId = await page.evaluate(() => window.DirectLong.state.project.sections.slice(2).find(x => x.take && !x.approved)?.id);
+    await page.waitForFunction(id => document.querySelector('.rv-seclist button.active')?.dataset.id === id, nextId);
+    assert.ok(await page.evaluate(() => !window.DirectLong.state.project.sections[2].approved), 'La siguiente sigue sin aprobar');
     assert.match(await page.locator('.rv-seclist').innerText(), /✅/);
     // «Editar de nuevo» la desbloquea.
-    await page.locator('.rv-seclist button').nth(1).click();
+    await page.locator('.rv-seclist button[data-id="' + secId + '"]').click();
     await page.getByRole('button', { name: '✏️ Editar de nuevo' }).click();
     await page.waitForFunction(() => !window.DirectLong.state.project.sections[1].approved);
-    // El editor detallado sigue en «Ajuste fino».
-    await page.getByRole('button', { name: '3 · Edición' }).click();
+    // El editor detallado sigue en «Ajuste fino» (modo «Video completo»).
+    await page.getByRole('button', { name: 'Video completo' }).click();
     await page.getByRole('button', { name: 'Ajuste fino' }).click();
     await page.locator('#ed-canvas').waitFor();
     await page.locator('.dl-sections button').nth(1).click();

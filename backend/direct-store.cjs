@@ -125,10 +125,11 @@ function groupOf(project, sectionId) {
  */
 function approveSection(root, { id, sectionId, approved = true }) {
   const project = read(root, id);
-  const parts = groupOf(project, sectionId);
-  if (approved && parts.some(p => !p.take)) throw Error('Graba todas las partes de la sección antes de aprobarla');
-  const stamp = approved ? { at: now() } : null;
-  for (const p of parts) p.approved = stamp;
+  // Cada subsección se aprueba sola; la sección está lista cuando lo están todas sus partes.
+  const target = project.sections.find(s => s.id === sectionId);
+  if (!target) throw Error('No se encontró la parte');
+  if (approved && !target.take) throw Error('Graba esta parte antes de aprobarla');
+  target.approved = approved ? { at: now() } : null;
   write(root, project);
   return project;
 }
@@ -140,7 +141,7 @@ function defaults() {
     music: { enabled: true, volume: 0.22, ducking: true, defaultMood: 'epica' },
     transitions: { enabled: true, duration: 4, narrator: true },
     voice: { gain: 1, profile: 'natural' },
-    autopilot: { enabled: true, export: false, publish: false, images: true, cuts: true, transcribe: false },
+    autopilot: { enabled: false, export: false, publish: false, images: true, cuts: true, transcribe: false },
     cta: { enabled: true, reminders: true, endscreen: true, endscreenDuration: 20, every: 3 },
     // Ritmo: nunca más de `seconds` sin un cambio en pantalla (3 intenso · 4 normal · 5 tranquilo).
     rhythm: { seconds: 4 },
@@ -165,6 +166,8 @@ function read(root, id) {
     renumber(project);
     store.atomic(projectFile(root, id), project);
   }
+  // Edición a mano: el piloto automático queda apagado en los proyectos de antes.
+  if (project.settings && !project.manualEdit) { project.settings.autopilot = { ...(project.settings.autopilot || {}), enabled: false }; project.manualEdit = true; }
   for (const section of project.sections || []) {
     section.cuts ||= []; section.ctas ||= []; section.ctaOff ||= [];
     if (section.part === undefined) section.part = null;
@@ -396,7 +399,7 @@ function saveSettings(root, { id, settings = {}, youtube }) {
     s.transitions = { enabled: t.enabled !== false, duration: clamp(t.duration, 2, 10, 4), narrator: t.narrator !== false };
   }
   if (settings.voice) { const x = { ...s.voice, ...settings.voice }; s.voice = { gain: clamp(x.gain, 0.3, 3, 1), profile: pick(x.profile, ['original', 'natural', 'locutor', 'limpia', 'podcast', 'exterior'], 'natural') }; }
-  if (settings.autopilot) { const x = { ...s.autopilot, ...settings.autopilot }; s.autopilot = { enabled: x.enabled !== false, export: x.export !== false, publish: x.publish === true, images: x.images !== false, cuts: x.cuts !== false, transcribe: x.transcribe === true }; }
+  if (settings.autopilot) { const x = { ...s.autopilot, ...settings.autopilot }; s.autopilot = { enabled: x.enabled === true, export: x.export !== false, publish: x.publish === true, images: x.images !== false, cuts: x.cuts !== false, transcribe: x.transcribe === true }; }
   if (settings.cta) { const x = { ...s.cta, ...settings.cta }; s.cta = { enabled: x.enabled !== false, reminders: x.reminders !== false, endscreen: x.endscreen !== false, endscreenDuration: clamp(x.endscreenDuration, 5, 20, 20), every: pick(Number(x.every), [2, 3, 4], 3) }; }
   if (settings.rhythm) s.rhythm = { seconds: pick(Number(settings.rhythm.seconds), [3, 4, 5], 4) };
   if (settings.recording) { const x = { ...s.recording, ...settings.recording }; s.recording = { continuous: x.continuous !== false, autoStop: x.autoStop !== false }; }
@@ -565,7 +568,7 @@ async function commitTake(root, { id, takeId }, media = require('./media.cjs')) 
   const target = section(project, draft.sectionId);
   const previous = target.take;
   // Una toma nueva deshace la aprobación de su sección (hay que revisarla otra vez).
-  for (const p of groupOf(project, target.id)) p.approved = null;
+  target.approved = null;
   target.take = { id: takeId, original: relative, master: null, duration: frame(info.duration), width: info.width, height: info.height,
     size: copied, recordedAt: draft.at };
   if (target.transcript?.takeId !== takeId) target.transcript = null;

@@ -1,6 +1,11 @@
 /**
  * Videos largos directos · Edición sencilla.
  *
+ * Modo «Por secciones» (el normal): edición a mano, una subsección a la vez, en
+ * 3 pasos (✂ Limpiar · 🖼 Imágenes y pantalla · ⭐ Extras) y «✅ Aprobar y
+ * seguir». Nada se compone solo: la subsección empieza con tu toma tal cual.
+ *
+ * Modo «Video completo» (antiguo):
  * «✨ Editar automáticamente» lo hace todo (silencios, voz, ritmo con imágenes
  * en movimiento, transiciones con narrador, Suscríbete, música, subtítulos) y
  * prepara una vista previa del video completo. Después se revisa en 5 pasos,
@@ -15,9 +20,9 @@
   const SOUND_NAMES = { ding: 'Ding', boing: 'Boing', rasguno: 'Rasguño de disco', trombon: 'Trombón triste', pop: 'Pop', tambor: 'Ba-dum-tss', impacto: 'Impacto', whoosh: 'Whoosh' };
   const SOUND_ORDER = ['ding', 'boing', 'tambor', 'rasguno', 'trombon', 'pop', 'impacto', 'whoosh', 'ninguno'];
   const MOODS = [['epica', 'Épica'], ['emotiva', 'Emotiva'], ['tension', 'Tensión'], ['ambiental', 'Ambiental'], ['ninguna', 'Sin música']];
-  const R = { step: 'limpiar', busy: false, status: '', percent: 0, summary: null, mode: 'secciones', sec: null, tab: 'silencios', search: null, busySection: null, view: 'editar', part: null };
+  const R = { step: 'limpiar', busy: false, status: '', percent: 0, summary: null, mode: 'secciones', sec: null, tab: 'limpiar', search: null, busySection: null, view: 'editar', part: null };
   const LAYOUT_BUTTONS = [['A', 'Solo yo'], ['B', 'Los dos'], ['C', 'Yo pequeño'], ['D', 'Solo imagen'], ['E', 'Yo + fondo']];
-  const TABS = [['silencios', 'Silencios'], ['voz', 'Voz'], ['intro', 'Intro'], ['imagenes', 'Imágenes'], ['pantalla', 'Pantalla'], ['diversion', 'Diversión']];
+  const TABS = [['limpiar', '1 · ✂ Limpiar'], ['imagenes', '2 · 🖼 Imágenes y pantalla'], ['extras', '3 · ⭐ Extras']];
   let api = null, S = null;
 
   const D = () => window.DirectLong;
@@ -33,9 +38,12 @@
   /** Primeras partes de cada sección del guion (la lista de la izquierda). */
   const groups = () => project().sections.filter(s => !(s.part?.index > 0));
   const partsOf = first => project().sections.filter(s => groupKey(s) === groupKey(first));
-  const currentGroup = () => { const g = groups(); return g.find(x => x.id === R.sec) || g.find(x => partsOf(x).some(p => p.take) && !x.approved) || g[0]; };
-  /** Parte que se edita en vivo (la elegida o la primera grabada de la sección). */
-  const editingPart = g => { const parts = partsOf(g); return parts.find(x => x.id === R.part && x.take) || parts.find(x => x.take) || parts[0]; };
+  /** Subsección (o sección sin partes) que se edita: la elegida o la primera grabada sin aprobar. */
+  const cur = () => { const all = project().sections; return all.find(x => x.id === R.sec) || all.find(x => x.take && !x.approved) || all.find(x => x.take) || all[0]; };
+  const currentGroup = () => { const c = cur(); return c ? partsOf(c)[0] : null; };
+  const editingPart = () => cur();
+  const labelOf = x => x.intro ? 'Intro' : x.part ? x.part.label : String(x.number).padStart(2, '0');
+  const titleOf = x => x.part ? x.part.title || x.title : x.title;
   /** Vista previa en uso: la de la sección (modo por secciones) o la del video completo. */
   const activePreview = () => R.mode === 'secciones' ? currentGroup()?.preview : project().preview;
   function startOf(section) {
@@ -89,13 +97,13 @@
       const g = currentGroup();
       const parts = partsOf(g);
       const views = '<div class="rv-views">' + btn('rv-view', '✂ Editar en vivo', R.view === 'editar' ? 'active' : '', 'data-view="editar"') + btn('rv-view', '🎬 Resultado final', R.view === 'resultado' ? 'active' : '', 'data-view="resultado" title="El video ya montado (intro, imágenes animadas, narrador)"') +
-        (R.view === 'editar' && parts.length > 1 ? '<span class="rv-parts">' + parts.map(x => btn('rv-part', esc(x.part.label), x.id === editingPart(g)?.id ? 'active' : '', 'data-id="' + esc(x.id) + '" title="' + esc(x.part.title) + '"')).join('') + '</span>' : '') + '</div>';
+        '</div>';
       if (R.view === 'editar') {
         const p = editingPart(g);
-        return views + (window.DirectWave ? window.DirectWave.html(p, S) : '') + (p?.take ? '<div class="rv-under"><small>' + esc(nameOf(p)) + ' · en vivo, sin lo cortado</small><span>' +
+        return views + (window.DirectWave ? window.DirectWave.html(p, S) : '') + (p?.take ? '<div class="rv-under"><small>Si algo no te gusta, grábalo otra vez</small><span>' +
           btn('rv-rerecord', '🎙 Volver a grabar esta parte', 'secondary') + btn('rv-resume', '🎙 Regrabar desde aquí', 'secondary') + '</span></div>' : '');
       }
-      if (!g?.preview) return views + '<div class="rv-empty"><p>Pulsa «✨ Editar esta sección» y aquí verás la sección ya editada, con su intro.</p></div>';
+      if (!g?.preview) return views + '<div class="rv-empty"><p>Aquí ves la sección montada (intro, imágenes animadas, narrador)' + (parts.length > 1 ? ', con sus ' + parts.length + ' partes unidas' : '') + '.</p>' + btn('rv-refresh', '🎬 Montar la sección', '', R.busy ? 'disabled' : '') + '</div>';
       return views + (stale() ? '<div class="rv-stale">Hiciste cambios ' + btn('rv-refresh', '↻ Actualizar vista previa', 'secondary', R.busy ? 'disabled' : '') + '</div>' : '') +
         '<video id="rv-video" controls preload="metadata" src="' + D().fileUrl(g.preview.file) + '"></video>' + underHtml();
     }
@@ -197,102 +205,69 @@
   }
 
   // ── Por secciones ─────────────────────────────────────────────────────────
-  function stateOf(g) {
-    const parts = partsOf(g);
-    if (!parts.every(x => x.take)) return ['🎙', 'Falta grabar'];
-    if (g.approved) return ['✅', 'Aprobada'];
-    if (R.busy && R.busySection === g.id) return ['⏳', 'Editando…'];
-    if (g.preview) return ['✏️', 'Por revisar'];
-    return ['⏳', 'Sin editar'];
+  function stateOf(x) {
+    if (!x.take) return ['🎙', 'Falta grabar'];
+    if (x.approved) return ['✅', 'Aprobada'];
+    return ['✏️', 'Por editar'];
   }
 
   function sectionsHtml() {
-    const g = currentGroup();
-    if (!g) return '';
-    R.sec = g.id;
-    const list = groups().map(x => {
-      const [icon, label] = stateOf(x);
-      return '<li><button data-dl="rv-sec" data-id="' + esc(x.id) + '" class="' + (x.id === g.id ? 'active' : '') + '"><span class="rv-sec-icon">' + icon + '</span><span><strong>' +
-        esc((x.intro ? 'Intro' : String(x.number).padStart(2, '0')) + ' · ' + x.title) + '</strong><small>' + esc(label) + (x.part ? ' · ' + partsOf(x).length + ' subsecciones' : '') + '</small></span></button></li>';
+    const c = cur();
+    if (!c) return '';
+    R.sec = c.id;
+    const item = x => { const [icon, label] = stateOf(x); return '<li><button data-dl="rv-sec" data-id="' + esc(x.id) + '" class="' + (x.id === c.id ? 'active' : '') + (x.part ? ' rv-sub' : '') + '"><span class="rv-sec-icon">' + icon + '</span><span><strong>' + esc(labelOf(x) + ' · ' + titleOf(x)) + '</strong><small>' + esc(label) + '</small></span></button></li>'; };
+    const list = groups().map(g => {
+      const parts = partsOf(g);
+      return parts.length > 1 ? '<li class="rv-grp">' + esc(String(g.number).padStart(2, '0') + ' · ' + g.title) + '</li>' + parts.map(item).join('') : item(g);
     }).join('');
-    const done = groups().filter(x => x.approved).length;
-    const parts = partsOf(g);
-    const ready = parts.every(x => x.take);
-    const head = '<div class="rv-sec-head"><div><small>' + done + '/' + groups().length + ' secciones aprobadas · <button class="rv-link" data-dl="rv-fine">Ajuste fino</button></small><h2>' + esc((g.intro ? 'Intro' : String(g.number).padStart(2, '0')) + ' · ' + g.title) + '</h2></div><span>' +
-      (g.approved ? btn('rv-unapprove', '✏️ Editar de nuevo', 'secondary') :
-        btn('rv-edit-section', g.preview ? '✨ Volver a editar sola' : '✨ Editar esta sección', 'secondary', (R.busy || !ready ? 'disabled ' : '') + 'title="La app quita silencios, pone imágenes en movimiento, ritmo, reacciones e intro"') +
-        btn('rv-approve', '✅ Aprobar y seguir', 'rv-auto', (R.busy || !ready ? 'disabled ' : '') + 'title="Queda lista para el video final y pasas a la siguiente"')) + '</span></div>' +
-      (R.busy ? '<div class="rv-status" id="rv-status">' + statusHtml() + '</div>' : '<div class="rv-status" id="rv-status"></div>') +
-      (g.approved ? '<p class="rv-approved">✅ Aprobada: lista para el video final. La edición automática ya no la toca.</p>' : '') +
-      (!ready ? '<p class="dl-note">Graba todas las partes de esta sección para editarla. ' + btn('tab', 'Ir a Grabación', 'secondary', 'data-tab="grabacion"') + '</p>' : '');
-    const allDone = groups().every(x => x.approved);
-    return '<div class="rv-sections"><ol class="rv-seclist">' + list + '</ol>' + (allDone ? btn('rv-export', '⬇ Exportar el video final', 'rv-auto') : '<p class="dl-note">Cuando todas estén ✅ se exporta el video completo.</p>') + '</div>' +
-      '<div class="rv-sec-main">' + head + '<div class="rv-main"><section class="rv-player">' + playerHtml() + '</section>' +
-      '<div class="rv-panel" id="rv-panel"><nav class="rv-tabs">' + TABS.map(([id, t]) => '<button data-dl="rv-tab" data-tab="' + id + '" class="' + (R.tab === id ? 'active' : '') + '">' + t + '</button>').join('') + '</nav>' + sectionPanel(g) + '</div></div></div>';
+    const all = project().sections, done = all.filter(x => x.approved).length;
+    const head = '<div class="rv-sec-head"><div><small>' + done + '/' + all.length + ' partes aprobadas</small><h2>' + esc(labelOf(c) + ' · ' + titleOf(c)) + '</h2></div><span>' +
+      (!c.take ? '' : c.approved ? btn('rv-unapprove', '✏️ Editar de nuevo', 'secondary') : btn('rv-approve', '✅ Aprobar y seguir', 'rv-auto', R.busy ? 'disabled' : 'title="Queda lista para el video final y pasas a la siguiente"')) + '</span></div>' +
+      '<div class="rv-status" id="rv-status">' + (R.busy ? statusHtml() : '') + '</div>' +
+      (c.approved ? '<p class="rv-approved">✅ Aprobada: lista para el video final.</p>' : '');
+    const allDone = all.every(x => x.approved);
+    const left = '<div class="rv-sections"><ol class="rv-seclist">' + list + '</ol>' + (allDone ? btn('rv-export', '⬇ Ir a exportar', 'rv-auto') : '<p class="dl-note">Cuando todas estén ✅ se une y se exporta el video.</p>') + '</div>';
+    if (!c.take) return left + '<div class="rv-sec-main">' + head + '<p class="dl-note">Graba esta parte para editarla. ' + btn('tab', 'Ir a Grabación', 'secondary', 'data-tab="grabacion"') + '</p></div>';
+    S.rvStep = R.tab;
+    return left + '<div class="rv-sec-main">' + head +
+      '<nav class="rv-steps rv-steps3">' + TABS.map(([id, t]) => '<button data-dl="rv-tab" data-tab="' + id + '" class="' + (R.tab === id ? 'active' : '') + '">' + t + '</button>').join('') + '</nav>' +
+      '<div class="rv-main"><section class="rv-player">' + playerHtml() + '</section><div class="rv-panel" id="rv-panel">' + sectionPanel(c) + '</div></div></div>';
   }
 
   const usedImages = parts => new Set(parts.flatMap(x => x.layouts.filter(l => l.imageId && ['B', 'C', 'D'].includes(l.layout)).map(l => l.imageId)));
   const effectSelect = (attrs, value) => '<select class="rv-effect" ' + attrs + '>' + EFFECT_ORDER.map(e => '<option value="' + e + '"' + (e === value ? ' selected' : '') + '>' + EFFECT_NAMES[e] + '</option>').join('') + '</select>';
 
-  function sectionPanel(g) {
+  /** Panel del paso elegido para la subsección `c`. */
+  function sectionPanel(c) {
     const p = project();
-    const parts = partsOf(g).filter(x => x.take);
-    if (!parts.length) return '<p class="dl-note">Aún no hay nada grabado en esta sección.</p>';
-    if (R.tab === 'silencios') {
-      const removed = parts.reduce((n, x) => n + x.take.duration - L.keptDuration(x.cuts, x.take.duration), 0);
-      const total = parts.reduce((n, x) => n + L.keptDuration(x.cuts, x.take.duration), 0);
-      const cuts = parts.flatMap(x => (x.cuts || []).map(c => ({ s: x, c })));
-      return '<p class="rv-big">Se quitaron <strong>' + clock(removed) + '</strong> · la sección dura ' + clock(total) + '</p>' +
-        btn('rv-silences', '🔇 Detectar y quitar silencios', '', R.busy ? 'disabled' : '') +
-        list(cuts.map(({ s, c }) => row({ at: outAt(s, c.start), text: c.reason || 'Corte', sub: (s.part ? s.part.label + ' · ' : '') + (c.end - c.start).toFixed(1).replace('.', ',') + ' s', off: c.enabled === false,
-          actions: c.enabled === false ? btn('rv-cut', '✓ Quitar de nuevo', 'secondary', data(s, 'data-cut="' + esc(c.id) + '" data-on="1"')) : btn('rv-cut', '✗ Dejarlo', 'secondary', data(s, 'data-cut="' + esc(c.id) + '" data-on="0"')) })), 'Sin cortes todavía.');
-    }
-    if (R.tab === 'voz') {
-      const own = g.voice || 'auto';
-      return '<p class="dl-note">Cómo suena tu voz en esta sección. «Limpia» quita el ruido con IA; «Locutor» además da más presencia.</p><div class="rv-choice">' +
-        [['auto', 'Como el proyecto'], ['natural', 'Limpia'], ['locutor', 'Locutor'], ['original', 'Original']].map(([v, t]) => '<button data-dl="rv-sec-voice" data-voice="' + v + '" class="' + (own === v ? 'active' : '') + '">' + t + '</button>').join('') + '</div>' +
-        '<div class="rv-choice">' + btn('rv-voice-sample', '▶ Antes', 'secondary', 'data-which="original"') + btn('rv-voice-sample', '▶ Después', 'secondary', 'data-which="processed"') + '</div><p class="dl-note">Escucha 8 s de esta sección sin tratar y con la voz elegida.</p>';
-    }
-    if (R.tab === 'intro') {
-      const t = g.transition;
-      const on = t.enabled !== false;
-      return '<label class="dl-check"><input type="checkbox" id="rv-intro-on" ' + (on ? 'checked' : '') + '> Poner intro (cartela) al empezar esta sección</label>' +
-        (on ? '<label class="dl-field">Título de la intro<input id="rv-intro-title" value="' + esc(t.title || g.title) + '" maxlength="140"></label>' +
-          (g.intro ? '' : '<label class="dl-check"><input type="checkbox" id="rv-intro-narrator" ' + (t.narrator !== false ? 'checked' : '') + '> 🎙 El narrador dice el título</label>') +
-          '<label class="dl-field">Música de la intro<select id="rv-intro-music"><option value="trailer"' + (t.music !== 'ninguna' ? ' selected' : '') + '>Tráiler impactante</option><option value="ninguna"' + (t.music === 'ninguna' ? ' selected' : '') + '>Sin música propia</option></select></label>' +
-          '<label class="dl-field">Sonido de entrada<select id="rv-intro-sound">' + [['impacto', 'Impacto'], ['whoosh', 'Whoosh'], ['cinematico', 'Cinematográfico'], ['estadio', 'Estadio'], ['ninguno', 'Ninguno']].map(([v, n]) => '<option value="' + v + '"' + (t.sound === v ? ' selected' : '') + '>' + n + '</option>').join('') + '</select></label>' +
-          btn('rv-intro-listen', '▶ Escuchar la intro', 'secondary') : '');
+    if (!c?.take) return '';
+    if (R.tab === 'limpiar') {
+      const d = c.take.duration, kept = L.keptDuration(c.cuts, d);
+      const cuts = (c.cuts || []).filter(x => x.end > x.start).sort((x, y) => x.start - y.start);
+      return '<p class="rv-big">Se quitan <strong>' + clock(d - kept) + '</strong> · queda ' + clock(kept) + '</p>' +
+        btn('rv-silences', '🔇 Detectar silencios', '', R.busy ? 'disabled' : 'title="Marca en rojo los silencios, también el inicio y el final sin voz"') +
+        '<p class="dl-note">Lo rojo se corta (audio y video). Toca un corte en la onda o «✗ Dejarlo» para conservarlo. Para cortar a mano arrastra sobre la onda y pulsa «✂ Cortar».</p>' +
+        list(cuts.map(x => row({ at: x.start, text: x.reason || 'Corte manual', sub: (x.end - x.start).toFixed(1).replace('.', ',') + ' s', off: x.enabled === false,
+          actions: x.enabled === false ? btn('rv-cut', '✓ Quitar de nuevo', 'secondary', data(c, 'data-cut="' + esc(x.id) + '" data-on="1"')) : btn('rv-cut', '✗ Dejarlo', 'secondary', data(c, 'data-cut="' + esc(x.id) + '" data-on="0"')) })), 'Sin cortes todavía.');
     }
     if (R.tab === 'imagenes') {
-      const used = usedImages(parts);
-      const ids = [...new Set([...parts.flatMap(x => x.imageIds), ...used])];
-      const effectOf = id => parts.flatMap(x => x.layouts).find(l => l.imageId === id)?.effect || 'in';
-      const cards = ids.map(id => imageOf(id)).filter(Boolean).map(img => '<div class="rv-img' + (used.has(img.id) ? ' used' : '') + '"><img src="' + D().fileUrl(img.file) + '" alt=""><small>' + esc(img.name || 'Imagen') + '</small>' +
-        '<span>' + (used.has(img.id) ? effectSelect('data-image="' + esc(img.id) + '"', effectOf(img.id)) : '<em>Sin usar</em>') + btn('rv-img-drop', '✗', 'secondary', 'data-image="' + esc(img.id) + '" title="No usar en esta sección"') + '</span></div>').join('');
+      const ids = c.imageIds || [];
+      const used = new Set((c.layouts || []).filter(l => l.imageId && ['B', 'C', 'D'].includes(l.layout)).map(l => l.imageId));
+      const cards = ids.map(imageOf).filter(Boolean).map(img => '<div class="rv-img' + (used.has(img.id) ? ' used' : '') + '"><img src="' + D().fileUrl(img.file) + '" alt=""><small>' + esc(img.name || 'Imagen') + '</small><span>' + (used.has(img.id) ? '<em>En uso</em>' : '<em>En la bandeja</em>') +
+        btn('rv-img-drop', '✗', 'secondary', 'data-image="' + esc(img.id) + '" title="Quitar de esta parte"') + '</span></div>').join('');
       const search = R.search ? '<div class="rv-results">' + (R.search.results || []).map(r => '<button class="rv-result" data-dl="rv-search-pick" data-title="' + esc(r.title) + '">' + (r.thumb ? '<img src="' + r.thumb + '" alt="">' : '') + '<small>' + esc(r.license || '') + '</small></button>').join('') + '</div>' : '';
-      return '<p class="rv-big"><strong>' + used.size + '</strong> en uso de ' + ids.length + ' · todas en movimiento</p>' +
-        '<div class="rv-choice">' + btn('rv-img-upload', '＋ Subir fotos', '') + btn('rv-img-paste', '📋 Pegar', 'secondary') + btn('rv-recompose', '↻ Repartir imágenes', 'secondary', 'title="Vuelve a colocar las imágenes de la sección con el ritmo"') + '</div>' +
-        '<div class="rv-search"><input id="rv-search-q" placeholder="Buscar en internet (licencia libre): ej. Messi Barcelona" value="' + esc(R.search?.query || '') + '">' + btn('rv-search', '🔎', 'secondary') + '</div>' + search +
-        (cards ? '<div class="rv-imgs">' + cards + '</div>' : '<p class="dl-note">Sin imágenes. Súbelas, pégalas o búscalas.</p>') +
-        '<p class="dl-note">Las imágenes nuevas se colocan al pulsar «↻ Repartir imágenes».</p>';
+      return '<div class="rv-choice">' + btn('rv-img-paste', '📋 Pegar', '', 'title="Pega una imagen copiada (también con Ctrl+V)"') + btn('rv-img-upload', '📁 Examinar…', 'secondary', 'title="Elige fotos de tu PC (varias a la vez)"') + '</div>' +
+        '<div class="rv-search"><input id="rv-search-q" placeholder="Buscar en internet (licencia libre)" value="' + esc(R.search?.query || '') + '">' + btn('rv-search', '🔎', 'secondary') + '</div>' + search +
+        '<p class="dl-note">Las fotos van a la 🖼 Bandeja, debajo de la onda. Arrástralas a la pista y toca un bloque para elegir la pantalla y el efecto.</p>' +
+        (cards ? '<div class="rv-imgs">' + cards + '</div>' : '');
     }
-    if (R.tab === 'pantalla') {
-      const items = parts.flatMap(x => x.layouts.map(l => ({ s: x, l })));
-      return '<p class="dl-note">Qué se ve en cada momento. Toca el minuto para verlo.</p>' + list(items.map(({ s, l }) => {
-        const img = l.imageId ? imageOf(l.imageId) : null;
-        return '<li class="rv-item rv-lay"><button class="rv-time" data-dl="rv-seek" data-t="' + (outAt(s, l.start) ?? 0).toFixed(2) + '">' + clock(outAt(s, l.start) ?? 0) + '</button>' +
-          (img && ['B', 'C', 'D'].includes(l.layout) ? '<img class="rv-thumb" src="' + D().fileUrl(img.file) + '" alt="">' : '<span class="rv-thumb rv-emoji">' + (l.punch > 1.01 ? '🔍' : '🙂') + '</span>') +
-          '<span class="rv-text"><span class="rv-layouts">' + LAYOUT_BUTTONS.map(([k, t]) => '<button data-dl="rv-layout" data-section="' + esc(s.id) + '" data-layout="' + esc(l.id) + '" data-to="' + k + '" class="' + (l.layout === k ? 'active' : '') + '">' + t + '</button>').join('') + '</span>' +
-          (img && ['B', 'C', 'D'].includes(l.layout) ? effectSelect('data-section="' + esc(s.id) + '" data-layout="' + esc(l.id) + '"', l.effect) : '') + '</span></li>';
-      }), 'Sin composición. Pulsa «✨ Editar esta sección».');
-    }
-    const fun = parts.flatMap(x => (x.reactions || []).map(r => ({ s: x, r })));
-    return list(fun.map(({ s, r }) => {
+    const fun = (c.reactions || []).slice().sort((x, y) => x.start - y.start);
+    return '<p class="dl-note">Reacciones y memes de esta parte. «＋ Reacción aquí» la pone donde está el video.</p>' + list(fun.map(r => {
       const meme = r.kind === 'meme' ? (p.memes || []).find(m => m.id === r.memeId) : null;
-      return '<li class="rv-item"><button class="rv-time" data-dl="rv-seek" data-t="' + (outAt(s, r.start) ?? 0).toFixed(2) + '">' + clock(outAt(s, r.start) ?? 0) + '</button><span class="rv-thumb rv-emoji">' + (meme ? '🖼' : '💥') + '</span>' +
-        '<span class="rv-text">' + (r.kind === 'texto' ? '<input class="rv-fun-text" data-section="' + esc(s.id) + '" data-reaction="' + esc(r.id) + '" value="' + esc(r.text) + '" maxlength="24">' : esc(meme?.name || 'Meme')) +
-        '<small>' + (r.sound && r.sound !== 'ninguno' ? '🔊 ' + esc(SOUND_NAMES[r.sound] || r.sound) : 'Sin sonido') + '</small></span><span class="rv-actions">' + btn('rv-fun-sound', '🔊', 'secondary', data(s, 'data-reaction="' + esc(r.id) + '"')) + btn('rv-fun-del', '✗', 'secondary', data(s, 'data-reaction="' + esc(r.id) + '"')) + '</span></li>';
-    }), 'Sin reacciones en esta sección.') + '<div class="rv-choice">' + btn('rv-fun-add', '＋ Reacción aquí', 'secondary') + btn('rv-memes', '📁 Carpeta de memes', 'secondary') + '</div>';
+      return '<li class="rv-item"><button class="rv-time" data-dl="rv-seek-live" data-t="' + r.start.toFixed(2) + '">' + clock(r.start) + '</button><span class="rv-thumb rv-emoji">' + (meme ? '🖼' : '💥') + '</span>' +
+        '<span class="rv-text">' + (r.kind === 'texto' ? '<input class="rv-fun-text" data-section="' + esc(c.id) + '" data-reaction="' + esc(r.id) + '" value="' + esc(r.text) + '" maxlength="24">' : esc(meme?.name || 'Meme')) +
+        '<small>' + (r.sound && r.sound !== 'ninguno' ? '🔊 ' + esc(SOUND_NAMES[r.sound] || r.sound) : 'Sin sonido') + '</small></span><span class="rv-actions">' + btn('rv-fun-sound', '🔊', 'secondary', data(c, 'data-reaction="' + esc(r.id) + '"')) + btn('rv-fun-del', '✗', 'secondary', data(c, 'data-reaction="' + esc(r.id) + '"')) + '</span></li>';
+    }), 'Nada todavía.') + '<div class="rv-choice">' + btn('rv-fun-add', '＋ Reacción aquí', 'secondary') + btn('rv-memes', '📁 Carpeta de memes', 'secondary') + '</div>';
   }
 
   /** Cambia la distribución de un momento; si necesita imagen y no tiene, usa una de la sección sin usar. */
@@ -311,15 +286,19 @@
   }
 
   async function nextAfterApprove() {
-    // La siguiente en orden (después de la actual) y, si no queda ninguna, la primera pendiente.
-    const list = groups();
+    // La siguiente parte grabada sin aprobar, en orden; si no queda, la primera pendiente.
+    const list = project().sections;
     const at = list.findIndex(x => x.id === R.sec);
-    const pending = x => !x.approved && partsOf(x).every(p => p.take) && x.id !== R.sec;
+    const pending = x => x.take && !x.approved && x.id !== R.sec;
     const next = list.slice(at + 1).find(pending) || list.find(pending) || null;
-    if (!next) { R.sec = null; api.render(); return api.toast('¡Todas las secciones aprobadas! Ya puedes exportar el video final.'); }
-    R.sec = next.id; R.tab = 'silencios';
+    R.tab = 'limpiar'; R.search = null;
+    if (!next) {
+      const missing = list.find(x => !x.take);
+      if (missing) { R.sec = missing.id; api.render(); return api.toast('Aprobadas todas las partes grabadas. Falta grabar «' + titleOf(missing) + '».'); }
+      api.render(); return api.toast('¡Todas las partes aprobadas! Ya puedes exportar el video final.');
+    }
+    R.sec = next.id;
     api.render();
-    if (!next.preview) await runSection(next.id);
   }
 
   async function runSection(sectionId, force = false) {
@@ -376,6 +355,13 @@
       return updateSection(s.id, { reactions: s.reactions.map(r => r.id === t.dataset.reaction ? { ...r, text: t.value.trim() || r.text, source: 'manual' } : r) });
     }
   });
+  // Ctrl+V con una imagen copiada: va a la bandeja de la parte que editas.
+  document.addEventListener('paste', e => {
+    if (!S || R.mode !== 'secciones' || !document.getElementById('rv-wave') || e.target?.closest?.('input, textarea')) return;
+    if (![...(e.clipboardData?.items || [])].some(i => i.type.startsWith('image/'))) return;
+    e.preventDefault();
+    click('rv-img-paste', { dataset: {} }).catch(error => api.toast(error.message, true));
+  });
   document.addEventListener('input', e => {
     if (e.target?.id === 'rv-volume') { const o = e.target.previousElementSibling; if (o) o.textContent = Math.round(e.target.value * 100) + '%'; }
   });
@@ -383,8 +369,7 @@
   function refreshPanel() {
     const panel = document.getElementById('rv-panel');
     if (panel && R.mode === 'secciones') {
-      const g = currentGroup();
-      panel.innerHTML = '<nav class="rv-tabs">' + TABS.map(([id, t]) => '<button data-dl="rv-tab" data-tab="' + id + '" class="' + (R.tab === id ? 'active' : '') + '">' + t + '</button>').join('') + '</nav>' + sectionPanel(g);
+      panel.innerHTML = sectionPanel(cur());
     } else if (panel) panel.innerHTML = panelHtml();
     const player = document.querySelector('.rv-player .rv-stale');
     if (!stale()) player?.remove();
@@ -429,23 +414,29 @@
     if (action === 'rv-part') { R.part = target.dataset.id; return api.render(); }
     // ── Por secciones ──
     if (action === 'rv-mode') { R.mode = target.dataset.mode; R.search = null; return api.render(); }
-    if (action === 'rv-sec') { R.sec = target.dataset.id; R.part = null; R.search = null; return api.render(); }
+    if (action === 'rv-sec') { R.sec = target.dataset.id; R.search = null; R.view = 'editar'; return api.render(); }
+    if (action === 'rv-seek-live') { const v = document.getElementById('rv-live'); if (v) v.currentTime = Number(target.dataset.t); return; }
     if (action === 'rv-tab') { R.tab = target.dataset.tab; return api.render(); }
     const g = R.mode === 'secciones' ? currentGroup() : null;
+    const c = R.mode === 'secciones' ? cur() : null;
     if (action === 'rv-edit-section') {
       const manual = partsOf(g).some(x => x.layouts.some(l => l.source !== 'auto'));
       const force = manual && confirm('Cambiaste la distribución a mano. ¿Rehacerla también? (Aceptar = rehacer todo; Cancelar = conservar tus cambios)');
       return runSection(g.id, force);
     }
     if (action === 'rv-approve') {
-      S.project = await api.call('section.approve', { id: p.id, sectionId: g.id, approved: true });
-      api.toast('✅ «' + g.title + '» aprobada');
+      S.project = await api.call('section.approve', { id: p.id, sectionId: c.id, approved: true });
+      api.toast('✅ «' + labelOf(c) + ' · ' + titleOf(c) + '» aprobada');
       return nextAfterApprove();
     }
-    if (action === 'rv-unapprove') { S.project = await api.call('section.approve', { id: p.id, sectionId: g.id, approved: false }); return api.render(); }
+    if (action === 'rv-unapprove') { S.project = await api.call('section.approve', { id: p.id, sectionId: c.id, approved: false }); return api.render(); }
     if (action === 'rv-silences') {
-      for (const x of partsOf(g).filter(y => y.take)) S.project = await api.call('cuts.auto', { id: p.id, sectionId: x.id });
-      R.summary = null; api.toast('Silencios quitados. Pulsa «↻ Actualizar vista previa» para verlo.');
+      target.disabled = true;
+      try { S.project = await api.call('cuts.auto', { id: p.id, sectionId: c.id }); }
+      finally { target.disabled = false; }
+      R.summary = null;
+      const n = cur().cuts.filter(x => x.auto && x.enabled !== false).length;
+      api.toast(n ? n + ' silencios marcados en rojo. Toca uno para conservarlo.' : 'No se encontraron silencios.');
       return api.render();
     }
     if (action === 'rv-sec-voice') {
@@ -481,15 +472,15 @@
       return;
     }
     if (action === 'rv-img-upload') {
-      const r = await api.call('image.import', { id: p.id, sectionId: g.id });
+      const r = await api.call('image.import', { id: p.id, sectionId: c.id });
       S.project = r.project;
-      if (r.added?.length) api.toast(r.added.length + ' fotos añadidas. Pulsa «↻ Repartir imágenes» para colocarlas.');
+      if (r.added?.length) api.toast(r.added.length + ' fotos en la bandeja: arrástralas a la pista.');
       return api.render();
     }
     if (action === 'rv-img-paste') {
       const r = await api.call('image.paste', { id: p.id });
-      S.project = await api.call('section.update', { id: p.id, sectionId: g.id, patch: { imageIds: [...g.imageIds, r.image.id] } });
-      api.toast('Imagen pegada. Pulsa «↻ Repartir imágenes» para colocarla.');
+      S.project = await api.call('section.update', { id: p.id, sectionId: c.id, patch: { imageIds: [...new Set([...c.imageIds, r.image.id])] } });
+      api.toast('Imagen pegada en la bandeja: arrástrala a la pista.');
       return api.render();
     }
     if (action === 'rv-recompose') {
@@ -509,15 +500,15 @@
     }
     if (action === 'rv-search-pick') {
       target.disabled = true;
-      const r = await api.call('image.download', { id: p.id, title: target.dataset.title, query: R.search?.query, entity: R.search?.query, sectionId: g.id });
+      const r = await api.call('image.download', { id: p.id, title: target.dataset.title, query: R.search?.query, entity: R.search?.query, sectionId: c.id });
       S.project = r.project;
-      api.toast('Imagen añadida a la sección. Pulsa «↻ Repartir imágenes» para colocarla.');
+      api.toast('Imagen en la bandeja: arrástrala a la pista.');
       return api.render();
     }
     if (action === 'rv-img-drop') {
       const id = target.dataset.image;
-      for (const x of partsOf(g)) {
-        const layouts = x.layouts.map(l => l.imageId === id ? { ...l, layout: 'A', imageId: null, punch: 1.15, source: 'manual' } : l);
+      for (const x of [c]) {
+        const layouts = x.layouts.map(l => l.imageId === id ? { ...l, layout: 'A', imageId: null, punch: 1, source: 'manual' } : l);
         S.project = await api.call('section.update', { id: p.id, sectionId: x.id, patch: { imageIds: x.imageIds.filter(i => i !== id), layouts } });
       }
       R.summary = null; return api.render();
@@ -563,6 +554,11 @@
       return updateSection(s.id, { reactions: list });
     }
     if (action === 'rv-fun-del') return updateSection(s.id, { reactions: s.reactions.filter(r => r.id !== target.dataset.reaction) });
+    if (action === 'rv-fun-add' && R.mode === 'secciones') {
+      const v = document.getElementById('rv-live');
+      if (!v) return api.toast('Pulsa «✂ Editar en vivo» y pon el video donde quieras la reacción', true);
+      return updateSection(c.id, { reactions: [...(c.reactions || []), { kind: 'texto', text: '¡WOW!', sound: 'ding', start: v.currentTime, length: 2.2, source: 'manual' }] }).then(() => api.render());
+    }
     if (action === 'rv-fun-add') {
       const v = document.getElementById('rv-video');
       const t = v ? v.currentTime : 0;
@@ -575,7 +571,7 @@
       const result = await api.call('memes.folder', { id: project().id });
       if (!result) return;
       S.project = result.project; R.summary = null;
-      api.toast(result.added + ' memes añadidos' + (result.skipped ? ' · ' + result.skipped + ' ya estaban o no se pudieron leer' : '') + '. Se usarán al «✨ Volver a editar automáticamente».');
+      api.toast(result.added + ' memes añadidos' + (result.skipped ? ' · ' + result.skipped + ' ya estaban o no se pudieron leer' : '') + '.');
       return api.render();
     }
     if (action === 'rv-meme-del') {
@@ -590,7 +586,7 @@
     if (action === 'rv-transition') return updateSection(s.id, { transition: { ...s.transition, enabled: s.transition.enabled === false } });
     if (action === 'rv-narrator') return updateSection(s.id, { transition: { ...s.transition, narrator: s.transition.narrator === false } });
     if ((action === 'rv-rerecord' || action === 'rv-resume') && R.mode === 'secciones' && R.view === 'editar') {
-      const part = editingPart(currentGroup());
+      const part = cur();
       const v = document.getElementById('rv-live');
       v?.pause();
       S.sectionId = part.id;

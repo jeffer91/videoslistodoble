@@ -129,6 +129,13 @@ async function run() {
 
     // Edición: cada subsección tiene su editor; las siguientes no llevan cartela.
     await page.getByRole('button', { name: '3 · Edición' }).click();
+    // Por secciones: cada subsección aparece sola bajo su sección y se aprueba sola.
+    await page.locator('.rv-seclist .rv-grp').getByText(/La historia de wayne rooney/i).waitFor();
+    assert.equal(await page.locator('.rv-seclist button.rv-sub').count(), 3);
+    await page.getByRole('button', { name: '✅ Aprobar y seguir' }).click();
+    await page.waitForFunction(() => window.DirectLong.state.project.sections[1].approved && !window.DirectLong.state.project.sections[2].approved);
+    await page.waitForFunction(id => document.querySelector('.rv-seclist button.active')?.dataset.id === id, await page.evaluate(() => window.DirectLong.state.project.sections[2].id));
+    await page.getByRole('button', { name: 'Video completo' }).click();
     await page.getByRole('button', { name: 'Ajuste fino' }).click();
     await page.locator('.dl-sections button').nth(2).click();
     await page.getByText(/Las subsecciones se unen a la anterior sin cartela al exportar/).waitFor();

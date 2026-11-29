@@ -110,18 +110,16 @@ Este apartado sirve para documentales, historias y análisis de varios minutos g
    - pone **reacciones** en unos pocos momentos (≈ 1 cada 2 min, entre 3 y 8): textos de cómic que saltan («¡INCREÍBLE!», «¡672!», «¿EN SERIO?», «NOOO») con sonidos creados por la app (ding, boing, ba-dum-tss, rasguño de disco, trombón triste, pop) y, si eliges una **📁 Carpeta de memes**, tus memes (imágenes, GIF o videos de hasta 6 s, cada uno una sola vez). Las partes emotivas no llevan reacciones;
    - prepara una **vista previa del video completo**.
 
-   **Por secciones** (la vista principal de Edición): a la izquierda está la lista de secciones con su estado (⏳ sin editar, ✏️ por revisar, ✅ aprobada). Entras en una y pulsas **✨ Editar esta sección**: la app la edita sola y prepara la vista previa de esa sección, con su intro. Después ajustas en pestañas:
-   - **Silencios**: detectarlos y quitarlos (también sin Whisper, por el sonido), o recuperar un trozo;
-   - **Onda de voz (como en Mis récords)**: en «✂ Editar en vivo» ves la onda de cada parte con el video al lado. Arrastra sobre la onda para elegir un tramo (o ajusta A y B), escúchalo y pulsa **✂ Cortar (audio y video)**. Los cortes salen en rojo; toca uno para restaurarlo. Hay deshacer, rehacer y zoom, y el video en vivo salta los cortes. «🎬 Resultado final» muestra la vista previa compuesta;
+   **Por secciones** (la vista principal de Edición) es **edición a mano, una subsección a la vez**. Nada se compone solo: cada parte empieza con tu toma tal cual. A la izquierda está la lista con cada subsección bajo su sección (🎙 falta grabar, ✏️ por editar, ✅ aprobada). Arriba ves el video con la composición en vivo y debajo la onda; a la derecha, el panel del paso en el que estás:
+   - **1 · ✂ Limpiar**: **🔇 Detectar silencios** marca en rojo las pausas y también el **inicio y el final sin voz**. El umbral se adapta al ruido de cada toma y un clic o un golpe corto no cuentan como voz. Tocas un corte o «✗ Dejarlo» para conservarlo; para cortar a mano arrastras sobre la onda y pulsas **✂ Cortar (audio y video)**;
+   - **2 · 🖼 Imágenes y pantalla**: añades fotos con **📋 Pegar** (o Ctrl+V), **📁 Examinar…** o la búsqueda en internet. Van a la 🖼 Bandeja, debajo de la onda; las arrastras a la pista y tocas un bloque para elegir la pantalla y el efecto;
+   - **3 · ⭐ Extras**: reacciones en el segundo donde está el video, y tu carpeta de memes.
+   Deshacer y rehacer están siempre arriba de la onda.
+   Debajo de la onda:
+   - **Onda de voz (como en Mis récords)**: arrastra sobre la onda para elegir un tramo (o ajusta A y B), escúchalo y pulsa **✂ Cortar (audio y video)**. Los cortes salen en rojo; toca uno para restaurarlo. Hay zoom, y el video en vivo salta los cortes. «🎬 Resultado final» → **🎬 Montar la sección** muestra la sección montada (intro, imágenes animadas, narrador);
    - **Pistas de pantalla e imágenes**: bajo la onda, en el mismo eje de tiempo, la pista **Pantalla** muestra qué se ve en cada momento (solo yo, los dos, yo pequeño, solo imagen, yo + fondo) y la pista **Imágenes** qué foto sale. Toca un bloque para cambiar la distribución, el efecto o quitar la imagen; estíralo por los bordes, arrástralo para moverlo, pártelo en el cursor o quítalo. Arrastra una foto de la **🖼 Bandeja** a la pista (o tócala con un bloque elegido) para ponerla en ese momento. Deshacer y rehacer valen también para la pantalla;
    - **Composición en vivo**: el video de arriba ya se ve como quedará: el fondo real, tu cámara en su sitio y tamaño (centro, al lado, recuadro pequeño, abajo o escondida en «Solo imagen»), la foto del momento con su movimiento, el zoom a la cara y las reacciones. Lápiz, pintura y los demás efectos animados se muestran aproximados; el resultado exacto está en «🎬 Resultado final». «🎥 Solo cámara» enseña la toma tal cual;
-   - **Voz**: Limpia, Locutor u Original solo para esa sección, con ▶ Antes y ▶ Después;
-   - **Intro**: ponerla o no, su título, narrador, música de tráiler y sonido de entrada, con ▶ Escuchar;
-   - **Imágenes**: ver cuáles se usan, subir, pegar o buscar más, elegir su efecto y **↻ Repartir imágenes**;
-   - **Pantalla**: en cada momento, Solo yo, Los dos, Yo pequeño, Solo imagen o Yo + fondo;
-   - **Diversión**: las reacciones de esa sección.
-
-   **✅ Aprobar y seguir** deja la sección lista para el video final (la edición automática ya no la toca) y pasa a la siguiente, que se edita sola. **✏️ Editar de nuevo** la desbloquea, y regrabar una parte también la desaprueba. En **Video completo** revisas todo el video junto, en 5 pasos (**Limpiar → Imágenes → Diversión → Música → Exportar**). Cada paso es una lista de lo que hizo la app, con ✓ dejar, ✗ quitar y ✎ cambiar; al tocar un momento, el video salta ahí. **🎙 Volver a grabar esta parte** y **🎙 Regrabar desde aquí** te llevan a grabar lo que no te gustó. Tras aprobar, la app vuelve a editar solo esa parte. Nada se exporta hasta que lo pidas.
+   **✅ Aprobar y seguir** aprueba solo esa subsección y pasa a la siguiente parte grabada. **✏️ Editar de nuevo** la desbloquea, y regrabarla también la desaprueba (solo a ella). Las partes se unen al exportar. En **Video completo** revisas todo el video junto, en 5 pasos (**Limpiar → Imágenes → Diversión → Música → Exportar**). Cada paso es una lista de lo que hizo la app, con ✓ dejar, ✗ quitar y ✎ cambiar; al tocar un momento, el video salta ahí. **🎙 Volver a grabar esta parte** y **🎙 Regrabar desde aquí** te llevan a grabar lo que no te gustó. Tras aprobar, la app vuelve a editar solo esa parte. Nada se exporta hasta que lo pidas.
    En **Ajuste fino** queda el editor detallado, donde cambias la distribución en cualquier momento de la toma:
    - A · presentador grande;
    - B · presentador e imagen;
@@ -133,7 +131,7 @@ Este apartado sirve para documentales, historias y análisis de varios minutos g
 5. En **Música y efectos**, elige la música de cada sección. Studio crea la música y los efectos en tu equipo y añade ducking automático. La **transcripción es opcional y está apagada**: no hace falta Whisper. Si la activas en **Configurar** del piloto, aparece la pestaña **Subtítulos** para transcribir, corregir y elegir el .srt o los subtítulos integrados.
 6. En **Exportar y publicar**, genera una vista previa rápida o el MP4 final de 1920 × 1080 con los capítulos calculados. Después puedes publicarlo en YouTube con la autorización oficial de Google.
 
-Con el **piloto automático** solo tienes que pasar el guion y grabar:
+El **piloto automático** viene **apagado** (la edición es a mano) y su barra no se muestra. Si alguien lo enciende en los ajustes del proyecto, hace esto:
 
 - **Tú marcas el ritmo**: cada toma, se detenga sola o con «Detener», queda en revisión. **✓ Aprobar** la guarda y deja lista la siguiente parte, con un aviso de descanso y **sin cuenta atrás**: toma agua o lee el texto. No se graba nada hasta que pulses **● Grabar**; entonces hay una cuenta de 3 s que puedes cancelar.
 - **Al guardar cada toma**, Studio:

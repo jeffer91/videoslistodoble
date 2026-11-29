@@ -156,6 +156,47 @@ function silenceCuts(stderr, duration) {
 }
 
 /**
+ * Silencios a partir de la energía de la voz (onda de `media.waveform`, valores
+ * sqrt(rms)·1,3 en ventanas de 1/perSecond s). El umbral se adapta a cada toma:
+ * ruido de fondo (percentil 10) y voz (percentil 90). Corta también el inicio y
+ * el final hasta la primera y la última palabra; un clic o un golpe corto no
+ * cuentan como voz.
+ */
+function levelCuts(peaks, perSecond, duration, { minSilence = 0.6, pad = 0.15, edgePad = 0.2 } = {}) {
+  const db = (peaks || []).map(v => 20 * Math.log10(Math.max(1e-5, (Math.min(1, v) / 1.3) ** 2)));
+  const n = Math.min(db.length, Math.ceil(duration * perSecond));
+  if (n < perSecond) return [];
+  const sorted = db.slice(0, n).sort((a, b) => a - b);
+  const floor = sorted[Math.floor(n * 0.1)], voice = sorted[Math.floor(n * 0.9)];
+  if (voice - floor < 6) return [];
+  const threshold = floor + Math.max(4, (voice - floor) * 0.35);
+  const loud = db.slice(0, n).map(v => v > threshold);
+  // Lo fuerte que dura menos de 0,15 s (clic, golpe en la mesa) no es voz.
+  const minRun = Math.max(2, Math.round(perSecond * 0.15));
+  for (let i = 0; i < n;) {
+    if (!loud[i]) { i++; continue; }
+    let j = i; while (j < n && loud[j]) j++;
+    if (j - i < minRun) for (let k = i; k < j; k++) loud[k] = false;
+    i = j;
+  }
+  const first = loud.indexOf(true), last = loud.lastIndexOf(true);
+  if (first < 0) return [];
+  const t = i => i / perSecond, cuts = [];
+  const add = (start, end, reason) => { start = Math.max(0, start); end = Math.min(duration, end); if (end - start >= 0.3) cuts.push({ start: +start.toFixed(3), end: +end.toFixed(3), reason, auto: true, enabled: true }); };
+  if (t(first) > 0.3) add(0, t(first) - edgePad, 'Inicio sin voz');
+  for (let i = first; i <= last;) {
+    if (loud[i]) { i++; continue; }
+    let j = i; while (j <= last && !loud[j]) j++;
+    const a = t(i), b = t(j);
+    if (b - a >= minSilence) add(a + pad, b - pad, 'Silencio de ' + (b - a).toFixed(1).replace('.', ',') + ' s');
+    i = j;
+  }
+  const end = t(last + 1);
+  if (duration - end > 0.3) add(end + edgePad + 0.1, duration, 'Final sin voz');
+  return cuts;
+}
+
+/**
  * Llamados a la acción por sección, en tiempo de la toma.
  * Fuentes: frases dichas, marcas [CTA]/[PREGUNTA], recordatorios automáticos y los añadidos a mano.
  */
@@ -317,4 +358,4 @@ async function review(root, project, entry, file, media = require('./media.cjs')
   return { at: new Date().toISOString(), ok: !items.some(i => i.level === 'error'), items };
 }
 
-module.exports = { silenceCuts, markStat, statKey, imageTagged, applyMarks, sectionDirectives, alignWords, wordTimes, timedMarks, autocut, plannedCtas, question, suggestMetadata, review, CTA_LENGTH };
+module.exports = { levelCuts, silenceCuts, markStat, statKey, imageTagged, applyMarks, sectionDirectives, alignWords, wordTimes, timedMarks, autocut, plannedCtas, question, suggestMetadata, review, CTA_LENGTH };

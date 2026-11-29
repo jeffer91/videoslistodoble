@@ -152,7 +152,9 @@ test('piloto automático: compone cada sección pero nunca une ni exporta el vid
       window: () => ({ isDestroyed: () => false, webContents: { send: (_c, detail) => events.push(detail) } }) });
     const callDirect = (action, data) => handlers['direct:call']({ action, data });
     const p = await callDirect('create', { title: 'Piloto' });
-    await callDirect('settings.save', { id: p.id, settings: { cta: { endscreenDuration: 5 }, transitions: { duration: 2 } } });
+    // La edición es a mano: el piloto viene apagado y solo trabaja si se enciende.
+    assert.equal(p.settings.autopilot.enabled, false, 'El piloto automático viene apagado');
+    await callDirect('settings.save', { id: p.id, settings: { cta: { endscreenDuration: 5 }, transitions: { duration: 2 }, autopilot: { enabled: true } } });
     const project = await callDirect('script.apply', { id: p.id, mode: 'replace',
       text: 'SECCIÓN 01 · EL COMIENZO\n[MÚSICA: tensión] Harry Kane brilló en el Tottenham. [DATO: 280 goles]\n\nSECCIÓN 02 · EL SALTO\n[TRANSICIÓN: túnel] Llegó al Bayern Múnich. [CTA: suscribir]' });
     const data = fs.readFileSync(take);
@@ -187,4 +189,30 @@ test('piloto automático: compone cada sección pero nunca une ni exporta el vid
     assert.ok(final.youtube.tags.includes('Harry Kane'), 'Etiquetas de YouTube rellenadas');
     assert.ok(library.list(root).some(i => i.uses > 0), 'La biblioteca registra el uso');
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('silencios por nivel: umbral propio, corta el inicio con ruido y un clic, y el final', () => {
+  const auto = require('../backend/direct-auto.cjs');
+  const per = 20, v = db => 1.3 * Math.sqrt(10 ** (db / 20)); // inversa de media.waveform
+  const peaks = [];
+  const push = (seconds, db) => { for (let i = 0; i < seconds * per; i++) peaks.push(v(db)); };
+  push(1.5, -52);                 // ruido de cuarto (por encima de -38 dB fijos no pasaría nada)
+  peaks.push(v(-8));              // clic del botón de grabar (50 ms)
+  push(0.5, -52);
+  push(3, -14);                   // voz
+  push(1.2, -50);                 // pausa
+  push(2, -15);                   // voz
+  push(0.3, -51);                 // pausa corta: se queda
+  push(2, -16);                   // voz
+  push(1.5, -52);                 // final sin voz
+  const duration = peaks.length / per;
+  const cuts = auto.levelCuts(peaks, per, duration);
+  const start = cuts.find(c => c.reason === 'Inicio sin voz');
+  assert.ok(start && start.start === 0 && start.end > 1.6 && start.end < 2.05, 'Corta el inicio hasta la voz pese al clic: ' + JSON.stringify(cuts));
+  assert.ok(cuts.some(c => /^Silencio de 1,2/.test(c.reason)), 'Corta la pausa de 1,2 s');
+  assert.ok(!cuts.some(c => /^Silencio de 0,3/.test(c.reason)), 'La pausa corta se queda');
+  const end = cuts.find(c => c.reason === 'Final sin voz');
+  assert.ok(end && Math.abs(end.end - duration) < 0.01 && end.start > duration - 1.5, 'Corta el final');
+  // Sin contraste (todo ruido) no corta nada.
+  assert.deepEqual(auto.levelCuts(new Array(100).fill(v(-40)), per, 5), []);
 });

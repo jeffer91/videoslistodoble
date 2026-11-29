@@ -206,8 +206,9 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
     const project = directStore.read(root, id);
     const section = project.sections.find(s => s.id === sectionId);
     const file = directStore.resolveFile(root, id, section.take.master || section.take.original);
-    const r = await media.command(media.toolPath('ffmpeg'), ['-hide_banner', '-nostats', '-i', file, '-vn', '-af', 'silencedetect=noise=-38dB:d=0.7', '-f', 'null', process.platform === 'win32' ? 'NUL' : '-']);
-    const cuts = auto.silenceCuts(r.stderr, section.take.duration);
+    // Umbral adaptado al ruido de cada toma; corta también el inicio y el final sin voz.
+    const peaks = await media.waveform(file, { seconds: section.take.duration + 1, perSecond: 20 });
+    const cuts = auto.levelCuts(peaks, 20, section.take.duration);
     return directStore.updateSection(root, { id, sectionId, patch: { cuts: [...section.cuts.filter(c => !c.auto), ...cuts] } });
   }
 

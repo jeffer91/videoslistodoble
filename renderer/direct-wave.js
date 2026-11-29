@@ -90,7 +90,7 @@
       '<div class="rv-st-pres" id="rv-st-pres"><video id="rv-live" preload="metadata" playsinline src="' + src + '"></video></div><div class="rv-st-fun" id="rv-st-fun"></div><div class="rv-st-badge" id="rv-st-badge"></div></div>' +
       '<div class="rv-st-bar">' + btn('wv-pp', '▶', '', 'id="rv-st-pp" title="Reproducir o pausar"') + '<span id="rv-st-time">0:00</span>' +
       '<span class="rv-st-modes">' + btn('wv-comp', '🎬 Composición', W.comp ? '' : 'secondary', 'data-on="1"') + btn('wv-comp', '🎥 Solo cámara', W.comp ? 'secondary' : '', 'data-on="0"') + '</span></div>' +
-      '<div id="rv-wave">' + waveHtml(p) + '</div>';
+      '<div id="rv-wave" class="rv-step-' + esc(state?.rvStep || 'limpiar') + '">' + waveHtml(p) + '</div>';
   }
 
   function waveHtml(p) {
@@ -106,6 +106,7 @@
     const picked = cuts.find(c => c.id === W.picked[p.id]);
     const u = W.undo[p.id] || [], r = W.redo[p.id] || [];
     return '<div class="wave-editor"><div class="row between wave-controls"><strong>🎙 Onda de voz' + (p.part ? ' · ' + esc(p.part.label) : '') + '</strong><div class="row mini wave-zoom-tools">' +
+      btn('wv-undo', '↶ Deshacer', 'secondary', u.length ? '' : 'disabled') + btn('wv-redo', '↷ Rehacer', 'secondary', r.length ? '' : 'disabled') +
       btn('wv-zoom', '−', 'secondary', 'data-step="-1" title="Alejar"') + '<output>' + zoom + '×</output>' + btn('wv-zoom', '+', 'secondary', 'data-step="1" title="Acercar"') + btn('wv-zoom', 'Ajustar', 'secondary', 'data-step="0"') + '</div></div>' +
       (W.error[p.take.id] ? '<p class="wave-error">' + esc(W.error[p.take.id]) + '</p>' : !peaks ? '<p class="muted mini" role="status">Calculando la onda de voz…</p>' : '') +
       '<div class="wave-scroll" id="rv-wave-scroll"><div class="wave-content" id="rv-wave-content" style="width:' + width + 'px;min-width:100%">' +
@@ -122,8 +123,7 @@
         '<small>' + (sel.end - sel.start).toFixed(2).replace('.', ',') + ' s</small></div>' +
       '<div class="row wrap cut-actions">' + btn('wv-play', '▶ Escuchar selección', 'secondary') + btn('wv-cut', '✂ Cortar (audio y video)', '') +
         (picked ? (picked.enabled === false ? btn('wv-toggle', '✂ Volver a cortar', 'secondary', 'data-cut="' + esc(picked.id) + '"') : btn('wv-toggle', '↶ Restaurar este corte', 'secondary', 'data-cut="' + esc(picked.id) + '"')) : '') +
-        btn('wv-undo', '↶ Deshacer', 'secondary', u.length ? '' : 'disabled') + btn('wv-redo', '↷ Rehacer', 'secondary', r.length ? '' : 'disabled') +
-        btn('wv-silences', '🔇 Detectar silencios', 'secondary') + (cuts.length ? btn('wv-clear', 'Restaurar todos', 'secondary') : '') + '</div></div>';
+        (cuts.length ? btn('wv-clear', 'Restaurar todos', 'secondary') : '') + '</div></div>';
   }
 
   /** Pistas de pantalla e imágenes (mismo eje que la onda). */

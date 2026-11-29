@@ -180,6 +180,8 @@
 
   function pilotBar() {
     const a = S.project.settings.autopilot;
+    // La edición es a mano: sin piloto encendido no se muestra nada.
+    if (!a.enabled) return '';
     const done = S.project.sections.filter(s => s.auto?.state === 'listo').length;
     const working = S.project.sections.find(s => s.auto?.state === 'trabajando');
     const notes = [...new Set(S.project.sections.flatMap(s => s.auto?.notes || []))].slice(0, 3);

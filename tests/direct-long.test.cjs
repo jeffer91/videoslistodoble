@@ -525,7 +525,7 @@ test('carpeta de memes y exportación con texto que salta, meme y sus sonidos', 
 });
 
 // ── Edición por secciones ───────────────────────────────────────────────────
-test('por secciones: aprobar con sus subsecciones, una toma nueva la desaprueba y silencios sin transcripción', async () => {
+test('por subsecciones: cada parte se aprueba sola, una toma nueva solo la desaprueba a ella y silencios sin transcripción', async () => {
   const root = tempRoot();
   try {
     const p = directStore.createProject(root, { title: 'Aprobar' });
@@ -536,16 +536,19 @@ test('por secciones: aprobar con sus subsecciones, una toma nueva la desaprueba 
     await makeTake(file, 2);
     const first = await addTake(root, p.id, a.id, file);
     await directStore.commitTake(root, { id: p.id, takeId: first.id });
-    assert.throws(() => directStore.approveSection(root, { id: p.id, sectionId: a.id }), /Graba todas las partes/);
+    // Cada subsección se aprueba sola.
+    project = directStore.approveSection(root, { id: p.id, sectionId: a.id });
+    assert.ok(project.sections[1].approved && !project.sections[2].approved, 'Solo se aprueba 1.1');
+    assert.throws(() => directStore.approveSection(root, { id: p.id, sectionId: b.id }), /Graba esta parte/);
     const second = await addTake(root, p.id, b.id, file);
     await directStore.commitTake(root, { id: p.id, takeId: second.id });
     project = directStore.approveSection(root, { id: p.id, sectionId: b.id });
-    assert.ok(project.sections[1].approved && project.sections[2].approved, 'Se aprueba la sección entera');
-    // Regrabar una parte deshace la aprobación de toda la sección.
+    assert.ok(project.sections[1].approved && project.sections[2].approved, 'Las dos aprobadas');
+    // Regrabar una parte deshace solo su aprobación.
     const again = await addTake(root, p.id, a.id, file);
     await directStore.commitTake(root, { id: p.id, takeId: again.id });
     project = directStore.read(root, p.id);
-    assert.ok(!project.sections[1].approved && !project.sections[2].approved);
+    assert.ok(!project.sections[1].approved && project.sections[2].approved);
     project = directStore.updateSection(root, { id: p.id, sectionId: a.id, patch: { voice: 'locutor' } });
     assert.equal(project.sections[1].voice, 'locutor');
     assert.equal(directStore.updateSection(root, { id: p.id, sectionId: a.id, patch: { voice: 'raro' } }).sections[1].voice, 'auto');
