@@ -284,7 +284,15 @@ async function run() {
     // Un bloque «Solo yo» pone al presentador en el centro (900 px de 1920).
     const solo = (await layOf()).find(l => l.layout === 'A') || { start: 0.05 };
     await page.evaluate(t => { document.querySelector('#rv-live').currentTime = t; }, solo.start + 0.05);
-    await page.waitForFunction(() => Math.abs(parseFloat(document.querySelector('#rv-st-pres').style.width) - 46.875) < 0.5);
+    const expected = await page.evaluate(() => {
+      const L = window.DirectLayout, s = window.DirectLong.state.project.sections[1], t = document.querySelector('#rv-live').currentTime;
+      const seg = L.fill(s.layouts, s.take.duration).find(x => t >= x.start && t < x.end);
+      const box = L.boxes(seg, Boolean(seg.imageId && window.DirectLong.state.project.images.some(i => i.id === seg.imageId)));
+      return box.presenter ? 100 * box.presenter.size / L.W : null;
+    });
+    await page.waitForFunction(w => w === null ? document.querySelector('#rv-st-pres').style.width === '1px' : Math.abs(parseFloat(document.querySelector('#rv-st-pres').style.width) - w) < 0.5, expected, { timeout: 30000 }).catch(async e => {
+      throw new Error('Composición: esperado ' + expected + ', hay ' + await page.evaluate(() => document.querySelector('#rv-st-pres').style.width + ' en ' + document.querySelector('#rv-live').currentTime + ' · ' + document.querySelector('#rv-st-badge').textContent) + ' · ' + e.message);
+    });
     await page.screenshot({ path: path.join(os.tmpdir(), 'rv-composicion.png') });
     // Estirar el borde inicial hacia la derecha acorta el bloque; deshacer lo devuelve.
     const lay1 = (await layOf()).find(l => Math.abs(l.start - picked) < 0.02);
