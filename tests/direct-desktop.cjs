@@ -229,8 +229,17 @@ async function run() {
     // La posición de la onda se vuelve a medir (el panel puede haber cambiado de alto).
     let seeked = false;
     for (let i = 0; i < 4 && !seeked; i++) {
-      const now = await page.locator('#rv-wave-content').boundingBox();
-      await page.mouse.click(now.x + now.width * 0.6, now.y + Math.min(70, now.height / 2));
+      const now = await page.locator('#rv-wave-content').boundingBox(), seen = await page.locator('#rv-wave-scroll').boundingBox();
+      // Un punto visible de la onda que no caiga sobre un corte (tocar un corte lo elige).
+      const x = await page.evaluate(([cx, cw, vx, vw]) => {
+        const s = window.DirectLong.state.project.sections[1], d = s.take.duration;
+        for (let px = Math.max(cx, vx) + 20; px < Math.min(cx + cw, vx + vw) - 10; px += 6) {
+          const t = d * (px - cx) / cw;
+          if (t > 0.8 && !s.cuts.some(c => t >= c.start - 0.1 && t <= c.end + 0.1)) return px;
+        }
+        return vx + vw / 2;
+      }, [now.x, now.width, seen.x, seen.width]);
+      await page.mouse.click(x, now.y + 70);
       seeked = await page.waitForFunction(() => document.querySelector('#rv-live').currentTime > 0.5, null, { timeout: 8000 }).then(() => true, () => false);
     }
     assert.ok(seeked, 'Tocar la onda mueve el video en vivo: ' + await page.evaluate(() => { const v = document.querySelector('#rv-live'); return v.currentTime + ' rs=' + v.readyState + ' dur=' + v.duration + ' seekable=' + v.seekable.length; }));
