@@ -198,8 +198,10 @@ async function run() {
     await page.waitForFunction(() => !window.DirectReview.busy() && window.DirectLong.state.project.sections[1].preview?.file, null, { timeout: 300000 });
     // Editor de onda (como Mis récords): la onda se dibuja y se corta audio y video.
     await page.waitForFunction(() => document.querySelectorAll('#rv-wave svg rect').length > 20, null, { timeout: 60000 });
+    const center = sel => page.evaluate(q => document.querySelector(q).scrollIntoView({ block: 'center', inline: 'nearest' }), sel);
     const cutsOf = () => page.evaluate(() => window.DirectLong.state.project.sections[1].cuts.map(c => ({ id: c.id, start: c.start, end: c.end, auto: c.auto, enabled: c.enabled })));
     const cutsBefore = (await cutsOf()).length;
+    await center('#rv-wave-content');
     const box = await page.locator('#rv-wave-content').boundingBox();
     await page.mouse.move(box.x + box.width * 0.30, box.y + 70);
     await page.mouse.down();
@@ -219,6 +221,7 @@ async function run() {
     // Tocar el corte lo selecciona y «Restaurar este corte» recupera el trozo.
     const manualId = (await cutsOf()).find(c => !c.auto).id;
     const cutEl = page.locator('#rv-wave [data-cut="' + manualId + '"]');
+    await center('#rv-wave-content');
     await cutEl.scrollIntoViewIfNeeded();
     const cutBox = await cutEl.boundingBox();
     await page.mouse.click(cutBox.x + cutBox.width / 2, cutBox.y + 20);
@@ -229,6 +232,7 @@ async function run() {
     // La posición de la onda se vuelve a medir (el panel puede haber cambiado de alto).
     let seeked = false;
     for (let i = 0; i < 4 && !seeked; i++) {
+      await center('#rv-wave-content');
       const now = await page.locator('#rv-wave-content').boundingBox(), seen = await page.locator('#rv-wave-scroll').boundingBox();
       // Un punto visible de la onda que no caiga sobre un corte (tocar un corte lo elige).
       const x = await page.evaluate(([cx, cw, vx, vw]) => {
@@ -260,6 +264,7 @@ async function run() {
     const layOf = () => page.evaluate(() => window.DirectLong.state.project.sections[1].layouts.map(l => ({ start: l.start, end: l.end, layout: l.layout, imageId: l.imageId })));
     await page.locator('#rv-wave [data-track="lay"] .rv-blk:not(.rv-blk-filler)').first().waitFor();
     const real = page.locator('#rv-wave [data-track="lay"] .rv-blk:not(.rv-blk-filler)');
+    await center('#rv-wave [data-track="lay"]');
     await real.nth(1).scrollIntoViewIfNeeded();
     const blkBox = await real.nth(1).boundingBox();
     await page.mouse.click(blkBox.x + blkBox.width / 2, blkBox.y + blkBox.height / 2);
@@ -269,6 +274,8 @@ async function run() {
     await page.waitForFunction(t => window.DirectLong.state.project.sections[1].layouts.some(l => Math.abs(l.start - t) < 0.02 && l.layout === 'D' && l.imageId), picked);
     // Estirar el borde inicial hacia la derecha acorta el bloque; deshacer lo devuelve.
     const lay1 = (await layOf()).find(l => Math.abs(l.start - picked) < 0.02);
+    await center('#rv-wave [data-track="lay"]');
+    await page.locator('#rv-wave [data-track="lay"] .rv-blk-on .rv-blk-edge[data-edge="start"]').scrollIntoViewIfNeeded();
     const edge = await page.locator('#rv-wave [data-track="lay"] .rv-blk-on .rv-blk-edge[data-edge="start"]').boundingBox();
     const pxPerSec = (await page.locator('#rv-wave-content').boundingBox()).width / (await page.evaluate(() => window.DirectLong.state.project.sections[1].take.duration));
     await page.mouse.move(edge.x + edge.width / 2, edge.y + edge.height / 2);
@@ -279,6 +286,7 @@ async function run() {
     await page.getByRole('button', { name: '↶ Deshacer' }).click();
     await page.waitForFunction(([t, end]) => window.DirectLong.state.project.sections[1].layouts.some(l => Math.abs(l.start - t) < 0.02 && Math.abs(l.end - end) < 0.02), [picked, lay1.end]);
     // Arrastrar una foto de la bandeja a la pista la pone en ese momento.
+    await center('#rv-wave .rv-tray');
     const tray = page.locator('#rv-wave .rv-tray-img').first();
     const imageId = await tray.getAttribute('data-image');
     const trayBox = await tray.boundingBox();
