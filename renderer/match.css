@@ -73,3 +73,50 @@ body.match-active .nav[data-action="partidos"]{background:#193722;color:#fff}
 .mt-stat b{font-size:16px}
 .mt-stat .mt-bar{grid-column:1/-1;display:flex;height:8px;border-radius:999px;overflow:hidden;background:#222}
 .mt-stat .mt-bar i{display:block;height:100%}
+
+/* ── 2 · Estudio en vivo ── */
+.ml{display:grid;gap:12px}
+.ml-bar{display:flex;flex-wrap:wrap;align-items:center;gap:10px;padding:10px 12px;border-radius:12px;background:#0f1d15;border:1px solid rgba(255,255,255,.08)}
+.ml-bar label{display:flex;align-items:center;gap:6px;font-size:13px;color:#c9d6cf}
+.ml-bar select{max-width:230px;padding:5px;border-radius:6px;background:#0b1510;color:#e6f2ea;border:1px solid rgba(255,255,255,.16)}
+.ml-sp{flex:1}
+.ml-meter{width:140px;height:12px;border-radius:999px;background:#1a2620;overflow:hidden}
+.ml-meter i{display:block;height:100%;width:0;background:#5d6d63;transition:width .05s}
+.ml-meter i.ok{background:#31c870}
+.ml-meter i.hot{background:#ff4d3d}
+#match-view .ml-muted{background:#b3261e!important;border-color:#ff6b5e!important}
+.ml-mute-warn{padding:10px;border-radius:10px;background:#b3261e;color:#fff;font-weight:900;text-align:center;font-size:18px;letter-spacing:.04em}
+#match-view .ml-rec{background:#2a1212!important;border-color:#ff4d3d!important}
+#match-view .ml-rec-on{background:#b3261e!important;border-color:#ff6b5e!important}
+.ml-rec-time{color:#ff6b5e;font-variant-numeric:tabular-nums}
+.ml-screens{display:grid;grid-template-columns:minmax(280px,1fr) 2fr;gap:12px;align-items:start}
+@media (max-width:1100px){.ml-screens{grid-template-columns:1fr}}
+.ml-col{display:grid;gap:6px}
+.ml-col h4{margin:0;font-size:13px;letter-spacing:.08em;text-transform:uppercase;color:#9fb5a7;display:flex;align-items:center;gap:6px}
+.ml-col-big h4{color:#ff6b5e}
+.ml-dot{width:10px;height:10px;border-radius:50%;background:#ff4d3d;box-shadow:0 0 8px #ff4d3d}
+.ml-canvas canvas{width:100%;height:auto;aspect-ratio:16/9;display:block;border-radius:10px;background:#000;border:2px solid rgba(255,255,255,.1)}
+.ml-col-big .ml-canvas canvas{border-color:#ff4d3d}
+#match-view .ml-take{font-size:18px;padding:10px!important}
+.ml-scenes{display:flex;flex-wrap:wrap;gap:8px}
+#match-view .ml-scenes button[data-ml="scene"]{background:#0f1d15!important;border:2px solid rgba(255,255,255,.12)!important;color:#dfe9e2!important;padding:10px 14px;border-radius:12px;font-weight:800}
+#match-view .ml-scenes button.pv{border-color:#31c870!important}
+#match-view .ml-scenes button.pg{background:#3a1010!important;border-color:#ff4d3d!important}
+.ml-scenes kbd{display:inline-block;margin-right:6px;padding:0 6px;border-radius:4px;background:#26332c;font-size:12px}
+.ml-toggles{display:flex;flex-wrap:wrap;gap:14px;font-size:14px;color:#c9d6cf}
+.ml-toggle{display:flex;align-items:center;gap:6px}
+.ml-bottom{display:grid;grid-template-columns:1.3fr 1fr 1fr;gap:12px;align-items:start}
+@media (max-width:1100px){.ml-bottom{grid-template-columns:1fr}}
+.ml-bottom section{padding:12px;border-radius:12px;background:#0f1d15;border:1px solid rgba(255,255,255,.08)}
+.ml-bottom h3{margin:0 0 8px;font-size:15px}
+.ml-sheet ol{margin:0;padding-left:18px;display:grid;gap:6px}
+.ml-sheet li.on>.ml-block{color:#ffd76a}
+#match-view .ml-block{background:transparent!important;border:0!important;padding:0!important;color:#e6f2ea;font-weight:800;text-align:left}
+.ml-sheet ul{margin:4px 0 0;padding-left:14px;font-size:13px;color:#c9d6cf;display:grid;gap:3px}
+#match-view .ml-mini{background:transparent!important;border:1px solid rgba(255,255,255,.16)!important;color:#dfe9e2;padding:1px 6px!important;border-radius:6px;font-size:12px;margin-left:6px}
+.ml-brand{display:grid;gap:8px}
+.ml-brand label{display:grid;gap:3px;font-size:12px;color:#9fb5a7}
+.ml-brand input{padding:6px;border-radius:6px;background:#0b1510;color:#e6f2ea;border:1px solid rgba(255,255,255,.16)}
+.ml-brand-img{display:flex;align-items:center;gap:4px;font-size:13px}
+.ml-brand-img span{flex:1}
+.ml-marks ol,.ml-marks ul{margin:0 0 8px;padding-left:18px;font-size:13px;color:#c9d6cf}

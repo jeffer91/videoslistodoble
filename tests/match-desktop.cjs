@@ -16,7 +16,7 @@ const fixture = name => fs.readFileSync(path.join(__dirname, 'fixtures', name), 
 
 async function run() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'partidos-desk-'));
-  const switches = ['--disable-gpu'];
+  const switches = ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', '--disable-gpu'];
   if (process.platform === 'linux' && !process.env.DISPLAY) switches.push('--headless', '--ozone-platform=headless', '--no-sandbox');
   const executablePath = process.env.RECORDS_DESKTOP_EXECUTABLE;
   let app, page;
@@ -82,6 +82,64 @@ async function run() {
     assert.match(await page.locator('.mt-block[data-field="events"] .mt-warn').innerText(), /89' CAMBIO/);
     await page.screenshot({ path: path.join(os.tmpdir(), 'partido.png'), fullPage: true });
 
+    // ── 2 · Estudio en vivo (cámara y micrófono simulados) ──
+    await page.getByRole('button', { name: '2 · 🔴 Estudio en vivo' }).click();
+    await page.locator('#ml-program').waitFor();
+    await page.waitForFunction(() => window.MatchLive.state.camera?.videoWidth > 0, null, { timeout: 30000 });
+    await page.waitForFunction(() => document.querySelectorAll('#ml-cam option').length >= 1 && document.querySelectorAll('#ml-mic option').length >= 1);
+    // El programa empieza en «Empezamos en…» y se dibuja (no está negro).
+    const lit = () => page.evaluate(() => { const c = document.getElementById('ml-program'), d = c.getContext('2d').getImageData(0, 0, 1920, 1080).data; let n = 0; for (let i = 0; i < d.length; i += 4000) n += d[i] + d[i + 1] + d[i + 2]; return n; });
+    await page.waitForFunction(() => window.MatchLive.state.frame > 5);
+    assert.ok(await lit() > 1000);
+    // Teclas: 3 = «Solo yo» en vista previa; Enter = al aire.
+    await page.locator('.ml-bar').click({ position: { x: 5, y: 5 } });
+    await page.keyboard.press('3');
+    await page.waitForFunction(() => window.MatchLive.state.preview === 'yo' && window.MatchLive.state.program === 'inicio');
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => window.MatchLive.state.program === 'yo');
+    assert.equal(await page.locator('.ml-scenes button.pg').innerText().then(t => t.includes('Solo yo')), true);
+    // Marca: rótulo y logo pegado (como data: para no bloquear la grabación).
+    await page.locator('#ml-handle').fill('@11records');
+    await page.locator('#ml-handle').press('Tab');
+    await page.waitForFunction(() => window.MatchLive.state.brand.handle === '@11records');
+    await app.evaluate(({ clipboard, nativeImage }) => {
+      const w = 100, h = 100, buf = Buffer.alloc(w * h * 4);
+      for (let i = 0; i < w * h; i++) { buf[i * 4 + 1] = 200; buf[i * 4 + 3] = 255; }
+      clipboard.writeImage(nativeImage.createFromBitmap(buf, { width: w, height: h }));
+    });
+    await page.locator('[data-ml="brand-paste"][data-kind="logo"]').click();
+    await page.waitForFunction(() => window.MatchLive.state.img.logo?.src.startsWith('data:image/png'));
+    // Silenciar con M: aviso grande.
+    await page.keyboard.press('m');
+    await page.locator('.ml-mute-warn').waitFor();
+    assert.equal(await page.evaluate(() => window.MatchLive.state.mic.getAudioTracks()[0].enabled), false);
+    await page.keyboard.press('m');
+    await page.waitForFunction(() => !document.querySelector('.ml-mute-warn'));
+    // Grabar ~3 s, mostrar un evento, ⭐ marcar con K, cambiar a Previa y detener.
+    await page.getByRole('button', { name: '● Grabar en mi PC' }).click();
+    await page.locator('#ml-rec-time').waitFor();
+    await page.locator('[data-ml="card"]').first().click();
+    assert.ok(await page.evaluate(() => window.MatchLive.state.card?.event.type === 'GOL'));
+    await page.keyboard.press('k');
+    await page.keyboard.press('2');
+    await page.keyboard.press('Enter');
+    await page.waitForTimeout(3000);
+    assert.ok(await page.locator('#ml-program').count() === 1, 'El lienzo es el mismo aunque la pantalla se redibuje');
+    await page.getByRole('button', { name: '⏹ Detener grabación' }).click();
+    await page.getByText(/💾 Guardado: \d{8}-\d{6}\.webm/).waitFor({ timeout: 30000 });
+    const lives = path.join(root, 'Partidos', await page.evaluate(() => window.MatchStudio.state.id), 'Lives');
+    const webm = fs.readdirSync(lives).find(f => f.endsWith('.webm'));
+    const meta = JSON.parse(fs.readFileSync(path.join(lives, webm.replace('.webm', '.json')), 'utf8'));
+    assert.equal(meta.markers.length, 1);
+    assert.equal(meta.markers[0].scene, 'yo');
+    const media = require('../backend/media.cjs');
+    const info = await media.probe(path.join(lives, webm));
+    assert.ok(info.duration > 2 && info.width === 1920 && info.height === 1080 && info.hasAudio, 'Grabación 1080p con sonido: ' + JSON.stringify(info));
+    await page.screenshot({ path: path.join(os.tmpdir(), 'estudio.png') });
+    // Volver a la pestaña del partido apaga la cámara.
+    await page.getByRole('button', { name: '1 · Partido' }).click();
+    await page.waitForFunction(() => !window.MatchLive.state.on && !window.MatchLive.state.camera);
+
     // Lista y salida.
     await page.getByRole('button', { name: '← Partidos' }).click();
     await page.locator('.mt-card', { hasText: 'Barcelona' }).waitFor();
@@ -93,7 +151,7 @@ async function run() {
     await page.getByRole('button', { name: 'Inicio', exact: true }).click();
     await page.waitForFunction(() => document.getElementById('match-view').hidden && !document.getElementById('view').hidden);
     assert.deepEqual(errors, []);
-    console.log('✓ Partidos: formatos, pegar, formaciones, minuto, momentos clave, escudo y navegación');
+    console.log('✓ Partidos: datos del partido y estudio en vivo (escenas, teclas, marca, silencio, grabación con ⭐)');
   } catch (error) {
     if (page && process.env.DIRECT_DEBUG) await page.screenshot({ path: process.env.DIRECT_DEBUG, fullPage: true }).catch(() => {});
     throw error;

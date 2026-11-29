@@ -104,3 +104,40 @@ test('proyectos de partido: crear, pegar, guardar, listar, escudo compartido y b
     assert.deepEqual(match.remove(root, project.id), []);
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
+
+test('estudio: marca del canal, imágenes del lienzo como data: y grabación por fragmentos con momentos', async () => {
+  const studio = require('../backend/match-studio.cjs');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'estudio-'));
+  try {
+    let brand = studio.saveBrand(root, { handle: '@11records<script>', countdown: 99, camera: { id: 'abc', label: 'USB Cam' } });
+    assert.equal(brand.handle, '@11recordsscript');
+    assert.equal(brand.countdown, 30);
+    assert.deepEqual(brand.camera, { id: 'abc', label: 'USB Cam' });
+    const png = await require('sharp')({ create: { width: 800, height: 600, channels: 4, background: { r: 255, g: 0, b: 0, alpha: 0.5 } } }).png().toBuffer();
+    brand = await studio.saveBrandImage(root, 'overlay', png);
+    const meta = await require('sharp')(path.join(root, 'Recursos', 'Partidos', 'Marca', brand.overlay)).metadata();
+    assert.deepEqual([meta.width, meta.height, meta.hasAlpha], [1920, 1080, true], 'El overlay queda a 1920 × 1080 con transparencia');
+    brand = await studio.saveBrandImage(root, 'logo', png);
+    await assert.rejects(studio.saveBrandImage(root, 'otro', png), /desconocida/);
+    const { project } = match.create(root);
+    match.save(root, { id: project.id, field: 'lineups', text: texts.lineups });
+    await match.saveCrest(root, 'Barcelona', png);
+    const imgs = studio.canvasImages(root, project.id);
+    assert.match(imgs.crests.home, /^data:image\/png;base64,/);
+    assert.equal(imgs.crests.away, null);
+    assert.match(imgs.logo, /^data:image\/png;base64,/);
+    assert.equal(imgs.sponsor, null);
+    assert.equal(studio.removeBrandImage(root, 'logo').logo, null);
+    // Grabación local.
+    const { rec } = studio.recBegin(root, { id: project.id });
+    assert.match(rec, /^\d{8}-\d{6}$/);
+    studio.recAppend(root, { id: project.id, rec, sequence: 0, data: Buffer.from('hola ').toString('base64') });
+    assert.throws(() => studio.recAppend(root, { id: project.id, rec, sequence: 5, data: 'AA==' }), /Fragmento inválido/);
+    studio.recAppend(root, { id: project.id, rec, sequence: 1, data: Buffer.from('mundo').toString('base64') });
+    const end = studio.recEnd(root, { id: project.id, rec, duration: 12.34, markers: [{ at: 3.21, scene: 'yo' }, { at: 'x', scene: 'previa' }] });
+    assert.equal(fs.readFileSync(path.join(end.folder, end.file), 'utf8'), 'hola mundo');
+    assert.deepEqual(end.markers, [{ at: 3.2, scene: 'yo', note: '' }, { at: 0, scene: 'previa', note: '' }]);
+    assert.equal(studio.recordings(root, project.id).length, 1);
+    assert.throws(() => studio.recAppend(root, { id: project.id, rec, sequence: 2, data: 'AA==' }), /Grabación desconocida/);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});

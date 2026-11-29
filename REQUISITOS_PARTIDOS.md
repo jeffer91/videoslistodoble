@@ -15,7 +15,7 @@ Sección aparte del menú, con sus propios proyectos (`<raíz>/Partidos/<id>/par
 
 ## Fases
 1. **Datos del partido (v0.23, hecho).** Proyectos, formatos para la IA, pegar, revisión con avisos, formaciones dibujadas con deslizador de minuto, marcador, momentos clave, eventos, estadísticas y escudos compartidos por equipo.
-2. **Estudio en vivo sin transmitir:**
+2. **Estudio en vivo sin transmitir (v0.24, hecho):**
    - cámara y micrófono USB (con nivel, silencio y su tecla);
    - vista previa y «al aire», escenas (Empezamos en…, Previa, Solo yo, Descanso, Final);
    - marcador y tarjetas de evento desde la chuleta, ⭐ marcar momento y grabación local;
@@ -36,6 +36,25 @@ Sección aparte del menú, con sus propios proyectos (`<raíz>/Partidos/<id>/par
    - Super Chats con sonido;
    - votación «!mvp 10» con conteo en vivo.
 6. **Música y miniatura:** música gratis (generada) para la cuenta atrás y el descanso, y miniatura automática con escudos, resultado y foto.
+
+## Fase 2 · cómo funciona
+- **`renderer/match-live.js`, el compositor:**
+  - dibuja en un lienzo 1920 × 1080 a 30 fps con `setInterval`, no con `requestAnimationFrame`, para que no se pare con la ventana en segundo plano; además la ventana tiene `backgroundThrottling: false`;
+  - la vista previa se dibuja a la mitad de tamaño y a 15 fps;
+  - los lienzos son **siempre los mismos** y se vuelven a colgar en la pantalla tras cada redibujo, para que la grabación no se corte.
+- **Escenas:** inicio (cuenta atrás de `brand.countdown` minutos, que se reinicia al pasarla al aire), previa (cancha con las formaciones del bloque elegido y la cámara en un recuadro), yo, descanso y final.
+- **Capas:**
+  - marcador con el resultado del bloque elegido en la chuleta (en Previa y Conclusión, el final);
+  - logo, rótulo (solo en yo y previa), tarjeta de evento de 8 s que entra deslizándose, patrocinador, Suscríbete de 6 s y overlay PNG encima de todo.
+- **Imágenes:** escudos y marca llegan como `data:` URL (`match-live:call` → `images`). Con `records://`, que no tiene CORS, el lienzo quedaría «contaminado» y `captureStream` fallaría.
+- **Dispositivos:**
+  - `getUserMedia` con el `deviceId` guardado (por id o por nombre, porque Windows puede cambiar el id);
+  - micrófono sin cancelación de eco ni ganancia automática, con supresión de ruido;
+  - medidor con `AnalyserNode` (RMS en dB);
+  - silenciar desactiva la pista, así lo grabado queda en silencio.
+- **Grabación:** `MediaRecorder` sobre `captureStream(30)` más la pista del micrófono, en VP9 u Opus (o VP8), a 8 Mbps, en fragmentos de 1 s. Cada fragmento va por `rec.append` (en base64, en orden y en fila) y se termina con `rec.end`, que guarda un `.json` con la duración y los ⭐ (segundo y escena).
+- **`backend/match-studio.cjs`:** marca común (`Recursos/Partidos/estudio.json` + `Marca/`); el overlay se ajusta a 1920 × 1080 y el logo y el banner se reducen.
+- **Salir del estudio** (pestaña, lista u otra sección del menú) apaga la cámara y el micrófono. Mientras se graba no deja salir.
 
 ## Fase 1 · cómo funciona
 - `backend/match-data.cjs` (puro, probado en `tests/match.test.cjs`):

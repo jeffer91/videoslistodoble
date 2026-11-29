@@ -240,7 +240,7 @@ function positions(formation, count = 11) {
   const spots = [{ x: 0.06, y: 0.5 }];
   const depth = lines.length;
   lines.forEach((n, li) => {
-    const x = 0.2 + (li / Math.max(1, depth - 1)) * 0.26;
+    const x = 0.18 + (li / Math.max(1, depth - 1)) * 0.24;
     for (let k = 0; k < n; k++) spots.push({ x, y: n === 1 ? 0.5 : 0.12 + (k / (n - 1)) * 0.76 });
   });
   while (spots.length < count) spots.push({ x: 0.3, y: 0.5 });

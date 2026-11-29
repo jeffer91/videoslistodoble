@@ -9,7 +9,7 @@
  * el live, los eventos y las estadísticas.
  */
 (() => {
-  const M = { active: false, page: 'home', list: [], id: null, data: null, minute: 1, open: {} };
+  const M = { active: false, page: 'home', tab: 'partido', list: [], id: null, data: null, minute: 1, open: {} };
   const view = () => document.getElementById('match-view');
   const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   async function call(action, data) {
@@ -49,6 +49,8 @@
   function render() {
     if (!M.active) return;
     view().innerHTML = M.page === 'home' ? homeHtml() : matchHtml();
+    if (M.page === 'match' && M.tab === 'live' && window.MatchLive) { window.MatchLive.attach(); window.MatchLive.mount(M.data, render).catch(e => toast(e.message, true)); }
+    else window.MatchLive?.stop();
   }
 
   function homeHtml() {
@@ -78,10 +80,10 @@
     const info = [a.info.league, a.info.date, a.info.stadium, a.info.referee ? 'Árbitro: ' + a.info.referee : ''].filter(Boolean).join(' · ');
     return '<div class="mt-wrap"><header class="mt-top">' + btn('home', '← Partidos', 'secondary') + '<div class="mt-titles"><span class="mt-kicker">⚽ PARTIDOS</span>' + board + (info ? '<small>' + esc(info) + '</small>' : '') + '</div>' +
       btn('delete', '🗑', 'secondary', 'title="Borrar este partido"') + '</header>' +
-      '<nav class="mt-tabs"><button class="active">1 · Partido</button><button disabled title="Fase 2">2 · Estudio en vivo · pronto</button></nav>' +
-      '<div class="mt-grid"><div class="mt-inputs">' + BLOCKS.map(([field, title, hint]) => blockHtml(project, a, field, title, hint)).join('') +
+      '<nav class="mt-tabs">' + btn('tab', '1 · Partido', M.tab === 'partido' ? 'active' : '', 'data-tab="partido"') + btn('tab', '2 · 🔴 Estudio en vivo', M.tab === 'live' ? 'active' : '', 'data-tab="live"') + '</nav>' +
+      (M.tab === 'live' ? window.MatchLive.html(M.data) + '</div>' : '<div class="mt-grid"><div class="mt-inputs">' + BLOCKS.map(([field, title, hint]) => blockHtml(project, a, field, title, hint)).join('') +
       '<p class="mt-help">Cómo se usa: <b>📋 Copiar formato</b> → pégalo en ChatGPT diciendo qué partido es → copia su respuesta → <b>📥 Pegar</b>. Puedes corregir el texto a mano en «✏️ Ver y editar».</p></div>' +
-      '<div class="mt-review">' + (home && away ? pitchHtml(a, home, away) + momentsHtml(a) + eventsHtml(a, home, away) + statsHtml(a, home, away) : '<div class="mt-empty"><p>Aquí verás las formaciones, el marcador y los momentos clave.</p></div>') + '</div></div></div>';
+      '<div class="mt-review">' + (home && away ? pitchHtml(a, home, away) + momentsHtml(a) + eventsHtml(a, home, away) + statsHtml(a, home, away) : '<div class="mt-empty"><p>Aquí verás las formaciones, el marcador y los momentos clave.</p></div>') + '</div></div></div>');
   }
 
   function blockHtml(project, a, field, title, hint) {
@@ -163,7 +165,7 @@
   function positions(formation, count = 11) {
     const lines = String(formation || '4-4-2').split('-').map(Number).filter(n => n > 0);
     const spots = [{ x: 0.06, y: 0.5 }];
-    lines.forEach((n, li) => { const x = 0.2 + (li / Math.max(1, lines.length - 1)) * 0.26; for (let k = 0; k < n; k++) spots.push({ x, y: n === 1 ? 0.5 : 0.12 + (k / (n - 1)) * 0.76 }); });
+    lines.forEach((n, li) => { const x = 0.18 + (li / Math.max(1, lines.length - 1)) * 0.24; for (let k = 0; k < n; k++) spots.push({ x, y: n === 1 ? 0.5 : 0.12 + (k / (n - 1)) * 0.76 }); });
     while (spots.length < count) spots.push({ x: 0.3, y: 0.5 });
     return spots;
   }
@@ -174,7 +176,9 @@
     const a = t.dataset.mt;
     if (a === 'new') { M.data = await call('create'); M.id = M.data.project.id; M.page = 'match'; M.minute = 1; M.open = {}; return render(); }
     if (a === 'open') return open(t.dataset.id);
-    if (a === 'home') { M.page = 'home'; M.list = await call('list'); return render(); }
+    if (a === 'home') {
+      if (window.MatchLive?.busy()) return toast('Detén la grabación antes de salir del estudio', true);
+      M.page = 'home'; M.tab = 'partido'; M.list = await call('list'); return render(); }
     if (a === 'delete') {
       if (!confirm('¿Borrar este partido? No se puede deshacer.')) return;
       M.list = await call('delete', { id: M.id }); M.page = 'home'; return render();
@@ -185,6 +189,10 @@
       const w = M.data.analysis.warnings[t.dataset.field] || [];
       toast(w.length ? 'Cargado con ' + w.length + ' aviso' + (w.length > 1 ? 's' : '') + ': revísalos' : '✓ Cargado', w.length > 0);
       return render();
+    }
+    if (a === 'tab') {
+      if (M.tab === 'live' && t.dataset.tab !== 'live' && window.MatchLive?.busy()) return toast('Detén la grabación antes de salir del estudio', true);
+      M.tab = t.dataset.tab; return render();
     }
     if (a === 'toggle') { M.open[t.dataset.field] = !M.open[t.dataset.field]; return render(); }
     if (a === 'crest-paste' || a === 'crest-pick') {
@@ -197,15 +205,27 @@
     const nav = event.target.closest('#sidebar [data-action]');
     if (nav) {
       if (nav.dataset.action === 'partidos') { event.preventDefault(); event.stopPropagation(); activate().catch(e => toast(e.message, true)); }
-      else deactivate(nav.dataset.action);
+      else if (M.active && window.MatchLive?.busy()) { event.preventDefault(); event.stopImmediatePropagation(); toast('Detén la grabación antes de salir del estudio', true); }
+      else { window.MatchLive?.stop(); deactivate(nav.dataset.action); }
       return;
     }
     if (!M.active) return;
+    const live = event.target.closest('[data-ml]');
+    if (live && view().contains(live)) { window.MatchLive.click(live).catch(e => toast(e.message, true)); return; }
     const t = event.target.closest('[data-mt]');
     if (!t || !view().contains(t)) return;
     onClick(t).catch(e => toast(e.message, true));
   }, true);
 
+  document.addEventListener('change', event => {
+    if (!M.active || !view().contains(event.target) || !window.MatchLive) return;
+    const t = event.target;
+    if (t.dataset.mlt || /^ml-/.test(t.id)) window.MatchLive.change(t).catch(e => toast(e.message, true));
+  });
+  document.addEventListener('keydown', event => {
+    if (!M.active || M.tab !== 'live' || !window.MatchLive) return;
+    if (window.MatchLive.key(event)) event.preventDefault();
+  });
   let typing = null;
   document.addEventListener('input', event => {
     if (!M.active || !view().contains(event.target)) return;
@@ -236,5 +256,5 @@
     }
   });
 
-  window.MatchStudio = { state: M, activate, deactivate, call };
+  window.MatchStudio = { state: M, activate, deactivate, call, toast, util: { onField, positions } };
 })();

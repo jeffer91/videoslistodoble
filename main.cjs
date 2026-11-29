@@ -35,7 +35,7 @@ function broadcast(event){if(win&&!win.isDestroyed())win.webContents.send('rende
 function register(channel, fn){ipcMain.handle(channel,async (_e,data)=>{try{return {ok:true,data:await fn(data||{})}}catch(err){return {ok:false,error:safeError(err)}}})}
 function openWindow(){
   win = new BrowserWindow({width:1370,height:900,minWidth:1000,minHeight:700,title:'11 Récords Studio',
-    backgroundColor:'#0a110e',webPreferences:{preload:path.join(__dirname,'preload.cjs'),nodeIntegration:false,contextIsolation:true,sandbox:true,webSecurity:true}});
+    backgroundColor:'#0a110e',webPreferences:{preload:path.join(__dirname,'preload.cjs'),nodeIntegration:false,contextIsolation:true,sandbox:true,webSecurity:true,backgroundThrottling:false}});
   win.removeMenu();
   win.loadFile(path.join(__dirname,'renderer','index.html'));
   win.webContents.setWindowOpenHandler(()=>({action:'deny'}));
@@ -265,6 +265,7 @@ app.whenReady().then(()=>{
   directLong.install({app,root:ROOT,register,dialog,shell,clipboard,safeStorage,window:()=>win,animation});
   // Apartado ⚽ Partidos (lives de análisis post-partido).
   require('./backend/match.cjs').install({root:ROOT,register,clipboard,dialog,window:()=>win});
+  require('./backend/match-studio.cjs').install({root:ROOT,register,clipboard,dialog,shell,window:()=>win});
 
   register('review:export',async x=>{
     if(activeJob)throw Error('Hay otra operación multimedia en curso');

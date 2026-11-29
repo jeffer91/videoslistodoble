@@ -180,8 +180,27 @@ A la derecha verás:
 - Los **momentos clave** del live: Previa, un bloque por cada gol o expulsión con lo que pasó en esos minutos, y Conclusión.
 - Los eventos y las barras de estadísticas.
 
+**2 · 🔴 Estudio en vivo.** Arriba está la barra de dispositivos y grabación:
+- Eliges tu **cámara y micrófono USB**; la app los recuerda.
+- Ves el **nivel del micrófono** (verde bien, rojo saturado) y lo **silencias con M**. Mientras está silenciado sale un aviso rojo grande que solo ves tú.
+
+Debajo tienes dos pantallas:
+- **Vista previa:** preparas la escena siguiente.
+- **Al aire:** lo que ve la gente y lo que se graba.
+
+Escenas: **1 Empezamos en…** (cuenta atrás con los escudos), **2 Previa** (alineaciones en la cancha con tu cámara al lado), **3 Solo yo**, **4 Descanso** y **5 Final**. Las teclas 1–5 la ponen en vista previa y **Enter** la pasa al aire.
+
+Siempre encima, cada uno con su casilla:
+- el **marcador** del momento que eliges en la chuleta;
+- tu **logo**, tu **rótulo @canal** y tu **overlay PNG** (1920 × 1080 con transparencia);
+- el **banner del patrocinador**;
+- **🔔 Suscríbete**, que se lanza con **S**.
+
+En la **chuleta** (solo la ves tú), **📣** muestra un evento en pantalla como tarjeta, por ejemplo «⚽ 12' GOL · Lewandowski».
+
+**● Grabar en mi PC** guarda el live en `Partidos/<partido>/Lives/`, en 1080p con tu voz. Con **K** marcas ⭐ momentos para sacar Shorts después. La marca del canal se configura una vez en «🎨 Marca y overlay» y sirve para todos los partidos.
+
 Lo que viene en las siguientes fases está en `REQUISITOS_PARTIDOS.md`:
-- el estudio en vivo con cámara y micrófono USB, escenas, marcador y tarjetas de evento, chuleta y grabación local;
 - la cancha táctica con líneas y zonas, «Yo + jugador» y las notas;
 - la conexión directa con YouTube;
 - el chat en pantalla con filtro y votaciones, y la música y los sonidos gratis.
