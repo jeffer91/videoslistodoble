@@ -990,3 +990,61 @@ test('un corte eliminado no se aplica ni vuelve al detectar otra vez', () => {
     assert.ok(Math.abs(Layout.keptDuration(next.sections[0].cuts, 10) - 9) < 0.01);
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
+
+test('biblioteca de clips: intro y ending del canal en el video, meme al proyecto y duración que cuadra', { timeout: 300000 }, async () => {
+  const root = tempRoot();
+  const clips = require('../backend/direct-clips.cjs');
+  try {
+    const src = path.join(root, 'fuentes');
+    fs.mkdirSync(src, { recursive: true });
+    // Intro vertical (se pone con barras), ending con sonido y un meme GIF.
+    await media.command(media.toolPath('ffmpeg'), ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=s=720x1280:r=25:d=2', '-f', 'lavfi', '-i', 'sine=f=440:d=2', '-shortest', path.join(src, 'Mi intro.mp4')]);
+    await media.command(media.toolPath('ffmpeg'), ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=s=1280x720:r=30:d=3', '-f', 'lavfi', '-i', 'sine=f=330:d=3', '-shortest', path.join(src, 'ending_canal.mp4')]);
+    await media.command(media.toolPath('ffmpeg'), ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=s=320x240:r=10:d=1', path.join(src, 'risa.gif')]);
+    let r = await clips.add(root, { kind: 'intro', files: [path.join(src, 'Mi intro.mp4')] }, media);
+    assert.equal(r.added, 1);
+    r = await clips.add(root, { kind: 'ending', files: [path.join(src, 'ending_canal.mp4'), path.join(src, 'risa.gif')] }, media);
+    assert.equal(r.added, 1, 'Un GIF no vale como ending');
+    r = await clips.add(root, { kind: 'meme', files: [path.join(src, 'risa.gif')] }, media);
+    assert.equal(r.added, 1);
+    assert.equal((await clips.add(root, { kind: 'meme', files: [path.join(src, 'risa.gif')] }, media)).added, 0, 'No se duplica');
+    const all = clips.list(root);
+    const intro = all.find(c => c.kind === 'intro'), ending = all.find(c => c.kind === 'ending'), meme = all.find(c => c.kind === 'meme');
+    assert.equal(intro.name, 'Mi intro');
+    assert.ok(Math.abs(intro.duration - 2) < 0.1 && intro.width === 1920 && intro.height === 1080 && intro.hasAudio);
+    assert.ok(fs.existsSync(path.join(root, intro.thumb)) && clips.fileFor(root, intro.id + '.mp4') && clips.fileFor(root, intro.id + '.jpg'));
+    assert.equal(clips.fileFor(root, '../x.mp4'), null);
+
+    const p = directStore.createProject(root, { title: 'Con intro' });
+    let project = directStore.importScript(root, { id: p.id, text: 'Gancho.\n\nSECCIÓN 01 · UNO\n\nTexto.' });
+    const take = path.join(root, 'toma.webm');
+    await makeTake(take, 3);
+    for (const s of project.sections) { const d = await addTake(root, p.id, s.id, take); await directStore.commitTake(root, { id: p.id, takeId: d.id }); }
+    directStore.saveSettings(root, { id: p.id, settings: { transitions: { duration: 2 }, music: { enabled: false }, clips: { intro: clips.reference(intro), ending: clips.reference(ending) } } });
+    project = directStore.read(root, p.id);
+    for (const s of project.sections) directStore.updateSection(root, { id: p.id, sectionId: s.id, patch: { transition: { duration: 2, narrator: false } } });
+    project = directStore.read(root, p.id);
+    const kinds = render.plan(project).pieces.map(x => x.kind + (x.role ? ':' + x.role : ''));
+    assert.equal(kinds[0], 'clip:intro');
+    assert.equal(kinds.at(-1), 'clip:ending');
+    assert.ok(!kinds.includes('endscreen'), 'El ending ocupa el lugar de la pantalla final');
+    // Un corte acorta la duración prevista.
+    const plannedTotal = () => render.plan(directStore.read(root, p.id)).pieces.reduce((n, x) => n + Math.round(x.duration * 30) / 30, 0);
+    const before = plannedTotal();
+    directStore.updateSection(root, { id: p.id, sectionId: project.sections[1].id, patch: { cuts: [{ start: 1, end: 2, auto: false }] } });
+    assert.ok(Math.abs(before - plannedTotal() - 1) < 0.05, 'Cortar 1 s quita 1 s del total');
+    const entry = await render.exportProject(root, p.id, { quality: 'draft', send: () => {} });
+    const info = await media.probe(directStore.resolveFile(root, p.id, entry.file));
+    assert.ok(Math.abs(info.duration - plannedTotal()) < 0.25, 'El video dura lo que dice el contador: ' + info.duration + ' vs ' + plannedTotal());
+    assert.deepEqual([entry.pieces[0].kind, entry.pieces.at(-1).kind], ['clip', 'clip']);
+    // Si el archivo desaparece, se exporta sin él (y se avisa).
+    const warnings = clips.usable(root, { settings: { clips: { intro: { ...clips.reference(intro), file: 'Recursos/Directos/Clips/intro/0000000000000000.mp4' }, ending: null } } });
+    assert.equal(warnings.length, 1);
+    // Meme de la biblioteca al proyecto.
+    assert.equal(directStore.read(root, p.id).memes.length, 0);
+    const copied = await directStore.importMemes(root, { id: p.id, files: [path.join(root, meme.file)] }, media);
+    assert.equal(copied.project.memes.length, 1);
+    assert.equal(copied.project.memes[0].kind, 'video');
+    assert.equal(clips.remove(root, meme.id).some(c => c.id === meme.id), false);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});

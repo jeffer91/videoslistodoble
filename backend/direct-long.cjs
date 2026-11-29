@@ -15,6 +15,7 @@ const graphics = require('./direct-graphics.cjs');
 const audio = require('./direct-audio.cjs');
 const narrator = require('./direct-narrator.cjs');
 const render = require('./direct-render.cjs');
+const clips = require('./direct-clips.cjs');
 const { createYouTube } = require('./direct-youtube.cjs');
 const auto = require('./direct-auto.cjs');
 const Layout = require('../renderer/direct-layout.js');
@@ -750,6 +751,56 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
       return directStore.importMemes(root, { id, files }, media);
     },
     'memes.delete': data => directStore.deleteMeme(root, data),
+
+    // Biblioteca de clips del canal (intros, endings y memes de video): se guardan una vez y sirven en todos los proyectos.
+    'clips.list': () => clips.list(root),
+    'clips.add': async ({ id, kind }) => {
+      const filters = kind === 'meme' ? [{ name: 'Memes (video, GIF o imagen)', extensions: ['mp4', 'webm', 'mov', 'm4v', 'mkv', 'gif', 'png', 'jpg', 'jpeg', 'webp'] }] : [{ name: 'Video', extensions: ['mp4', 'mov', 'm4v', 'webm', 'mkv', 'avi'] }];
+      const files = await pick({ title: kind === 'intro' ? 'Elige tus intros' : kind === 'ending' ? 'Elige tus endings' : 'Elige tus memes', properties: ['openFile', 'multiSelections'], filters });
+      if (!files?.length) return null;
+      send({ kind: 'memes', id, message: 'Guardando ' + files.length + ' en la biblioteca…' });
+      return clips.add(root, { kind, files }, media);
+    },
+    'clips.addFiles': ({ kind, files }) => clips.add(root, { kind, files }, media),
+    'clips.remove': ({ clipId }) => clips.remove(root, clipId),
+    'clips.rename': ({ clipId, name }) => clips.rename(root, clipId, name),
+    /** Elegir la intro o el ending de este video (o null para quitarlo). */
+    'clips.use': ({ id, role, clipId }) => {
+      if (!['intro', 'ending'].includes(role)) throw Error('Uso de clip desconocido');
+      const clip = clipId ? clips.find(root, clipId) : null;
+      if (clipId && (!clip || clip.kind !== role)) throw Error('Ese clip ya no está en la biblioteca');
+      return directStore.saveSettings(root, { id, settings: { clips: { [role]: clips.reference(clip) } } });
+    },
+    /** Usar un meme de la biblioteca en este proyecto (se copia y queda listo para ponerlo en un momento). */
+    'clips.meme': async ({ id, clipId }) => {
+      const clip = clips.find(root, clipId);
+      if (!clip || clip.kind !== 'meme') throw Error('Ese meme ya no está en la biblioteca');
+      const file = path.join(root, clip.file);
+      const result = await directStore.importMemes(root, { id, files: [file] }, media);
+      const origin = path.resolve(file) + '|' + fs.statSync(file).size;
+      const meme = result.project.memes.find(m => m.origin === origin);
+      if (!meme) throw Error('No se pudo usar el meme');
+      return { project: result.project, memeId: meme.id };
+    },
+    /** Duración del video final tal como está ahora (intro, transiciones, partes sin lo cortado, ending). */
+    'timeline.summary': ({ id }) => {
+      const project = directStore.read(root, id);
+      clips.usable(root, project);
+      const { pieces, missing } = render.plan(project);
+      const len = p => Math.round(p.duration * 30) / 30;
+      const by = kind => pieces.filter(p => p.kind === kind).reduce((n, p) => n + len(p), 0);
+      const groups = {};
+      for (const p of pieces) {
+        if (p.kind === 'clip' || p.kind === 'endscreen') continue;
+        const key = render.groupKey(p.section);
+        groups[key] = (groups[key] || 0) + len(p);
+      }
+      const raw = project.sections.filter(s => s.take).reduce((n, s) => n + s.take.duration, 0);
+      return { total: pieces.reduce((n, p) => n + len(p), 0), sections: by('section'), transitions: by('transition'), endscreen: by('endscreen'),
+        intro: pieces.filter(p => p.kind === 'clip' && p.role === 'intro').reduce((n, p) => n + len(p), 0),
+        ending: pieces.filter(p => p.kind === 'clip' && p.role === 'ending').reduce((n, p) => n + len(p), 0),
+        removed: Math.max(0, raw - by('section')), groups, missing: missing.length };
+    },
     'fun.sounds': () => directStore.FUN_SOUNDS.filter(x => x !== 'ninguno').map(name => ({ name, label: audio.SOUNDS[name]?.label || name })),
     'export.plan': ({ id }) => {
       const project = directStore.read(root, id);
@@ -870,6 +921,7 @@ function serve(root, request, url) {
   let file;
   if (kind === 'take' && pieces.length === 2) file = directStore.takeFile(root, pieces[0], pieces[1]);
   else if (kind === 'file' && pieces.length >= 3) file = directStore.resolveFile(root, pieces[0], pieces.slice(1).join('/'));
+  else if (kind === 'clip' && pieces.length === 1) file = clips.fileFor(root, pieces[0]);
   else if (kind === 'graphic' && pieces.length === 1 && /^[a-f0-9]{20}\.png$/.test(pieces[0])) file = path.join(graphics.cacheDir(root), pieces[0]);
   else if (kind === 'photo' && pieces.length === 1 && /^[a-f0-9-]{36}\.jpg$/.test(pieces[0])) file = path.join(library.dir(root), pieces[0]);
   else if (kind === 'thumb' && pieces.length === 1 && /^[a-f0-9]{24}\.jpg$/.test(pieces[0])) file = path.join(root, 'Recursos', 'Directos', 'Miniaturas', pieces[0]);

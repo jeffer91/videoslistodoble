@@ -71,6 +71,21 @@ Los proyectos se guardan en una carpeta propia (`Directos/`), separada de `Proye
 
 **Eliminar cortes y controles del video (v0.21.1).** 🗑 en cada corte (lista y onda) llama a `DirectWave.deleteCut`, que se puede deshacer. Un corte manual se quita. Uno automático queda con `deleted: true` (y `enabled: false`): no corta, no se ve y al volver a detectar el corte nuevo que lo pisa también queda borrado. El reproductor en vivo tiene ▶ Reproducir, ⏸ Pausa y ⏹ Detener (vuelve al segundo 0 de la parte), y la barra espaciadora reproduce o pausa fuera de los campos.
 
+**Contador y biblioteca de clips (v0.22).** El contador usa `timeline.summary`, que es `render.plan` (el mismo que exporta) más la suma de fotogramas. Devuelve el total, las partes, las transiciones, la intro, el ending, la pantalla final, lo cortado y la duración de cada sección (`groups`). La pantalla lo vuelve a pedir tras cada cambio (con un retardo de 250 ms), y la duración de la parte se calcula al momento con `Layout.keptDuration`.
+
+`backend/direct-clips.cjs` guarda la biblioteca en `Recursos/Directos/Clips/{intro,ending,meme}/` con su índice `clips.json`:
+- **Intros y endings** (máx. 60 s) se convierten al importar a 1920 × 1080, 30 fps y AAC 48 kHz, con barras si no son 16:9. **Memes** (máx. 15 s): se copian tal cual.
+- Las altas van en fila para no pisar el índice. Al importar se hace una miniatura JPG, que la pantalla carga por `records://direct/clip/<id>.<ext>`.
+- El proyecto guarda la referencia en `settings.clips.{intro,ending}`: `{ id, name, file, duration, hasAudio }`.
+
+En el render:
+- `plan` pone `clip:intro` primero y `clip:ending` al final. El ending ocupa el lugar de `endscreen`.
+- `renderClip` ajusta la calidad y los fotogramas exactos. El sonido del clip va en la pista de voz, sin la ganancia de la voz, y no hay música de sección bajo los clips.
+- Si falta el archivo, `clips.usable` lo quita al exportar y avisa.
+- La vista previa de una sección no lleva clips.
+
+`clips.meme` copia un meme de la biblioteca al proyecto (`importMemes`) y la pantalla lo pone como reacción `meme` en el segundo del video en vivo.
+
 **Edición por secciones (hasta v0.19).** Es la vista principal de Edición. Cada sección del guion (con sus subsecciones) tiene estado: sin grabar, sin editar, por revisar o aprobada (`approved` en todas sus partes, con `approveSection`). Una toma nueva en cualquiera de sus partes la desaprueba. `edit.section` espera al piloto y pasa cada parte por él (con `force` rehace también la composición manual). Además rehace solo las reacciones de esa sección y prepara su vista previa: `preview.section`, que es `exportProject({ only: groupKey })` con su intro y sus partes, sin recordatorios ni pantalla final, en `Vista previa/seccion-…`, con la huella `groupFingerprint` para el aviso de desactualizada. Las secciones aprobadas no las tocan ni «Editar automáticamente» ni el piloto. Pestañas:
 - **Silencios**: `cuts.auto`; sin transcripción usa silencedetect (`auto.silenceCuts`, pausas de 0,7 s o más con 0,15 s de respiro).
 - **Onda de voz** (`renderer/direct-wave.js`, vista «✂ Editar en vivo»): `take.waveform` devuelve los picos de la copia limpia (10 por segundo, hasta 30 min, `media.waveform` con opciones). Reutiliza las clases `.wave-*` y `WaveZoom` de Mis récords: regla, barras SVG, selección A–B con asas, zoom, escuchar la selección, «✂ Cortar (audio y video)» (corte manual `auto:false` en `cuts`, no destructivo), tocar un corte para restaurarlo (el manual se borra, el automático queda `enabled:false`) y deshacer/rehacer (40 pasos por parte). El video `#rv-live` salta los cortes activos. «🎬 Resultado final» muestra la vista previa compuesta de la sección.

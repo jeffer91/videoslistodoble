@@ -20,7 +20,7 @@
   const SOUND_NAMES = { ding: 'Ding', boing: 'Boing', rasguno: 'Rasguño de disco', trombon: 'Trombón triste', pop: 'Pop', tambor: 'Ba-dum-tss', impacto: 'Impacto', whoosh: 'Whoosh' };
   const SOUND_ORDER = ['ding', 'boing', 'tambor', 'rasguno', 'trombon', 'pop', 'impacto', 'whoosh', 'ninguno'];
   const MOODS = [['epica', 'Épica'], ['emotiva', 'Emotiva'], ['tension', 'Tensión'], ['ambiental', 'Ambiental'], ['ninguna', 'Sin música']];
-  const R = { step: 'limpiar', busy: false, status: '', percent: 0, summary: null, mode: 'secciones', sec: null, tab: 'limpiar', search: null, busySection: null, view: 'editar', part: null };
+  const R = { step: 'limpiar', busy: false, status: '', percent: 0, summary: null, mode: 'secciones', sec: null, tab: 'limpiar', search: null, timeline: null, clips: null, library: false, libPreview: null, busySection: null, view: 'editar', part: null };
   const LAYOUT_BUTTONS = [['A', 'Solo yo'], ['B', 'Los dos'], ['C', 'Yo pequeño'], ['D', 'Solo imagen'], ['E', 'Yo + fondo']];
   const TABS = [['limpiar', '1 · ✂ Limpiar'], ['imagenes', '2 · 🖼 Imágenes y pantalla'], ['extras', '3 · ⭐ Extras']];
   let api = null, S = null;
@@ -216,17 +216,20 @@
     if (!c) return '';
     R.sec = c.id;
     const item = x => { const [icon, label] = stateOf(x); return '<li><button data-dl="rv-sec" data-id="' + esc(x.id) + '" class="' + (x.id === c.id ? 'active' : '') + (x.part ? ' rv-sub' : '') + '"><span class="rv-sec-icon">' + icon + '</span><span><strong>' + esc(labelOf(x) + ' · ' + titleOf(x)) + '</strong><small>' + esc(label) + '</small></span></button></li>'; };
+    const gdur = g => R.timeline?.groups?.[groupKey(g)];
     const list = groups().map(g => {
       const parts = partsOf(g);
-      return parts.length > 1 ? '<li class="rv-grp">' + esc(String(g.number).padStart(2, '0') + ' · ' + g.title) + '</li>' + parts.map(item).join('') : item(g);
+      const d = gdur(g) ? ' · ' + clock(gdur(g)) : '';
+      return parts.length > 1 ? '<li class="rv-grp">' + esc(String(g.number).padStart(2, '0') + ' · ' + g.title + d) + '</li>' + parts.map(item).join('') : item(g);
     }).join('');
     const all = project().sections, done = all.filter(x => x.approved).length;
-    const head = '<div class="rv-sec-head"><div><small>' + done + '/' + all.length + ' partes aprobadas</small><h2>' + esc(labelOf(c) + ' · ' + titleOf(c)) + '</h2></div><span>' +
+    const head = clockHtml(c) + '<div class="rv-sec-head"><div><small>' + done + '/' + all.length + ' partes aprobadas</small><h2>' + esc(labelOf(c) + ' · ' + titleOf(c)) + '</h2></div><span>' +
       (!c.take ? '' : c.approved ? btn('rv-unapprove', '✏️ Editar de nuevo', 'secondary') : btn('rv-approve', '✅ Aprobar y seguir', 'rv-auto', R.busy ? 'disabled' : 'title="Queda lista para el video final y pasas a la siguiente"')) + '</span></div>' +
       '<div class="rv-status" id="rv-status">' + (R.busy ? statusHtml() : '') + '</div>' +
       (c.approved ? '<p class="rv-approved">✅ Aprobada: lista para el video final.</p>' : '');
     const allDone = all.every(x => x.approved);
-    const left = '<div class="rv-sections"><ol class="rv-seclist">' + list + '</ol>' + (allDone ? btn('rv-export', '⬇ Ir a exportar', 'rv-auto') : '<p class="dl-note">Cuando todas estén ✅ se une y se exporta el video.</p>') + '</div>';
+    const left = '<div class="rv-sections"><ol class="rv-seclist">' + list + '</ol>' + clipsBox() + (allDone ? btn('rv-export', '⬇ Ir a exportar', 'rv-auto') : '<p class="dl-note">Cuando todas estén ✅ se une y se exporta el video.</p>') + '</div>';
+    if (R.library) return left + '<div class="rv-sec-main">' + libraryHtml() + '</div>';
     if (!c.take) return left + '<div class="rv-sec-main">' + head + '<p class="dl-note">Graba esta parte para editarla. ' + btn('tab', 'Ir a Grabación', 'secondary', 'data-tab="grabacion"') + '</p></div>';
     S.rvStep = R.tab;
     return left + '<div class="rv-sec-main">' + head +
@@ -236,6 +239,64 @@
 
   const usedImages = parts => new Set(parts.flatMap(x => x.layouts.filter(l => l.imageId && ['B', 'C', 'D'].includes(l.layout)).map(l => l.imageId)));
   const effectSelect = (attrs, value) => '<select class="rv-effect" ' + attrs + '>' + EFFECT_ORDER.map(e => '<option value="' + e + '"' + (e === value ? ' selected' : '') + '>' + EFFECT_NAMES[e] + '</option>').join('') + '</select>';
+
+  // ── Contador del tiempo del video ──────────────────────────────────────────
+  /** Duración del video final (intro, transiciones, partes sin lo cortado, ending) y de la parte que editas. */
+  function clockHtml(c) {
+    const t = R.timeline;
+    const part = c?.take ? L.keptDuration(c.cuts, c.take.duration) : null;
+    const removed = c?.take ? c.take.duration - part : 0;
+    const tip = t ? [t.intro ? 'Intro ' + clock(t.intro) : '', 'Partes ' + clock(t.sections), t.transitions ? 'Transiciones ' + clock(t.transitions) : '', t.ending ? 'Ending ' + clock(t.ending) : '', t.endscreen ? 'Pantalla final ' + clock(t.endscreen) : '', t.removed ? 'Cortado ' + clock(t.removed) : ''].filter(Boolean).join(' · ') : '';
+    return '<div class="rv-clock" id="rv-clock" title="' + esc(tip) + '"><span>⏱ Video final <b>' + (t ? clock(t.total) : '…') + '</b></span>' +
+      (part !== null ? '<span>Esta parte <b>' + clock(part) + '</b>' + (removed > 0.05 ? ' <small>(−' + clock(removed) + ')</small>' : '') + '</span>' : '') +
+      (t ? '<small class="rv-clock-tip">' + esc(tip) + '</small>' : '') + '</div>';
+  }
+  let clockTimer = null;
+  /** Vuelve a pedir la duración al backend (tras cada cambio) y actualiza el contador sin redibujar. */
+  function refreshClock(delay = 250) {
+    clearTimeout(clockTimer);
+    clockTimer = setTimeout(async () => {
+      if (!S || !api) return;
+      try { R.timeline = await api.call('timeline.summary', { id: project().id }); } catch { return; }
+      const el = document.getElementById('rv-clock');
+      if (el) el.outerHTML = clockHtml(cur());
+      for (const g of groups()) {
+        const li = [...document.querySelectorAll('.rv-seclist .rv-grp')].find(x => x.textContent.startsWith(String(g.number).padStart(2, '0') + ' · '));
+        const d = R.timeline?.groups?.[groupKey(g)];
+        if (li && d) li.textContent = String(g.number).padStart(2, '0') + ' · ' + g.title + ' · ' + clock(d);
+      }
+    }, delay);
+  }
+
+  // ── Intro y ending del canal (biblioteca de clips) ─────────────────────────
+  const clipThumb = c => 'records://direct/clip/' + c.id + '.jpg';
+  const clipFile = c => 'records://direct/clip/' + c.id + '.' + c.file.split('.').pop();
+  function clipsBox() {
+    const lib = R.clips || [];
+    const chosen = project().settings.clips || {};
+    const select = role => '<select id="rv-clip-' + role + '"><option value="">Sin ' + (role === 'intro' ? 'intro' : 'ending') + '</option>' +
+      lib.filter(x => x.kind === role).map(x => '<option value="' + x.id + '"' + (chosen[role]?.id === x.id ? ' selected' : '') + '>' + esc(x.name) + ' · ' + clock(x.duration) + '</option>').join('') + '</select>';
+    return '<div class="rv-clipsbox"><strong>🎬 Intro y ending</strong><label>Intro del canal' + select('intro') + '</label><label>Ending del canal' + select('ending') + '</label>' +
+      btn('rv-library', R.library ? '✕ Cerrar biblioteca' : '📚 Biblioteca de clips', 'secondary', 'title="Tus intros, endings y memes de video: se guardan una vez y los eliges en cualquier video"') + '</div>';
+  }
+  function libraryHtml() {
+    const lib = R.clips || [];
+    const chosen = project().settings.clips || {};
+    const shelf = (kind, title, hint) => {
+      const items = lib.filter(x => x.kind === kind);
+      return '<section class="rv-shelf"><div class="rv-shelf-head"><h3>' + title + '</h3>' + btn('rv-clip-add', '＋ Añadir', '', 'data-kind="' + kind + '"') + '</div><p class="dl-note">' + hint + '</p>' +
+        (items.length ? '<div class="rv-clips">' + items.map(x => '<div class="rv-clip' + (chosen[kind]?.id === x.id ? ' on' : '') + '"><button class="rv-clip-thumb" data-dl="rv-clip-play" data-clip="' + x.id + '" title="Ver">' +
+          (x.thumb ? '<img src="' + clipThumb(x) + '" alt="">' : '<span>🎞</span>') + '<em>' + (x.still ? 'imagen' : clock(x.duration)) + '</em></button>' +
+          '<small>' + esc(x.name) + '</small><span>' + (kind !== 'meme' ? (chosen[kind]?.id === x.id ? btn('rv-clip-use', '✓ En este video', '', 'data-role="' + kind + '" data-clip=""') : btn('rv-clip-use', 'Usar', 'secondary', 'data-role="' + kind + '" data-clip="' + x.id + '"')) : '') +
+          btn('rv-clip-del', '🗑', 'secondary', 'data-clip="' + x.id + '" title="Quitar de la biblioteca"') + '</span></div>').join('') + '</div>' : '<p class="dl-note">Todavía no hay ninguno.</p>') + '</section>';
+    };
+    const playing = R.libPreview ? lib.find(x => x.id === R.libPreview) : null;
+    return '<div class="rv-library"><div class="rv-sec-head"><div><small>Se guardan una vez y sirven para todos tus videos</small><h2>📚 Biblioteca de clips</h2></div>' + btn('rv-library', '✕ Cerrar', 'secondary') + '</div>' +
+      (playing ? '<div class="rv-clip-preview">' + (playing.still ? '<img src="' + clipFile(playing) + '" alt="">' : '<video src="' + clipFile(playing) + '" controls autoplay></video>') + '<small>' + esc(playing.name) + '</small></div>' : '') +
+      shelf('intro', '🎬 Intros', 'Tu entrada del canal, antes de todo el video (máx. 60 s). Si no es 16:9 se pone con barras negras.') +
+      shelf('ending', '🏁 Endings', 'Tu cierre, al final; ocupa el lugar de la pantalla final generada (máx. 60 s).') +
+      shelf('meme', '😂 Memes de video', 'Videos cortos, GIF o imágenes (máx. 15 s). En «3 · ⭐ Extras» los pones en el segundo que quieras.') + '</div>';
+  }
 
   /** Panel del paso elegido para la subsección `c`. */
   function sectionPanel(c) {
@@ -269,7 +330,19 @@
       return '<li class="rv-item"><button class="rv-time" data-dl="rv-seek-live" data-t="' + r.start.toFixed(2) + '">' + clock(r.start) + '</button><span class="rv-thumb rv-emoji">' + (meme ? '🖼' : '💥') + '</span>' +
         '<span class="rv-text">' + (r.kind === 'texto' ? '<input class="rv-fun-text" data-section="' + esc(c.id) + '" data-reaction="' + esc(r.id) + '" value="' + esc(r.text) + '" maxlength="24">' : esc(meme?.name || 'Meme')) +
         '<small>' + (r.sound && r.sound !== 'ninguno' ? '🔊 ' + esc(SOUND_NAMES[r.sound] || r.sound) : 'Sin sonido') + '</small></span><span class="rv-actions">' + btn('rv-fun-sound', '🔊', 'secondary', data(c, 'data-reaction="' + esc(r.id) + '"')) + btn('rv-fun-del', '✗', 'secondary', data(c, 'data-reaction="' + esc(r.id) + '"')) + '</span></li>';
-    }), 'Nada todavía.') + '<div class="rv-choice">' + btn('rv-fun-add', '＋ Reacción aquí', 'secondary') + btn('rv-memes', '📁 Carpeta de memes', 'secondary') + '</div>';
+    }), 'Nada todavía.') + '<div class="rv-choice">' + btn('rv-fun-add', '＋ Reacción aquí', 'secondary') + '</div>' + memesHtml();
+  }
+
+  /** Memes para poner donde está el video: los de tu biblioteca (y los que ya tiene el proyecto). */
+  function memesHtml() {
+    const lib = (R.clips || []).filter(x => x.kind === 'meme');
+    // Los memes del proyecto que no salieron de la biblioteca (por ejemplo, de «Carpeta de memes»).
+    const own = (project().memes || []).filter(m => !lib.some(x => String(m.origin || '').includes(x.id)));
+    const card = (thumb, name, attrs) => '<button class="rv-meme" ' + attrs + ' title="Ponerlo donde está el video">' + (thumb ? '<img src="' + thumb + '" alt="">' : '<span>🎞</span>') + '<small>' + esc(name) + '</small><b>＋ Aquí</b></button>';
+    return '<h4 class="rv-sub-h">😂 Memes</h4>' +
+      ((lib.length || own.length) ? '<div class="rv-memes">' + lib.map(x => card(x.thumb ? clipThumb(x) : '', x.name, 'data-dl="rv-meme-lib" data-clip="' + x.id + '"')).join('') +
+        own.map(m => card(m.kind === 'image' ? D().fileUrl(m.file) : '', m.name || 'Meme', 'data-dl="rv-meme-own" data-meme="' + esc(m.id) + '"')).join('') + '</div>' : '<p class="dl-note">Añade memes a tu biblioteca y aparecen aquí en todos tus videos.</p>') +
+      '<div class="rv-choice">' + btn('rv-clip-add', '＋ Añadir memes a la biblioteca', 'secondary', 'data-kind="meme"') + btn('rv-memes', '📁 Carpeta de memes', 'secondary') + '</div>';
   }
 
   /** Cambia la distribución de un momento; si necesita imagen y no tiene, usa una de la sección sin usar. */
@@ -317,7 +390,9 @@
   // ── Montaje y eventos ─────────────────────────────────────────────────────
   function mount(state, a) {
     S = state; api = a;
-    window.DirectWave?.mount(S, api, () => { R.summary = null; refreshPanel(); });
+    window.DirectWave?.mount(S, api, () => { R.summary = null; refreshPanel(); refreshClock(); });
+    if (R.clips === null) { R.clips = []; api.call('clips.list').then(list => { R.clips = list; if (R.mode === 'secciones') api.render(); }).catch(() => {}); }
+    if (R.mode === 'secciones') refreshClock(R.timeline ? 250 : 0);
     const v = document.getElementById('rv-video');
     if (v && !v.dataset.bound) v.dataset.bound = '1', v.addEventListener('timeupdate', () => { const w = document.getElementById('rv-where'); if (w) w.textContent = watching(v.currentTime); });
     if (!R.summary || R.summaryFor !== project().updatedAt) {
@@ -330,6 +405,10 @@
   document.addEventListener('change', e => {
     const t = e.target;
     if (!S || !t?.closest?.('.rv')) return;
+    if (t.id === 'rv-clip-intro' || t.id === 'rv-clip-ending') {
+      const role = t.id === 'rv-clip-intro' ? 'intro' : 'ending';
+      return api.call('clips.use', { id: project().id, role, clipId: t.value || null }).then(p => { S.project = p; R.summary = null; refreshClock(0); api.toast(t.value ? (role === 'intro' ? 'Intro' : 'Ending') + ': ' + t.selectedOptions[0].textContent : 'Sin ' + role); });
+    }
     if (t.id === 'rv-rhythm') return saveSettings({ rhythm: { seconds: Number(t.value) } }, 'Ritmo guardado: pulsa «✨ Volver a editar automáticamente» para aplicarlo');
     if (t.id === 'rv-mood') return setMood(t.value);
     if (t.id === 'rv-volume') return saveSettings({ music: { volume: Number(t.value) } });
@@ -372,6 +451,8 @@
     const panel = document.getElementById('rv-panel');
     if (panel && R.mode === 'secciones') {
       panel.innerHTML = sectionPanel(cur());
+      const el = document.getElementById('rv-clock');
+      if (el) el.outerHTML = clockHtml(cur());
     } else if (panel) panel.innerHTML = panelHtml();
     const player = document.querySelector('.rv-player .rv-stale');
     if (!stale()) player?.remove();
@@ -432,6 +513,43 @@
       return nextAfterApprove();
     }
     if (action === 'rv-unapprove') { S.project = await api.call('section.approve', { id: p.id, sectionId: c.id, approved: false }); return api.render(); }
+    if (action === 'rv-library') { R.library = !R.library; R.libPreview = null; R.clips = await api.call('clips.list').catch(() => R.clips); return api.render(); }
+    if (action === 'rv-clip-play') { R.libPreview = target.dataset.clip; return api.render(); }
+    if (action === 'rv-clip-add') {
+      target.disabled = true;
+      try {
+        const r = await api.call('clips.add', { id: p.id, kind: target.dataset.kind });
+        if (!r) return;
+        R.clips = r.items;
+        api.toast(r.added ? r.added + ' añadido' + (r.added > 1 ? 's' : '') + ' a la biblioteca' : 'No se añadió nada', !r.added);
+        if (r.errors?.length) api.toast(r.errors.slice(0, 2).join(' · '), true);
+      } finally { target.disabled = false; }
+      return api.render();
+    }
+    if (action === 'rv-clip-del') {
+      if (!confirm('¿Quitar este clip de la biblioteca? (Los videos ya exportados no cambian)')) return;
+      R.clips = await api.call('clips.remove', { clipId: target.dataset.clip });
+      for (const role of ['intro', 'ending']) if (p.settings.clips?.[role]?.id === target.dataset.clip) S.project = await api.call('clips.use', { id: p.id, role, clipId: null });
+      if (R.libPreview === target.dataset.clip) R.libPreview = null;
+      refreshClock(0); return api.render();
+    }
+    if (action === 'rv-clip-use') {
+      S.project = await api.call('clips.use', { id: p.id, role: target.dataset.role, clipId: target.dataset.clip || null });
+      refreshClock(0); return api.render();
+    }
+    if (action === 'rv-meme-lib' || action === 'rv-meme-own') {
+      const v = document.getElementById('rv-live');
+      if (!v) return api.toast('Pulsa «✂ Editar en vivo» y pon el video donde quieras el meme', true);
+      const at = v.currentTime;
+      let memeId = target.dataset.meme;
+      if (action === 'rv-meme-lib') { target.disabled = true; const r = await api.call('clips.meme', { id: p.id, clipId: target.dataset.clip }); S.project = r.project; memeId = r.memeId; }
+      const meme = S.project.memes.find(m => m.id === memeId);
+      const length = Math.min(8, Math.max(1.2, meme?.duration || 2.5));
+      const part = cur();
+      await updateSection(part.id, { reactions: [...(part.reactions || []), { kind: 'meme', memeId, start: at, length, sound: 'ninguno', source: 'manual' }] });
+      api.toast('😂 Meme puesto en ' + clock(at));
+      return api.render();
+    }
     if (action === 'rv-cut-del') { await window.DirectWave?.deleteCut(target.dataset.cut); return refreshPanel(); }
     if (action === 'rv-cut-try') { if (R.view !== 'editar') { R.view = 'editar'; api.render(); } return window.DirectWave?.tryCut(target.dataset.cut); }
     if (action === 'rv-sil-mode') {

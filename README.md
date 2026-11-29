@@ -118,6 +118,12 @@ Este apartado sirve para documentales, historias y análisis de varios minutos g
      Con **▶** escuchas cómo queda cada corte (1,5 s antes y después). «✗ Dejarlo» lo conserva y **🗑** lo elimina si está mal (también «🗑 Eliminar corte» al tocarlo en la onda; se puede deshacer). Las dos cosas se respetan aunque vuelvas a detectar; para cortar a mano arrastras sobre la onda y pulsas **✂ Cortar (audio y video)**;
    - **2 · 🖼 Imágenes y pantalla**: añades fotos con **📋 Pegar** (o Ctrl+V), **📁 Examinar…** o la búsqueda en internet. Van a la 🖼 Bandeja, debajo de la onda; las arrastras a la pista y tocas un bloque para elegir la pantalla y el efecto;
    - **3 · ⭐ Extras**: reacciones en el segundo donde está el video, y tu carpeta de memes.
+   Arriba está el **⏱ contador del video final**. Suma la intro, las partes sin lo cortado, las transiciones, la pantalla final y el ending, y cambia al momento cuando cortas o añades algo. A su lado va la duración de **esta parte** (con lo que le quitaste). En la lista de la izquierda cada sección muestra su duración.
+   **🎬 Intro y ending del canal**: en la **📚 Biblioteca de clips** guardas una vez tus intros, endings y memes de video (o GIF/imágenes); sirven para todos tus videos. En cada video eliges la intro y el ending en los dos menús de la izquierda.
+   - La **intro** va antes de todo.
+   - El **ending** va al final, en lugar de la pantalla final generada.
+   - Si no son 16:9, se ponen con barras negras.
+   - Los **memes** de la biblioteca aparecen en «3 · ⭐ Extras»: «＋ Aquí» los pone en el segundo donde está el video.
    Deshacer y rehacer están siempre arriba de la onda. Bajo el video tienes **▶ Reproducir**, **⏸ Pausa** y **⏹ Detener**, que vuelve al inicio de la parte; la barra espaciadora también reproduce y pausa.
    Debajo de la onda:
    - **Onda de voz (como en Mis récords)**: arrastra sobre la onda para elegir un tramo (o ajusta A y B), escúchalo y pulsa **✂ Cortar (audio y video)**. Los cortes salen en rojo; toca uno para restaurarlo. Hay zoom, y el video en vivo salta los cortes. «🎬 Resultado final» → **🎬 Montar la sección** muestra la sección montada (intro, imágenes animadas, narrador);

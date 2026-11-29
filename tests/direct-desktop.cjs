@@ -373,6 +373,39 @@ async function run() {
     await page.getByRole('button', { name: '＋ Reacción aquí' }).click();
     await page.waitForFunction(n => window.DirectLong.state.project.sections[1].reactions.length === n + 1, funN);
     assert.ok(Math.abs(await page.evaluate(() => window.DirectLong.state.project.sections[1].reactions.at(-1).start) - 1.5) < 0.3);
+    // Biblioteca de clips: intro del canal y un meme; el contador suma la intro.
+    const summary = () => page.evaluate(() => window.DirectLong.call('timeline.summary', { id: window.DirectLong.state.project.id }));
+    await page.locator('#rv-clock').getByText(/Video final/).waitFor();
+    const src = fs.mkdtempSync(path.join(os.tmpdir(), 'clips-'));
+    await media.command(media.toolPath('ffmpeg'), ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=s=640x360:r=30:d=2', '-f', 'lavfi', '-i', 'sine=f=500:d=2', '-shortest', path.join(src, 'Intro canal.mp4')]);
+    await media.command(media.toolPath('ffmpeg'), ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=s=320x240:r=10:d=1', path.join(src, 'risa.gif')]);
+    await page.evaluate(([a, b]) => Promise.all([window.DirectLong.call('clips.addFiles', { kind: 'intro', files: [a] }), window.DirectLong.call('clips.addFiles', { kind: 'meme', files: [b] })]), [path.join(src, 'Intro canal.mp4'), path.join(src, 'risa.gif')]);
+    const noIntro = (await summary()).total;
+    await page.getByRole('button', { name: '📚 Biblioteca de clips' }).click();
+    await page.locator('.rv-library').getByText('Intro canal').waitFor();
+    await page.locator('.rv-shelf').first().getByRole('button', { name: 'Usar' }).click();
+    await page.waitForFunction(() => window.DirectLong.state.project.settings.clips.intro?.name === 'Intro canal');
+    const withIntro = (await summary()).total;
+    assert.ok(Math.abs(withIntro - noIntro - 2) < 0.15, 'El contador suma la intro: ' + noIntro + ' → ' + withIntro);
+    await page.locator('.rv-library').getByRole('button', { name: '✕ Cerrar', exact: true }).click();
+    assert.equal(await page.locator('#rv-clip-intro').inputValue() !== '', true, 'La intro elegida se ve en el selector');
+    await page.waitForFunction(t => document.querySelector('#rv-clock b')?.textContent === Math.floor(t / 60) + ':' + String(Math.floor(t % 60)).padStart(2, '0'), withIntro);
+    // Meme de la biblioteca en el segundo donde está el video.
+    await page.getByRole('button', { name: '3 · ⭐ Extras' }).click();
+    await page.evaluate(() => { document.querySelector('#rv-live').currentTime = 2; });
+    await page.locator('[data-dl="rv-meme-lib"]').first().click();
+    await page.waitForFunction(() => window.DirectLong.state.project.sections[1].reactions.some(r => r.kind === 'meme' && Math.abs(r.start - 2) < 0.3));
+    // Quitar la intro (la prueba exporta más abajo sin ella).
+    await page.locator('#rv-clip-intro').selectOption('');
+    await page.waitForFunction(() => !window.DirectLong.state.project.settings.clips.intro);
+    // Cortar baja el contador.
+    {
+      await page.getByRole('button', { name: '1 · ✂ Limpiar' }).click();
+      const t0 = (await summary()).total;
+      const s1 = await page.evaluate(() => window.DirectLong.state.project.sections[1].id);
+      await page.evaluate(async id => { const D = window.DirectLong, s = D.state.project.sections.find(x => x.id === id); D.state.project = await D.call('section.update', { id: D.state.project.id, sectionId: id, patch: { cuts: [...s.cuts, { start: 0.2, end: 1.2, auto: false, reason: 'Corte manual' }] } }); }, s1);
+      assert.ok(Math.abs(t0 - (await summary()).total - 1) < 0.1, 'Cortar 1 s baja el total');
+    }
     // Limpiar: detectar silencios (umbral propio, inicio y final).
     await page.getByRole('button', { name: '1 · ✂ Limpiar' }).click();
     await page.locator('.rv-sil').getByRole('button', { name: 'Fuerte' }).click();

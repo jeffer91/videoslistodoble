@@ -147,6 +147,8 @@ function defaults() {
     rhythm: { seconds: 4 },
     // Detector de silencios: suave (solo pausas largas), normal o fuerte (ritmo ágil).
     silence: { mode: 'normal' },
+    // Intro y ending del canal (de la biblioteca de clips): { id, name, file, duration, hasAudio } o null.
+    clips: { intro: null, ending: null },
     recording: { continuous: true, autoStop: true }
   };
 }
@@ -403,6 +405,12 @@ function saveSettings(root, { id, settings = {}, youtube }) {
   if (settings.voice) { const x = { ...s.voice, ...settings.voice }; s.voice = { gain: clamp(x.gain, 0.3, 3, 1), profile: pick(x.profile, ['original', 'natural', 'locutor', 'limpia', 'podcast', 'exterior'], 'natural') }; }
   if (settings.autopilot) { const x = { ...s.autopilot, ...settings.autopilot }; s.autopilot = { enabled: x.enabled === true, export: x.export !== false, publish: x.publish === true, images: x.images !== false, cuts: x.cuts !== false, transcribe: x.transcribe === true }; }
   if (settings.cta) { const x = { ...s.cta, ...settings.cta }; s.cta = { enabled: x.enabled !== false, reminders: x.reminders !== false, endscreen: x.endscreen !== false, endscreenDuration: clamp(x.endscreenDuration, 5, 20, 20), every: pick(Number(x.every), [2, 3, 4], 3) }; }
+  if (settings.clips) {
+    const ref = c => c && /^[a-f0-9]{16}$/.test(c.id) && /^Recursos\/Directos\/Clips\/(intro|ending)\/[a-f0-9]{16}\.mp4$/.test(c.file) && Number(c.duration) > 0
+      ? { id: c.id, name: text(c.name, 80), file: c.file, duration: clamp(c.duration, 0.2, 120, 5), hasAudio: c.hasAudio === true } : null;
+    const x = { ...(s.clips || {}), ...settings.clips };
+    s.clips = { intro: ref(x.intro), ending: ref(x.ending) };
+  }
   if (settings.silence) s.silence = { mode: pick(settings.silence.mode, ['suave', 'normal', 'fuerte'], 'normal') };
   if (settings.rhythm) s.rhythm = { seconds: pick(Number(settings.rhythm.seconds), [3, 4, 5], 4) };
   if (settings.recording) { const x = { ...s.recording, ...settings.recording }; s.recording = { continuous: x.continuous !== false, autoStop: x.autoStop !== false }; }

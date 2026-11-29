@@ -13,6 +13,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const Layout = require('../renderer/direct-layout.js');
 const graphics = require('./direct-graphics.cjs');
+const clipsLib = require('./direct-clips.cjs');
 const audio = require('./direct-audio.cjs');
 const narrator = require('./direct-narrator.cjs');
 const motion = require('./direct-motion.cjs');
@@ -63,9 +64,14 @@ function plan(project) {
     pieces.push({ kind: 'section', section, duration: Layout.keptDuration(section.cuts, section.take.duration) });
   });
   const cta = project.settings.cta || {};
-  if (pieces.length && cta.enabled !== false && cta.endscreen !== false) {
+  const clips = project.settings.clips || {};
+  // Ending del canal (biblioteca de clips): va al final y ocupa el lugar de la pantalla final generada.
+  if (pieces.length && clips.ending) pieces.push({ kind: 'clip', role: 'ending', clip: clips.ending, section: pieces.at(-1).section, duration: clips.ending.duration });
+  else if (pieces.length && cta.enabled !== false && cta.endscreen !== false) {
     pieces.push({ kind: 'endscreen', section: pieces.at(-1).section, duration: cta.endscreenDuration || 20 });
   }
+  // Intro del canal: antes de todo.
+  if (pieces.length && clips.intro) pieces.unshift({ kind: 'clip', role: 'intro', clip: clips.intro, section: pieces[0].section, duration: clips.intro.duration });
   return { pieces, missing };
 }
 
@@ -128,6 +134,15 @@ async function renderEndscreen(ctx, piece, output) {
   const graph = '[0:v]scale=2016:1134,zoompan=z=\'1+0.04*on/' + frames + '\':x=\'iw/2-(iw/zoom/2)\':y=\'ih/2-(ih/zoom/2)\':d=' + (frames + 5) + ':s=1920x1080:fps=' + FPS + '[bg];' +
     '[1:v]loop=loop=-1:size=1:start=0,setpts=N/' + FPS + '/TB,format=rgba,fade=t=in:st=0.2:d=0.6:alpha=1[card];[bg][card]overlay=0:0,fade=t=in:st=0:d=0.4,fade=t=out:st=' + (frames / FPS - 0.6).toFixed(3) + ':d=0.6[v]' + finish('v', quality);
   await media.command(media.toolPath('ffmpeg'), ['-hide_banner', '-loglevel', 'error', '-y', '-i', bg, '-i', card, '-filter_complex', graph, '-map', '[out]', ...videoArgs(quality, frames), output], signal);
+  return frames;
+}
+
+/** Intro o ending del canal: ya viene a 1920 × 1080 y 30 fps; se ajusta a la calidad y al número exacto de fotogramas. */
+async function renderClip(ctx, piece, output) {
+  const { root, media, signal, quality } = ctx;
+  const frames = Math.max(1, Math.round(piece.duration * FPS));
+  const graph = '[0:v]scale=1920:1080:force_original_aspect_ratio=decrease,pad=1920:1080:(ow-iw)/2:(oh-ih)/2:color=black,fps=' + FPS + ',tpad=stop_mode=clone:stop_duration=1[v]' + finish('v', quality);
+  await media.command(media.toolPath('ffmpeg'), ['-hide_banner', '-loglevel', 'error', '-y', '-i', path.join(root, piece.clip.file), '-filter_complex', graph, '-map', '[out]', ...videoArgs(quality, frames), output], signal);
   return frames;
 }
 
@@ -272,7 +287,12 @@ async function renderAudio(ctx, timeline, total, output) {
     } else if (item.kind === 'transition') {
       voices.push('[sil' + voices.length + ']');
       graph.push('anullsrc=r=48000:cl=stereo,atrim=0:' + item.duration.toFixed(4) + ',asetpts=N/SR/TB[sil' + (voices.length - 1) + ']');
-    } else if (item.kind === 'endscreen') {
+    } else if (item.kind === 'clip' && item.clip.hasAudio) {
+      // Sonido propio de la intro o el ending (sin la ganancia de la voz).
+      const index = add(['-i', path.join(root, item.clip.file)]);
+      graph.push('[' + index + ':a]aresample=48000,aformat=channel_layouts=stereo,apad=whole_dur=' + item.duration.toFixed(4) + ',atrim=0:' + item.duration.toFixed(4) + ',asetpts=N/SR/TB[clip' + voices.length + ']');
+      voices.push('[clip' + voices.length + ']');
+    } else if (item.kind === 'endscreen' || item.kind === 'clip') {
       voices.push('[sil' + voices.length + ']');
       graph.push('anullsrc=r=48000:cl=stereo,atrim=0:' + item.duration.toFixed(4) + ',asetpts=N/SR/TB[sil' + (voices.length - 1) + ']');
     } else {
@@ -422,7 +442,8 @@ async function exportProject(root, id, { quality = 'final', signal = new AbortCo
   // `only`: vista previa de una sola sección (con sus subsecciones y su intro).
   if (preview || only) { quality = 'draft'; preview = true; }
   let project = directStore.read(root, id);
-  const inGroup = piece => !only || (piece.kind !== 'endscreen' && groupKey(piece.section) === only);
+  const inGroup = piece => !only || (piece.kind !== 'endscreen' && piece.kind !== 'clip' && groupKey(piece.section) === only);
+  for (const warning of clipsLib.usable(root, project)) send({ stage: 'prepare', percent: 1, message: warning, warning });
   const { pieces: planned, missing } = plan(project);
   const pieces = planned.filter(inGroup);
   if (!pieces.length) throw Error('Graba al menos una sección para exportar');
@@ -437,6 +458,7 @@ async function exportProject(root, id, { quality = 'final', signal = new AbortCo
   if (narration.warning) send({ stage: 'prepare', percent: 5, message: narration.warning, warning: narration.warning });
   project = directStore.read(root, id);
   if (animation) await motion.prepareProject(root, project, imageId => imageFile(root, project, imageId), animation, { signal, send, media });
+  clipsLib.usable(root, project);
   const fresh = plan(project).pieces.filter(inGroup);
   const temp = media.temporary(root);
   const ctx = { root, project, media, signal, quality, temp, counter: 0,
@@ -461,12 +483,12 @@ async function exportProject(root, id, { quality = 'final', signal = new AbortCo
     ctx.sounds = [];
     let ctaCount = 0, funCount = 0;
     for (const piece of fresh) {
-      if (piece.kind === 'transition' || piece.kind === 'endscreen') {
-        step(piece.kind === 'transition' ? 'Transición · ' + piece.section.title : 'Pantalla final');
+      if (piece.kind === 'transition' || piece.kind === 'endscreen' || piece.kind === 'clip') {
+        step(piece.kind === 'transition' ? 'Transición · ' + piece.section.title : piece.kind === 'clip' ? (piece.role === 'intro' ? 'Intro del canal' : 'Ending del canal') : 'Pantalla final');
         const file = path.join(temp, 'p' + files.length + '.mp4');
-        const count = piece.kind === 'transition' ? await renderTransition(ctx, piece, file) : await renderEndscreen(ctx, piece, file);
+        const count = piece.kind === 'transition' ? await renderTransition(ctx, piece, file) : piece.kind === 'clip' ? await renderClip(ctx, piece, file) : await renderEndscreen(ctx, piece, file);
         files.push(file);
-        timeline.push({ kind: piece.kind, section: piece.section, start: frames / FPS, duration: count / FPS, narration: piece.narration || null });
+        timeline.push({ kind: piece.kind, section: piece.section, start: frames / FPS, duration: count / FPS, narration: piece.narration || null, clip: piece.clip || null, role: piece.role || null });
         frames += count;
         done++;
         continue;
@@ -513,6 +535,7 @@ async function exportProject(root, id, { quality = 'final', signal = new AbortCo
     const total = frames / FPS;
     ctx.sectionsOnTimeline = [];
     for (const item of timeline) {
+      if (item.kind === 'clip') continue; // sin música de la sección bajo la intro y el ending del canal
       const current = ctx.sectionsOnTimeline.find(g => groupKey(g.section) === groupKey(item.section));
       if (current) current.end = item.start + item.duration;
       else ctx.sectionsOnTimeline.push({ section: item.section, start: item.start, end: item.start + item.duration });
