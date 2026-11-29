@@ -20,7 +20,7 @@ Sección aparte del menú, con sus propios proyectos (`<raíz>/Partidos/<id>/par
    - vista previa y «al aire», escenas (Empezamos en…, Previa, Solo yo, Descanso, Final);
    - marcador y tarjetas de evento desde la chuleta, ⭐ marcar momento y grabación local;
    - overlay (logo, rótulo, PNG propio) y banner de patrocinador.
-3. **Cancha táctica y figuras:**
+3. **Cancha táctica y figuras (v0.25, hecho):**
    - jugadores arrastrables, balón, líneas (pase, desmarque, línea defensiva), zonas, resaltar, media cancha, uno o los dos equipos, minuto del bloque y jugadas preparadas;
    - «Yo + jugador» con etiquetas y biblioteca de jugadores;
    - escena de estadísticas y notas de jugadores.
@@ -36,6 +36,16 @@ Sección aparte del menú, con sus propios proyectos (`<raíz>/Partidos/<id>/par
    - Super Chats con sonido;
    - votación «!mvp 10» con conteo en vivo.
 6. **Música y miniatura:** música gratis (generada) para la cuenta atrás y el descanso, y miniatura automática con escudos, resultado y foto.
+
+## Fase 3 · cómo funciona
+- `renderer/match-board.js` (`MatchBoard`): una pizarra en coordenadas de la cancha completa (u, v de 0 a 1).
+  - **Pizarra:** `{ view: full|left|right, teams: both|home|away, minute, players: { 'home:9': {x,y} }, ball, lines: [{type: pase|desmarque|defensa,…}], zones: [{shape: rect|oval,…}], highlight }`.
+  - **Posiciones:** el jugador que no se mueve va a su posición de la formación (`onField` en el minuto; el que entra ocupa el sitio del que sale).
+  - **Editor y live:** el usuario edita un SVG de 1050 × 680 (eventos de puntero; en media cancha cambia el `viewBox` y su proporción). `draw` pinta lo mismo en el lienzo del live, respetando la proporción de la vista; el resaltado parpadea.
+- **Jugadas preparadas y notas:** se guardan en el partido (`match:call` → `live.save`, que limpia y acota todo con `cleanBoard`; las notas van de 1 a 10 en medios puntos y la clave es `lado:dorsal`).
+- **Fotos de jugadores:** `Recursos/Partidos/Jugadores/<equipo>--<nombre>.png` (máx. 900 px, sin deformar), que llegan al lienzo como `data:` URL.
+- **Etiquetas propias:** se guardan en la marca (`brand.labels`, máximo 30).
+- **Escenas nuevas:** `tactica`, `jugador`, `estadisticas` y `notas`, con las teclas 1–9.
 
 ## Fase 2 · cómo funciona
 - **`renderer/match-live.js`, el compositor:**

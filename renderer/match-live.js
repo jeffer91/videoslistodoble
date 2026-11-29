@@ -9,12 +9,13 @@
  * Teclas: 1–5 escena en vista previa · Enter al aire · M silenciar · K ⭐ marcar · S suscríbete.
  */
 (() => {
-  const SCENES = [['inicio', 'Empezamos en…'], ['previa', 'Previa'], ['yo', 'Solo yo'], ['descanso', 'Descanso'], ['final', 'Final']];
+  const SCENES = [['inicio', 'Empezamos en…'], ['previa', 'Previa'], ['yo', 'Solo yo'], ['tactica', 'Pizarra'], ['jugador', 'Yo + jugador'], ['estadisticas', 'Estadísticas'], ['notas', 'Notas'], ['descanso', 'Descanso'], ['final', 'Final']];
   const L = {
     on: false, data: null, brand: null, img: {}, images: {}, preview: 'inicio', program: 'inicio', block: 0,
     toggles: { score: true, logo: true, handle: true, overlay: true, sponsor: false },
     card: null, subscribe: 0, countdownEnd: 0, camera: null, mic: null, devices: { video: [], audio: [] }, muted: false,
     analyser: null, level: 0, timer: null, frame: 0, rec: null, markers: [], recordings: [], since: 0, canvas: {},
+    board: null, tool: 'mover', panel: 'pizarra', featured: null, photos: {}, hasPhoto: {}, labels: { defaults: [], custom: [] }, rateSide: 'home',
   };
   /** Los lienzos son siempre los mismos (la grabación sigue aunque la pantalla se redibuje). */
   function attach() {
@@ -53,6 +54,7 @@
       '<div class="ml-scenes">' + SCENES.map(([id, t], i) => '<button data-ml="scene" data-scene="' + id + '" class="' + (L.preview === id ? 'pv ' : '') + (L.program === id ? 'pg' : '') + '"><kbd>' + (i + 1) + '</kbd>' + t + '</button>').join('') +
       btn('subscribe', '🔔 Suscríbete (S)', 'secondary') + '</div>' +
       '<div class="ml-toggles">' + toggle('score', 'Marcador') + toggle('logo', 'Logo') + toggle('handle', 'Rótulo @canal') + toggle('overlay', 'Overlay PNG') + toggle('sponsor', 'Patrocinador') + '</div>' +
+      toolsHtml(a) +
       '<div class="ml-bottom"><section class="ml-sheet"><h3>📋 Chuleta (solo la ves tú)</h3><ol>' + a.moments.map((m, i) => '<li class="' + (i === L.block ? 'on' : '') + '"><button data-ml="block" data-i="' + i + '" class="ml-block">' + esc(m.title) + '</button>' +
         (m.events.length ? '<ul>' + m.events.map((e, k) => '<li>' + e.icon + ' ' + esc(e.minute + ' ' + e.text) + btn('card', '📣', 'ml-mini', 'data-i="' + i + '" data-k="' + k + '" title="Mostrar en pantalla"') + '</li>').join('') + '</ul>' : '') + '</li>').join('') + '</ol>' +
         '<p class="mt-note">Al elegir un bloque, el marcador en pantalla muestra el resultado de ese momento.</p></section>' +
@@ -62,6 +64,61 @@
         brandImg('logo', 'Logo') + brandImg('overlay', 'Overlay PNG 1920 × 1080') + brandImg('sponsor', 'Banner patrocinador') + '</section>' +
       '<section class="ml-marks"><h3>⭐ Momentos marcados</h3>' + (L.markers.length ? '<ol>' + L.markers.map(m => '<li>' + clock(m.at) + ' · ' + esc(SCENES.find(s => s[0] === m.scene)?.[1] || m.scene) + '</li>').join('') + '</ol>' : '<p class="mt-note">Mientras grabas, pulsa K para apuntar un momento y luego sacar Shorts.</p>') +
         '<h3>💾 Grabaciones</h3>' + (L.recordings.length ? '<ul>' + L.recordings.map(r => '<li>' + esc(r.file) + ' · ' + clock(r.duration) + ' · ' + r.markers.length + ' ⭐</li>').join('') + '</ul>' : '<p class="mt-note">Aún no hay grabaciones.</p>') + btn('rec-open', '📂 Abrir carpeta', 'secondary') + '</section></div></div>';
+  }
+
+  // ── Herramientas: pizarra, yo + jugador, notas ─────────────────────────────
+  const keyOf = (side, number) => side + ':' + number;
+  function allPlayers(a) { return a.teams.flatMap(t => [...t.starters.map(p => ({ ...p, side: t.side, team: t, sub: false })), ...t.bench.map(p => ({ ...p, side: t.side, team: t, sub: true }))]); }
+  /** Los que jugaron (titulares y los que entraron). */
+  function played(a, t) { const ins = new Set(a.events.filter(e => e.type === 'CAMBIO' && e.team === t.side && e.in).map(e => e.in.number)); return [...t.starters, ...t.bench.filter(p => ins.has(p.number))]; }
+  function toolsHtml(a) {
+    L.board ||= window.MatchBoard.blank(1);
+    L.featured ||= { key: '', label: L.labels.defaults[0] || '' };
+    const tab = (id, t) => btn('panel', t, L.panel === id ? 'on' : '', 'data-panel="' + id + '"');
+    let body = '';
+    if (L.panel === 'pizarra') body = window.MatchBoard.editorHtml(L.board, a, L.tool, L.data.project.plays || []) + '<p class="mt-note">Lo que mueves aquí se ve al momento en la escena «Pizarra» (tecla 4).</p>';
+    if (L.panel === 'jugador') {
+      const f = L.featured || {};
+      const labels = [...L.labels.defaults, ...L.labels.custom];
+      const groups = a.teams.map(t => '<optgroup label="' + esc(t.name) + '">' + [...t.starters, ...t.bench].map(p => '<option value="' + keyOf(t.side, p.number) + '"' + (f.key === keyOf(t.side, p.number) ? ' selected' : '') + '>' + p.number + ' · ' + esc(p.name) + (L.hasPhoto[keyOf(t.side, p.number)] ? ' 📷' : '') + '</option>').join('') + '</optgroup>').join('');
+      body = '<div class="ml-feat"><label>Jugador<select id="ml-feat-player"><option value="">Elige…</option>' + groups + '</select></label>' +
+        '<label>Etiqueta<select id="ml-feat-label">' + labels.map(l => '<option' + (f.label === l ? ' selected' : '') + '>' + esc(l) + '</option>').join('') + '</select></label>' +
+        '<label>Etiqueta nueva<span class="ml-row"><input id="ml-new-label" maxlength="40" placeholder="Ej. 🧱 El muro">' + btn('label-add', '＋', 'ml-mini', 'title="Guardar etiqueta"') + '</span></label>' +
+        (f.key ? '<div class="ml-row">Foto: ' + (L.photos[f.key] ? '✓ guardada' : 'sin foto') + btn('photo-paste', '📋 Pegar', 'ml-mini') + btn('photo-pick', '📁 Elegir', 'ml-mini') + '</div>' : '') +
+        '<p class="mt-note">La foto queda en tu biblioteca de jugadores y aparece sola la próxima vez. Escena «Yo + jugador»: tecla 5.</p></div>';
+    }
+    if (L.panel === 'notas') {
+      const t = a.teams.find(x => x.side === L.rateSide);
+      const r = L.data.project.ratings || {};
+      body = '<div class="ml-row">' + a.teams.map(x => btn('rate-side', esc(x.name), L.rateSide === x.side ? 'on' : '', 'data-side="' + x.side + '"')).join('') + '</div><div class="ml-rates">' +
+        played(a, t).map(p => '<label><b>' + p.number + '</b> ' + esc(p.short) + '<input type="number" min="1" max="10" step="0.5" data-rate="' + keyOf(t.side, p.number) + '" value="' + (r[keyOf(t.side, p.number)] ?? '') + '"></label>').join('') + '</div>' +
+        '<p class="mt-note">Pon la nota mientras hablas; la escena «Notas» (tecla 7) se actualiza al momento. Estadísticas: tecla 6.</p>';
+    }
+    return '<section class="ml-tools"><div class="ml-row">' + tab('pizarra', '🧭 Pizarra táctica') + tab('jugador', '🌟 Yo + jugador') + tab('notas', '📝 Notas') + '</div>' + body + '</section>';
+  }
+  function redrawBoard() {
+    const old = document.getElementById('mb-svg');
+    if (!old) return;
+    const box = document.createElement('div');
+    box.innerHTML = window.MatchBoard.editorHtml(L.board, L.data.analysis, L.tool, L.data.project.plays || []);
+    old.replaceWith(box.querySelector('#mb-svg'));
+  }
+  let boardBound = false;
+  function bindBoard() {
+    if (boardBound || !window.MatchBoard) return;
+    boardBound = true;
+    window.MatchBoard.bind({ board: () => L.board, tool: () => L.tool, change: () => redrawBoard() });
+  }
+  async function saveLive(patch) {
+    const r = await window.MatchStudio.call('live.save', { id: L.data.project.id, ...patch });
+    window.MatchStudio.state.data = r; L.data = r;
+    return r;
+  }
+  async function loadPhoto(key) {
+    if (!key || L.photos[key] !== undefined) return;
+    const [side, number] = key.split(':'), t = team(side), p = [...t.starters, ...t.bench].find(x => x.number === Number(number));
+    const url = p ? await call('player.photo', { team: t.name, name: p.name }) : null;
+    L.photos[key] = url ? Object.assign(new Image(), { src: url }) : null;
   }
 
   // ── Dispositivos ─────────────────────────────────────────────────────────
@@ -97,6 +154,11 @@
       call('live.active', { on: true }).catch(() => {});
       L.brand = await call('brand');
       L.recordings = await call('rec.list', { id: data.project.id }).catch(() => []);
+      L.labels = await call('labels').catch(() => L.labels);
+      L.hasPhoto = await call('player.photos', { id: data.project.id }).catch(() => ({}));
+      L.board ||= window.MatchBoard.blank(1);
+      L.featured ||= { key: '', label: L.labels.defaults[0] };
+      bindBoard();
       await images();
       try {
         await navigator.mediaDevices.getUserMedia({ video: true, audio: true }).then(s => s.getTracks().forEach(t => t.stop()));
@@ -217,6 +279,58 @@
         y += 150;
       }
       camera(ctx, 1390, 560, 470, 470, 28);
+    } else if (id === 'tactica') {
+      text(ctx, 'PIZARRA TÁCTICA', 640, 82, { size: 54 });
+      text(ctx, "Minuto " + L.board.minute + "'", 640, 132, { size: 28, color: '#c9d6cf' });
+      window.MatchBoard.draw(ctx, a, L.board, { x: 50, y: 170, w: 1390, h: 880 }, { text, now });
+      camera(ctx, 1480, 640, 400, 400, 28);
+    } else if (id === 'jugador') {
+      const f = L.featured, key = f?.key, [side, number] = (key || ':').split(':');
+      const t = team(side), p = t ? [...t.starters, ...t.bench].find(x => x.number === Number(number)) : null;
+      camera(ctx, 70, 160, 780, 860, 30);
+      ctx.fillStyle = 'rgba(6,14,10,.9)'; rr(ctx, 900, 160, 950, 860, 30); ctx.fill();
+      if (!p) { text(ctx, 'Elige un jugador en «🌟 Yo + jugador»', 1375, 590, { size: 40, align: 'center', color: '#9fb5a7' }); return; }
+      ctx.fillStyle = t.colors[0]; rr(ctx, 900, 160, 950, 18, 9); ctx.fill();
+      const im = L.photos[key];
+      ctx.save(); rr(ctx, 940, 220, 520, 760, 22); ctx.clip();
+      if (im?.complete && im.naturalWidth) { const k = Math.max(520 / im.naturalWidth, 760 / im.naturalHeight), w = im.naturalWidth * k, h = im.naturalHeight * k; ctx.drawImage(im, 940 + (520 - w) / 2, 220, w, h); }
+      else { ctx.fillStyle = t.colors[0]; ctx.fillRect(940, 220, 520, 760); text(ctx, String(p.number), 1200, 600, { size: 260, align: 'center', color: contrast(t.colors[0]), weight: 900 }); }
+      ctx.restore();
+      ctx.fillStyle = '#ffd76a'; rr(ctx, 860, 110, Math.min(1000, 60 + (f.label || '').length * 30), 96, 48); ctx.fill();
+      text(ctx, (f.label || '').toUpperCase(), 895, 158, { size: 46, color: '#111', shadow: false, max: 940 });
+      text(ctx, String(p.number), 1500 + 160, 330, { size: 170, align: 'center', weight: 900, color: t.colors[0] === '#ffffff' ? '#fff' : t.colors[0] });
+      text(ctx, p.short.toUpperCase(), 1660, 500, { size: 64, align: 'center', max: 360 });
+      if (p.name !== p.short) text(ctx, p.name, 1660, 560, { size: 30, align: 'center', color: '#c9d6cf', max: 360 });
+      crestOr(ctx, side, 1610, 620, 100);
+      text(ctx, t.name, 1660, 760, { size: 32, align: 'center', max: 360 });
+      const rating = L.data.project.ratings?.[key];
+      if (rating) { ctx.fillStyle = rating >= 8 ? '#1f9d55' : rating >= 6 ? '#c99a17' : '#b3261e'; rr(ctx, 1560, 820, 200, 120, 24); ctx.fill(); text(ctx, String(rating).replace('.', ','), 1660, 882, { size: 80, align: 'center', weight: 900 }); }
+    } else if (id === 'estadisticas') {
+      text(ctx, 'ESTADÍSTICAS', W / 2, 90, { size: 60, align: 'center' });
+      crestOr(ctx, 'home', 230, 150, 100); crestOr(ctx, 'away', W - 330, 150, 100);
+      const rows = a.stats.slice(0, 10), top = 290, step = Math.min(78, 740 / Math.max(1, rows.length));
+      if (!rows.length) text(ctx, 'Pega las estadísticas en «1 · Partido»', W / 2, 500, { size: 40, align: 'center', color: '#9fb5a7' });
+      rows.forEach((r, i) => {
+        const y = top + i * step, total = r.home + r.away || 1, wl = 560 * r.home / total, fmt = v => (Number.isInteger(v) ? v : v.toFixed(2).replace('.', ',')) + (r.percent ? '%' : '');
+        text(ctx, r.label.toUpperCase(), W / 2, y + 18, { size: 30, align: 'center', color: '#c9d6cf' });
+        text(ctx, fmt(r.home), 330, y + 18, { size: 44, align: 'right', weight: 900 }); text(ctx, fmt(r.away), W - 330, y + 18, { size: 44, weight: 900 });
+        ctx.fillStyle = 'rgba(255,255,255,.12)'; rr(ctx, 380, y + 42, 1160, 16, 8); ctx.fill();
+        ctx.fillStyle = home.colors[0]; rr(ctx, 960 - wl, y + 42, wl, 16, 8); ctx.fill();
+        ctx.fillStyle = away.colors[0]; rr(ctx, 960, y + 42, 560 - wl, 16, 8); ctx.fill();
+      });
+    } else if (id === 'notas') {
+      const t = team(L.rateSide), list = played(a, t), r = L.data.project.ratings || {};
+      crestOr(ctx, t.side, 640, 40, 100); text(ctx, 'NOTAS · ' + t.name.toUpperCase(), 760, 92, { size: 56, max: 1000 });
+      const cols = 4, cw = 420, ch = Math.min(150, 840 / Math.ceil(list.length / cols));
+      list.forEach((p, i) => {
+        const x = 90 + (i % cols) * (cw + 20), y = 180 + Math.floor(i / cols) * (ch + 14), v = r[keyOf(t.side, p.number)];
+        ctx.fillStyle = 'rgba(6,14,10,.88)'; rr(ctx, x, y, cw, ch, 18); ctx.fill();
+        ctx.fillStyle = t.colors[0]; ctx.beginPath(); ctx.arc(x + 54, y + ch / 2, 36, 0, Math.PI * 2); ctx.fill();
+        text(ctx, String(p.number), x + 54, y + ch / 2 + 1, { size: 34, align: 'center', color: contrast(t.colors[0]), shadow: false });
+        text(ctx, p.short, x + 104, y + ch / 2, { size: 34, max: 200 });
+        if (v) { ctx.fillStyle = v >= 8 ? '#1f9d55' : v >= 6 ? '#c99a17' : '#b3261e'; rr(ctx, x + cw - 116, y + ch / 2 - 34, 96, 68, 16); ctx.fill(); text(ctx, String(v).replace('.', ','), x + cw - 68, y + ch / 2 + 1, { size: 42, align: 'center', weight: 900, shadow: false }); }
+        else text(ctx, '–', x + cw - 68, y + ch / 2, { size: 42, align: 'center', color: '#6f8a7a' });
+      });
     } else if (id === 'descanso' || id === 'final') {
       const s = a.score;
       text(ctx, id === 'descanso' ? 'VOLVEMOS EN UN MOMENTO' : 'GRACIAS POR ACOMPAÑARME', W / 2, 220, { size: 70, color: '#ffd76a', align: 'center' });
@@ -227,6 +341,7 @@
     }
   }
   function overlays(ctx, id, now) {
+    if (id === 'estadisticas' || id === 'notas') camera(ctx, W - 330, H - 330, 290, 290, 24);
     const home = team('home'), away = team('away');
     if (L.toggles.score && id !== 'inicio' && id !== 'final') {
       const s = scoreNow();
@@ -339,8 +454,37 @@
     if (a === 'mute') return setMuted(!L.muted);
     if (a === 'marker') return marker();
     if (a === 'subscribe') { L.subscribe = Date.now() + 6000; return; }
-    if (a === 'block') { L.block = Number(t.dataset.i); return L.rerender(); }
+    if (a === 'block') {
+      L.block = Number(t.dataset.i);
+      const m = L.data.analysis.moments[L.block];
+      if (m?.kind === 'momento' && L.board) L.board.minute = Math.max(1, Math.min(130, Math.floor(m.to > 150 ? m.from + 1 : m.to)));
+      return L.rerender();
+    }
     if (a === 'card') { const e = L.data.analysis.moments[Number(t.dataset.i)].events[Number(t.dataset.k)]; L.card = { event: e, at: Date.now(), until: Date.now() + 8000 }; return; }
+    if (a === 'panel') { L.panel = t.dataset.panel; return L.rerender(); }
+    if (a === 'board-tool') { L.tool = t.dataset.tool; return L.rerender(); }
+    if (a === 'board-clear') { Object.assign(L.board, { lines: [], zones: [], ball: null, highlight: [] }); return redrawBoard(); }
+    if (a === 'board-reset') { L.board.players = {}; return redrawBoard(); }
+    if (a === 'play-save') {
+      const name = document.getElementById('mb-play-name')?.value.trim() || 'Jugada ' + ((L.data.project.plays || []).length + 1);
+      await saveLive({ plays: [...(L.data.project.plays || []), { name, board: L.board }] });
+      toast('💾 Jugada guardada: ' + name); return L.rerender();
+    }
+    if (a === 'play-load') { const pl = (L.data.project.plays || []).find(x => x.id === t.dataset.id); if (pl) { L.board = JSON.parse(JSON.stringify(pl.board)); L.rerender(); } return; }
+    if (a === 'play-del') { await saveLive({ plays: (L.data.project.plays || []).filter(x => x.id !== t.dataset.id) }); return L.rerender(); }
+    if (a === 'rate-side') { L.rateSide = t.dataset.side; return L.rerender(); }
+    if (a === 'label-add') {
+      const v = document.getElementById('ml-new-label')?.value.trim();
+      if (!v) return;
+      L.brand = await call('brand.save', { labels: [...L.labels.custom, v] });
+      L.labels.custom = L.brand.labels; L.featured.label = v; return L.rerender();
+    }
+    if (a === 'photo-paste' || a === 'photo-pick') {
+      const [side, number] = L.featured.key.split(':'), tm = team(side), p = [...tm.starters, ...tm.bench].find(x => x.number === Number(number));
+      const url = await call(a === 'photo-paste' ? 'player.paste' : 'player.pick', { team: tm.name, name: p.name });
+      if (url) { L.photos[L.featured.key] = Object.assign(new Image(), { src: url }); L.hasPhoto[L.featured.key] = true; toast('📷 Foto guardada en tu biblioteca de jugadores'); L.rerender(); }
+      return;
+    }
     if (a === 'rec-start') return recStart();
     if (a === 'rec-stop') return recStop();
     if (a === 'rec-open') return call('rec.open', { id: L.data.project.id });
@@ -353,6 +497,15 @@
     if (t.dataset.mlt) { L.toggles[t.dataset.mlt] = t.checked; return; }
     if (t.id === 'ml-cam') { const d = L.devices.video.find(x => x.deviceId === t.value); await startCamera(t.value); L.brand = await call('brand.save', { camera: { id: t.value, label: d?.label } }); return; }
     if (t.id === 'ml-mic') { const d = L.devices.audio.find(x => x.deviceId === t.value); await startMic(t.value); L.brand = await call('brand.save', { mic: { id: t.value, label: d?.label } }); return; }
+    if (t.id === 'mb-view' || t.id === 'mb-teams') { L.board[t.id === 'mb-view' ? 'view' : 'teams'] = t.value; return L.rerender(); }
+    if (t.id === 'mb-minute') { L.board.minute = Math.max(1, Math.min(130, Number(t.value) || 1)); return L.rerender(); }
+    if (t.id === 'ml-feat-player') { L.featured.key = t.value; await loadPhoto(t.value); return L.rerender(); }
+    if (t.id === 'ml-feat-label') { L.featured.label = t.value; return; }
+    if (t.dataset.rate) {
+      const ratings = { ...(L.data.project.ratings || {}), [t.dataset.rate]: t.value === '' ? null : Number(t.value) };
+      await saveLive({ ratings });
+      return;
+    }
     if (t.id === 'ml-handle') L.brand = await call('brand.save', { handle: t.value });
     if (t.id === 'ml-sponsor-text') L.brand = await call('brand.save', { sponsorText: t.value });
     if (t.id === 'ml-countdown') { L.brand = await call('brand.save', { countdown: t.value }); L.countdownEnd = Date.now() + L.brand.countdown * 60000; }
@@ -360,7 +513,7 @@
   function key(e) {
     if (!L.on || e.target?.closest?.('input, textarea, select') || e.ctrlKey || e.altKey || e.metaKey) return false;
     const k = e.key.toLowerCase();
-    if (/^[1-5]$/.test(k)) { L.preview = SCENES[Number(k) - 1][0]; L.rerender(); return true; }
+    if (/^[1-9]$/.test(k)) { L.preview = SCENES[Number(k) - 1][0]; L.rerender(); return true; }
     if (k === 'enter') { take(); return true; }
     if (k === 'm') { setMuted(!L.muted); return true; }
     if (k === 'k') { marker(); return true; }

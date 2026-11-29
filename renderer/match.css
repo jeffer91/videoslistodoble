@@ -120,3 +120,29 @@ body.match-active .nav[data-action="partidos"]{background:#193722;color:#fff}
 .ml-brand-img{display:flex;align-items:center;gap:4px;font-size:13px}
 .ml-brand-img span{flex:1}
 .ml-marks ol,.ml-marks ul{margin:0 0 8px;padding-left:18px;font-size:13px;color:#c9d6cf}
+
+/* ── Herramientas del estudio: pizarra, yo + jugador, notas ── */
+.ml-tools{display:grid;gap:10px;padding:12px;border-radius:12px;background:#0f1d15;border:1px solid rgba(255,255,255,.08)}
+.ml-row{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+#match-view .ml-tools button.on,#match-view .mb-tools button.on{background:#173523!important;border-color:#31c870!important;color:#fff!important}
+#match-view .ml-tools .ml-row>button,#match-view .mb-tools button{background:transparent!important;border:1px solid rgba(255,255,255,.16)!important;color:#dfe9e2!important;padding:6px 10px!important;border-radius:8px;font-weight:700}
+.mb{display:grid;gap:8px}
+.mb-tools{display:flex;flex-wrap:wrap;gap:6px}
+.mb-opts{display:flex;flex-wrap:wrap;align-items:center;gap:10px;font-size:13px;color:#c9d6cf}
+.mb-opts label{display:flex;align-items:center;gap:6px}
+.mb-opts select,.mb-opts input,.ml-feat select,.ml-feat input,.mb-plays input,.ml-rates input{padding:5px;border-radius:6px;background:#0b1510;color:#e6f2ea;border:1px solid rgba(255,255,255,.16)}
+.mb-opts input{width:70px}
+.mb-svg{width:100%;max-height:62vh;border-radius:10px;touch-action:none;user-select:none;background:#1f6b3a}
+.mb-svg .mb-pl{cursor:grab}
+.mb-tool-pase,.mb-tool-desmarque,.mb-tool-defensa,.mb-tool-rect,.mb-tool-oval{cursor:crosshair}
+.mb-tool-borrar{cursor:not-allowed}
+.mb-num{font:800 22px system-ui,sans-serif;pointer-events:none}
+.mb-name{font:700 19px system-ui,sans-serif;fill:#fff;paint-order:stroke;stroke:#0009;stroke-width:4px;pointer-events:none}
+.mb-plays{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.mb-plays input{min-width:280px;flex:1}
+.mb-play{display:inline-flex}
+.ml-feat{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;align-items:end}
+.ml-feat label{display:grid;gap:4px;font-size:12px;color:#9fb5a7}
+.ml-rates{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:6px}
+.ml-rates label{display:flex;align-items:center;gap:8px;padding:6px 8px;border-radius:8px;background:#0b1510;font-size:14px}
+.ml-rates input{width:70px;margin-left:auto}

@@ -141,3 +141,34 @@ test('estudio: marca del canal, imágenes del lienzo como data: y grabación por
     assert.throws(() => studio.recAppend(root, { id: project.id, rec, sequence: 2, data: 'AA==' }), /Grabación desconocida/);
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
+
+test('pizarra y notas: se limpian y guardan en el partido; fotos de jugadores en la biblioteca', async () => {
+  const studio = require('../backend/match-studio.cjs');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pizarra-'));
+  try {
+    const board = match.cleanBoard({ view: 'left', teams: 'otro', minute: 300, players: { 'home:9': { x: 2, y: -1 }, 'x:1': { x: 0.5, y: 0.5 } }, ball: { x: 0.3, y: 0.4 },
+      lines: [{ type: 'pase', x1: 0.1, y1: 0.2, x2: 0.3, y2: 0.4 }, { type: 'otro' }], zones: [{ shape: 'oval', x: 0.1, y: 0.1, w: 0.2, h: 0.3, color: 'red' }], highlight: ['home:9', 'bad'] });
+    assert.deepEqual(board.players, { 'home:9': { x: 1, y: 0 } });
+    assert.equal(board.view, 'left'); assert.equal(board.teams, 'both'); assert.equal(board.minute, 130);
+    assert.equal(board.lines.length, 1); assert.equal(board.zones[0].shape, 'oval'); assert.deepEqual(board.highlight, ['home:9']);
+    const { project } = match.create(root);
+    match.save(root, { id: project.id, field: 'lineups', text: texts.lineups });
+    let v = match.saveLive(root, { id: project.id, plays: [{ name: 'Así llegó el 1-0 <b>', board }], ratings: { 'home:9': 8.3, 'away:7': '6', 'home:8': '', 'zz:1': 5 } });
+    assert.equal(v.project.plays[0].name, 'Así llegó el 1-0 b');
+    assert.match(v.project.plays[0].id, /^[a-f0-9]{8}$/, 'Una jugada nueva recibe su id (no «undefined»)');
+    assert.deepEqual(v.project.ratings, { 'home:9': 8.5, 'away:7': 6 }, 'Notas de 1 a 10 en medios puntos');
+    v = match.saveLive(root, { id: project.id, ratings: { 'home:9': 11 } });
+    assert.deepEqual(v.project.ratings, { 'home:9': 10 });
+    assert.equal(match.read(root, project.id).plays.length, 1, 'Las jugadas siguen guardadas');
+    // Foto de jugador: se guarda por equipo y nombre y vale para cualquier partido.
+    const png = await require('sharp')({ create: { width: 1200, height: 1600, channels: 3, background: { r: 10, g: 20, b: 200 } } }).png().toBuffer();
+    const url = await studio.savePlayerPhoto(root, { team: 'Barcelona', name: 'Robert Lewandowski' }, png);
+    assert.match(url, /^data:image\/png;base64,/);
+    assert.deepEqual(studio.playerPhotos(root, project.id), { 'home:9': true });
+    const meta = await require('sharp')(path.join(root, 'Recursos', 'Partidos', 'Jugadores', 'barcelona--robert-lewandowski.png')).metadata();
+    assert.ok(meta.height === 900 && meta.width === 675, 'Se reduce sin deformar');
+    await assert.rejects(studio.savePlayerPhoto(root, { team: '', name: 'x' }, png), /Elige el jugador/);
+    assert.ok(studio.LABELS.includes('🪵 El tronco'));
+    assert.deepEqual(studio.saveBrand(root, { labels: ['🧱 El muro', '🧱 El muro', '', 'x'.repeat(80)] }).labels, ['🧱 El muro', 'x'.repeat(40)]);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});

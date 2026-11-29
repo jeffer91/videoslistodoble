@@ -136,6 +136,80 @@ async function run() {
     const info = await media.probe(path.join(lives, webm));
     assert.ok(info.duration > 2 && info.width === 1920 && info.height === 1080 && info.hasAudio, 'Grabación 1080p con sonido: ' + JSON.stringify(info));
     await page.screenshot({ path: path.join(os.tmpdir(), 'estudio.png') });
+    // ── Fase 3: pizarra táctica, yo + jugador, estadísticas y notas ──
+    // Guarda lo que está al aire (1920 × 1080) para revisarlo.
+    const shot = async name => { const url = await page.evaluate(() => document.getElementById('ml-program').toDataURL('image/png')); fs.writeFileSync(path.join(os.tmpdir(), 'live-' + name + '.png'), Buffer.from(url.split(',')[1], 'base64')); };
+    await page.locator('#mb-svg').waitFor();
+    const svgPoint = (u, v) => page.evaluate(([u, v]) => { const s = document.getElementById('mb-svg'), m = s.getScreenCTM(), pt = s.createSVGPoint(); pt.x = u * 1050; pt.y = v * 680; const r = pt.matrixTransform(m); return [r.x, r.y]; }, [u, v]);
+    const dragSvg = async (from, to) => { const [x1, y1] = await svgPoint(...from), [x2, y2] = await svgPoint(...to); await page.mouse.move(x1, y1); await page.mouse.down(); await page.mouse.move(x2, y2, { steps: 8 }); await page.mouse.up(); };
+    // Mover a Lewandowski (home:9) hacia el área rival.
+    const lewa = await page.evaluate(() => window.MatchBoard.players(window.MatchLive.state.data.analysis, window.MatchLive.state.board).find(p => p.key === 'home:9'));
+    await page.locator('#mb-svg').scrollIntoViewIfNeeded();
+    await dragSvg([lewa.u, lewa.v], [0.85, 0.45]);
+    await page.waitForFunction(() => Math.abs(window.MatchLive.state.board.players['home:9']?.x - 0.85) < 0.02);
+    // Dibujar un pase, una zona, poner el balón y resaltar a Pedri.
+    await page.locator('[data-ml="board-tool"][data-tool="pase"]').click();
+    await dragSvg([0.5, 0.5], [0.8, 0.45]);
+    await page.locator('[data-ml="board-tool"][data-tool="rect"]').click();
+    await dragSvg([0.75, 0.3], [0.95, 0.7]);
+    await page.locator('[data-ml="board-tool"][data-tool="balon"]').click();
+    { const [x, y] = await svgPoint(0.8, 0.45); await page.mouse.click(x, y); }
+    await page.locator('[data-ml="board-tool"][data-tool="resaltar"]').click();
+    { const pedri = await page.evaluate(() => window.MatchBoard.players(window.MatchLive.state.data.analysis, window.MatchLive.state.board).find(p => p.key === 'home:8')); const [x, y] = await svgPoint(pedri.u, pedri.v); await page.mouse.click(x, y); }
+    const board = await page.evaluate(() => window.MatchLive.state.board);
+    assert.equal(board.lines.length, 1); assert.equal(board.lines[0].type, 'pase');
+    assert.equal(board.zones.length, 1); assert.ok(board.ball && Math.abs(board.ball.x - 0.8) < 0.02);
+    assert.deepEqual(board.highlight, ['home:8']);
+    // Borrar el pase con la goma.
+    await page.locator('[data-ml="board-tool"][data-tool="borrar"]').click();
+    { const [x, y] = await svgPoint(0.65, 0.475); await page.mouse.click(x, y); }
+    await page.waitForFunction(() => window.MatchLive.state.board.lines.length === 0);
+    // Media cancha derecha y guardar/cargar la jugada.
+    await page.locator('#mb-view').selectOption('right');
+    await page.locator('#mb-play-name').fill('Así llegó el 1-0');
+    await page.locator('[data-ml="play-save"]').click();
+    await page.waitForFunction(() => window.MatchLive.state.data.project.plays.length === 1);
+    await page.locator('[data-ml="board-clear"]').click();
+    await page.waitForFunction(() => window.MatchLive.state.board.zones.length === 0);
+    await page.getByRole('button', { name: '▶ Así llegó el 1-0' }).click();
+    await page.waitForFunction(() => window.MatchLive.state.board.zones.length === 1 && window.MatchLive.state.board.view === 'right');
+    // Escena 4 al aire.
+    await page.locator('.ml-bar').click({ position: { x: 5, y: 5 } });
+    await page.keyboard.press('4'); await page.keyboard.press('Enter');
+    await page.waitForFunction(() => window.MatchLive.state.program === 'tactica');
+    await page.waitForTimeout(300);
+    await shot('pizarra');
+    // Yo + jugador: Lewandowski, etiqueta propia y foto pegada.
+    await page.locator('[data-ml="panel"][data-panel="jugador"]').click();
+    await page.locator('#ml-feat-player').selectOption('home:9');
+    await page.locator('#ml-new-label').fill('🧱 El muro');
+    await page.locator('[data-ml="label-add"]').click();
+    await page.waitForFunction(() => window.MatchLive.state.featured.label === '🧱 El muro');
+    await app.evaluate(({ clipboard, nativeImage }) => {
+      const w = 300, h = 400, buf = Buffer.alloc(w * h * 4);
+      for (let i = 0; i < w * h; i++) { buf[i * 4] = 200; buf[i * 4 + 1] = 120; buf[i * 4 + 2] = 40; buf[i * 4 + 3] = 255; }
+      clipboard.writeImage(nativeImage.createFromBitmap(buf, { width: w, height: h }));
+    });
+    await page.getByRole('button', { name: '📋 Pegar', exact: true }).click();
+    await page.waitForFunction(() => window.MatchLive.state.photos['home:9']?.src.startsWith('data:image/png'));
+    assert.ok(fs.existsSync(path.join(root, 'Recursos', 'Partidos', 'Jugadores', 'barcelona--robert-lewandowski.png')));
+    // Notas: 8,5 para Lewandowski.
+    await page.locator('[data-ml="panel"][data-panel="notas"]').click();
+    await page.locator('[data-rate="home:9"]').fill('8.5');
+    await page.locator('[data-rate="home:9"]').press('Tab');
+    await page.waitForFunction(() => window.MatchLive.state.data.project.ratings['home:9'] === 8.5);
+    await page.locator('.ml-bar').click({ position: { x: 5, y: 5 } });
+    await page.keyboard.press('5'); await page.keyboard.press('Enter');
+    await page.waitForFunction(() => window.MatchLive.state.program === 'jugador');
+    await page.waitForTimeout(300);
+    await shot('jugador');
+    for (const [k, sc] of [['6', 'estadisticas'], ['7', 'notas']]) {
+      await page.keyboard.press(k); await page.keyboard.press('Enter');
+      await page.waitForFunction(s => window.MatchLive.state.program === s, sc);
+      await page.waitForTimeout(200);
+      await shot(sc);
+    }
+    assert.ok(await lit() > 1000);
     // Volver a la pestaña del partido apaga la cámara.
     await page.getByRole('button', { name: '1 · Partido' }).click();
     await page.waitForFunction(() => !window.MatchLive.state.on && !window.MatchLive.state.camera);

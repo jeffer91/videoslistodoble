@@ -20,7 +20,8 @@ const match = require('./match.cjs');
 const BRAND_IMAGES = ['logo', 'overlay', 'sponsor'];
 const brandDir = root => path.join(root, 'Recursos', 'Partidos', 'Marca');
 const brandFile = root => path.join(root, 'Recursos', 'Partidos', 'estudio.json');
-const DEFAULT = { handle: '', sponsorText: '', countdown: 5, camera: null, mic: null, logo: null, overlay: null, sponsor: null };
+const DEFAULT = { handle: '', sponsorText: '', countdown: 5, camera: null, mic: null, logo: null, overlay: null, sponsor: null, labels: [] };
+const LABELS = ['🌟 Mejor jugador de la cancha', '👶 El más joven', '🪵 El tronco', '🏆 Figura del partido', '😞 Decepción', '⚽ Gol del partido'];
 
 function readBrand(root) {
   let saved = {};
@@ -35,6 +36,7 @@ function saveBrand(root, patch = {}) {
   if ('handle' in patch) brand.handle = String(patch.handle || '').replace(/[<>]/g, '').trim().slice(0, 40);
   if ('sponsorText' in patch) brand.sponsorText = String(patch.sponsorText || '').replace(/[<>]/g, '').trim().slice(0, 60);
   if ('countdown' in patch) brand.countdown = Math.max(1, Math.min(30, Math.round(Number(patch.countdown) || 5)));
+  if ('labels' in patch) brand.labels = [...new Set((Array.isArray(patch.labels) ? patch.labels : []).map(x => String(x || '').replace(/[<>]/g, '').trim().slice(0, 40)).filter(Boolean))].slice(0, 30);
   const device = d => d && typeof d === 'object' ? { id: String(d.id || '').slice(0, 200), label: String(d.label || '').slice(0, 120) } : null;
   if ('camera' in patch) brand.camera = device(patch.camera);
   if ('mic' in patch) brand.mic = device(patch.mic);
@@ -81,6 +83,23 @@ function canvasImages(root, id) {
   }
   const out = { crests };
   for (const k of BRAND_IMAGES) out[k] = brand[k] ? dataUrl(path.join(brandDir(root), brand[k])) : null;
+  return out;
+}
+
+// ── Biblioteca de fotos de jugadores (una por jugador y equipo, para todos los partidos) ──
+const playersDir = root => path.join(root, 'Recursos', 'Partidos', 'Jugadores');
+const playerFile = (root, team, name) => path.join(playersDir(root), match.slug(team) + '--' + match.slug(name) + '.png');
+async function savePlayerPhoto(root, { team, name }, input) {
+  if (!String(team || '').trim() || !String(name || '').trim()) throw Error('Elige el jugador');
+  fs.mkdirSync(playersDir(root), { recursive: true });
+  await require('sharp')(input).rotate().resize({ width: 900, height: 900, fit: 'inside', withoutEnlargement: true }).png().toFile(playerFile(root, team, name));
+  return playerPhoto(root, { team, name });
+}
+function playerPhoto(root, { team, name }) { return dataUrl(playerFile(root, team, name)); }
+function playerPhotos(root, id) {
+  const { analysis } = match.view(root, match.read(root, id));
+  const out = {};
+  for (const t of analysis.teams) for (const p of [...t.starters, ...t.bench]) if (fs.existsSync(playerFile(root, t.name, p.name))) out[t.side + ':' + p.number] = true;
   return out;
 }
 
@@ -146,6 +165,14 @@ function install({ root, register, clipboard, dialog, shell, window }) {
     'rec.list': ({ id }) => recordings(root, id),
     /** Mientras el estudio está abierto la ventana no se ralentiza en segundo plano (el live no se congela). */
     'live.active': ({ on }) => { const win = window?.(); if (win && !win.isDestroyed()) win.webContents.setBackgroundThrottling(!on); return Boolean(on); },
+    labels: () => ({ defaults: LABELS, custom: readBrand(root).labels }),
+    'player.photo': x => playerPhoto(root, x),
+    'player.photos': ({ id }) => playerPhotos(root, id),
+    'player.paste': async x => { const image = clipboard.readImage(); if (image.isEmpty()) throw Error('No hay una imagen copiada'); return savePlayerPhoto(root, x, image.toPNG()); },
+    'player.pick': async x => {
+      const [file] = await pick({ title: 'Foto de ' + (x.name || 'jugador'), properties: ['openFile'], filters: [{ name: 'Imagen', extensions: ['png', 'jpg', 'jpeg', 'webp'] }] });
+      return file ? savePlayerPhoto(root, x, fs.readFileSync(file)) : null;
+    },
     'rec.open': ({ id }) => { const dir = livesDir(root, id); fs.mkdirSync(dir, { recursive: true }); return shell?.openPath(dir); },
   };
   register('match-live:call', ({ action, data }) => {
@@ -155,4 +182,4 @@ function install({ root, register, clipboard, dialog, shell, window }) {
   return handlers;
 }
 
-module.exports = { readBrand, saveBrand, saveBrandImage, removeBrandImage, canvasImages, recBegin, recAppend, recEnd, recordings, install };
+module.exports = { LABELS, savePlayerPhoto, playerPhoto, playerPhotos, readBrand, saveBrand, saveBrandImage, removeBrandImage, canvasImages, recBegin, recAppend, recEnd, recordings, install };

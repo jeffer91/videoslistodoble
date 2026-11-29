@@ -200,6 +200,28 @@ En la **chuleta** (solo la ves tú), **📣** muestra un evento en pantalla como
 
 **● Grabar en mi PC** guarda el live en `Partidos/<partido>/Lives/`, en 1080p con tu voz. Con **K** marcas ⭐ momentos para sacar Shorts después. La marca del canal se configura una vez en «🎨 Marca y overlay» y sirve para todos los partidos.
 
+**Pizarra, jugador, estadísticas y notas.** Las escenas ahora son 9 (teclas 1–9):
+
+| Tecla | Escena |
+|---|---|
+| 1 | Empezamos en… |
+| 2 | Previa |
+| 3 | Solo yo |
+| 4 | **Pizarra** |
+| 5 | **Yo + jugador** |
+| 6 | **Estadísticas** |
+| 7 | **Notas** |
+| 8 | Descanso |
+| 9 | Final |
+
+- **🧭 Pizarra táctica**: lo que haces se ve al momento en el live.
+  - Herramientas: arrastras los jugadores (número y apellido), pones el ⚽ balón y dibujas **pases** (flecha), **desmarques** (flecha punteada), la **línea defensiva** y **zonas** (rectángulo u óvalo). También puedes **resaltar** a un jugador (aro que parpadea) y **borrar** lo que sobre.
+  - Opciones: cancha completa o media cancha, los dos equipos o uno, y el **minuto**, con los cambios y las expulsiones aplicados. Al elegir un bloque en la chuleta, la pizarra se pone en su minuto.
+  - Guardas **jugadas preparadas** con nombre y las cargas con un clic.
+- **🌟 Yo + jugador**: eliges el jugador y la etiqueta (Mejor jugador de la cancha, El más joven, El tronco, Figura del partido, Decepción, Gol del partido o las tuyas, que quedan guardadas). Le pegas o eliges su foto, que queda en tu **biblioteca de jugadores** para la próxima vez. Sale tu cámara a un lado y la tarjeta del jugador al otro, con dorsal, escudo y su nota.
+- **📝 Notas**: pones la nota (1–10, en medios puntos) a los que jugaron de cada equipo mientras hablas. La escena las muestra en verde, amarillo o rojo.
+- **Estadísticas**: barras comparativas en los colores de cada equipo, con tu cámara en una esquina.
+
 Lo que viene en las siguientes fases está en `REQUISITOS_PARTIDOS.md`:
 - la cancha táctica con líneas y zonas, «Yo + jugador» y las notas;
 - la conexión directa con YouTube;

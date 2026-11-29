@@ -24,6 +24,8 @@ const slug = name => data.fold(name).toLowerCase().replace(/[^a-z0-9]+/g, '-').r
 function read(root, id) {
   const project = JSON.parse(fs.readFileSync(fileOf(root, id), 'utf8'));
   project.texts = { lineups: '', events: '', stats: '', ...(project.texts || {}) };
+  project.plays ||= [];
+  project.ratings ||= {};
   return project;
 }
 
@@ -71,6 +73,35 @@ function save(root, { id, field, text }) {
   return view(root, write(root, project));
 }
 
+// ── Lo del live que se guarda en el partido: jugadas de pizarra y notas ─────
+const num = (v, lo, hi, d = 0) => { const n = Number(v); return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : d; };
+const u01 = v => Math.round(num(v, 0, 1, 0.5) * 10000) / 10000;
+const LINE_TYPES = ['pase', 'desmarque', 'defensa'];
+/** Pizarra en coordenadas de la cancha completa (0–1 a lo largo y a lo ancho). */
+function cleanBoard(b = {}) {
+  const players = {};
+  for (const [k, p] of Object.entries(b.players || {}).slice(0, 60)) if (/^(home|away):\d{1,2}$/.test(k)) players[k] = { x: u01(p.x), y: u01(p.y) };
+  return {
+    view: ['full', 'left', 'right'].includes(b.view) ? b.view : 'full',
+    teams: ['both', 'home', 'away'].includes(b.teams) ? b.teams : 'both',
+    minute: Math.round(num(b.minute, 1, 130, 1)),
+    players,
+    ball: b.ball ? { x: u01(b.ball.x), y: u01(b.ball.y) } : null,
+    lines: (b.lines || []).slice(0, 40).filter(l => LINE_TYPES.includes(l.type)).map(l => ({ type: l.type, x1: u01(l.x1), y1: u01(l.y1), x2: u01(l.x2), y2: u01(l.y2) })),
+    zones: (b.zones || []).slice(0, 20).map(z => ({ shape: z.shape === 'oval' ? 'oval' : 'rect', x: u01(z.x), y: u01(z.y), w: u01(z.w), h: u01(z.h), color: z.color === 'red' ? 'red' : 'yellow' })),
+    highlight: (b.highlight || []).filter(k => /^(home|away):\d{1,2}$/.test(k)).slice(0, 22),
+  };
+}
+function saveLive(root, { id, plays, ratings }) {
+  const project = read(root, id);
+  if (plays !== undefined) project.plays = (Array.isArray(plays) ? plays : []).slice(0, 50).map(p => ({ id: typeof p.id === 'string' && /^[a-z0-9]{6,16}$/.test(p.id) ? p.id : crypto.randomBytes(4).toString('hex'), name: String(p.name || 'Jugada').replace(/[<>]/g, '').slice(0, 60), board: cleanBoard(p.board) }));
+  if (ratings !== undefined) {
+    project.ratings = {};
+    for (const [k, v] of Object.entries(ratings || {})) if (/^(home|away):\d{1,2}$/.test(k) && v !== null && v !== '' && Number.isFinite(Number(v))) project.ratings[k] = Math.round(num(v, 1, 10) * 2) / 2;
+  }
+  return view(root, write(root, project));
+}
+
 function remove(root, id) {
   const folder = path.dirname(fileOf(root, id));
   fs.rmSync(folder, { recursive: true, force: true });
@@ -98,6 +129,7 @@ function install({ root, register, clipboard, dialog, window }) {
     get: ({ id }) => view(root, read(root, id)),
     save: x => save(root, x),
     delete: ({ id }) => remove(root, id),
+    'live.save': x => saveLive(root, x),
     /** Copia las instrucciones del formato para pedírselo a ChatGPT (u otra IA). */
     format: ({ field }) => { if (!data.FORMATS[field]) throw Error('Formato desconocido'); clipboard.writeText(data.FORMATS[field]); return true; },
     /** Pega lo copiado de la IA en ese bloque y lo analiza. */
@@ -126,4 +158,4 @@ function install({ root, register, clipboard, dialog, window }) {
   return handlers;
 }
 
-module.exports = { FIELDS, list, create, read, save, remove, saveCrest, crestFile, crestUrl, view, install, slug };
+module.exports = { cleanBoard, saveLive, FIELDS, list, create, read, save, remove, saveCrest, crestFile, crestUrl, view, install, slug };
