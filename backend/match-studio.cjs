@@ -144,6 +144,8 @@ function install({ root, register, clipboard, dialog, shell, window }) {
     'rec.append': x => recAppend(root, x),
     'rec.end': x => recEnd(root, x),
     'rec.list': ({ id }) => recordings(root, id),
+    /** Mientras el estudio está abierto la ventana no se ralentiza en segundo plano (el live no se congela). */
+    'live.active': ({ on }) => { const win = window?.(); if (win && !win.isDestroyed()) win.webContents.setBackgroundThrottling(!on); return Boolean(on); },
     'rec.open': ({ id }) => { const dir = livesDir(root, id); fs.mkdirSync(dir, { recursive: true }); return shell?.openPath(dir); },
   };
   register('match-live:call', ({ action, data }) => {

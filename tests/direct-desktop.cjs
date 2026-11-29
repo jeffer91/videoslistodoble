@@ -359,7 +359,9 @@ async function run() {
     // Partir el bloque elegido en el cursor y quitar uno.
     const chosen = (await layOf()).find(l => l.imageId === imageId && l.start <= dropAt + 0.1 && l.end >= dropAt - 0.1);
     const count = (await layOf()).length;
-    await page.evaluate(t => { document.querySelector('#rv-live').currentTime = t; }, (chosen.start + chosen.end) / 2);
+    // El bloque elegido es el de la foto recién puesta (en Windows la vista puede recortar la onda).
+    await page.evaluate(start => { const W = window.DirectWave; W.state.blk[window.DirectLong.state.project.sections[1].id] = start; W.refresh(); }, chosen.start);
+    await page.evaluate(t => { const v = document.querySelector('#rv-live'); v.pause(); document.querySelector('#rv-live').currentTime = t; }, (chosen.start + chosen.end) / 2);
     await page.waitForFunction(t => Math.abs(document.querySelector('#rv-live').currentTime - t) < 0.2, (chosen.start + chosen.end) / 2);
     await page.locator('#rv-wave .rv-blkbar').getByRole('button', { name: '✂ Partir en el cursor' }).click();
     await page.waitForFunction(n => window.DirectLong.state.project.sections[1].layouts.length === n + 1, count);

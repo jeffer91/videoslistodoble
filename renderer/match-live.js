@@ -94,6 +94,7 @@
     attach();
     if (!L.on) {
       L.on = true;
+      call('live.active', { on: true }).catch(() => {});
       L.brand = await call('brand');
       L.recordings = await call('rec.list', { id: data.project.id }).catch(() => []);
       await images();
@@ -123,6 +124,7 @@
   function stop() {
     if (!L.on) return;
     L.on = false;
+    call('live.active', { on: false }).catch(() => {});
     clearInterval(L.timer);
     L.camera?.srcObject?.getTracks().forEach(t => t.stop());
     L.mic?.getTracks().forEach(t => t.stop());

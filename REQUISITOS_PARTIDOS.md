@@ -39,7 +39,7 @@ Sección aparte del menú, con sus propios proyectos (`<raíz>/Partidos/<id>/par
 
 ## Fase 2 · cómo funciona
 - **`renderer/match-live.js`, el compositor:**
-  - dibuja en un lienzo 1920 × 1080 a 30 fps con `setInterval`, no con `requestAnimationFrame`, para que no se pare con la ventana en segundo plano; además la ventana tiene `backgroundThrottling: false`;
+  - dibuja en un lienzo 1920 × 1080 a 30 fps con `setInterval`, no con `requestAnimationFrame`, para que no se pare con la ventana en segundo plano; además, solo mientras el estudio está abierto, la ventana no se ralentiza en segundo plano (`live.active` → `setBackgroundThrottling(false)`);
   - la vista previa se dibuja a la mitad de tamaño y a 15 fps;
   - los lienzos son **siempre los mismos** y se vuelven a colgar en la pantalla tras cada redibujo, para que la grabación no se corte.
 - **Escenas:** inicio (cuenta atrás de `brand.countdown` minutos, que se reinicia al pasarla al aire), previa (cancha con las formaciones del bloque elegido y la cámara en un recuadro), yo, descanso y final.
