@@ -83,6 +83,23 @@ async function waveform(file,{seconds=180,perSecond=10}={}){
   });
  });
 }
+// Nivel real (dBFS, RMS) en ventanas de 1/perSecond s, sin comprimir: para detectar la voz con precisión.
+async function levels(file,{seconds=7200,perSecond=100,voiceBand=true}={}){
+ return new Promise((resolve,reject)=>{
+  const sampleRate=16000,step=Math.round(sampleRate/perSecond);
+  const child=spawn(toolPath('ffmpeg'),['-hide_banner','-loglevel','error','-i',file,'-map','0:a:0','-vn','-ac','1',...(voiceBand?['-af','highpass=f=90,lowpass=f=5000']:[]),'-ar',String(sampleRate),'-t',String(seconds),'-c:a','pcm_s16le','-f','s16le','pipe:1'],{windowsHide:true});
+  const parts=[];let errors='';
+  child.stdout.on('data',c=>parts.push(c));
+  child.stderr.on('data',c=>{errors=(errors+c.toString()).slice(-2000)});
+  child.on('error',reject);
+  child.on('close',code=>{
+   if(code!==0)return reject(Error('No se pudo leer el audio: '+errors.slice(-180)));
+   const b=Buffer.concat(parts),n=Math.floor(b.length/2),out=[];
+   for(let k=0;k<n;k+=step){let s=0,m=0;for(let j=k;j<Math.min(n,k+step);j++){const v=b.readInt16LE(j*2)/32768;s+=v*v;m++}out.push(10*Math.log10(Math.max(1e-10,s/Math.max(1,m))))}
+   resolve(out);
+  });
+ });
+}
 function retainedRanges(scene,realDuration){
  const first=Math.max(0,Number(scene?.start)||0);
  const end=Math.min(realDuration,Number(scene?.end)>first?Number(scene.end):realDuration);
@@ -526,4 +543,4 @@ async function joinWithTransition(root,a,b,effect,duration,signal,keepSpeech=fal
  }catch(e){fs.rmSync(tmp,{recursive:true,force:true});throw e}
 }
 
-module.exports={seconds,command,probe,detectSilences,waveform,retainedRanges,selectedDuration,timeline,splitByEdits,fillAndContain,preparePreview,resolvePreview,getPreviewTimeline,compileScene,concat,renderTransition,temporary,normalizeFinal,joinWithTransition,exportShort,exportWeekly,toolPath};
+module.exports={levels,seconds,command,probe,detectSilences,waveform,retainedRanges,selectedDuration,timeline,splitByEdits,fillAndContain,preparePreview,resolvePreview,getPreviewTimeline,compileScene,concat,renderTransition,temporary,normalizeFinal,joinWithTransition,exportShort,exportWeekly,toolPath};

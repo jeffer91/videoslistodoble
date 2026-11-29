@@ -197,6 +197,62 @@ function levelCuts(peaks, perSecond, duration, { minSilence = 0.6, pad = 0.15, e
 }
 
 /**
+ * Detector de voz por la onda (v0.21): niveles RMS reales cada 10 ms (`media.levels`).
+ * - Envolvente: máximo de ±20 ms, para no perder consonantes y explosivas.
+ * - Ruido de fondo: mediana del 20 % más bajo; voz: percentil 95.
+ * - Doble umbral (histéresis): la voz empieza donde se pasa el umbral alto y se
+ *   alarga hacia los dos lados mientras siga por encima del bajo (casi el ruido),
+ *   así las sílabas suaves, las colas de palabra y las frases bajas se quedan.
+ * - Un pico de menos de 80 ms sin voz alrededor (clic, golpe) no es voz.
+ * - Solo se corta un silencio de `minSilence` o más, dejando respiro antes y después.
+ * Modos: «suave» corta menos (pausas largas, mucho respiro); «fuerte» deja el ritmo más ágil.
+ */
+const VOICE_MODES = {
+  suave: { minSilence: 0.9, low: 3, high: 9, before: 0.22, after: 0.32 },
+  normal: { minSilence: 0.65, low: 4, high: 10, before: 0.16, after: 0.24 },
+  fuerte: { minSilence: 0.45, low: 4, high: 10, before: 0.12, after: 0.2 },
+};
+function voiceCuts(levelsDb, perSecond, duration, { mode = 'normal' } = {}) {
+  const cfg = VOICE_MODES[mode] || VOICE_MODES.normal;
+  const n = Math.min(levelsDb.length, Math.ceil(duration * perSecond));
+  if (n < perSecond) return [];
+  const r = Math.max(1, Math.round(perSecond * 0.02));
+  const env = new Array(n);
+  for (let i = 0; i < n; i++) { let m = -200; for (let j = Math.max(0, i - r); j <= Math.min(n - 1, i + r); j++) m = Math.max(m, levelsDb[j]); env[i] = m; }
+  const sorted = env.slice().sort((a, b) => a - b);
+  const low20 = sorted.slice(0, Math.max(1, Math.floor(n * 0.2)));
+  const floor = low20[Math.floor(low20.length / 2)], voice = sorted[Math.floor(n * 0.95)];
+  const range = voice - floor;
+  if (range < 8) return [];
+  const lowThr = floor + Math.max(cfg.low, range * 0.1), highThr = floor + Math.max(cfg.high, range * 0.25);
+  const speech = new Array(n).fill(false);
+  for (let i = 0; i < n;) {
+    if (env[i] <= highThr) { i++; continue; }
+    let a = i, b = i;
+    while (b + 1 < n && env[b + 1] > highThr) b++;
+    while (a > 0 && env[a - 1] > lowThr) a--;
+    while (b + 1 < n && env[b + 1] > lowThr) b++;
+    if ((b - a + 1) / perSecond >= 0.08) for (let k = a; k <= b; k++) speech[k] = true;
+    i = b + 1;
+  }
+  const first = speech.indexOf(true), last = speech.lastIndexOf(true);
+  if (first < 0) return [];
+  const t = i => i / perSecond, cuts = [];
+  const add = (start, end, reason) => { start = Math.max(0, start); end = Math.min(duration, end); if (end - start >= 0.25) cuts.push({ start: +start.toFixed(3), end: +end.toFixed(3), reason, auto: true, enabled: true }); };
+  if (t(first) > 0.35) add(0, t(first) - cfg.before, 'Inicio sin voz');
+  for (let i = first; i <= last;) {
+    if (speech[i]) { i++; continue; }
+    let j = i; while (j <= last && !speech[j]) j++;
+    const a = t(i), b = t(j);
+    if (b - a >= cfg.minSilence) add(a + cfg.after, b - cfg.before, 'Silencio de ' + (b - a).toFixed(1).replace('.', ',') + ' s');
+    i = j;
+  }
+  const end = t(last + 1);
+  if (duration - end > 0.35) add(end + cfg.after, duration, 'Final sin voz');
+  return cuts;
+}
+
+/**
  * Llamados a la acción por sección, en tiempo de la toma.
  * Fuentes: frases dichas, marcas [CTA]/[PREGUNTA], recordatorios automáticos y los añadidos a mano.
  */
@@ -358,4 +414,4 @@ async function review(root, project, entry, file, media = require('./media.cjs')
   return { at: new Date().toISOString(), ok: !items.some(i => i.level === 'error'), items };
 }
 
-module.exports = { levelCuts, silenceCuts, markStat, statKey, imageTagged, applyMarks, sectionDirectives, alignWords, wordTimes, timedMarks, autocut, plannedCtas, question, suggestMetadata, review, CTA_LENGTH };
+module.exports = { voiceCuts, VOICE_MODES, levelCuts, silenceCuts, markStat, statKey, imageTagged, applyMarks, sectionDirectives, alignWords, wordTimes, timedMarks, autocut, plannedCtas, question, suggestMetadata, review, CTA_LENGTH };

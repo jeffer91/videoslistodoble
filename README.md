@@ -111,7 +111,11 @@ Este apartado sirve para documentales, historias y análisis de varios minutos g
    - prepara una **vista previa del video completo**.
 
    **Por secciones** (la vista principal de Edición) es **edición a mano, una subsección a la vez**. Nada se compone solo: cada parte empieza con tu toma tal cual. A la izquierda está la lista con cada subsección bajo su sección (🎙 falta grabar, ✏️ por editar, ✅ aprobada). Arriba ves el video con la composición en vivo y debajo la onda; a la derecha, el panel del paso en el que estás:
-   - **1 · ✂ Limpiar**: **🔇 Detectar silencios** marca en rojo las pausas y también el **inicio y el final sin voz**. El umbral se adapta al ruido de cada toma y un clic o un golpe corto no cuentan como voz. Tocas un corte o «✗ Dejarlo» para conservarlo; para cortar a mano arrastras sobre la onda y pulsas **✂ Cortar (audio y video)**;
+   - **1 · ✂ Limpiar**: **🔇 Detectar silencios** sigue la onda de tu voz cada 10 ms y marca en rojo las pausas y también el **inicio y el final sin voz**. No corta sílabas suaves, finales de palabra, palabras cortas («sí», «y») ni frases dichas bajito, y el zumbido o el ruido del cuarto no lo engañan. Eliges **cuánto cortar**:
+     - **Suave**: solo pausas largas;
+     - **Normal**: pausas de más de 0,65 s;
+     - **Fuerte**: ritmo ágil, pausas de más de 0,45 s.
+     Con **▶** escuchas cómo queda cada corte (1,5 s antes y después). «✗ Dejarlo» lo conserva y se respeta aunque vuelvas a detectar; para cortar a mano arrastras sobre la onda y pulsas **✂ Cortar (audio y video)**;
    - **2 · 🖼 Imágenes y pantalla**: añades fotos con **📋 Pegar** (o Ctrl+V), **📁 Examinar…** o la búsqueda en internet. Van a la 🖼 Bandeja, debajo de la onda; las arrastras a la pista y tocas un bloque para elegir la pantalla y el efecto;
    - **3 · ⭐ Extras**: reacciones en el segundo donde está el video, y tu carpeta de memes.
    Deshacer y rehacer están siempre arriba de la onda.

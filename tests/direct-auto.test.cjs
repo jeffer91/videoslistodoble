@@ -216,3 +216,47 @@ test('silencios por nivel: umbral propio, corta el inicio con ruido y un clic, y
   // Sin contraste (todo ruido) no corta nada.
   assert.deepEqual(auto.levelCuts(new Array(100).fill(v(-40)), per, 5), []);
 });
+
+test('detector por la onda: no corta colas suaves, palabras cortas ni frases bajas; sí pausas, inicio y final', () => {
+  const auto = require('../backend/direct-auto.cjs');
+  const per = 100, lv = [];
+  const push = (s, db) => { for (let i = 0; i < Math.round(s * per); i++) lv.push(db + (i % 3) * 0.7); };
+  push(1.2, -58);                         // cuarto
+  push(0.02, -12);                        // clic de 20 ms
+  push(0.6, -58);
+  push(1.5, -18); push(0.3, -47);         // frase con cola muy suave (-47 dB, a 11 dB del ruido)
+  push(0.25, -58);                        // pausa natural corta: se queda
+  push(0.12, -24);                        // «sí» corto
+  push(1.0, -58);                         // pausa: se corta
+  push(1.2, -38);                         // frase baja (20 dB bajo la normal)
+  push(1.4, -58);                         // final sin voz
+  const duration = lv.length / per;
+  const cuts = auto.voiceCuts(lv, per, duration);
+  const voice = [[1.82, 3.62], [3.87, 3.99], [4.99, 6.19]];
+  for (const [a, b] of voice) for (const c of cuts) assert.ok(c.end <= a || c.start >= b, 'No corta voz ' + a + '–' + b + ': ' + JSON.stringify(c));
+  assert.equal(cuts[0].reason, 'Inicio sin voz');
+  assert.ok(cuts[0].end > 1.5 && cuts[0].end < 1.82, 'Inicio hasta la voz, ignorando el clic');
+  assert.ok(cuts.some(c => /^Silencio de 1,0/.test(c.reason)), 'Corta la pausa de 1 s');
+  assert.ok(!cuts.some(c => c.start > 3.62 && c.end < 3.87), 'La pausa de 0,25 s se queda');
+  assert.equal(cuts.at(-1).reason, 'Final sin voz');
+  // Modos: suave corta menos que fuerte.
+  const span = m => auto.voiceCuts(lv, per, duration, { mode: m }).reduce((n, c) => n + c.end - c.start, 0);
+  assert.ok(span('suave') < span('normal') && span('normal') < span('fuerte'));
+});
+
+test('detector por la onda con audio real: niveles de ffmpeg, zumbido y ruido', { timeout: 120000 }, async () => {
+  const auto = require('../backend/direct-auto.cjs');
+  const os = require('node:os');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'voz-'));
+  try {
+    const file = path.join(dir, 'voz.wav');
+    // Voz simulada: 1–2 s fuerte con cola suave hasta 2,4 s; 3,5–4,5 s; zumbido de 50 Hz y ruido todo el tiempo.
+    const expr = "0.4*sin(2*PI*300*t)*between(t,1,2)+0.015*sin(2*PI*300*t)*between(t,2,2.4)+0.25*sin(2*PI*250*t)*between(t,3.5,4.5)+0.02*sin(2*PI*50*t)+0.002*(random(0)-0.5)";
+    await media.command(media.toolPath('ffmpeg'), ['-y', '-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', "aevalsrc='" + expr + "':s=16000:d=6", file]);
+    const levels = await media.levels(file, { perSecond: 100 });
+    const cuts = auto.voiceCuts(levels, 100, 6);
+    for (const [a, b] of [[1, 2.4], [3.5, 4.5]]) for (const c of cuts) assert.ok(c.end <= a + 0.01 || c.start >= b - 0.01, 'No corta voz ' + a + '–' + b + ': ' + JSON.stringify(cuts));
+    assert.ok(cuts.some(c => c.reason === 'Inicio sin voz') && cuts.some(c => c.reason === 'Final sin voz'), JSON.stringify(cuts));
+    assert.ok(cuts.some(c => c.start > 2.4 && c.end < 3.5), 'Corta la pausa del medio pese al zumbido');
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});

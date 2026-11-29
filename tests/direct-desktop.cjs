@@ -358,8 +358,16 @@ async function run() {
     assert.ok(Math.abs(await page.evaluate(() => window.DirectLong.state.project.sections[1].reactions.at(-1).start) - 1.5) < 0.3);
     // Limpiar: detectar silencios (umbral propio, inicio y final).
     await page.getByRole('button', { name: '1 · ✂ Limpiar' }).click();
+    await page.locator('.rv-sil').getByRole('button', { name: 'Fuerte' }).click();
+    await page.waitForFunction(() => window.DirectLong.state.project.settings.silence.mode === 'fuerte');
     await page.getByRole('button', { name: '🔇 Detectar silencios' }).click();
     await page.locator('#toast').getByText(/silencios marcados|No se encontraron silencios/).waitFor({ timeout: 60000 });
+    if (await page.locator('[data-dl="rv-cut-try"]').count()) {
+      await page.locator('[data-dl="rv-cut-try"]').first().click();
+      await page.waitForFunction(() => window.DirectWave.state.stopAt !== null || document.querySelector('#rv-live').paused === false);
+    }
+    await page.locator('.rv-sil').getByRole('button', { name: 'Normal' }).click();
+    await page.waitForFunction(() => window.DirectLong.state.project.settings.silence.mode === 'normal');
     await center('.rv-sec-head');
     await page.screenshot({ path: path.join(os.tmpdir(), 'rv-paso1.png') });
     // La sección montada se ve en «🎬 Resultado final» cuando se pide.

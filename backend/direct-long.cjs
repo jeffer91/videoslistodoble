@@ -201,14 +201,17 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
   }
 
   /** Cortes de silencio por el sonido (sin transcripción): pausas de 0,7 s o más, dejando un respiro. */
-  async function silenceCuts(id, sectionId) {
+  async function silenceCuts(id, sectionId, mode = null) {
     await directStore.prepareMaster(root, { id, sectionId }, new AbortController().signal, media);
     const project = directStore.read(root, id);
     const section = project.sections.find(s => s.id === sectionId);
     const file = directStore.resolveFile(root, id, section.take.master || section.take.original);
-    // Umbral adaptado al ruido de cada toma; corta también el inicio y el final sin voz.
-    const peaks = await media.waveform(file, { seconds: section.take.duration + 1, perSecond: 20 });
-    const cuts = auto.levelCuts(peaks, 20, section.take.duration);
+    // Detector por la onda: niveles reales cada 10 ms en la banda de la voz, doble umbral según el ruido de la toma.
+    const levels = await media.levels(file, { seconds: section.take.duration + 1, perSecond: 100 });
+    const cuts = auto.voiceCuts(levels, 100, section.take.duration, { mode: mode || project.settings.silence?.mode || 'normal' });
+    // Lo que dejaste a mano («Dejarlo») se respeta al volver a detectar.
+    const kept = section.cuts.filter(c => c.auto && c.enabled === false);
+    for (const c of cuts) if (kept.some(k => Math.min(k.end, c.end) - Math.max(k.start, c.start) > 0.5 * (c.end - c.start))) c.enabled = false;
     return directStore.updateSection(root, { id, sectionId, patch: { cuts: [...section.cuts.filter(c => !c.auto), ...cuts] } });
   }
 
@@ -701,9 +704,9 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
       await directStore.prepareMaster(root, { id, sectionId }, new AbortController().signal, media);
       const s = directStore.read(root, id).sections.find(x => x.id === sectionId);
       const key = s.take.id;
-      if (!waves.has(key)) waves.set(key, await media.waveform(directStore.resolveFile(root, id, s.take.master || s.take.original), { seconds: 1800, perSecond: 20 }));
+      if (!waves.has(key)) waves.set(key, await media.waveform(directStore.resolveFile(root, id, s.take.master || s.take.original), { seconds: 1800, perSecond: 50 }));
       if (waves.size > 40) waves.delete(waves.keys().next().value);
-      return { takeId: key, perSecond: 20, duration: s.take.duration, peaks: waves.get(key) };
+      return { takeId: key, perSecond: 50, duration: s.take.duration, peaks: waves.get(key) };
     },
     /** Repartir otra vez imágenes y distribución de una sección (los cortes se conservan). */
     'section.recompose': async ({ id, sectionId }) => {
@@ -775,12 +778,13 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
       return { queued: targets.length };
     },
     'auto.status': () => ({ running: pilot.running, current: pilot.current, queued: pilot.queue.length }),
-    'cuts.auto': ({ id, sectionId }) => {
+    'cuts.auto': ({ id, sectionId, mode }) => {
+      if (mode) directStore.saveSettings(root, { id, settings: { silence: { mode } } });
       const project = directStore.read(root, id);
       const section = project.sections.find(s => s.id === sectionId);
       if (!section?.take) throw Error('Graba la sección primero');
       // Sin transcripción se detectan las pausas por el sonido (las repeticiones necesitan Whisper).
-      if (!section.transcript || section.transcript.takeId !== section.take.id) return silenceCuts(id, sectionId);
+      if (!section.transcript || section.transcript.takeId !== section.take.id) return silenceCuts(id, sectionId, mode);
       return directStore.updateSection(root, { id, sectionId, patch: { cuts: [...section.cuts.filter(c => !c.auto), ...auto.autocut(section)] } });
     },
     'cta.plan': ({ id }) => {

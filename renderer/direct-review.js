@@ -245,10 +245,12 @@
       const d = c.take.duration, kept = L.keptDuration(c.cuts, d);
       const cuts = (c.cuts || []).filter(x => x.end > x.start).sort((x, y) => x.start - y.start);
       return '<p class="rv-big">Se quitan <strong>' + clock(d - kept) + '</strong> · queda ' + clock(kept) + '</p>' +
-        btn('rv-silences', '🔇 Detectar silencios', '', R.busy ? 'disabled' : 'title="Marca en rojo los silencios, también el inicio y el final sin voz"') +
-        '<p class="dl-note">Lo rojo se corta (audio y video). Toca un corte en la onda o «✗ Dejarlo» para conservarlo. Para cortar a mano arrastra sobre la onda y pulsa «✂ Cortar».</p>' +
+        '<div class="rv-sil"><span>Cuánto cortar</span>' + [['suave', 'Suave', 'Solo pausas largas, con mucho respiro'], ['normal', 'Normal', 'Pausas de más de 0,65 s'], ['fuerte', 'Fuerte', 'Ritmo ágil: pausas de más de 0,45 s']]
+          .map(([m, t, tip]) => '<button data-dl="rv-sil-mode" data-mode="' + m + '" class="' + ((p.settings.silence?.mode || 'normal') === m ? 'active' : '') + '" title="' + tip + '">' + t + '</button>').join('') + '</div>' +
+        btn('rv-silences', '🔇 Detectar silencios', '', R.busy ? 'disabled' : 'title="Sigue la onda de tu voz: marca en rojo las pausas y el inicio y final sin voz"') +
+        '<p class="dl-note">Lo rojo se corta (audio y video). «▶» te deja escuchar cómo queda; «✗ Dejarlo» lo conserva (y se respeta al volver a detectar).</p>' +
         list(cuts.map(x => row({ at: x.start, text: x.reason || 'Corte manual', sub: (x.end - x.start).toFixed(1).replace('.', ',') + ' s', off: x.enabled === false,
-          actions: x.enabled === false ? btn('rv-cut', '✓ Quitar de nuevo', 'secondary', data(c, 'data-cut="' + esc(x.id) + '" data-on="1"')) : btn('rv-cut', '✗ Dejarlo', 'secondary', data(c, 'data-cut="' + esc(x.id) + '" data-on="0"')) })), 'Sin cortes todavía.');
+          actions: btn('rv-cut-try', '▶', 'secondary', 'data-cut="' + esc(x.id) + '" title="Escuchar cómo queda"') + (x.enabled === false ? btn('rv-cut', '✓ Quitar de nuevo', 'secondary', data(c, 'data-cut="' + esc(x.id) + '" data-on="1"')) : btn('rv-cut', '✗ Dejarlo', 'secondary', data(c, 'data-cut="' + esc(x.id) + '" data-on="0"'))) })), 'Sin cortes todavía.');
     }
     if (R.tab === 'imagenes') {
       const ids = c.imageIds || [];
@@ -430,6 +432,14 @@
       return nextAfterApprove();
     }
     if (action === 'rv-unapprove') { S.project = await api.call('section.approve', { id: p.id, sectionId: c.id, approved: false }); return api.render(); }
+    if (action === 'rv-cut-try') { if (R.view !== 'editar') { R.view = 'editar'; api.render(); } return window.DirectWave?.tryCut(target.dataset.cut); }
+    if (action === 'rv-sil-mode') {
+      const mode = target.dataset.mode;
+      S.project = await api.call('settings.save', { id: p.id, settings: { silence: { mode } } });
+      // Si ya había silencios detectados, se vuelven a detectar con la nueva sensibilidad.
+      if (cur().cuts.some(x => x.auto)) S.project = await api.call('cuts.auto', { id: p.id, sectionId: c.id, mode });
+      return api.render();
+    }
     if (action === 'rv-silences') {
       target.disabled = true;
       try { S.project = await api.call('cuts.auto', { id: p.id, sectionId: c.id }); }

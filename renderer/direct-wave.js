@@ -122,6 +122,7 @@
         '<label>B <input id="rv-wave-b" type="number" step=".01" min="0" max="' + d + '" value="' + sel.end.toFixed(2) + '"></label>' + btn('wv-here', '⤓ B aquí', 'secondary', 'data-which="end"') +
         '<small>' + (sel.end - sel.start).toFixed(2).replace('.', ',') + ' s</small></div>' +
       '<div class="row wrap cut-actions">' + btn('wv-play', '▶ Escuchar selección', 'secondary') + btn('wv-cut', '✂ Cortar (audio y video)', '') +
+        (picked ? btn('wv-try', '▶ Probar', 'secondary', 'data-cut="' + esc(picked.id) + '" title="Escucha 1,5 s antes y después, sin el trozo cortado"') : '') +
         (picked ? (picked.enabled === false ? btn('wv-toggle', '✂ Volver a cortar', 'secondary', 'data-cut="' + esc(picked.id) + '"') : btn('wv-toggle', '↶ Restaurar este corte', 'secondary', 'data-cut="' + esc(picked.id) + '"')) : '') +
         (cuts.length ? btn('wv-clear', 'Restaurar todos', 'secondary') : '') + '</div></div>';
   }
@@ -217,6 +218,7 @@
     if (!v || !p || v.paused) { W.playSel = false; return; }
     const t = v.currentTime;
     if (W.playSel && t >= selection(p).end) { v.pause(); W.playSel = false; tick(); return; }
+    if (W.stopAt && t >= W.stopAt) { v.pause(); W.stopAt = null; tick(); return; }
     if (!W.playSel) {
       const cut = (p.cuts || []).find(c => c.enabled !== false && t >= c.start && t < c.end - 0.03);
       if (cut) v.currentTime = Math.min(p.take.duration, cut.end);
@@ -478,6 +480,7 @@
       W.seg = null; return tick();
     }
     if (action === 'wv-here') { if (v) { sel[target.dataset.which] = v.currentTime; if (sel.end < sel.start) [sel.start, sel.end] = [sel.end, sel.start]; refresh(); } return; }
+    if (action === 'wv-try') return tryCut(target.dataset.cut);
     if (action === 'wv-play') { if (v) { W.playSel = true; v.currentTime = sel.start; v.play().catch(() => {}); } return; }
     if (action === 'wv-cut') {
       if (sel.end - sel.start < 0.08) return api.toast('Selecciona al menos 0,08 s con A y B', true);
@@ -537,5 +540,16 @@
     if (action === 'wv-del') { list.splice(i, 1); delete W.blk[p.id]; return saveLayouts(p, list, 'Bloque quitado: ahí se ve solo al presentador'); }
   }
 
-  window.DirectWave = { html, mount, refresh, handles, click, state: W };
+  /** Escuchar cómo queda un corte: 1,5 s antes y después (si está activo, se salta). */
+  function tryCut(id) {
+    const p = part(), v = live(), c = p?.cuts.find(x => x.id === id);
+    if (!c || !v) return;
+    W.playSel = false; W.picked[p.id] = c.id;
+    v.currentTime = Math.max(0, c.start - 1.5);
+    W.stopAt = Math.min(p.take.duration, c.end + 1.5);
+    v.play().catch(() => {});
+    refresh();
+  }
+
+  window.DirectWave = { tryCut, html, mount, refresh, handles, click, state: W };
 })();

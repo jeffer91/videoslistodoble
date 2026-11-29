@@ -372,3 +372,7 @@ details.dl-panel video,.dl-export video{width:100%;border-radius:12px;background
 #rv-wave.rv-step-extras .rv-wave-row,#rv-wave.rv-step-extras .cut-actions,#rv-wave.rv-step-extras .wave-legend,#rv-wave.rv-step-extras .rv-tray,#rv-wave.rv-step-extras .rv-blkbar,#rv-wave.rv-step-extras .rv-blk-hint{display:none}
 #rv-wave.rv-step-imagenes .wave-edit-range,#rv-wave.rv-step-extras .wave-edit-range{pointer-events:none}
 #rv-wave.rv-step-imagenes .wave-handle,#rv-wave.rv-step-imagenes .wave-current-selection,#rv-wave.rv-step-extras .wave-handle,#rv-wave.rv-step-extras .wave-current-selection{display:none}
+.rv-sil{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:6px 0 10px}
+.rv-sil span{font-size:12px;color:#9fb5a7;margin-right:4px}
+.rv-sil button{padding:5px 12px;border-radius:999px;border:1px solid rgba(255,255,255,.16);background:transparent;color:#c9d6cf;font-weight:700}
+.rv-sil button.active{background:#173523;border-color:#31c870;color:#fff}
