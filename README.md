@@ -156,6 +156,36 @@ Pide el guion a Claude con el botón **📋 Copiar formato del guion**: copia al
 
 Detalles técnicos, funciones locales o con internet y pruebas: [Requisitos de Videos largos directos](REQUISITOS_VIDEOS_LARGOS_DIRECTOS.md).
 
+## ⚽ Partidos (lives de análisis post-partido)
+
+Sección aparte para preparar y hacer **lives en YouTube** analizando un partido que ya se jugó. Va por fases; esta primera prepara los datos del partido.
+
+**1 · Partido.** Tres bloques, cada uno con **📋 Copiar formato** y **📥 Pegar**. «Copiar formato» copia unas instrucciones para ChatGPT (u otra IA): se las pegas diciendo qué partido es, copias su respuesta y pulsas «Pegar».
+- **👥 Alineaciones y datos del partido**: liga, fecha, estadio y árbitro. De cada equipo: color (lo pones tú en hexadecimal), formación, entrenador, titulares con dorsal, nombre y posición (el capitán con «(c)») y suplentes.
+- **📋 Lo que pasó en el partido**: GOL, AUTOGOL, PENAL FALLADO, AMARILLA, SEGUNDA AMARILLA, ROJA, CAMBIO, VAR, LESION y CLAVE, con su minuto (también `45+2'`) y, al final, `FINAL: Local 2-1 Visitante` para comprobar.
+- **📊 Estadísticas**: `POSESIÓN: 62 - 38`, xG, tiros, córners…
+
+La app revisa todo y avisa de lo que no cuadra:
+- que no haya 11 titulares;
+- un dorsal repetido;
+- una formación que no suma 10;
+- un cambio con alguien que no estaba en la cancha;
+- un marcador distinto al FINAL.
+
+Cualquier texto se corrige a mano en «✏️ Ver y editar».
+
+A la derecha verás:
+- El **marcador** con los escudos. El escudo se pega o se elige una vez por equipo y sirve para todos sus partidos.
+- La **cancha con las dos formaciones**: número y apellido de cada jugador, en sus colores. Con el **deslizador de minuto** ves quién estaba jugando en cada momento, con los cambios y las expulsiones ya aplicados.
+- Los **momentos clave** del live: Previa, un bloque por cada gol o expulsión con lo que pasó en esos minutos, y Conclusión.
+- Los eventos y las barras de estadísticas.
+
+Lo que viene en las siguientes fases está en `REQUISITOS_PARTIDOS.md`:
+- el estudio en vivo con cámara y micrófono USB, escenas, marcador y tarjetas de evento, chuleta y grabación local;
+- la cancha táctica con líneas y zonas, «Yo + jugador» y las notas;
+- la conexión directa con YouTube;
+- el chat en pantalla con filtro y votaciones, y la música y los sonidos gratis.
+
 ## Estadísticas
 
 **Estadísticas** es una sección propia, separada de la producción, con cuatro pestañas:

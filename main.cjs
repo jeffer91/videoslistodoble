@@ -263,6 +263,8 @@ app.whenReady().then(()=>{
     ? {exe:path.join(process.resourcesPath,'animation','records-animation.exe'),args:[]}
     : require('./backend/source-animation.cjs').sourceAnimation(__dirname,path.join(app.getPath('userData'),'motor-animacion'),signal);
   directLong.install({app,root:ROOT,register,dialog,shell,clipboard,safeStorage,window:()=>win,animation});
+  // Apartado ⚽ Partidos (lives de análisis post-partido).
+  require('./backend/match.cjs').install({root:ROOT,register,clipboard,dialog,window:()=>win});
 
   register('review:export',async x=>{
     if(activeJob)throw Error('Hay otra operación multimedia en curso');

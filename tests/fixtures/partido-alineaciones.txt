@@ -1,0 +1,43 @@
+**PARTIDO:** LaLiga · Jornada 15
+FECHA: 2026-11-29
+ESTADIO: Estadi Olímpic
+
+EQUIPO LOCAL: Barcelona
+COLOR: #A50044 / #004D98
+FORMACIÓN: 4-3-3
+ENTRENADOR: Hansi Flick
+TITULARES:
+1 Wojciech Szczęsny · POR
+3 Alejandro Balde · LI
+5 Pau Cubarsí · DFC
+2 Pau Casadó · DFC
+23 Jules Koundé · LD
+21 Frenkie de Jong · MC
+8 Pedri · MC (c)
+20 Dani Olmo · MCO
+11 Raphinha · EI
+9 Robert Lewandowski · DC
+19 Lamine Yamal · ED
+SUPLENTES:
+13 Iñaki Peña · POR
+7 Ferran Torres · DC
+
+EQUIPO VISITANTE: Real Madrid
+COLOR: #FFFFFF
+FORMACIÓN: 4-4-2
+ENTRENADOR: Xabi Alonso
+TITULARES:
+1. Thibaut Courtois (POR)
+20 - Fran García - LI
+22 Antonio Rüdiger · DFC
+3 Éder Militão · DFC
+2 Dani Carvajal · LD
+7 Vinícius Jr. · EI
+8 Federico Valverde · MC
+5 Jude Bellingham · MC
+15 Arda Güler · ED
+9 Kylian Mbappé · DC
+10 Rodrygo · DC
+SUPLENTES:
+14 Aurélien Tchouaméni · MC
+21 Brahim Díaz · MCO

@@ -7,7 +7,7 @@ const allowed = new Set([
   'templates:list','templates:import','templates:paste','templates:set-default','templates:rename','templates:delete',
   'music:import','media:analyze','media:metadata','media:waveform','media:preview','media:timeline','review:status','review:rendered','review:export','render:short','render:weekly','render:cancel',
   'studio:flow','mobile:link','mobile:copy','mobile:record','weekly:list','weekly:create','weekly:get','weekly:save','system:open-path',
-  'direct:call'
+  'direct:call','match:call'
 ]);
 contextBridge.exposeInMainWorld('studio', {
   call: (name,args) => {

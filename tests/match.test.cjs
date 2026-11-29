@@ -1,0 +1,106 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const M = require('../backend/match-data.cjs');
+const match = require('../backend/match.cjs');
+
+const fixture = name => fs.readFileSync(path.join(__dirname, 'fixtures', name), 'utf8');
+const texts = { lineups: fixture('partido-alineaciones.txt'), events: fixture('partido-eventos.txt'), stats: fixture('partido-estadisticas.txt') };
+
+test('alineaciones: datos del partido, colores, formación, capitán y apellidos, aunque venga con negritas', () => {
+  const r = M.parseLineups(texts.lineups);
+  assert.deepEqual(r.warnings, []);
+  assert.equal(r.info.league, 'LaLiga · Jornada 15');
+  assert.equal(r.info.date, '2026-11-29');
+  const [home, away] = r.teams;
+  assert.equal(home.side, 'home'); assert.equal(away.side, 'away');
+  assert.deepEqual(home.colors, ['#a50044', '#004d98']);
+  assert.equal(home.formation, '4-3-3');
+  assert.equal(home.coach, 'Hansi Flick');
+  assert.equal(home.starters.length, 11);
+  const pedri = home.starters.find(p => p.number === 8);
+  assert.equal(pedri.position, 'MC'); assert.equal(pedri.captain, true); assert.equal(pedri.short, 'Pedri');
+  assert.equal(home.starters.find(p => p.number === 21).short, 'de Jong');
+  assert.equal(home.starters.find(p => p.number === 19).short, 'Lamine Yamal');
+  // Otros separadores: «1. Nombre (POR)» y «20 - Nombre - LI».
+  assert.equal(away.starters[0].short, 'Courtois'); assert.equal(away.starters[0].position, 'POR');
+  assert.equal(away.starters[1].position, 'LI');
+  assert.equal(away.starters.find(p => p.number === 7).short, 'Vinícius Jr.');
+});
+
+test('alineaciones con errores: avisos claros (titulares, dorsal repetido, formación, color, falta un equipo)', () => {
+  const r = M.parseLineups('EQUIPO LOCAL: Uno\nFORMACIÓN: 4-4-3\nTITULARES:\n1 A · POR\n1 B · DFC\nlínea rara\n');
+  const all = r.warnings.join(' | ');
+  assert.match(all, /Faltan equipos/);
+  assert.match(all, /2 titulares/);
+  assert.match(all, /dorsal repetido 1/);
+  assert.match(all, /suma 11/);
+  assert.match(all, /falta el COLOR/);
+  assert.match(all, /No entendí la línea «línea rara»/);
+});
+
+test('eventos: minutos con añadido, equipos por nombre parcial, cambios, autogol y marcador', () => {
+  const L = M.parseLineups(texts.lineups);
+  const E = M.parseEvents(texts.events + "\n88' AUTOGOL · Barcelona · 5 Cubarsí\n90 JUGADA · disparo al palo", L.teams);
+  assert.deepEqual(M.minute("45+2'"), { label: "45+2'", value: 45.02, base: 45, extra: 2 });
+  assert.deepEqual(E.events.map(e => e.minute), ["12'", "34'", "45+2'", "60'", "64'", "71'", "78'", "80'", "85'", "88'", "90'"]);
+  const sub = E.events.find(e => e.minute === "64'");
+  assert.equal(sub.team, 'away', '«Madrid» encuentra a Real Madrid');
+  assert.equal(sub.out.number, 10); assert.equal(sub.in.number, 21);
+  assert.equal(E.events.find(e => e.minute === "12'").assist.number, 19);
+  assert.equal(E.events.find(e => e.minute === "45+2'").detail, 'penal');
+  assert.equal(E.events.find(e => e.type === 'AUTOGOL').scorer, 'away', 'El autogol suma al rival');
+  assert.equal(E.events.at(-1).type, 'CLAVE', 'JUGADA es una jugada clave');
+  const sc = M.scoreline(E.events, E.final);
+  assert.deepEqual(sc.score, { home: 2, away: 2 });
+  assert.match(sc.warnings[0], /FINAL dice 2-1 pero los goles suman 2-2/);
+});
+
+test('quién está en la cancha en cada minuto y momentos clave del live', () => {
+  const a = M.analyze(texts);
+  assert.equal(a.title, 'Barcelona 2-1 Real Madrid');
+  assert.deepEqual(a.warnings, { lineups: [], events: [], stats: [] });
+  const madrid = a.teams[1];
+  assert.equal(M.onField(madrid, a.events, 30).players.length, 11);
+  const late = M.onField(madrid, a.events, 90);
+  assert.equal(late.players.length, 10, 'Rüdiger expulsado');
+  assert.ok(late.players.some(p => p.number === 21) && !late.players.some(p => p.number === 10), 'Brahim por Rodrygo');
+  assert.equal(late.players.find(p => p.number === 21).slot, madrid.starters.findIndex(p => p.number === 10), 'El que entra ocupa el sitio del que sale');
+  assert.deepEqual(a.moments.map(b => b.kind), ['previa', 'momento', 'momento', 'momento', 'momento', 'conclusion']);
+  assert.equal(a.moments[1].title, "12' ⚽ Lewandowski · 1-0");
+  assert.equal(a.moments[3].title, "80' ⚽ Torres · 2-1");
+  assert.equal(a.moments[3].events.length, 5, 'Del 45+2 al 80: cambios, VAR, jugada clave y el gol');
+  assert.match(a.moments[4].title, /Expulsión de Rüdiger/);
+  assert.equal(M.positions('4-3-3').length, 11);
+  assert.deepEqual(a.stats.map(s => s.label), ['Posesión', 'XG', 'Tiros']);
+  assert.equal(a.stats[1].home, 2.31);
+  assert.equal(a.stats[0].percent, true);
+  // Cambios imposibles avisan.
+  const bad = M.analyze({ ...texts, events: "60' CAMBIO · Barcelona · sale 7 Ferran Torres · entra 19 Lamine Yamal" });
+  assert.match(bad.warnings.events.join(' '), /no estaba en la cancha/);
+});
+
+test('proyectos de partido: crear, pegar, guardar, listar, escudo compartido y borrar', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'partidos-'));
+  try {
+    const { project } = match.create(root);
+    let v = match.save(root, { id: project.id, field: 'lineups', text: texts.lineups });
+    v = match.save(root, { id: project.id, field: 'events', text: texts.events });
+    assert.equal(v.project.title, 'Barcelona 2-1 Real Madrid');
+    assert.equal(v.analysis.teams[0].crest, null);
+    const png = await require('sharp')({ create: { width: 300, height: 200, channels: 4, background: { r: 165, g: 0, b: 68, alpha: 1 } } }).png().toBuffer();
+    const url = await match.saveCrest(root, 'Barcelona', png);
+    assert.match(url, /^records:\/\/direct\/crest\/barcelona\.png\?v=\d+$/);
+    assert.ok(match.crestFile(root, 'barcelona.png') && !match.crestFile(root, '../x.png'));
+    const list = match.list(root);
+    assert.equal(list.length, 1);
+    assert.deepEqual(list[0].score, { home: 2, away: 1 });
+    assert.ok(list[0].teams[0].crest, 'El escudo sale en la lista y en cualquier partido del Barcelona');
+    assert.throws(() => match.save(root, { id: project.id, field: 'otro', text: '' }), /Dato desconocido/);
+    assert.throws(() => match.read(root, '../x'), /Partido desconocido/);
+    assert.deepEqual(match.remove(root, project.id), []);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});

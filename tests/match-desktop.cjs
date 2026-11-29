@@ -1,0 +1,106 @@
+'use strict';
+/**
+ * Prueba de extremo a extremo de ⚽ Partidos en Electron: menú → nuevo partido →
+ * «Copiar formato» al portapapeles → «Pegar» las alineaciones, los eventos y las
+ * estadísticas → marcador, formaciones dibujadas (número y apellido), minuto con
+ * cambios y expulsión, momentos clave, escudo pegado y guardado → editar a mano
+ * → volver a la lista → salir a otra sección sin dejar la vista abierta.
+ */
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { _electron: electron } = require('playwright');
+
+const fixture = name => fs.readFileSync(path.join(__dirname, 'fixtures', name), 'utf8');
+
+async function run() {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'partidos-desk-'));
+  const switches = ['--disable-gpu'];
+  if (process.platform === 'linux' && !process.env.DISPLAY) switches.push('--headless', '--ozone-platform=headless', '--no-sandbox');
+  const executablePath = process.env.RECORDS_DESKTOP_EXECUTABLE;
+  let app, page;
+  try {
+    app = await electron.launch({ executablePath, args: [...(executablePath ? [] : [path.resolve(__dirname, '..')]), ...switches], env: { ...process.env, RECORDS_TEST_ROOT: root }, timeout: 30000 });
+    page = await app.firstWindow();
+    const errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+    page.on('dialog', dialog => dialog.accept());
+    page.setDefaultTimeout(20000);
+    await page.getByRole('heading', { name: 'Estudio de videos' }).waitFor();
+    await page.getByRole('button', { name: '⚽ Partidos', exact: true }).click();
+    await page.getByRole('heading', { name: '⚽ Partidos' }).waitFor();
+    assert.equal(await page.locator('#view').isVisible(), false, 'La vista general queda oculta');
+    await page.getByRole('button', { name: '＋ Crear el primero' }).click();
+    await page.getByText('Pega las alineaciones para empezar').waitFor();
+
+    // Copiar formato → portapapeles con las instrucciones para la IA.
+    await page.locator('.mt-block[data-field="lineups"]').getByRole('button', { name: '📋 Copiar formato' }).click();
+    assert.match(await app.evaluate(({ clipboard }) => clipboard.readText()), /EQUIPO LOCAL: Barcelona[\s\S]*FORMACIÓN: 4-3-3/);
+    await page.locator('.mt-block[data-field="events"]').getByRole('button', { name: '📋 Copiar formato' }).click();
+    assert.match(await app.evaluate(({ clipboard }) => clipboard.readText()), /Tipos permitidos: GOL, AUTOGOL/);
+
+    // Pegar los tres bloques (como si vinieran de ChatGPT).
+    for (const [field, file] of [['lineups', 'partido-alineaciones.txt'], ['events', 'partido-eventos.txt'], ['stats', 'partido-estadisticas.txt']]) {
+      await app.evaluate(({ clipboard }, text) => clipboard.writeText(text), fixture(file));
+      await page.locator('.mt-block[data-field="' + field + '"]').getByRole('button', { name: '📥 Pegar' }).click();
+      await page.locator('.mt-block[data-field="' + field + '"] .mt-chip.ok').waitFor();
+    }
+    assert.match(await page.locator('.mt-block[data-field="lineups"] .mt-chip').innerText(), /2 equipos · 11\+11 titulares/);
+    assert.equal((await page.locator('.mt-score strong').innerText()).replace(/\s/g, ''), '2-1');
+    await page.getByText('LaLiga · Jornada 15 · 2026-11-29 · Estadi Olímpic').waitFor();
+    // Formaciones: 22 jugadores con número y apellido.
+    assert.equal(await page.locator('.mt-pitch .mt-pl').count(), 22);
+    assert.ok(await page.locator('.mt-pitch .mt-name', { hasText: 'Lewandowski' }).count() === 1);
+    assert.ok(await page.locator('.mt-pitch .mt-name', { hasText: 'Pedri (C)' }).count() === 1, 'El capitán lleva (C)');
+    // Minuto 90: Brahim por Rodrygo y Rüdiger expulsado.
+    await page.locator('#mt-minute').fill('90');
+    await page.waitForFunction(() => document.querySelectorAll('.mt-pitch .mt-pl').length === 21);
+    assert.ok(await page.locator('.mt-pitch .mt-name', { hasText: 'Díaz' }).count() === 1);
+    assert.match(await page.locator('.mt-gone').innerText(), /Rodrygo \(🔁 64'\).*Rüdiger \(🟥 85'\)/);
+    // Momentos clave y estadísticas.
+    assert.deepEqual(await page.locator('.mt-moment > strong').allInnerTexts(), ['Previa · alineaciones', "12' ⚽ Lewandowski · 1-0", "45+2' ⚽ Vinícius Jr. · 1-1", "80' ⚽ Torres · 2-1", "85' 🟥 Expulsión de Rüdiger", 'Conclusión · figuras y veredicto']);
+    assert.equal(await page.locator('.mt-stat').count(), 3);
+
+    // Escudo pegado: se guarda para el equipo y sale en el marcador.
+    await app.evaluate(({ clipboard, nativeImage }) => {
+      const w = 120, h = 120, buf = Buffer.alloc(w * h * 4);
+      for (let i = 0; i < w * h; i++) { buf[i * 4] = 68; buf[i * 4 + 1] = 0; buf[i * 4 + 2] = 165; buf[i * 4 + 3] = 255; }
+      clipboard.writeImage(nativeImage.createFromBitmap(buf, { width: w, height: h }));
+    });
+    await page.locator('[data-mt="crest-paste"][data-team="Barcelona"]').click();
+    await page.locator('.mt-score img.mt-crest').first().waitFor();
+    assert.ok(fs.existsSync(path.join(root, 'Recursos', 'Partidos', 'Escudos', 'barcelona.png')));
+
+    // Editar a mano: un aviso aparece y se ve.
+    await page.locator('.mt-block[data-field="events"]').getByRole('button', { name: '✏️ Ver y editar' }).click();
+    const area = page.locator('.mt-text[data-field="events"]');
+    await area.click();
+    await page.keyboard.press('Control+End');
+    await page.keyboard.type("\n89' CAMBIO · Barcelona · sale 99 Nadie · entra 7 Ferran Torres");
+    await page.locator('.mt-block[data-field="events"] .mt-chip.warn').waitFor({ timeout: 10000 });
+    assert.match(await page.locator('.mt-block[data-field="events"] .mt-warn').innerText(), /89' CAMBIO/);
+    await page.screenshot({ path: path.join(os.tmpdir(), 'partido.png'), fullPage: true });
+
+    // Lista y salida.
+    await page.getByRole('button', { name: '← Partidos' }).click();
+    await page.locator('.mt-card', { hasText: 'Barcelona' }).waitFor();
+    assert.match(await page.locator('.mt-card').innerText(), /2 - 1/);
+    await page.getByRole('button', { name: 'Videos largos directos', exact: true }).click();
+    await page.waitForFunction(() => document.getElementById('match-view').hidden && !document.getElementById('direct-view').hidden);
+    await page.getByRole('button', { name: '⚽ Partidos', exact: true }).click();
+    await page.waitForFunction(() => !document.getElementById('match-view').hidden && document.getElementById('direct-view').hidden);
+    await page.getByRole('button', { name: 'Inicio', exact: true }).click();
+    await page.waitForFunction(() => document.getElementById('match-view').hidden && !document.getElementById('view').hidden);
+    assert.deepEqual(errors, []);
+    console.log('✓ Partidos: formatos, pegar, formaciones, minuto, momentos clave, escudo y navegación');
+  } catch (error) {
+    if (page && process.env.DIRECT_DEBUG) await page.screenshot({ path: process.env.DIRECT_DEBUG, fullPage: true }).catch(() => {});
+    throw error;
+  } finally {
+    await app?.close().catch(() => {});
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+}
+
+run().catch(error => { console.error(error); process.exit(1); });
