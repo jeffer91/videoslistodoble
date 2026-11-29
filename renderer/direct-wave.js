@@ -11,9 +11,14 @@
  * Los bloques se tocan para editarlos, se estiran por los bordes y se mueven
  * arrastrándolos. Las fotos de la bandeja se arrastran a la pista (o se tocan
  * con un bloque elegido). Deshacer y rehacer cubren cortes y pantalla.
+ *
+ * Composición en vivo: el video se coloca como en el render (`Layout.boxes`,
+ * 1920 × 1080) sobre el fondo real, con la foto del momento y su movimiento,
+ * el zoom a la cara y las reacciones. Los efectos animados (lápiz, pintura…)
+ * se aproximan aquí; el resultado exacto está en «🎬 Resultado final».
  */
 (() => {
-  const W = { zoom: 1, sel: {}, picked: {}, undo: {}, redo: {}, peaks: {}, loading: {}, error: {}, drag: null, playSel: false, blk: {} };
+  const W = { zoom: 1, sel: {}, picked: {}, undo: {}, redo: {}, peaks: {}, loading: {}, error: {}, drag: null, playSel: false, blk: {}, comp: true, bg: {}, seg: null };
   let api = null, S = null, onChange = () => {};
   const D = () => window.DirectLong;
   const L = window.DirectLayout;
@@ -80,7 +85,12 @@
     if (!p?.take) return '<p class="dl-note">Esta parte aún no está grabada.</p>';
     W.partId = p.id;
     const src = D().fileUrl(p.take.master || p.take.original);
-    return '<video id="rv-live" controls preload="metadata" src="' + src + '"></video><div id="rv-wave">' + waveHtml(p) + '</div>';
+    W.seg = null;
+    return '<div class="rv-stage' + (W.comp ? ' comp' : '') + '" id="rv-stage"><div class="rv-st-bg" id="rv-st-bg"></div><div class="rv-st-img" id="rv-st-img"><img alt="" draggable="false"></div>' +
+      '<div class="rv-st-pres" id="rv-st-pres"><video id="rv-live" preload="metadata" playsinline src="' + src + '"></video></div><div class="rv-st-fun" id="rv-st-fun"></div><div class="rv-st-badge" id="rv-st-badge"></div></div>' +
+      '<div class="rv-st-bar">' + btn('wv-pp', '▶', '', 'id="rv-st-pp" title="Reproducir o pausar"') + '<span id="rv-st-time">0:00</span>' +
+      '<span class="rv-st-modes">' + btn('wv-comp', '🎬 Composición', W.comp ? '' : 'secondary', 'data-on="1"') + btn('wv-comp', '🎥 Solo cámara', W.comp ? 'secondary' : '', 'data-on="0"') + '</span></div>' +
+      '<div id="rv-wave">' + waveHtml(p) + '</div>';
   }
 
   function waveHtml(p) {
@@ -192,8 +202,14 @@
       v.dataset.bound = '1';
       v.addEventListener('play', () => requestAnimationFrame(loop));
       v.addEventListener('seeked', tick);
+      v.addEventListener('pause', tick);
+      v.addEventListener('loadedmetadata', tick);
+      v.addEventListener('click', () => click('wv-pp'));
     }
+    W.seg = null;
+    if (v) tick();
   }
+  window.addEventListener('resize', () => { W.seg = null; if (live() && part()) tick(); });
 
   // Reproducción en vivo: se salta lo cortado y para al final de la selección al escucharla.
   function loop() {
@@ -212,6 +228,81 @@
   function tick() {
     const v = live(), p = part(), head = document.getElementById('rv-wave-playhead');
     if (v && p && head) head.style.left = Math.min(100, 100 * v.currentTime / p.take.duration) + '%';
+    if (v && p) compose(p, v);
+  }
+
+  const EFFECT_CLASS = { in: 'fx-in', out: 'fx-out', pan: 'fx-pan', 'pan-r': 'fx-panr', lapiz: 'fx-lapiz', pintura: 'fx-pintura', profundidad: 'fx-in', destacado: 'fx-destacado', impacto: 'fx-impacto' };
+  const pct = (v, of) => (100 * v / of) + '%';
+  function background(style) {
+    const key = style || '';
+    if (W.bg[key] === undefined) {
+      W.bg[key] = null;
+      api.call('stage.background', { id: S.project.id, style: key }).then(r => { W.bg[key] = r.url; W.seg = null; tick(); }).catch(() => { W.bg[key] = ''; });
+    }
+    return W.bg[key];
+  }
+
+  /** Coloca video, foto, fondo y reacciones del momento `v.currentTime`. */
+  function compose(p, v) {
+    const stage = document.getElementById('rv-stage');
+    if (!stage) return;
+    const t = v.currentTime;
+    const time = document.getElementById('rv-st-time');
+    if (time) time.textContent = dec(t) + ' / ' + fmt(p.take.duration);
+    const pp = document.getElementById('rv-st-pp');
+    if (pp) pp.textContent = v.paused ? '▶' : '⏸';
+    const pres = document.getElementById('rv-st-pres'), imgBox = document.getElementById('rv-st-img'), bg = document.getElementById('rv-st-bg');
+    const k = stage.clientWidth / L.W;
+    if (!W.comp) {
+      Object.assign(pres.style, { left: '0', top: '0', width: '100%', height: '100%', borderRadius: '0', display: '' });
+      v.style.transform = '';
+      imgBox.style.display = 'none'; bg.style.backgroundImage = '';
+      document.getElementById('rv-st-fun').innerHTML = ''; document.getElementById('rv-st-badge').textContent = '';
+      W.seg = null;
+      return;
+    }
+    const seg = segments(p).find(x => t >= x.start && t < x.end) || segments(p).at(-1);
+    if (!seg) return;
+    const image = seg.imageId ? imageOf(seg.imageId) : null;
+    const box = L.boxes(seg, Boolean(image));
+    const key = [seg.start, seg.layout, seg.imageId, seg.effect, seg.punch, seg.side, seg.corner, seg.scale, seg.background, Math.round(k * 1000)].join('|');
+    if (key !== W.seg) {
+      W.seg = key;
+      const url = background(seg.background || '');
+      bg.style.backgroundImage = url ? 'url("' + url + '")' : '';
+      if (box.presenter) {
+        const b = box.presenter;
+        Object.assign(pres.style, { display: '', left: pct(b.x, L.W), top: pct(b.y, L.H), width: pct(b.size, L.W), height: pct(b.size, L.H), borderRadius: (box.radius * k) + 'px' });
+        v.style.transform = seg.punch > 1.001 ? 'scale(' + seg.punch + ')' : '';
+      } else Object.assign(pres.style, { display: 'block', left: '0', top: '0', width: '1px', height: '1px' }); // sigue sonando
+      if (box.image && image) {
+        const b = box.image, img = imgBox.querySelector('img');
+        Object.assign(imgBox.style, { display: '', left: pct(b.x, L.W), top: pct(b.y, L.H), width: pct(b.w, L.W), height: pct(b.h, L.H), borderRadius: (b.radius * k) + 'px' });
+        const src = D().fileUrl(image.file);
+        if (img.getAttribute('src') !== src) img.setAttribute('src', src);
+        img.className = EFFECT_CLASS[seg.effect] || 'fx-in';
+        img.style.animationDuration = Math.max(0.5, seg.end - seg.start) + 's';
+      } else imgBox.style.display = 'none';
+      const names = Object.fromEntries(EFFECTS);
+      document.getElementById('rv-st-badge').textContent = LAY_NAME[box.layout] + (box.image && image ? ' · ' + (names[seg.effect] || 'Movimiento') : '') + (seg.punch > 1.01 ? ' · zoom a la cara' : '');
+    }
+    // El movimiento de la foto sigue al video (también en pausa y al saltar).
+    const img = imgBox.querySelector('img');
+    if (img && imgBox.style.display !== 'none') {
+      img.style.animationDelay = (-(t - seg.start)) + 's';
+      img.style.animationPlayState = v.paused ? 'paused' : 'running';
+    }
+    // Reacciones (texto de cómic o meme) del momento.
+    const fun = (p.reactions || []).find(r => t >= r.start && t < r.start + (r.length || 2.5));
+    const funBox = document.getElementById('rv-st-fun');
+    const funKey = fun ? fun.id || fun.start : '';
+    if (funBox.dataset.key !== String(funKey)) {
+      funBox.dataset.key = String(funKey);
+      const meme = fun?.kind === 'meme' ? (S.project.memes || []).find(m => m.id === fun.memeId) : null;
+      funBox.className = 'rv-st-fun' + (box.side === 'right' ? ' left' : '');
+      funBox.innerHTML = !fun ? '' : meme ? (meme.kind === 'video' ? '<video class="rv-st-meme" src="' + D().fileUrl(meme.file) + '" autoplay muted loop playsinline></video>' : '<img class="rv-st-meme" src="' + D().fileUrl(meme.file) + '" alt="">') :
+        '<span class="rv-st-card">' + esc(fun.text || '¡Wow!') + '</span>';
+    }
   }
 
   function placeSelection() {
@@ -379,6 +470,13 @@
       return;
     }
     if (['wv-lay', 'wv-noimg', 'wv-split', 'wv-del', 'wv-blk-close'].includes(action)) return blockAction(p, action, target);
+    if (action === 'wv-pp') { if (v) { if (v.paused) { W.playSel = false; v.play().catch(() => {}); } else v.pause(); } return tick(); }
+    if (action === 'wv-comp') {
+      W.comp = target.dataset.on === '1';
+      document.getElementById('rv-stage')?.classList.toggle('comp', W.comp);
+      for (const b of document.querySelectorAll('[data-dl="wv-comp"]')) b.classList.toggle('secondary', (b.dataset.on === '1') !== W.comp);
+      W.seg = null; return tick();
+    }
     if (action === 'wv-here') { if (v) { sel[target.dataset.which] = v.currentTime; if (sel.end < sel.start) [sel.start, sel.end] = [sel.end, sel.start]; refresh(); } return; }
     if (action === 'wv-play') { if (v) { W.playSel = true; v.currentTime = sel.start; v.play().catch(() => {}); } return; }
     if (action === 'wv-cut') {

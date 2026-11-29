@@ -292,7 +292,36 @@ details.dl-panel video,.dl-export video{width:100%;border-radius:12px;background
 .rv-views button.active{background:#173523;border-color:#31c870;color:#fff}
 .rv-parts{display:flex;gap:4px;margin-left:auto}
 .rv-parts button{padding:4px 10px}
-#rv-live{width:100%;border-radius:12px;background:#000;aspect-ratio:1/1;max-height:46vh;display:block;margin:0 auto}
+/* Composición en vivo (fase 3): mismo encuadre 1920 × 1080 que el render */
+.rv-stage{position:relative;width:100%;aspect-ratio:16/9;max-height:52vh;margin:0 auto;background:#000;border-radius:12px;overflow:hidden;container-type:inline-size}
+.rv-st-bg{position:absolute;inset:0;background:#0b1a12 center/cover no-repeat}
+.rv-stage:not(.comp) .rv-st-bg{background:#000}
+.rv-st-img{position:absolute;overflow:hidden;background:#111;z-index:1}
+.rv-st-img img{width:100%;height:100%;object-fit:cover;display:block;animation-timing-function:linear;animation-fill-mode:both;animation-iteration-count:1}
+.rv-st-pres{position:absolute;overflow:hidden;z-index:2;background:#000}
+#rv-live{width:100%;height:100%;object-fit:cover;display:block;transform-origin:50% 30%;cursor:pointer}
+.rv-stage:not(.comp) #rv-live{object-fit:contain}
+.rv-st-fun{position:absolute;inset:0;z-index:3;pointer-events:none}
+.rv-st-card{position:absolute;left:50%;top:52%;transform:translate(-50%,-50%) rotate(-3deg);padding:.4em .8em;font:900 4.2cqw/1 Impact,'Arial Black',sans-serif;color:#ffe14d;background:#111;border:.35cqw solid #fff;border-radius:1cqw;text-transform:uppercase;box-shadow:0 .6cqw 0 #000a;animation:rv-pop .35s ease-out both}
+.rv-st-meme{position:absolute;right:5%;top:14%;width:30%;border:.5cqw solid #fff;border-radius:.6cqw;background:#fff;animation:rv-pop .35s ease-out both}
+.rv-st-fun.left .rv-st-meme{right:auto;left:5%}
+.rv-st-badge{position:absolute;left:8px;top:8px;z-index:4;padding:2px 8px;border-radius:999px;background:#000a;color:#e6f2ea;font-size:11px;pointer-events:none}
+.rv-st-badge:empty{display:none}
+.rv-st-bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:6px 0}
+.rv-st-bar #rv-st-pp{min-width:44px}
+.rv-st-bar #rv-st-time{font-variant-numeric:tabular-nums;color:#c9d6cf;font-size:13px}
+.rv-st-modes{margin-left:auto;display:flex;gap:6px}
+@keyframes rv-pop{from{transform:translate(-50%,-50%) scale(.3) rotate(-3deg);opacity:0}to{opacity:1}}
+.rv-st-meme{animation-name:rv-meme}
+@keyframes rv-meme{from{transform:scale(.4);opacity:0}to{transform:none;opacity:1}}
+.fx-in{animation-name:fx-in}@keyframes fx-in{from{transform:scale(1)}to{transform:scale(1.16)}}
+.fx-out{animation-name:fx-out}@keyframes fx-out{from{transform:scale(1.16)}to{transform:scale(1)}}
+.fx-pan{animation-name:fx-pan}@keyframes fx-pan{from{transform:scale(1.14) translateX(-5%)}to{transform:scale(1.14) translateX(5%)}}
+.fx-panr{animation-name:fx-panr}@keyframes fx-panr{from{transform:scale(1.14) translateX(5%)}to{transform:scale(1.14) translateX(-5%)}}
+.fx-lapiz{animation-name:fx-lapiz}@keyframes fx-lapiz{0%{filter:grayscale(1) contrast(2.2) brightness(1.4);transform:scale(1)}55%{filter:grayscale(.6) contrast(1.4) brightness(1.1)}100%{filter:none;transform:scale(1.06)}}
+.fx-pintura{animation-name:fx-pintura}@keyframes fx-pintura{0%{filter:saturate(2.2) blur(6px) contrast(1.3);transform:scale(1.02)}60%{filter:saturate(1.4) blur(1px)}100%{filter:none;transform:scale(1.08)}}
+.fx-destacado{animation-name:fx-destacado}@keyframes fx-destacado{from{transform:scale(1);filter:brightness(.8)}to{transform:scale(1.14);filter:brightness(1.1) contrast(1.1)}}
+.fx-impacto{animation-name:fx-impacto}@keyframes fx-impacto{0%{transform:scale(1.3);filter:brightness(1.8)}12%{transform:scale(1);filter:none}100%{transform:scale(1.05)}}
 #rv-wave .wave-editor{margin-top:8px}
 .wave-edit-range.rv-cut-on{background:rgba(207,71,83,.38);cursor:pointer}
 .wave-edit-range.rv-cut-off{background:repeating-linear-gradient(45deg,rgba(150,160,155,.22) 0 6px,transparent 6px 12px);cursor:pointer}

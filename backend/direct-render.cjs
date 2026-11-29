@@ -592,4 +592,4 @@ async function exportProject(root, id, { quality = 'final', signal = new AbortCo
   }
 }
 
-module.exports = { groupKey, exportProject, plan, chapterList, transitionImage, transitionBackground, renderTransition, renderSegment, renderEndscreen, renderAudio, QUALITY, safeName };
+module.exports = { backgroundFor, groupKey, exportProject, plan, chapterList, transitionImage, transitionBackground, renderTransition, renderSegment, renderEndscreen, renderAudio, QUALITY, safeName };

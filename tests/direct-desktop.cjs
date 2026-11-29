@@ -272,6 +272,20 @@ async function run() {
     const picked = await page.evaluate(() => window.DirectWave.state.blk[window.DirectLong.state.project.sections[1].id]);
     await page.locator('#rv-wave .rv-blkbar').getByRole('button', { name: 'Solo imagen' }).click();
     await page.waitForFunction(t => window.DirectLong.state.project.sections[1].layouts.some(l => Math.abs(l.start - t) < 0.02 && l.layout === 'D' && l.imageId), picked);
+    // Composición en vivo: en un bloque «Solo imagen» se ve la foto a pantalla completa.
+    await page.evaluate(t => { document.querySelector('#rv-live').currentTime = t; }, picked + 0.1);
+    await page.waitForFunction(() => /Solo imagen/.test(document.querySelector('#rv-st-badge').textContent) && document.querySelector('#rv-st-img').style.display !== 'none' && document.querySelector('#rv-st-img').style.width === '100%');
+    assert.ok(await page.evaluate(() => document.querySelector('#rv-st-img img').getAttribute('src').length > 0));
+    await page.waitForFunction(() => /^url\(/.test(document.querySelector('#rv-st-bg').style.backgroundImage), null, { timeout: 60000 });
+    await page.getByRole('button', { name: '🎥 Solo cámara' }).click();
+    await page.waitForFunction(() => document.querySelector('#rv-st-img').style.display === 'none' && document.querySelector('#rv-st-pres').style.width === '100%');
+    await page.getByRole('button', { name: '🎬 Composición' }).click();
+    await page.waitForFunction(() => document.querySelector('#rv-stage').classList.contains('comp') && document.querySelector('#rv-st-img').style.display !== 'none');
+    // Un bloque «Solo yo» pone al presentador en el centro (900 px de 1920).
+    const solo = (await layOf()).find(l => l.layout === 'A') || { start: 0.05 };
+    await page.evaluate(t => { document.querySelector('#rv-live').currentTime = t; }, solo.start + 0.05);
+    await page.waitForFunction(() => Math.abs(parseFloat(document.querySelector('#rv-st-pres').style.width) - 46.875) < 0.5);
+    await page.screenshot({ path: path.join(os.tmpdir(), 'rv-composicion.png') });
     // Estirar el borde inicial hacia la derecha acorta el bloque; deshacer lo devuelve.
     const lay1 = (await layOf()).find(l => Math.abs(l.start - picked) < 0.02);
     await center('#rv-wave [data-track="lay"]');

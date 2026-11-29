@@ -690,6 +690,12 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
     },
     'section.approve': data => directStore.approveSection(root, data),
     /** Onda de voz de la toma de una parte (20 barras por segundo, hasta 30 min), en caché por toma. */
+    /** Fondo de la composición en vivo (el mismo PNG que usa el render). */
+    'stage.background': async ({ id, style }) => {
+      const project = directStore.read(root, id);
+      const file = await render.backgroundFor(root, project, { background: style || '' });
+      return { url: 'records://direct/graphic/' + path.basename(file) };
+    },
     'take.waveform': async ({ id, sectionId }) => {
       await directStore.prepareMaster(root, { id, sectionId }, new AbortController().signal, media);
       const s = directStore.read(root, id).sections.find(x => x.id === sectionId);
