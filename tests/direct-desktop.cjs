@@ -304,8 +304,15 @@ async function run() {
     await page.locator('#rv-wave .rv-blkbar').getByRole('button', { name: 'Solo foto' }).click();
     await page.waitForFunction(t => window.DirectLong.state.project.sections[1].layouts.some(l => Math.abs(l.start - t) < 0.02 && l.layout === 'H2' && l.imageId), picked);
     // Composición en vivo: en un bloque «Solo imagen» se ve la foto a pantalla completa.
+    await page.waitForFunction(() => document.querySelector('#rv-live').readyState >= 1, null, { timeout: 30000 });
     await page.evaluate(t => { document.querySelector('#rv-live').currentTime = t; }, picked + 0.1);
-    await page.waitForFunction(() => /Solo foto/.test(document.querySelector('#rv-st-badge').textContent) && document.querySelector('#rv-st-img').style.display !== 'none' && document.querySelector('#rv-st-img').style.width === '100%');
+    await page.waitForFunction(() => /Solo foto/.test(document.querySelector('#rv-st-badge').textContent) && document.querySelector('#rv-st-img').style.display !== 'none' && document.querySelector('#rv-st-img').style.width === '100%').catch(async e => {
+      throw new Error('Solo foto en vivo: ' + JSON.stringify(await page.evaluate(t => {
+        const s = window.DirectLong.state.project.sections[1], v = document.querySelector('#rv-live'), im = document.querySelector('#rv-st-img');
+        return { want: t, now: v.currentTime, ready: v.readyState, badge: document.querySelector('#rv-st-badge').textContent, display: im.style.display, width: im.style.width,
+          layouts: s.layouts.map(l => [l.start, l.end, l.layout, l.imageId && l.imageId.slice(0, 4)]), images: window.DirectLong.state.project.images.map(i => [i.id.slice(0, 4), i.width, i.height, i.crop]) };
+      }, picked + 0.1)) + ' · ' + e.message);
+    });
     assert.ok(await page.evaluate(() => document.querySelector('#rv-st-img img').getAttribute('src').length > 0));
     await page.waitForFunction(() => /^url\(/.test(document.querySelector('#rv-st-bg').style.backgroundImage), null, { timeout: 60000 });
     await page.getByRole('button', { name: '🎥 Solo cámara' }).click();
