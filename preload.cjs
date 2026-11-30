@@ -20,6 +20,13 @@ contextBridge.exposeInMainWorld('studio', {
     ipcRenderer.on('render:progress',cb);
     return () => ipcRenderer.removeListener('render:progress',cb);
   },
+  // Avisos del live de ⚽ Partidos (transmisión a YouTube).
+  onMatchProgress: callback => {
+    if(typeof callback!=='function') return () => {};
+    const cb = (_event,detail) => callback(detail);
+    ipcRenderer.on('match:progress',cb);
+    return () => ipcRenderer.removeListener('match:progress',cb);
+  },
   // Progreso del apartado «Videos largos directos».
   onDirectProgress: callback => {
     if(typeof callback!=='function') return () => {};

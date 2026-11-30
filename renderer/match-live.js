@@ -15,6 +15,7 @@
     toggles: { score: true, logo: true, handle: true, overlay: true, sponsor: false },
     card: null, subscribe: 0, countdownEnd: 0, camera: null, mic: null, devices: { video: [], audio: [] }, muted: false,
     analyser: null, level: 0, timer: null, frame: 0, rec: null, markers: [], recordings: [], since: 0, canvas: {},
+    yt: { account: null, form: null, live: null, status: null, sending: false, recorder: null, queue: Promise.resolve(), reconnecting: false, busy: false, warnings: [] },
     board: null, tool: 'mover', panel: 'pizarra', featured: null, photos: {}, hasPhoto: {}, labels: { defaults: [], custom: [] }, rateSide: 'home',
   };
   /** Los lienzos son siempre los mismos (la grabación sigue aunque la pantalla se redibuje). */
@@ -49,6 +50,7 @@
       '<span class="ml-sp"></span>' + btn('marker', '⭐ Marcar (K)', 'secondary', L.rec ? '' : 'disabled title="Disponible mientras grabas"') +
       (L.rec ? btn('rec-stop', '⏹ Detener grabación', 'ml-rec-on') + '<b class="ml-rec-time" id="ml-rec-time">● REC 0:00</b>' : btn('rec-start', '● Grabar en mi PC', 'ml-rec')) + '</div>' +
       (L.muted ? '<div class="ml-mute-warn">🔇 MICRÓFONO SILENCIADO · pulsa M para volver a hablar</div>' : '') +
+      ytHtml(a) +
       '<div class="ml-screens"><div class="ml-col"><h4>Vista previa</h4><div id="ml-preview-slot" class="ml-canvas"></div>' + btn('take', '⏎ Al aire', 'ml-take') + '</div>' +
       '<div class="ml-col ml-col-big"><h4><span class="ml-dot"></span> Al aire</h4><div id="ml-program-slot" class="ml-canvas"></div></div></div>' +
       '<div class="ml-scenes">' + SCENES.map(([id, t], i) => '<button data-ml="scene" data-scene="' + id + '" class="' + (L.preview === id ? 'pv ' : '') + (L.program === id ? 'pg' : '') + '"><kbd>' + (i + 1) + '</kbd>' + t + '</button>').join('') +
@@ -65,6 +67,101 @@
       '<section class="ml-marks"><h3>⭐ Momentos marcados</h3>' + (L.markers.length ? '<ol>' + L.markers.map(m => '<li>' + clock(m.at) + ' · ' + esc(SCENES.find(s => s[0] === m.scene)?.[1] || m.scene) + '</li>').join('') + '</ol>' : '<p class="mt-note">Mientras grabas, pulsa K para apuntar un momento y luego sacar Shorts.</p>') +
         '<h3>💾 Grabaciones</h3>' + (L.recordings.length ? '<ul>' + L.recordings.map(r => '<li>' + esc(r.file) + ' · ' + clock(r.duration) + ' · ' + r.markers.length + ' ⭐</li>').join('') + '</ul>' : '<p class="mt-note">Aún no hay grabaciones.</p>') + btn('rec-open', '📂 Abrir carpeta', 'secondary') + '</section></div></div>';
   }
+
+  // ── 📡 YouTube ─────────────────────────────────────────────────────────────
+  function autoMeta(a) {
+    const home = team('home'), away = team('away');
+    const title = '🔴 EN VIVO · Análisis ' + home.name + ' ' + a.score.home + '-' + a.score.away + ' ' + away.name + ' | Notas, táctica y figuras';
+    const goals = a.events.filter(e => e.type === 'GOL' || e.type === 'AUTOGOL').map(e => '⚽ ' + e.minute + ' ' + (e.player?.short || '') + (e.type === 'AUTOGOL' ? ' (en propia)' : '') + ' · ' + (team(e.team)?.name || ''));
+    const description = ['Análisis en vivo de ' + home.name + ' ' + a.score.home + '-' + a.score.away + ' ' + away.name + '.', [a.info.league, a.info.date, a.info.stadium].filter(Boolean).join(' · '),
+      goals.length ? 'Goles:\n' + goals.join('\n') : '', 'En este live: alineaciones, pizarra táctica, notas de los jugadores y las figuras del partido.', L.brand?.handle ? 'Suscríbete: ' + L.brand.handle : ''].filter(Boolean).join('\n\n');
+    return { title: title.slice(0, 100), description, privacy: 'unlisted', latency: 'normal', quality: '1080p' };
+  }
+  function ytHtml(a) {
+    const y = L.yt;
+    if (!y.account) return '<section class="ml-yt"><h3>📡 YouTube</h3><p class="mt-note">Comprobando la conexión con tu canal…</p></section>';
+    if (!y.account.connected) return '<section class="ml-yt"><h3>📡 YouTube · conectar el canal</h3><p class="mt-note">Pega el ID y el secreto de tu cliente OAuth de escritorio de Google (es el mismo que usa «Publicar»). Se guarda cifrado en tu PC.</p>' +
+      '<div class="ml-row"><input id="yt-client" placeholder="…apps.googleusercontent.com" size="40"><input id="yt-secret" placeholder="Secreto del cliente" type="password">' + btn('yt-connect', '🔗 Conectar con Google') + '</div>' + guideHtml() + '</section>';
+    y.form ||= autoMeta(a);
+    const f = y.form, st = y.status, opt = (id, list, cur) => '<select id="' + id + '">' + list.map(([v, t]) => '<option value="' + v + '"' + (cur === v ? ' selected' : '') + '>' + t + '</option>').join('') + '</select>';
+    const chips = st ? '<span class="ml-chip ' + (st.stream === 'active' ? 'ok' : '') + '">Señal: ' + ({ active: 'llegando', inactive: 'sin señal', ready: 'lista' }[st.stream] || st.stream) + '</span>' +
+      '<span class="ml-chip ' + ({ good: 'ok', ok: 'ok', bad: 'bad', noData: '' }[st.health] || '') + '">Salud: ' + ({ good: 'buena', ok: 'aceptable', bad: 'mala', noData: 'sin datos' }[st.health] || st.health) + '</span>' +
+      '<span class="ml-chip ' + (st.lifeCycle === 'live' ? 'live' : '') + '">YouTube: ' + ({ ready: 'listo', testing: 'en prueba', liveStarting: 'empezando…', live: '🔴 EN VIVO', complete: 'terminado', created: 'creado' }[st.lifeCycle] || st.lifeCycle) + '</span>' +
+      (y.live?.stats?.bitrate ? '<span class="ml-chip">' + esc(y.live.stats.bitrate) + ' · ' + esc(y.live.stats.fps || '') + ' fps</span>' : '') + (y.live?.encoder ? '<span class="ml-chip">' + esc(y.live.encoder) + '</span>' : '') +
+      (y.live?.reconnects ? '<span class="ml-chip bad">Reconexiones: ' + y.live.reconnects + '</span>' : '') + (st.issues?.length ? '<span class="ml-chip bad">' + esc(st.issues[0]) + '</span>' : '') : '';
+    if (y.live) return '<section class="ml-yt on"><h3>📡 YouTube · ' + esc(y.live.title) + '</h3><div class="ml-row">' +
+      '<a href="' + esc(y.live.watchUrl) + '" data-ml="yt-open" data-url="' + esc(y.live.watchUrl) + '">▶ ' + esc(y.live.watchUrl) + '</a>' + btn('yt-open', '🎛 YouTube Studio', 'ml-mini', 'data-url="' + esc(y.live.studioUrl) + '"') + '</div>' +
+      '<div class="ml-row">' + (y.sending ? btn('yt-end', '⏹ Terminar live', 'ml-rec-on', y.busy ? 'disabled' : '') : btn('yt-start', '🔴 Empezar transmisión', 'ml-go', y.busy ? 'disabled' : '') + btn('yt-end', 'Cancelar', 'secondary', y.busy ? 'disabled' : '')) + chips + '</div>' +
+      (y.reconnecting ? '<div class="ml-mute-warn">📡 Se cortó la señal · reconectando sola…</div>' : '') + (y.warnings.length ? '<p class="mt-warn">' + y.warnings.map(esc).join('<br>') + '</p>' : '') + '</section>';
+    return '<section class="ml-yt"><h3>📡 YouTube · ' + esc(y.account.channel?.label || 'canal conectado') + '</h3><div class="ml-ytform">' +
+      '<label>Título<input id="yt-title" maxlength="100" value="' + esc(f.title) + '"></label><label>Descripción<textarea id="yt-desc" rows="4">' + esc(f.description) + '</textarea></label>' +
+      '<div class="ml-row"><label>Privacidad ' + opt('yt-privacy', [['public', 'Público'], ['unlisted', 'No listado'], ['private', 'Privado']], f.privacy) + '</label><label>Latencia ' + opt('yt-latency', [['normal', 'Normal (mejor calidad)'], ['low', 'Baja'], ['ultraLow', 'Ultrabaja (más chat)']], f.latency) + '</label>' +
+      '<label>Calidad ' + opt('yt-quality', [['1080p', '1080p (subida de 8–10 Mbps)'], ['720p', '720p (internet justo)']], f.quality) + '</label>' + btn('yt-prepare', '1 · Preparar live', '', y.busy ? 'disabled' : 'title="Crea el live en tu canal, con la miniatura del momento"') + '</div>' +
+      '<p class="mt-note">Primera vez: hazlo en <b>No listado</b> o <b>Privado</b> para comprobar que todo sale bien. «No es contenido para niños» va marcado.</p></div>' + guideHtml() + '</section>';
+  }
+  function guideHtml() {
+    return '<details class="ml-guide"><summary>¿Google te pide volver a conectar cada 7 días?</summary><ol><li>Entra en <b>console.cloud.google.com</b> con la cuenta del proyecto donde creaste el cliente OAuth.</li><li>Ve a <b>APIs y servicios → Pantalla de consentimiento de OAuth</b> (o «Google Auth Platform → Público»).</li>' +
+      '<li>En «Estado de publicación» pulsa <b>Publicar app</b> para pasar de «Prueba» a «En producción».</li><li>No hace falta pedir la verificación para usarla tú: al conectar verás «Google no verificó esta app» → <b>Configuración avanzada → Ir a la app</b>.</li><li>Vuelve a pulsar «Conectar con Google» una vez. Desde entonces el permiso ya no caduca a la semana.</li></ol>' +
+      '<p class="mt-note">Antes del primer live: en YouTube Studio activa los directos (la primera vez tarda hasta 24 h).</p></details>';
+  }
+  /** Miniatura 1280 × 720 del momento: escudos, resultado y el título. */
+  function thumbnail() {
+    const c = Object.assign(document.createElement('canvas'), { width: 1280, height: 720 }), ctx = c.getContext('2d');
+    ctx.setTransform(2 / 3, 0, 0, 2 / 3, 0, 0);
+    const a = L.data.analysis;
+    background(ctx);
+    crestOr(ctx, 'home', 250, 260, 360); crestOr(ctx, 'away', W - 610, 260, 360);
+    text(ctx, a.score.home + ' - ' + a.score.away, W / 2, 440, { size: 230, align: 'center', weight: 900 });
+    ctx.fillStyle = '#e5281f'; rr(ctx, W / 2 - 330, 90, 660, 120, 60); ctx.fill(); text(ctx, '🔴 ANÁLISIS EN VIVO', W / 2, 152, { size: 64, align: 'center', weight: 900 });
+    text(ctx, (team('home').name + ' vs ' + team('away').name).toUpperCase(), W / 2, 760, { size: 64, align: 'center', max: 1700 });
+    if (L.brand?.handle) text(ctx, L.brand.handle, W / 2, 900, { size: 50, align: 'center', color: '#ffd76a' });
+    return c.toDataURL('image/jpeg', 0.9).split(',')[1];
+  }
+  async function ytRefresh() {
+    if (!L.on || !L.yt.live) return;
+    try { const st = await call('yt.status'); L.yt.status = st; L.yt.live = st.live || L.yt.live; } catch (error) { L.yt.status = { error: error.message }; }
+    const box = document.querySelector('.ml-yt');
+    if (box) { const d = document.createElement('div'); d.innerHTML = ytHtml(L.data.analysis); box.replaceWith(d.firstElementChild); }
+  }
+  /** Envía el lienzo «al aire» a YouTube: MediaRecorder (H.264 si el PC lo tiene, si no VP8) → FFmpeg. */
+  function ytRecorder() {
+    attach();
+    const stream = L.canvas['ml-program'].captureStream(30);
+    if (L.mic) L.mic.getAudioTracks().forEach(t => stream.addTrack(t));
+    const mime = ['video/webm;codecs=h264,opus', 'video/webm;codecs=vp8,opus', 'video/webm'].find(m => MediaRecorder.isTypeSupported(m));
+    const recorder = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 12_000_000, audioBitsPerSecond: 192_000 });
+    recorder.ondataavailable = event => {
+      if (!event.data.size) return;
+      L.yt.queue = L.yt.queue.then(async () => {
+        if (L.yt.recorder !== recorder) return;
+        const bytes = new Uint8Array(await event.data.arrayBuffer());
+        let bin = ''; for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+        await call('yt.chunk', { data: btoa(bin) });
+      }).catch(() => {});
+    };
+    L.yt.recorder = recorder;
+    recorder.start(250);
+  }
+  async function ytStart() {
+    await call('yt.start');
+    ytRecorder();
+    L.yt.sending = true; L.yt.started = Date.now();
+    clearInterval(L.yt.poll); L.yt.poll = setInterval(ytRefresh, 5000);
+    toast('📡 Enviando la señal: YouTube sale al aire solo en unos segundos');
+  }
+  async function ytReconnect(detail) {
+    if (!L.yt.sending || L.yt.reconnecting) return;
+    L.yt.reconnecting = true; L.rerender();
+    try { L.yt.recorder?.stop(); } catch {}
+    L.yt.recorder = null;
+    for (let attempt = 1; attempt <= 30 && L.yt.sending; attempt++) {
+      await new Promise(r => setTimeout(r, Math.min(10000, 1500 * attempt)));
+      try { await call('yt.restart'); ytRecorder(); L.yt.reconnecting = false; toast('📡 Señal recuperada (' + (detail.reconnects || attempt) + ')'); L.rerender(); return; } catch {}
+    }
+    L.yt.reconnecting = false; toast('No se pudo recuperar la señal: revisa tu internet y pulsa «Empezar transmisión»', true);
+    L.yt.sending = false; L.rerender();
+  }
+  window.studio.onMatchProgress?.(detail => { if (detail.kind === 'stream' && detail.state === 'reconnecting') ytReconnect(detail); });
 
   // ── Herramientas: pizarra, yo + jugador, notas ─────────────────────────────
   const keyOf = (side, number) => side + ':' + number;
@@ -155,6 +252,8 @@
       L.brand = await call('brand');
       L.recordings = await call('rec.list', { id: data.project.id }).catch(() => []);
       L.labels = await call('labels').catch(() => L.labels);
+      L.yt.account = await call('yt.account').catch(() => ({ connected: false }));
+      L.yt.live = await call('yt.state').catch(() => null);
       L.hasPhoto = await call('player.photos', { id: data.project.id }).catch(() => ({}));
       L.board ||= window.MatchBoard.blank(1);
       L.featured ||= { key: '', label: L.labels.defaults[0] };
@@ -461,6 +560,27 @@
       return L.rerender();
     }
     if (a === 'card') { const e = L.data.analysis.moments[Number(t.dataset.i)].events[Number(t.dataset.k)]; L.card = { event: e, at: Date.now(), until: Date.now() + 8000 }; return; }
+    if (a === 'yt-connect') {
+      const clientId = document.getElementById('yt-client')?.value.trim(), clientSecret = document.getElementById('yt-secret')?.value.trim();
+      L.yt.account = await call('yt.connect', { clientId, clientSecret }); toast('Canal conectado'); return L.rerender();
+    }
+    if (a === 'yt-open') return call('yt.open', { url: t.dataset.url });
+    if (a === 'yt-prepare' || a === 'yt-start' || a === 'yt-end') {
+      if (L.yt.busy) return;
+      L.yt.busy = true; L.rerender();
+      try {
+        if (a === 'yt-prepare') { const r = await call('yt.prepare', { ...L.yt.form, thumbnail: thumbnail() }); L.yt.live = r; L.yt.warnings = r.warnings || []; toast('✓ Live creado en tu canal'); }
+        if (a === 'yt-start') await ytStart();
+        if (a === 'yt-end') {
+          if (L.yt.sending && !confirm('¿Terminar el live en YouTube?')) return;
+          L.yt.sending = false; try { L.yt.recorder?.stop(); } catch {} L.yt.recorder = null; clearInterval(L.yt.poll);
+          const r = await call('yt.end');
+          L.yt.live = null; L.yt.status = null; L.yt.form = null;
+          toast(r.closed ? '⏹ Live terminado: ' + r.watchUrl : r.message || 'Live cancelado', !r.closed && Boolean(r.message));
+        }
+      } finally { L.yt.busy = false; L.rerender(); }
+      return;
+    }
     if (a === 'panel') { L.panel = t.dataset.panel; return L.rerender(); }
     if (a === 'board-tool') { L.tool = t.dataset.tool; return L.rerender(); }
     if (a === 'board-clear') { Object.assign(L.board, { lines: [], zones: [], ball: null, highlight: [] }); return redrawBoard(); }
@@ -497,6 +617,7 @@
     if (t.dataset.mlt) { L.toggles[t.dataset.mlt] = t.checked; return; }
     if (t.id === 'ml-cam') { const d = L.devices.video.find(x => x.deviceId === t.value); await startCamera(t.value); L.brand = await call('brand.save', { camera: { id: t.value, label: d?.label } }); return; }
     if (t.id === 'ml-mic') { const d = L.devices.audio.find(x => x.deviceId === t.value); await startMic(t.value); L.brand = await call('brand.save', { mic: { id: t.value, label: d?.label } }); return; }
+    if (/^yt-(title|desc|privacy|latency|quality)$/.test(t.id)) { const k = { 'yt-title': 'title', 'yt-desc': 'description', 'yt-privacy': 'privacy', 'yt-latency': 'latency', 'yt-quality': 'quality' }[t.id]; L.yt.form[k] = t.value; return; }
     if (t.id === 'mb-view' || t.id === 'mb-teams') { L.board[t.id === 'mb-view' ? 'view' : 'teams'] = t.value; return L.rerender(); }
     if (t.id === 'mb-minute') { L.board.minute = Math.max(1, Math.min(130, Number(t.value) || 1)); return L.rerender(); }
     if (t.id === 'ml-feat-player') { L.featured.key = t.value; await loadPhoto(t.value); return L.rerender(); }
@@ -521,5 +642,5 @@
     return false;
   }
 
-  window.MatchLive = { state: L, attach, html, mount, stop, click, change, key, busy: () => Boolean(L.rec), recStop };
+  window.MatchLive = { state: L, attach, html, mount, stop, click, change, key, busy: () => Boolean(L.rec) || L.yt.sending, recStop, thumbnail };
 })();

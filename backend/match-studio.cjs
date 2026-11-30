@@ -147,7 +147,31 @@ function recordings(root, id) {
     .filter(Boolean).sort((a, b) => String(b.startedAt).localeCompare(String(a.startedAt)));
 }
 
-function install({ root, register, clipboard, dialog, shell, window }) {
+function install({ root, register, clipboard, dialog, shell, window, safeStorage }) {
+  // ── YouTube: el mismo canal y permiso cifrado que «Publicar» (Videos largos directos) ──
+  const clients = require('./network-clients.cjs');
+  const send = detail => { const win = window?.(); if (win && !win.isDestroyed()) win.webContents.send('match:progress', detail); };
+  const testToken = process.env.RECORDS_TEST_ROOT && process.env.RECORDS_YT_TEST_TOKEN; // solo en pruebas automáticas
+  let account = null;
+  const channel = () => {
+    if (testToken) return { status: () => ({ connected: true, channel: { label: 'Canal de prueba' } }), connect: async () => ({ connected: true }) };
+    if (!account) {
+      const { createPublishing } = require('./publishing.cjs');
+      const { createYouTube } = require('./direct-youtube.cjs');
+      const publishing = createPublishing(root, safeStorage, clients);
+      account = { publishing, yt: createYouTube(root, publishing, { open: url => shell.openExternal(url), oauth: clients.googleOAuth }) };
+    }
+    return account.yt;
+  };
+  const token = async force => {
+    if (testToken) return testToken;
+    channel();
+    const acc = await account.publishing.accountFor('youtube');
+    if (force && acc.refreshToken) return (await clients.refresh('youtube', acc)).accessToken;
+    return acc.accessToken;
+  };
+  const media = require('./media.cjs');
+  const liveYT = require('./match-youtube.cjs').createLive({ root, token, ffmpeg: media.toolPath('ffmpeg'), send });
   const pick = async options => { const r = await dialog.showOpenDialog(window?.() || undefined, options); return r.canceled ? [] : r.filePaths; };
   const handlers = {
     brand: () => readBrand(root),
@@ -172,6 +196,21 @@ function install({ root, register, clipboard, dialog, shell, window }) {
     'player.pick': async x => {
       const [file] = await pick({ title: 'Foto de ' + (x.name || 'jugador'), properties: ['openFile'], filters: [{ name: 'Imagen', extensions: ['png', 'jpg', 'jpeg', 'webp'] }] });
       return file ? savePlayerPhoto(root, x, fs.readFileSync(file)) : null;
+    },
+    'yt.account': () => channel().status(),
+    'yt.connect': x => channel().connect(x),
+    'yt.prepare': x => liveYT.prepare({ ...x, thumbnail: x.thumbnail ? Buffer.from(String(x.thumbnail), 'base64') : null }),
+    'yt.start': () => liveYT.start(),
+    'yt.chunk': ({ data }) => liveYT.write(data),
+    'yt.restart': async () => { await liveYT.stopSending(); return liveYT.start(); },
+    'yt.status': () => liveYT.status(),
+    'yt.state': () => liveYT.state(),
+    'yt.end': () => liveYT.end(),
+    /** Abre en el navegador solo enlaces de YouTube (el live y YouTube Studio). */
+    'yt.open': ({ url }) => {
+      const u = new URL(String(url));
+      if (u.protocol !== 'https:' || !['youtu.be', 'www.youtube.com', 'studio.youtube.com'].includes(u.hostname)) throw Error('Enlace no permitido');
+      return shell.openExternal(u.href);
     },
     'rec.open': ({ id }) => { const dir = livesDir(root, id); fs.mkdirSync(dir, { recursive: true }); return shell?.openPath(dir); },
   };

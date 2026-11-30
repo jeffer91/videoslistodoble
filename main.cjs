@@ -265,7 +265,7 @@ app.whenReady().then(()=>{
   directLong.install({app,root:ROOT,register,dialog,shell,clipboard,safeStorage,window:()=>win,animation});
   // Apartado ⚽ Partidos (lives de análisis post-partido).
   require('./backend/match.cjs').install({root:ROOT,register,clipboard,dialog,window:()=>win});
-  require('./backend/match-studio.cjs').install({root:ROOT,register,clipboard,dialog,shell,window:()=>win});
+  require('./backend/match-studio.cjs').install({root:ROOT,register,clipboard,dialog,shell,safeStorage,window:()=>win});
 
   register('review:export',async x=>{
     if(activeJob)throw Error('Hay otra operación multimedia en curso');

@@ -172,3 +172,118 @@ test('pizarra y notas: se limpian y guardan en el partido; fotos de jugadores en
     assert.deepEqual(studio.saveBrand(root, { labels: ['🧱 El muro', '🧱 El muro', '', 'x'.repeat(80)] }).labels, ['🧱 El muro', 'x'.repeat(40)]);
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
+
+test('transmisión a YouTube: crea el live, envía la señal H.264/AAC por RTMP y lo cierra', { timeout: 180000 }, async () => {
+  const media = require('../backend/media.cjs');
+  const { createLive, pickEncoder } = require('../backend/match-youtube.cjs');
+  const { fakeYouTube } = require('./fake-youtube.cjs');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'yt-live-'));
+  const ffmpeg = media.toolPath('ffmpeg');
+  process.env.RECORDS_LIVE_ENCODER ??= 'libx264'; // en la máquina de pruebas no hay tarjeta gráfica
+  const yt = await fakeYouTube({ dir, ffmpeg });
+  try {
+    let refreshed = 0;
+    const events = [];
+    const live = createLive({ root: dir, ffmpeg, base: yt.base, token: async force => { if (force) refreshed++; return refreshed || !force ? 'token-ok' : 'token-ok'; }, send: e => events.push(e) });
+    await assert.rejects(live.prepare({ title: '   ' }), /Escribe el título/);
+    const thumb = await require('sharp')({ create: { width: 1280, height: 720, channels: 3, background: '#335' } }).jpeg().toBuffer();
+    const ready = await live.prepare({ title: '🔴 Análisis <Barcelona 2-1 Real Madrid>', description: 'Notas y táctica', privacy: 'unlisted', latency: 'low', thumbnail: thumb });
+    assert.equal(ready.watchUrl, 'https://youtu.be/' + yt.state.broadcast.id);
+    assert.equal(ready.liveChatId, 'chat1');
+    const insert = yt.calls.find(c => c.path === '/youtube/v3/liveBroadcasts' && c.method === 'POST');
+    assert.equal(insert.body.snippet.title, '🔴 Análisis Barcelona 2-1 Real Madrid');
+    assert.deepEqual([insert.body.status.privacyStatus, insert.body.status.selfDeclaredMadeForKids], ['unlisted', false]);
+    assert.deepEqual([insert.body.contentDetails.enableAutoStart, insert.body.contentDetails.enableAutoStop, insert.body.contentDetails.latencyPreference], [true, false, 'low'], 'Empieza solo; no se cierra si se corta el internet');
+    assert.ok(yt.calls.some(c => c.path === '/youtube/v3/liveBroadcasts/bind' && c.query.streamId === 'stream1'));
+    assert.ok(yt.calls.some(c => c.path === '/upload/youtube/v3/thumbnails/set' && c.type === 'image/jpeg' && c.body > 1000), 'Miniatura subida');
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, 'Recursos', 'Partidos', 'youtube-live.json'), 'utf8')), { stream1080p: 'stream1' }, 'La clave se reutiliza');
+    // Señal: un WebM 1080p con sonido, por fragmentos como los manda la pantalla.
+    const webm = path.join(dir, 'lienzo.webm');
+    await media.command(ffmpeg, ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=s=1920x1080:r=30:d=5', '-f', 'lavfi', '-i', 'sine=f=440:d=5', '-c:v', 'libvpx', '-deadline', 'realtime', '-b:v', '4M', '-c:a', 'libopus', '-shortest', webm]);
+    assert.equal(pickEncoder(ffmpeg).name, 'libx264');
+    const started = live.start();
+    assert.equal(started.sending, true);
+    const data = fs.readFileSync(webm);
+    for (let i = 0; i < data.length; i += 64 * 1024) { live.write(data.subarray(i, i + 64 * 1024).toString('base64')); await new Promise(r => setTimeout(r, 20)); }
+    yt.state.streamStatus = 'active'; yt.state.status = 'live';
+    const st = await live.status();
+    assert.deepEqual([st.stream, st.health, st.lifeCycle], ['active', 'good', 'live']);
+    const done = await live.end();
+    assert.deepEqual([done.ended, done.closed], [true, true]);
+    assert.ok(yt.calls.some(c => c.path === '/youtube/v3/liveBroadcasts/transition' && c.query.broadcastStatus === 'complete'));
+    await yt.waitRtmp();
+    const info = await media.probe(yt.state.received);
+    assert.ok(info.width === 1920 && info.height === 1080 && info.hasAudio && info.duration > 3, 'Llegó la señal 1080p con sonido: ' + JSON.stringify(info));
+    const codecs = require('node:child_process').spawnSync(media.toolPath('ffprobe'), ['-v', 'error', '-show_entries', 'stream=codec_name', '-of', 'csv=p=0', yt.state.received], { encoding: 'utf8' }).stdout.trim().split('\n').sort();
+    assert.deepEqual(codecs, ['aac', 'h264']);
+    // Si el live nunca salió al aire, avisa en lugar de fallar.
+    yt.relisten(); yt.state.status = 'ready';
+    await live.prepare({ title: 'Prueba' });
+    const notAired = await live.end();
+    assert.equal(notAired.closed, false);
+    assert.match(notAired.message, /nunca llegó a salir al aire/);
+    assert.ok(events.some(e => e.kind === 'stream' && e.state === 'sending'));
+  } finally { await yt.close(); fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('transmisión: si se corta la conexión avisa para reconectar y vuelve a enviar', { timeout: 120000 }, async () => {
+  const media = require('../backend/media.cjs');
+  const { createLive } = require('../backend/match-youtube.cjs');
+  const { fakeYouTube } = require('./fake-youtube.cjs');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'yt-recon-'));
+  const ffmpeg = media.toolPath('ffmpeg');
+  process.env.RECORDS_LIVE_ENCODER ??= 'libx264';
+  const yt = await fakeYouTube({ dir, ffmpeg });
+  try {
+    const events = [];
+    const live = createLive({ root: dir, ffmpeg, base: yt.base, token: async () => 'token-ok', send: e => events.push(e) });
+    await live.prepare({ title: 'Reconexión' });
+    const webm = path.join(dir, 'a.webm');
+    await media.command(ffmpeg, ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=s=640x360:r=30:d=12', '-f', 'lavfi', '-i', 'sine=d=12', '-c:v', 'libvpx', '-deadline', 'realtime', '-c:a', 'libopus', '-shortest', webm]);
+    live.start();
+    const data = fs.readFileSync(webm), step = Math.ceil(data.length / 120);
+    // Se envía a ritmo real (12 s); a los 3 s el servidor de YouTube se cae.
+    let i = 0;
+    for (; i < data.length && !events.some(e => e.state === 'reconnecting'); i += step) {
+      live.write(data.subarray(i, i + step));
+      await new Promise(r => setTimeout(r, 100));
+      if (i >= step * 30 && !yt.closed) { yt.closed = true; await yt.close(); }
+    }
+    for (let k = 0; k < 100 && !events.some(e => e.state === 'reconnecting'); k++) await new Promise(r => setTimeout(r, 100));
+    const ev = events.find(e => e.state === 'reconnecting');
+    assert.ok(ev, 'Avisa de la reconexión');
+    assert.equal(ev.reconnects, 1);
+    assert.equal(live.state().sending, false);
+    assert.equal(live.state().reconnects, 1);
+    assert.equal(live.state().broadcastId.startsWith('bc'), true, 'El live sigue preparado para volver a enviar');
+  } finally { await yt.close(); fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('transmisión: si la conexión se congela, el vigilante reinicia la señal', { timeout: 120000, skip: process.platform === 'win32' && 'SIGSTOP no existe en Windows' }, async () => {
+  const media = require('../backend/media.cjs');
+  const { fakeYouTube } = require('./fake-youtube.cjs');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'yt-stall-'));
+  const ffmpeg = media.toolPath('ffmpeg');
+  process.env.RECORDS_LIVE_ENCODER ??= 'libx264';
+  process.env.RECORDS_LIVE_STALL_MS = '3000';
+  delete require.cache[require.resolve('../backend/match-youtube.cjs')];
+  const { createLive } = require('../backend/match-youtube.cjs');
+  const yt = await fakeYouTube({ dir, ffmpeg });
+  try {
+    const events = [];
+    const live = createLive({ root: dir, ffmpeg, base: yt.base, token: async () => 'token-ok', send: e => events.push(e) });
+    await live.prepare({ title: 'Congelado' });
+    const webm = path.join(dir, 'b.webm');
+    await media.command(ffmpeg, ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=s=1920x1080:r=30:d=20', '-f', 'lavfi', '-i', 'sine=d=20', '-c:v', 'libvpx', '-deadline', 'realtime', '-b:v', '8M', '-c:a', 'libopus', '-shortest', webm]);
+    live.start();
+    const data = fs.readFileSync(webm), step = Math.ceil(data.length / 200);
+    for (let i = 0, n = 0; i < data.length && !events.some(e => e.state === 'reconnecting'); i += step, n++) {
+      live.write(data.subarray(i, i + step));
+      if (n === 25) yt.freeze();
+      await new Promise(r => setTimeout(r, 100));
+    }
+    const ev = events.find(e => e.state === 'reconnecting');
+    assert.ok(ev, 'El vigilante detectó la señal congelada');
+    assert.match(ev.message, /no avanza/);
+  } finally { delete process.env.RECORDS_LIVE_STALL_MS; await yt.close(); fs.rmSync(dir, { recursive: true, force: true }); }
+});

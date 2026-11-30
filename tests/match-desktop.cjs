@@ -19,9 +19,12 @@ async function run() {
   const switches = ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', '--disable-gpu'];
   if (process.platform === 'linux' && !process.env.DISPLAY) switches.push('--headless', '--ozone-platform=headless', '--no-sandbox');
   const executablePath = process.env.RECORDS_DESKTOP_EXECUTABLE;
+  // YouTube falso + servidor RTMP local para probar la transmisión sin salir a internet.
+  const mediaTool = require('../backend/media.cjs');
+  const yt = await require('./fake-youtube.cjs').fakeYouTube({ dir: root, ffmpeg: mediaTool.toolPath('ffmpeg') });
   let app, page;
   try {
-    app = await electron.launch({ executablePath, args: [...(executablePath ? [] : [path.resolve(__dirname, '..')]), ...switches], env: { ...process.env, RECORDS_TEST_ROOT: root }, timeout: 30000 });
+    app = await electron.launch({ executablePath, args: [...(executablePath ? [] : [path.resolve(__dirname, '..')]), ...switches], env: { ...process.env, RECORDS_TEST_ROOT: root, RECORDS_YT_API: yt.base, RECORDS_YT_TEST_TOKEN: 'token-ok', RECORDS_LIVE_ENCODER: 'libx264' }, timeout: 30000 });
     page = await app.firstWindow();
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
@@ -210,6 +213,32 @@ async function run() {
       await shot(sc);
     }
     assert.ok(await lit() > 1000);
+    // ── Fase 4: 📡 YouTube (API falsa y servidor RTMP local) ──
+    await page.locator('.ml-yt').getByText('Canal de prueba').waitFor();
+    assert.match(await page.locator('#yt-title').inputValue(), /^🔴 EN VIVO · Análisis Barcelona 2-1 Real Madrid/);
+    assert.match(await page.locator('#yt-desc').inputValue(), /⚽ 12' Lewandowski · Barcelona/);
+    assert.equal(await page.locator('#yt-privacy').inputValue(), 'unlisted', 'Por defecto no listado');
+    await page.locator('#yt-title').fill('🔴 Análisis de prueba');
+    await page.locator('#yt-title').press('Tab');
+    await page.getByRole('button', { name: '1 · Preparar live' }).click();
+    await page.locator('.ml-yt.on').getByText(/youtu\.be\/bc\d+/).waitFor({ timeout: 30000 });
+    const insert = yt.calls.find(c => c.path === '/youtube/v3/liveBroadcasts' && c.method === 'POST');
+    assert.equal(insert.body.snippet.title, '🔴 Análisis de prueba');
+    assert.ok(yt.calls.some(c => c.path === '/upload/youtube/v3/thumbnails/set' && c.body > 5000), 'Miniatura automática subida');
+    await page.getByRole('button', { name: '🔴 Empezar transmisión' }).click();
+    await page.getByRole('button', { name: '⏹ Terminar live' }).waitFor();
+    assert.equal(await page.evaluate(() => window.MatchLive.busy()), true, 'Mientras transmite no deja salir');
+    await page.waitForTimeout(5000);
+    yt.state.streamStatus = 'active'; yt.state.status = 'live';
+    await page.locator('.ml-chip.live', { hasText: 'EN VIVO' }).waitFor({ timeout: 15000 });
+    await page.getByRole('button', { name: '⏹ Terminar live' }).click();
+    await page.getByText(/⏹ Live terminado/).waitFor({ timeout: 30000 });
+    await yt.waitRtmp();
+    const sent = await mediaTool.probe(yt.state.received);
+    assert.ok(sent.width === 1920 && sent.height === 1080 && sent.hasAudio && sent.duration > 3, 'YouTube recibió 1080p con sonido: ' + JSON.stringify(sent));
+    assert.ok(yt.calls.some(c => c.path === '/youtube/v3/liveBroadcasts/transition' && c.query.broadcastStatus === 'complete'));
+    assert.equal(await page.evaluate(() => window.MatchLive.busy()), false);
+
     // Volver a la pestaña del partido apaga la cámara.
     await page.getByRole('button', { name: '1 · Partido' }).click();
     await page.waitForFunction(() => !window.MatchLive.state.on && !window.MatchLive.state.camera);
@@ -231,6 +260,7 @@ async function run() {
     throw error;
   } finally {
     await app?.close().catch(() => {});
+    await yt.close();
     fs.rmSync(root, { recursive: true, force: true });
   }
 }

@@ -220,7 +220,7 @@
   document.addEventListener('change', event => {
     if (!M.active || !view().contains(event.target) || !window.MatchLive) return;
     const t = event.target;
-    if (t.dataset.mlt || t.dataset.rate || /^(ml|mb)-/.test(t.id)) window.MatchLive.change(t).catch(e => toast(e.message, true));
+    if (t.dataset.mlt || t.dataset.rate || /^(ml|mb|yt)-/.test(t.id)) window.MatchLive.change(t).catch(e => toast(e.message, true));
   });
   document.addEventListener('keydown', event => {
     if (!M.active || M.tab !== 'live' || !window.MatchLive) return;

@@ -222,6 +222,19 @@ En la **chuleta** (solo la ves tú), **📣** muestra un evento en pantalla como
 - **📝 Notas**: pones la nota (1–10, en medios puntos) a los que jugaron de cada equipo mientras hablas. La escena las muestra en verde, amarillo o rojo.
 - **Estadísticas**: barras comparativas en los colores de cada equipo, con tu cámara en una esquina.
 
+**📡 Transmitir en YouTube.** Arriba del estudio está el panel de YouTube. Usa el mismo canal y permiso que «Publicar»; si todavía no está conectado, pegas el ID y el secreto de tu cliente OAuth de escritorio y pulsas «Conectar con Google».
+1. Revisa el **título** y la **descripción**, que salen solos del partido (resultado, goles, liga y tu @canal), y elige:
+   - **privacidad**: la primera vez, «No listado»;
+   - **latencia**: normal, baja o ultrabaja si quieres más chat;
+   - **calidad**: 1080p o 720p si tu internet va justo.
+2. **1 · Preparar live** crea el live en tu canal, con la **miniatura** del partido (escudos, resultado y «Análisis en vivo»), y te da el enlace para compartirlo.
+3. **🔴 Empezar transmisión** envía lo que está «al aire», y YouTube sale en vivo solo en unos segundos. Ves la señal, su salud, el estado (🔴 EN VIVO), la velocidad y el codificador (la tarjeta gráfica si tienes NVIDIA, Intel o AMD).
+   - **Si se corta el internet**, la app vuelve a conectar sola. El live no se cierra, porque YouTube espera la señal.
+   - **Si la conexión se queda colgada**, un vigilante lo detecta a los 12 s y reconecta.
+4. **⏹ Terminar live** corta la señal y cierra el live en YouTube.
+
+Antes del primer live, activa los directos en YouTube Studio; la primera vez tarda hasta 24 h. En «¿Google te pide volver a conectar cada 7 días?» tienes los pasos para pasar tu cliente de Google a «En producción».
+
 Lo que viene en las siguientes fases está en `REQUISITOS_PARTIDOS.md`:
 - la cancha táctica con líneas y zonas, «Yo + jugador» y las notas;
 - la conexión directa con YouTube;

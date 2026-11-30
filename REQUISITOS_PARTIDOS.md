@@ -24,7 +24,7 @@ Sección aparte del menú, con sus propios proyectos (`<raíz>/Partidos/<id>/par
    - jugadores arrastrables, balón, líneas (pase, desmarque, línea defensiva), zonas, resaltar, media cancha, uno o los dos equipos, minuto del bloque y jugadas preparadas;
    - «Yo + jugador» con etiquetas y biblioteca de jugadores;
    - escena de estadísticas y notas de jugadores.
-4. **YouTube:**
+4. **YouTube (v0.26, hecho):**
    - crear el live con `liveBroadcasts.insert` (título, descripción y miniatura automáticos, `selfDeclaredMadeForKids`), la clave reutilizable con `liveStreams.insert` y unirlos con `liveBroadcasts.bind`;
    - envío RTMPS con FFmpeg (codificador de la tarjeta gráfica si existe; 1080p30 o 720p30 según la subida);
    - empezar y terminar (`transition` con la señal activa), salud de la señal y reconexión;
@@ -36,6 +36,26 @@ Sección aparte del menú, con sus propios proyectos (`<raíz>/Partidos/<id>/par
    - Super Chats con sonido;
    - votación «!mvp 10» con conteo en vivo.
 6. **Música y miniatura:** música gratis (generada) para la cuenta atrás y el descanso, y miniatura automática con escudos, resultado y foto.
+
+## Fase 4 · cómo funciona
+- **`backend/match-youtube.cjs` (`createLive`):**
+  - **Preparar live:**
+    - clave reutilizable por calidad (`liveStreams.insert` con `isReusable`; su id queda en `Recursos/Partidos/youtube-live.json`);
+    - `liveBroadcasts.insert` con `enableAutoStart: true` y `enableAutoStop: false` (un corte no cierra el live), DVR, latencia, sin monitor y `selfDeclaredMadeForKids: false`;
+    - `bind` y `thumbnails.set` en JPEG (si falla, solo avisa).
+  - Ante un 401 renueva el acceso y repite. Traduce a español los errores de directos no activados, permisos, cuota y transición.
+- **Señal:**
+  - la pantalla graba el lienzo «al aire» más el micrófono con un segundo `MediaRecorder` (H.264 si Chromium lo tiene, si no VP8; 12 Mbps; fragmentos de 250 ms) y los manda por `yt.chunk`;
+  - FFmpeg lee el WebM de stdin y sale en H.264 (`h264_nvenc`, `h264_qsv` o `h264_amf` si pasan una prueba; si no, x264 veryfast zerolatency), CBR de 6 Mbps en 1080p o 3,5 Mbps en 720p, fotograma clave cada 2 s y AAC 160 kbps a 48 kHz, por FLV hacia la dirección RTMPS de YouTube;
+  - el progreso de FFmpeg da fps y bitrate.
+- **Reconexión:**
+  - si FFmpeg termina sin pedirlo, envía `match:progress` con `stream/reconnecting` y la pantalla reinicia su grabadora (una cabecera WebM nueva) y llama a `yt.restart`, hasta 30 intentos con espera creciente;
+  - un vigilante mata FFmpeg si no avanza en 12 s mientras siguen llegando fragmentos (conexión colgada).
+- **Terminar:** cierra FFmpeg y hace `transition` a `complete`. Si el live nunca salió al aire, avisa para borrarlo en Studio.
+- **Cuenta:** misma bóveda cifrada y cliente OAuth de escritorio que «Publicar» (`createYouTube`).
+  - Solo en pruebas automáticas (`RECORDS_TEST_ROOT`), `RECORDS_YT_TEST_TOKEN` y `RECORDS_YT_API` apuntan a un YouTube falso (`tests/fake-youtube.cjs`), con un servidor RTMP local hecho con FFmpeg.
+  - `yt.open` solo abre enlaces https de youtu.be, youtube.com y studio.youtube.com.
+- **Mientras transmite** no deja salir del estudio, y la ventana no se ralentiza en segundo plano.
 
 ## Fase 3 · cómo funciona
 - `renderer/match-board.js` (`MatchBoard`): una pizarra en coordenadas de la cancha completa (u, v de 0 a 1).

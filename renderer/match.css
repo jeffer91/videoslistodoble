@@ -146,3 +146,21 @@ body.match-active .nav[data-action="partidos"]{background:#193722;color:#fff}
 .ml-rates{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:6px}
 .ml-rates label{display:flex;align-items:center;gap:8px;padding:6px 8px;border-radius:8px;background:#0b1510;font-size:14px}
 .ml-rates input{width:70px;margin-left:auto}
+
+/* ── 📡 YouTube ── */
+.ml-yt{display:grid;gap:8px;padding:12px;border-radius:12px;background:#0f1d15;border:1px solid rgba(255,255,255,.08)}
+.ml-yt.on{border-color:#ff4d3d}
+.ml-yt h3{margin:0;font-size:15px}
+.ml-yt a{color:#7ec8ff}
+.ml-yt input,.ml-yt textarea,.ml-yt select{padding:6px;border-radius:6px;background:#0b1510;color:#e6f2ea;border:1px solid rgba(255,255,255,.16);font:inherit}
+.ml-ytform{display:grid;gap:8px}
+.ml-ytform>label{display:grid;gap:3px;font-size:12px;color:#9fb5a7}
+.ml-ytform .ml-row label{display:flex;align-items:center;gap:6px;font-size:13px;color:#c9d6cf}
+#match-view .ml-go{background:#b3261e!important;border-color:#ff6b5e!important;font-size:16px}
+.ml-chip{font-size:12px;padding:4px 9px;border-radius:999px;background:#22302a;color:#c9d6cf}
+.ml-chip.ok{background:#173523;color:#7ef0a8}
+.ml-chip.bad{background:#3a1512;color:#ffb4a8}
+.ml-chip.live{background:#b3261e;color:#fff;font-weight:800}
+.ml-guide{font-size:13px;color:#c9d6cf}
+.ml-guide summary{cursor:pointer;color:#ffd76a}
+.ml-guide ol{margin:6px 0;padding-left:20px;display:grid;gap:3px}
