@@ -19,6 +19,7 @@ const clips = require('./direct-clips.cjs');
 const { createYouTube } = require('./direct-youtube.cjs');
 const auto = require('./direct-auto.cjs');
 const Layout = require('../renderer/direct-layout.js');
+const learner = require('./direct-learn.cjs');
 const library = require('./direct-library.cjs');
 const rhythm = require('./direct-rhythm.cjs');
 const fun = require('./direct-fun.cjs');
@@ -204,19 +205,66 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
   /** Cortes de silencio por el sonido (sin transcripción): pausas de 0,7 s o más, dejando un respiro. */
   async function silenceCuts(id, sectionId, mode = null) {
     await directStore.prepareMaster(root, { id, sectionId }, new AbortController().signal, media);
-    const project = directStore.read(root, id);
-    const section = project.sections.find(s => s.id === sectionId);
+    let project = directStore.read(root, id);
+    let section = project.sections.find(s => s.id === sectionId);
     const file = directStore.resolveFile(root, id, section.take.master || section.take.original);
     // Detector por la onda: niveles reales cada 10 ms en la banda de la voz, doble umbral según el ruido de la toma.
     const levels = await media.levels(file, { seconds: section.take.duration + 1, perSecond: 100 });
-    const cuts = auto.voiceCuts(levels, 100, section.take.duration, { mode: mode || project.settings.silence?.mode || 'normal' });
+    const silenceMode = mode || project.settings.silence?.mode || 'normal';
+    const smart = learner.readAll(root).enabled !== false;
+    if (smart) await ensureBootstrap(silenceMode);
+    // «Volver a detectar» aprende primero de lo que ya corregiste en esta parte.
+    if (smart && section.cutProposal?.takeId === section.take.id && section.cutProposal.cuts?.length) {
+      const before = learner.profileOf(root, section.take.mic);
+      learner.save(root, section.take.mic, learner.learn(before, section.cutProposal, section.cuts, { levels, perSecond: 100, duration: section.take.duration }).profile);
+    }
+    let cuts;
+    let pad = null;
+    if (smart) {
+      const profile = learner.profileOf(root, section.take.mic);
+      const cfg = learner.MODES[silenceMode] || learner.MODES.normal;
+      pad = { before: profile.pad.before ?? cfg.before, after: profile.pad.after ?? cfg.after, start: profile.pad.start ?? cfg.before, end: profile.pad.end ?? cfg.after };
+      cuts = learner.detect(levels, 100, section.take.duration, { mode: silenceMode, profile });
+    } else cuts = auto.voiceCuts(levels, 100, section.take.duration, { mode: silenceMode });
     // Lo que dejaste a mano («Dejarlo») se respeta al volver a detectar.
-    const kept = section.cuts.filter(c => c.auto && c.enabled === false);
+    const kept = section.cuts.filter(c => c.auto && c.enabled === false && !c.suggested);
     for (const c of cuts) {
       const k = kept.find(x => Math.min(x.end, c.end) - Math.max(x.start, c.start) > 0.5 * (c.end - c.start));
       if (k) { c.enabled = false; if (k.deleted) c.deleted = true; }
     }
-    return directStore.updateSection(root, { id, sectionId, patch: { cuts: [...section.cuts.filter(c => !c.auto), ...cuts] } });
+    project = directStore.updateSection(root, { id, sectionId, patch: { cuts: [...section.cuts.filter(c => !c.auto), ...cuts] } });
+    if (!smart) return project;
+    // Se guarda la propuesta (con sus medidas) para aprender al aprobar.
+    section = project.sections.find(s => s.id === sectionId);
+    const measured = section.cuts.filter(c => c.auto).map(c => {
+      const m = cuts.find(x => Math.abs(x.start - c.start) < 0.02 && Math.abs(x.end - c.end) < 0.02);
+      return m ? { id: c.id, start: c.start, end: c.end, kind: m.kind, suggested: m.suggested === true, f: m.f, p: m.p } : null;
+    }).filter(Boolean);
+    return directStore.setCutProposal(root, { id, sectionId, proposal: { at: new Date().toISOString(), mode: silenceMode, mic: section.take.mic || '', pad, cuts: measured } });
+  }
+
+  /** Primera vez: la app aprende de las partes ya aprobadas en tus proyectos de este PC (una sola vez). */
+  let booting = null;
+  function ensureBootstrap(mode = 'normal') {
+    if (learner.readAll(root).bootstrapped) return Promise.resolve();
+    booting ||= (async () => {
+      const projects = directStore.listProjects(root).map(x => { try { return directStore.read(root, x.id); } catch { return null; } }).filter(Boolean);
+      await learner.bootstrap(root, projects, (project, s) => media.levels(directStore.resolveFile(root, project.id, s.take.master || s.take.original), { seconds: s.take.duration + 1, perSecond: 100 }), { mode });
+    })().catch(() => {}).finally(() => { booting = null; });
+    return booting;
+  }
+
+  /** Al aprobar una parte, la app aprende de cómo dejaste sus cortes (en segundo plano). */
+  async function learnFromApproval(id, sectionId) {
+    const project = directStore.read(root, id);
+    const section = project.sections.find(s => s.id === sectionId);
+    if (!section?.take || section.cutProposal?.takeId !== section.take.id || learner.readAll(root).enabled === false) return null;
+    const file = directStore.resolveFile(root, id, section.take.master || section.take.original);
+    const levels = await media.levels(file, { seconds: section.take.duration + 1, perSecond: 100 }).catch(() => null);
+    const { profile, summary } = learner.learn(learner.profileOf(root, section.take.mic), section.cutProposal, section.cuts, { levels, perSecond: 100, duration: section.take.duration });
+    learner.save(root, section.take.mic, profile);
+    directStore.setCutProposal(root, { id, sectionId, proposal: null });
+    return summary;
   }
 
   /** Composición de una parte: propuesta + ritmo (lo manual se respeta salvo `force`). */
@@ -708,7 +756,21 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
         return await render.exportProject(root, id, { only: render.groupKey(s), signal: controller.signal, animation, send: detail => send({ kind: 'preview', id, ...detail }) }, media);
       } finally { exportJob = null; }
     },
-    'section.approve': data => directStore.approveSection(root, data),
+    'section.approve': async data => {
+      const project = directStore.approveSection(root, data);
+      if (data.approved !== false) {
+        const summary = await learnFromApproval(data.id, data.sectionId).catch(() => null);
+        if (summary) return { ...directStore.read(root, data.id), learned: summary };
+      }
+      return project;
+    },
+    // 🧠 Lo que aprendí: reglas en palabras sencillas, precisión, olvidar y arrancar.
+    'learn.status': async ({ mic = '', mode = 'normal' } = {}) => {
+      await ensureBootstrap(mode);
+      return learner.status(root, mic, mode);
+    },
+    'learn.forget': ({ mic = null, mode = 'normal' } = {}) => { learner.forget(root, mic); return learner.status(root, mic || '', mode); },
+    'learn.enable': ({ enabled, mic = '', mode = 'normal' }) => { learner.setEnabled(root, enabled); return learner.status(root, mic, mode); },
     /** Onda de voz de la toma de una parte (20 barras por segundo, hasta 30 min), en caché por toma. */
     /** Fondo de la composición en vivo (el mismo PNG que usa el render). */
     'stage.background': async ({ id, style }) => {

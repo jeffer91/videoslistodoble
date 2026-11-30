@@ -444,8 +444,21 @@ async function run() {
     await page.getByRole('button', { name: '1 · ✂ Limpiar' }).click();
     await page.locator('.rv-sil').getByRole('button', { name: 'Fuerte' }).click();
     await page.waitForFunction(() => window.DirectLong.state.project.settings.silence.mode === 'fuerte');
-    await page.getByRole('button', { name: '🔇 Detectar silencios' }).click();
-    await page.locator('#toast').getByText(/silencios marcados|No se encontraron silencios/).waitFor({ timeout: 60000 });
+    // Al abrir la parte, la app ya detectó y aplicó los cortes sola (corte inteligente).
+    await page.waitForFunction(() => window.DirectLong.state.project.sections[1].cutProposal, null, { timeout: 60000 });
+    await page.locator('[data-dl="rv-silences"]').click();
+    await page.locator('#toast').getByText(/cortes en rojo|No encontré nada que cortar/).waitFor({ timeout: 60000 });
+    // Borrar un corte automático (ejemplo malo) antes de aprobar.
+    const badCut = await page.evaluate(() => window.DirectLong.state.project.sections[1].cuts.find(c => c.auto && c.enabled)?.id);
+    if (badCut) {
+      await page.locator('[data-dl="rv-cut-del"][data-cut="' + badCut + '"]').click();
+      await page.waitForFunction(id => window.DirectLong.state.project.sections[1].cuts.some(c => c.id === id && c.deleted), badCut);
+    }
+    // 🧠 Lo que aprendí: reglas en palabras sencillas.
+    await page.getByRole('button', { name: '🧠 Lo que aprendí' }).click();
+    await page.locator('#dc-modal .rv-brain-rules li').first().waitFor({ timeout: 60000 });
+    assert.match(await page.locator('#dc-modal').innerText(), /Corto las pausas|Casi no corto/);
+    await page.locator('#dc-modal [data-b="close"]').click();
     if (await page.locator('[data-dl="rv-cut-try"]').count()) {
       await page.locator('[data-dl="rv-cut-try"]').first().click();
       await page.waitForFunction(() => window.DirectWave.state.stopAt !== null || document.querySelector('#rv-live').paused === false);
@@ -463,6 +476,8 @@ async function run() {
     // Aprobar solo esta parte y pasar sola a la siguiente parte grabada.
     await page.getByRole('button', { name: '✅ Aprobar y seguir' }).click();
     await page.waitForFunction(() => window.DirectLong.state.project.sections[1].approved);
+    // Al aprobar, la app aprendió de las correcciones de esta parte.
+    assert.ok(await page.evaluate(async () => (await window.DirectLong.call('learn.status', { mic: window.DirectLong.state.project.sections[1].take.mic || '' })).parts >= 1), 'La app aprendió al aprobar');
     const nextId = await page.evaluate(() => window.DirectLong.state.project.sections.slice(2).find(x => x.take && !x.approved)?.id);
     await page.waitForFunction(id => document.querySelector('.rv-seclist button.active')?.dataset.id === id, nextId);
     assert.ok(await page.evaluate(() => !window.DirectLong.state.project.sections[2].approved), 'La siguiente sigue sin aprobar');

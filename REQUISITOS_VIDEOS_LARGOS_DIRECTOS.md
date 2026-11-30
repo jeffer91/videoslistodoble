@@ -129,6 +129,29 @@ Sin Whisper instalado, el modo B funciona solo con el detector de voz y lo indic
 
 **Recorte manual y composiciones por forma (v0.27).** Cada bloque guarda su recorte normalizado `crop {x,y,w,h}` (0–1) y la imagen guarda uno por defecto (el primero que hace el usuario o el de la bandeja). `Layout.familyOf(ancho/alto)` da la familia: cuadrada entre 0,8 y 1,25, horizontal por encima y vertical por debajo. Hay 9 composiciones nuevas (`S1–S3`, `H1–H3`, `V1–V3`). `Layout.boxes(seg, conFoto, proporción)` coloca la foto con `fitBox`: la caja más grande con **la proporción exacta del recorte**, así la foto nunca se deforma ni se vuelve a recortar. El presentador puede ser rectangular (`w × h`, en «Pantalla dividida»). En el render, `graphics.cropped` recorta con sharp antes del movimiento (zoompan o clip animado), `graphics.blurFill` hace el fondo desenfocado de «Vertical centrada» y la máscara del presentador usa `w × h`. La vista en vivo (DOM), el ajuste fino (canvas) y el MP4 usan la misma geometría. La intensidad (`suave/normal/fuerte`) cambia la amplitud del zoom: 8 %, 16 % o 30 %.
 
+**Corte inteligente que aprende (v0.28).** Lo hace `backend/direct-learn.cjs`, sin red ni modelos externos: aprende la app en el PC, no un servicio.
+- **Medición**: sobre los niveles de la banda de voz (cada 10 ms) se calcula la envolvente, el suelo de ruido y el nivel de la voz. Con doble umbral salen los tramos con sonido.
+- **Habla real**: un tramo de 0,45 s o más que llega cerca del nivel de la voz. Lo anterior al primero es «inicio» y lo posterior al último, «final».
+- **Sonidos cortos aislados** (≥ 0,12 s de silencio a cada lado):
+  - clic: < 0,14 s;
+  - respiración: hasta 0,9 s y bastante más suave que la voz;
+  - muletilla: sostenida y plana, con poca variación.
+- **Pausas**: se miden entre la voz. En las cortas el margen se reduce a un 30 % por lado.
+- **Frases repetidas**: dos frases seguidas con envolventes de correlación ≥ 0,72 (40 puntos). Se marca la primera.
+- **Medidas de cada candidato**: duración, profundidad y pico respecto de la voz, variación, posición y parecido.
+- **Decisión**: probabilidad = (regla de partida × 2 + votos) / (2 + pesos), con los 9 ejemplos más cercanos del mismo tipo y núcleo gaussiano.
+  - En pausas la evidencia es monótona: una pausa cortada vale para las más largas y una dejada, para las más cortas.
+  - p ≥ 0,5 se aplica; 0,3–0,5 queda como sugerencia (`enabled:false, suggested:true`); menos de 0,3 no se muestra.
+- **Propuesta**: se guarda en `section.cutProposal` (ids, tipo, medidas y márgenes usados).
+- **Aprendizaje al aprobar** (`section.approve`):
+  - corte borrado o desactivado = ejemplo malo (peso 1,5);
+  - corte conservado = bueno;
+  - sugerencia activada = buena (1,5); sugerencia ignorada = mala leve (0,4);
+  - corte manual = algo que faltó: se mide en la onda y se clasifica;
+  - bordes movidos = media móvil del margen antes/después, y del de inicio/final de la toma.
+- **Almacenamiento**: `Recursos/Directos/corte-inteligente.json`, por micrófono (`take.mic`, el nombre del dispositivo), con un máximo de 300 ejemplos por tipo. Guarda además el historial de precisión (cortes conservados / propuestos + faltantes).
+- **Arranque**: la primera vez repasa las partes aprobadas de los proyectos existentes (40 como máximo) y compara la detección sin aprendizaje con los cortes que quedaron. «Empezar de cero» borra todo y no vuelve a arrancar.
+
 **Clips de video.** `importVideoSource` copia el video a `Imagenes/fuentes/`. `makeClip` saca un tramo de hasta 4 s con FFmpeg **siempre con `-an`** (sin pista de audio): H.264, 30 fps, como máximo 1920 px, con miniatura JPG. Queda como una imagen `kind: 'video'` con `clip`, `duration` y `from`. En el render se usa con `-stream_loop -1` desde el punto del bloque, con el recorte aplicado por filtro `crop`. Su audio nunca entra en la mezcla.
 
 **Música y efectos.** Se sintetizan en el equipo con FFmpeg: 4 estilos de música y 6 efectos, todos originales de la aplicación, sin licencias de terceros. También se pueden importar pistas propias indicando su licencia.

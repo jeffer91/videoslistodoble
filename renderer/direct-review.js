@@ -20,7 +20,8 @@
   const SOUND_NAMES = { ding: 'Ding', boing: 'Boing', rasguno: 'Rasguño de disco', trombon: 'Trombón triste', pop: 'Pop', tambor: 'Ba-dum-tss', impacto: 'Impacto', whoosh: 'Whoosh' };
   const SOUND_ORDER = ['ding', 'boing', 'tambor', 'rasguno', 'trombon', 'pop', 'impacto', 'whoosh', 'ninguno'];
   const MOODS = [['epica', 'Épica'], ['emotiva', 'Emotiva'], ['tension', 'Tensión'], ['ambiental', 'Ambiental'], ['ninguna', 'Sin música']];
-  const R = { step: 'limpiar', busy: false, status: '', percent: 0, summary: null, mode: 'secciones', sec: null, tab: 'limpiar', search: null, timeline: null, clips: null, library: false, libPreview: null, busySection: null, view: 'editar', part: null };
+  const R = { step: 'limpiar', busy: false, status: '', percent: 0, summary: null, mode: 'secciones', sec: null, tab: 'limpiar', search: null, timeline: null, clips: null, library: false, libPreview: null, busySection: null, view: 'editar', part: null, autoTried: {}, brain: null };
+  const KIND = { pausa: 'Pausa', respiracion: 'Respiración', muletilla: 'Muletilla', click: 'Clic/ruido', repeticion: 'Frase repetida', inicio: 'Inicio de la toma', final: 'Final de la toma' };
   const LAYOUT_BUTTONS = [['A', 'Solo yo'], ['B', 'Los dos'], ['C', 'Yo pequeño'], ['D', 'Solo imagen'], ['E', 'Yo + fondo']];
   const TABS = [['limpiar', '1 · ✂ Limpiar'], ['imagenes', '2 · 🖼 Imágenes y pantalla'], ['extras', '3 · ⭐ Extras']];
   let api = null, S = null;
@@ -298,6 +299,46 @@
       shelf('meme', '😂 Memes de video', 'Videos cortos, GIF o imágenes (máx. 15 s). En «3 · ⭐ Extras» los pones en el segundo que quieras.') + '</div>';
   }
 
+  /** Al abrir una parte grabada sin cortes, la app los detecta y aplica sola (una vez por toma). */
+  function autoDetect(c) {
+    if (!c.take || c.approved || c.cutProposal || (c.cuts || []).some(x => x.auto) || R.autoTried[c.take.id] || R.busy) return '';
+    R.autoTried[c.take.id] = true;
+    setTimeout(async () => {
+      try {
+        S.project = await api.call('cuts.auto', { id: project().id, sectionId: c.id });
+        const now = S.project.sections.find(x => x.id === c.id);
+        const on = (now?.cuts || []).filter(x => x.auto && x.enabled !== false).length, sug = (now?.cuts || []).filter(x => x.auto && x.suggested && x.enabled === false).length;
+        if (on || sug) api.toast('🧠 Cortes aplicados: ' + on + (sug ? ' · ' + sug + ' sugerencias en amarillo' : '') + '. Corrige lo que esté mal.');
+        api.render();
+      } catch (error) { api.toast(error.message, true); }
+    }, 50);
+    return '<p class="muted mini" role="status">🧠 Detectando cortes…</p>';
+  }
+
+  /** 🧠 Lo que aprendí: reglas en palabras sencillas, precisión y olvidar. */
+  function brainModal(st) {
+    document.getElementById('dc-modal')?.remove();
+    const trend = (st.trend || []).filter(x => x !== null);
+    document.body.insertAdjacentHTML('beforeend', '<div id="dc-modal" class="dc-modal" role="dialog" aria-modal="true"><div class="dc-card rv-brain">' +
+      '<h3>🧠 Lo que aprendí</h3><p class="dc-help">Micrófono: <b>' + esc(st.name) + '</b> · aprendí de ' + st.parts + (st.parts === 1 ? ' parte' : ' partes') + ' (' + st.examples + ' ejemplos). Todo se queda en tu PC.</p>' +
+      '<p class="rv-brain-acc">' + (st.accuracy === null ? 'Precisión: aún sin datos (aprueba una parte corregida).' : 'Precisión: <b>' + st.accuracy + ' %</b> de los cortes que propuse los dejaste.') +
+      (trend.length > 1 ? ' <span class="muted">Últimas partes: ' + trend.join(' → ') + ' %</span>' : '') + '</p>' +
+      '<ul class="rv-brain-rules">' + st.rules.map(r => '<li>' + esc(r) + '</li>').join('') + '</ul>' +
+      (st.mics.length > 1 ? '<p class="muted mini">Otros micrófonos: ' + st.mics.filter(m => m.key !== st.mic).map(m => esc(m.name) + ' (' + m.parts + ')').join(', ') + '</p>' : '') +
+      '<div class="row wrap dc-actions">' +
+        '<label class="rv-brain-on"><input type="checkbox" id="rv-brain-on"' + (st.enabled ? ' checked' : '') + '> Corte inteligente activado</label>' +
+        '<button type="button" class="secondary" data-b="forget">Olvidar este micrófono</button><button type="button" class="secondary" data-b="zero">Empezar de cero (olvidar todo)</button><button type="button" data-b="close">Cerrar</button></div></div></div>');
+    const el = document.getElementById('dc-modal');
+    const mic = cur()?.take?.mic || '', mode = project().settings.silence?.mode || 'normal';
+    el.querySelector('#rv-brain-on').addEventListener('change', async e => brainModal(await api.call('learn.enable', { enabled: e.target.checked, mic, mode })));
+    el.addEventListener('click', async e => {
+      const b = e.target.closest('button[data-b]')?.dataset.b;
+      if (b === 'close') el.remove();
+      if (b === 'forget' && confirm('¿Olvidar lo aprendido con «' + st.name + '»?')) brainModal(await api.call('learn.forget', { mic, mode }));
+      if (b === 'zero' && confirm('¿Olvidar todo lo aprendido y empezar de cero? (no volverá a aprender de tus proyectos anteriores)')) brainModal(await api.call('learn.forget', { mic: null, mode }));
+    });
+  }
+
   /** Panel del paso elegido para la subsección `c`. */
   function sectionPanel(c) {
     const p = project();
@@ -308,10 +349,11 @@
       return '<p class="rv-big">Se quitan <strong>' + clock(d - kept) + '</strong> · queda ' + clock(kept) + '</p>' +
         '<div class="rv-sil"><span>Cuánto cortar</span>' + [['suave', 'Suave', 'Solo pausas largas, con mucho respiro'], ['normal', 'Normal', 'Pausas de más de 0,65 s'], ['fuerte', 'Fuerte', 'Ritmo ágil: pausas de más de 0,45 s']]
           .map(([m, t, tip]) => '<button data-dl="rv-sil-mode" data-mode="' + m + '" class="' + ((p.settings.silence?.mode || 'normal') === m ? 'active' : '') + '" title="' + tip + '">' + t + '</button>').join('') + '</div>' +
-        btn('rv-silences', '🔇 Detectar silencios', '', R.busy ? 'disabled' : 'title="Sigue la onda de tu voz: marca en rojo las pausas y el inicio y final sin voz"') +
-        '<p class="dl-note">Lo rojo se corta (audio y video). «▶» te deja escuchar cómo queda; «✗ Dejarlo» lo conserva (y se respeta al volver a detectar).</p>' +
-        list(cuts.map(x => row({ at: x.start, text: x.reason || 'Corte manual', sub: (x.end - x.start).toFixed(1).replace('.', ',') + ' s', off: x.enabled === false,
-          actions: btn('rv-cut-try', '▶', 'secondary', 'data-cut="' + esc(x.id) + '" title="Escuchar cómo queda"') + btn('rv-cut-del', '🗑', 'secondary', 'data-cut="' + esc(x.id) + '" title="Eliminar este corte (si está mal)"') + (x.enabled === false ? btn('rv-cut', '✓ Quitar de nuevo', 'secondary', data(c, 'data-cut="' + esc(x.id) + '" data-on="1"')) : btn('rv-cut', '✗ Dejarlo', 'secondary', data(c, 'data-cut="' + esc(x.id) + '" data-on="0"'))) })), 'Sin cortes todavía.');
+        '<div class="row wrap rv-brain-row">' + btn('rv-silences', c.cuts.some(x => x.auto) ? '🧠 Volver a detectar' : '🧠 Detectar cortes', '', R.busy ? 'disabled' : 'title="Pausas, respiraciones, «eeh», clics, frases repetidas e inicio/final de la toma. Usa lo que la app aprendió de ti"') +
+          btn('rv-brain', '🧠 Lo que aprendí', 'secondary', 'title="Reglas que la app aprendió de tus correcciones, en tu PC"') + '</div>' +
+        '<p class="dl-note">Lo rojo se corta (audio y video); lo amarillo es una <b>sugerencia</b> sin cortar. Corrige y la app aprende al <b>✅ Aprobar</b>: 🗑 o «✗ Dejarlo» = estaba mal · «✓ Cortar» en una sugerencia = estaba bien · ✂ tus cortes = lo que faltó · mover los bordes = el margen que quieres.</p>' +
+        list(cuts.map(x => row({ at: x.start, text: (x.kind ? KIND[x.kind] + ' · ' : '') + (x.reason || 'Corte manual'), sub: (x.end - x.start).toFixed(1).replace('.', ',') + ' s' + (x.suggested && x.enabled === false ? ' · sugerencia' : '') + (x.moved ? ' · bordes ajustados' : ''), off: x.enabled === false,
+          actions: btn('rv-cut-try', '▶', 'secondary', 'data-cut="' + esc(x.id) + '" title="Escuchar cómo queda"') + btn('rv-cut-del', '🗑', 'secondary', 'data-cut="' + esc(x.id) + '" title="Eliminar este corte (si está mal)"') + (x.enabled === false ? btn('rv-cut', x.suggested ? '✓ Cortar' : '✓ Quitar de nuevo', 'secondary', data(c, 'data-cut="' + esc(x.id) + '" data-on="1"')) : btn('rv-cut', '✗ Dejarlo', 'secondary', data(c, 'data-cut="' + esc(x.id) + '" data-on="0"'))) })), 'Sin cortes todavía.') + autoDetect(c);
     }
     if (R.tab === 'imagenes') {
       const ids = c.imageIds || [];
@@ -508,8 +550,9 @@
       return runSection(g.id, force);
     }
     if (action === 'rv-approve') {
-      S.project = await api.call('section.approve', { id: p.id, sectionId: c.id, approved: true });
-      api.toast('✅ «' + labelOf(c) + ' · ' + titleOf(c) + '» aprobada');
+      const { learned, ...approved } = await api.call('section.approve', { id: p.id, sectionId: c.id, approved: true });
+      S.project = approved;
+      api.toast('✅ «' + labelOf(c) + ' · ' + titleOf(c) + '» aprobada' + (learned ? ' · 🧠 aprendí de ' + (learned.good + learned.bad) + ' correcciones' : ''));
       return nextAfterApprove();
     }
     if (action === 'rv-unapprove') { S.project = await api.call('section.approve', { id: p.id, sectionId: c.id, approved: false }); return api.render(); }
@@ -564,9 +607,16 @@
       try { S.project = await api.call('cuts.auto', { id: p.id, sectionId: c.id }); }
       finally { target.disabled = false; }
       R.summary = null;
-      const n = cur().cuts.filter(x => x.auto && x.enabled !== false).length;
-      api.toast(n ? n + ' silencios marcados en rojo. Toca uno para conservarlo.' : 'No se encontraron silencios.');
+      const n = cur().cuts.filter(x => x.auto && x.enabled !== false).length, sug = cur().cuts.filter(x => x.auto && x.suggested && x.enabled === false).length;
+      api.toast(n || sug ? '🧠 ' + n + ' cortes en rojo' + (sug ? ' y ' + sug + ' sugerencias en amarillo' : '') + '. Corrige lo que esté mal.' : 'No encontré nada que cortar.');
       return api.render();
+    }
+    if (action === 'rv-brain') {
+      target.disabled = true;
+      try { brainModal(await api.call('learn.status', { mic: c?.take?.mic || '', mode: p.settings.silence?.mode || 'normal' })); }
+      catch (error) { api.toast(error.message, true); }
+      finally { target.disabled = false; }
+      return;
     }
     if (action === 'rv-sec-voice') {
       for (const x of partsOf(g)) S.project = await api.call('section.update', { id: p.id, sectionId: x.id, patch: { voice: target.dataset.voice } });

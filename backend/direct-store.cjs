@@ -15,6 +15,7 @@ const Layout = require('../renderer/direct-layout.js');
 const DIR = 'Directos';
 const LAYOUTS = ['A', 'B', 'C', 'D', 'E', 'S1', 'S2', 'S3', 'H1', 'H2', 'H3', 'V1', 'V2', 'V3'];
 const INTENSITIES = ['suave', 'normal', 'fuerte'];
+const CUT_KINDS = ['pausa', 'respiracion', 'muletilla', 'click', 'repeticion', 'inicio', 'final'];
 /** Recorte normalizado o null si es la imagen completa. */
 const cleanCrop = c => { if (!c || typeof c !== 'object') return null; const r = Layout.cropOf(c); return r.x < 0.001 && r.y < 0.001 && r.w > 0.999 && r.h > 0.999 ? null : { x: +r.x.toFixed(4), y: +r.y.toFixed(4), w: +r.w.toFixed(4), h: +r.h.toFixed(4) }; };
 const CORNERS = ['tl', 'tr', 'bl', 'br'];
@@ -333,7 +334,8 @@ function updateSection(root, { id, sectionId, patch = {} }) {
     if (!Array.isArray(patch.cuts)) throw Error('Cortes inválidos');
     const end = s.take?.duration || 0;
     s.cuts = patch.cuts.slice(0, 2000).map(c => ({ id: store.safeId(c.id) ? c.id : uid(), start: frame(Math.min(end, c.start)), end: frame(Math.min(end, c.end)),
-      reason: text(c.reason, 160), enabled: c.enabled !== false && c.deleted !== true, auto: c.auto === true, ...(c.deleted === true ? { deleted: true } : {}) })).filter(c => c.end - c.start >= FRAME * 3).sort((a, b) => a.start - b.start);
+      reason: text(c.reason, 160), enabled: c.enabled !== false && c.deleted !== true, auto: c.auto === true, ...(c.deleted === true ? { deleted: true } : {}),
+      ...(CUT_KINDS.includes(c.kind) ? { kind: c.kind } : {}), ...(c.suggested === true ? { suggested: true } : {}), ...(c.moved === true ? { moved: true } : {}) })).filter(c => c.end - c.start >= FRAME * 3).sort((a, b) => a.start - b.start);
   }
   if (patch.ctas !== undefined) {
     if (!Array.isArray(patch.ctas)) throw Error('Llamados inválidos');
@@ -471,12 +473,13 @@ function setNarration(root, { id, sectionId, narration }) {
   return project;
 }
 
-function beginTake(root, { id, sectionId }) {
+function beginTake(root, { id, sectionId, mic = '' }) {
   const project = read(root, id);
   section(project, sectionId);
   ensureSpace(root);
   const takeId = uid();
-  const draft = { id: takeId, projectId: id, sectionId, at: now(), chunks: 0, bytes: 0 };
+  // El micrófono se guarda para que el corte inteligente aprenda por separado con cada uno.
+  const draft = { id: takeId, projectId: id, sectionId, at: now(), chunks: 0, bytes: 0, mic: text(mic, 120) };
   store.atomic(path.join(tempDir(root, id, takeId), 'toma.json'), draft);
   return draft;
 }
@@ -585,7 +588,7 @@ async function commitTake(root, { id, takeId }, media = require('./media.cjs')) 
   // Una toma nueva deshace la aprobación de su sección (hay que revisarla otra vez).
   target.approved = null;
   target.take = { id: takeId, original: relative, master: null, duration: frame(info.duration), width: info.width, height: info.height,
-    size: copied, recordedAt: draft.at };
+    size: copied, recordedAt: draft.at, mic: draft.mic || '' };
   if (target.transcript?.takeId !== takeId) target.transcript = null;
   target.cuts = [];
   target.ctaOff = [];
@@ -813,6 +816,15 @@ async function saveImage(root, id, input, { name, source } = {}) {
 async function importImageFile(root, id, file) {
   if (!IMAGE_EXT.has(path.extname(file).toLowerCase())) throw Error('Selecciona una imagen');
   return saveImage(root, id, file, { name: path.basename(file) });
+}
+
+/** Propuesta del corte inteligente de una parte (para aprender al aprobarla). */
+function setCutProposal(root, { id, sectionId, proposal }) {
+  const project = read(root, id);
+  const s = section(project, sectionId);
+  s.cutProposal = proposal ? { ...proposal, takeId: s.take?.id || null } : null;
+  write(root, project);
+  return project;
 }
 
 /** Recorte por defecto de una foto o clip (lo hace el usuario a mano). */
@@ -1047,7 +1059,7 @@ module.exports = {
   approveSection, groupOf,
   EFFECTS, FUN_SOUNDS, normalizeReactions, importMemes, deleteMeme, memeFiles,
   splitParts, sameGroup,
-  setImageCrop, duplicateImage, importVideoSource, makeClip, VIDEO_EXT, CLIP_MAX, INTENSITIES, cleanCrop,
+  setCutProposal, CUT_KINDS, setImageCrop, duplicateImage, importVideoSource, makeClip, VIDEO_EXT, CLIP_MAX, INTENSITIES, cleanCrop,
   DIR, LAYOUTS, BACKGROUNDS, MOODS, SOUNDS, SUB_STYLES, FRAME, frame,
   projectDir, resolveFile, listProjects, createProject, getProject, renameProject, deleteProject, write, read,
   importScript, updateSection, addSection, removeSection, moveSection, saveSettings, normalizeLayouts, normalizeWords, progress, summary,

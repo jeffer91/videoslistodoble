@@ -108,7 +108,7 @@
     const width = WaveZoom.widthFor(d, 600, zoom);
     const sel = selection(p);
     const cuts = (p.cuts || []).filter(c => c.end > c.start && !c.deleted);
-    const overlays = cuts.map(c => '<div class="wave-edit-range ' + (c.enabled === false ? 'rv-cut-off' : 'rv-cut-on') + (W.picked[p.id] === c.id ? ' rv-cut-picked' : '') + '" data-cut="' + esc(c.id) + '" title="' + esc((c.reason || 'Corte') + (c.enabled === false ? ' · restaurado' : '')) + '" style="left:' + (100 * c.start / d) + '%;width:' + (100 * (c.end - c.start) / d) + '%"></div>').join('');
+    const overlays = cuts.map(c => '<div class="wave-edit-range ' + (c.enabled === false ? (c.suggested ? 'rv-cut-sug' : 'rv-cut-off') : 'rv-cut-on') + (W.picked[p.id] === c.id ? ' rv-cut-picked' : '') + '" data-cut="' + esc(c.id) + '" title="' + esc((c.reason || 'Corte') + (c.enabled === false ? (c.suggested ? ' · sugerencia: tócala para cortarla' : ' · restaurado') : '')) + '" style="left:' + (100 * c.start / d) + '%;width:' + (100 * (c.end - c.start) / d) + '%"></div>').join('');
     const removed = d - L.keptDuration(p.cuts, d);
     const picked = cuts.find(c => c.id === W.picked[p.id]);
     const u = W.undo[p.id] || [], r = W.redo[p.id] || [];
@@ -131,7 +131,8 @@
       '<div class="row wrap cut-actions">' + btn('wv-play', '▶ Escuchar selección', 'secondary') + btn('wv-cut', '✂ Cortar (audio y video)', '') +
         (picked ? btn('wv-del-cut', '🗑 Eliminar corte', 'secondary', 'data-cut="' + esc(picked.id) + '" title="Quita este corte por completo (si está mal)"') : '') +
         (picked ? btn('wv-try', '▶ Probar', 'secondary', 'data-cut="' + esc(picked.id) + '" title="Escucha 1,5 s antes y después, sin el trozo cortado"') : '') +
-        (picked ? (picked.enabled === false ? btn('wv-toggle', '✂ Volver a cortar', 'secondary', 'data-cut="' + esc(picked.id) + '"') : btn('wv-toggle', '↶ Restaurar este corte', 'secondary', 'data-cut="' + esc(picked.id) + '"')) : '') +
+        (picked ? (picked.enabled === false ? btn('wv-toggle', picked.suggested ? '✂ Cortar esta sugerencia' : '✂ Volver a cortar', 'secondary', 'data-cut="' + esc(picked.id) + '"') : btn('wv-toggle', '↶ Restaurar este corte', 'secondary', 'data-cut="' + esc(picked.id) + '"')) : '') +
+        (picked && (Math.abs(picked.start - sel.start) > 0.01 || Math.abs(picked.end - sel.end) > 0.01) ? btn('wv-adjust', '↔ Ajustar el corte a A–B', '', 'data-cut="' + esc(picked.id) + '" title="Mueve los bordes del corte a la selección (la app aprende el margen)"') : '') +
         (cuts.length ? btn('wv-clear', 'Restaurar todos', 'secondary') : '') + '</div></div>';
   }
 
@@ -568,6 +569,12 @@
       const cuts = [...(p.cuts || []), { start: sel.start, end: sel.end, reason: 'Corte manual', auto: false, enabled: true }];
       delete W.picked[p.id];
       return save(p, cuts, '✂ Cortado ' + (sel.end - sel.start).toFixed(2).replace('.', ',') + ' s (audio y video)');
+    }
+    if (action === 'wv-adjust') {
+      if (sel.end - sel.start < 0.08) return api.toast('Selecciona al menos 0,08 s con A y B', true);
+      const id = target.dataset.cut;
+      const cuts = p.cuts.map(x => x.id === id ? { ...x, start: sel.start, end: sel.end, moved: true, enabled: true } : x);
+      return save(p, cuts, '↔ Corte ajustado: ' + sel.start.toFixed(2).replace('.', ',') + '–' + sel.end.toFixed(2).replace('.', ',') + ' s');
     }
     if (action === 'wv-toggle') {
       const id = target.dataset.cut;

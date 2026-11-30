@@ -681,7 +681,7 @@
       const camera = q('#dl-camera');
       if (!camera?.videoWidth || !stream.getAudioTracks().length) throw Error('La cámara y el micrófono deben estar listos');
       const s = section();
-      take = await call('take.begin', { id: S.project.id, sectionId: s.id });
+      take = await call('take.begin', { id: S.project.id, sectionId: s.id, mic: stream.getAudioTracks()[0]?.label || '' });
       sequence = 0; writeError = null; writes = Promise.resolve();
       // Lienzo cuadrado 1080 × 1080: solo recibe la imagen de la cámara (nunca el teleprompter).
       const canvas = document.createElement('canvas');

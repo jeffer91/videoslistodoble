@@ -444,3 +444,10 @@ details.dl-panel video,.dl-export video{width:100%;border-radius:12px;background
 #dc-v{width:100%;max-height:56vh;background:#000;border-radius:8px}
 .dc-clip-row{gap:8px;align-items:center;margin-top:8px}
 .dc-clip-row input{width:72px}
+
+/* Corte inteligente que aprende (v0.28) */
+.wave-edit-range.rv-cut-sug{background:repeating-linear-gradient(45deg,rgba(255,215,106,.35) 0 6px,rgba(255,215,106,.08) 6px 12px);outline:1px dashed #ffd76a;cursor:pointer}
+.rv-brain-row{gap:8px;margin:6px 0}
+.rv-brain-rules{margin:8px 0 10px 18px;padding:0;line-height:1.5}
+.rv-brain-acc{font-size:15px;margin:6px 0}
+.rv-brain-on{margin-right:auto;display:flex;gap:6px;align-items:center;font-size:13px}

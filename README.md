@@ -128,6 +128,17 @@ Este apartado sirve para documentales, historias y análisis de varios minutos g
    Debajo de la onda:
    - **Onda de voz (como en Mis récords)**: arrastra sobre la onda para elegir un tramo (o ajusta A y B), escúchalo y pulsa **✂ Cortar (audio y video)**. Los cortes salen en rojo; toca uno para restaurarlo. Hay zoom, y el video en vivo salta los cortes. «🎬 Resultado final» → **🎬 Montar la sección** muestra la sección montada (intro, imágenes animadas, narrador);
    - **Pistas de pantalla e imágenes**: bajo la onda, en el mismo eje de tiempo, la pista **Pantalla** muestra qué se ve en cada momento (solo yo, los dos, yo pequeño, solo imagen, yo + fondo) y la pista **Imágenes** qué foto sale. Toca un bloque para cambiar la distribución, el efecto o quitar la imagen; estíralo por los bordes, arrástralo para moverlo, pártelo en el cursor o quítalo. Arrastra una foto de la **🖼 Bandeja** a la pista (o tócala con un bloque elegido) para ponerla en ese momento. Deshacer y rehacer valen también para la pantalla;
+   - **🧠 Corte inteligente que aprende (v0.28)**: al abrir una parte grabada, la app **detecta y aplica los cortes sola**.
+     - **Qué busca**: pausas, respiraciones, muletillas («eeh», «mmm»), clics o ruidos, frases repetidas (por parecido de la onda) y lo que sobra al **inicio y final de la toma** (el clic, la respiración o el «ok» antes de hablar).
+     - **Cómo lo marca**: lo seguro va en rojo (se corta); lo dudoso va en **amarillo como sugerencia** (no se corta hasta que pulses «✓ Cortar»).
+     - **Cómo la corriges**:
+       - 🗑 o «✗ Dejarlo» = corte malo;
+       - «✓ Cortar» en una sugerencia = bueno;
+       - ✂ tus cortes = lo que faltó;
+       - **↔ Ajustar el corte a A–B** (eliges el corte, mueves A y B) = el margen que quieres antes y después de la voz.
+     - **Cuándo aprende**: al **✅ Aprobar** cada parte. La siguiente parte, o **🧠 Volver a detectar**, ya usa lo aprendido. Volver a detectar también aprende antes de lo que corregiste en esa parte.
+     - **🧠 Lo que aprendí**: muestra las reglas en palabras sencillas (por ejemplo «Corto las pausas desde 0,55 s», «Respiraciones: los dejo») y la **precisión** de las últimas partes. Desde ahí puedes apagarlo, olvidar un micrófono o **empezar de cero**.
+     - **Dónde aprende**: aprende **por micrófono** y todo se queda en tu PC (`Recursos/Directos/corte-inteligente.json`). La primera vez arranca solo con las partes ya aprobadas de tus proyectos anteriores; «Empezar de cero» lo evita.
    - **✂ Recorte y composición por forma (v0.27)**: cada foto o clip se recorta **a mano** (botón ✂ en la bandeja o **✂ Recortar** en el bloque) con un marco libre que mueves y estiras por las esquinas, o con los atajos **1:1**, **16:9** y **9:16 (TikTok)**. La forma del recorte decide la familia y tú eliges una de sus 3 composiciones:
      - **Cuadrada** (entre 4:5 y 5:4): *Yo + foto al lado*, *Foto grande + yo*, *Solo foto, con fondo*;
      - **Horizontal**: *Completa + yo pequeño*, *Solo foto*, *Foto + yo en franja*;
