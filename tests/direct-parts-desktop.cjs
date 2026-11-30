@@ -134,7 +134,7 @@ async function run() {
     await page.locator('.rv-seclist .rv-grp').getByText(/La historia de wayne rooney/i).waitFor();
     assert.equal(await page.locator('.rv-seclist button.rv-sub').count(), 3);
     await page.getByRole('button', { name: '✅ Aprobar y seguir' }).click();
-    await page.waitForFunction(() => window.DirectLong.state.project.sections[1].approved && !window.DirectLong.state.project.sections[2].approved);
+    await page.waitForFunction(() => window.DirectLong.state.project.sections[1].steps.limpiar && !window.DirectLong.state.project.sections[2].steps.limpiar);
     await page.waitForFunction(id => document.querySelector('.rv-seclist button.active')?.dataset.id === id, await page.evaluate(() => window.DirectLong.state.project.sections[2].id));
     await page.getByRole('button', { name: 'Video completo' }).click();
     await page.getByRole('button', { name: 'Ajuste fino' }).click();

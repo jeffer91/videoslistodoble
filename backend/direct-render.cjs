@@ -215,7 +215,7 @@ async function renderSegment(ctx, section, segment, index, output, outStart = nu
     // Ninguna imagen queda quieta: clip animado (lápiz, pintura, profundidad…) o movimiento de cámara.
     const span = Math.max(0.1, (segment.end ?? start + length) - (segment.start ?? start));
     const p0 = Math.min(1, Math.max(0, (start - (segment.start ?? start)) / span)), p1 = Math.min(1, p0 + length / span);
-    const clip = visual.clip ? null : motion.cached(root, image, segment.effect, span);
+    const clip = visual.clip ? null : motion.cached(root, image, segment.effect, span, motion.optionsOf(segment));
     let source;
     if (visual.clip) {
       // Clip de video: siempre sin sonido (solo se toma su imagen) y sin deformar.
@@ -544,6 +544,15 @@ async function exportProject(root, id, { quality = 'final', signal = new AbortCo
         if (r.sound && r.sound !== 'ninguno') ctx.sounds.push({ name: r.sound, at: sectionStart / FPS + r.outStart + 0.05, volume: 0.75 });
         funCount++;
       }
+      // Sonido de cada efecto de foto (lápiz rayando, tijera, cámara…), salvo si se silenció.
+      for (const l of section.layouts || []) {
+        const name = audio.EFFECT_SOUNDS[l.effect];
+        if (!name || l.mute || !l.imageId || !Layout.usesImage(l.layout) || !ranges.some(x => l.start >= x.start - 0.01 && l.start < x.end)) continue;
+        const at = sectionStart / FPS + Layout.mapTime(ranges, l.start);
+        const shown = Layout.mapTime(ranges, l.end) - Layout.mapTime(ranges, l.start);
+        const long = ['fx-lapiz', 'fx-colores', 'fx-proyector'].includes(name);
+        ctx.sounds.push({ name, at, length: long ? Math.max(0.5, Math.min(audio.SOUNDS[name].seconds, shown * 0.85)) : Math.min(audio.SOUNDS[name].seconds, Math.max(0.5, shown)), volume: long ? 0.42 : 0.55 });
+      }
       let local = 0;
       for (const [index, part] of parts.entries()) {
         step('Sección «' + section.title + '» · tramo ' + (index + 1) + ' de ' + parts.length);
@@ -644,4 +653,4 @@ async function exportProject(root, id, { quality = 'final', signal = new AbortCo
   }
 }
 
-module.exports = { backgroundFor, groupKey, exportProject, plan, chapterList, transitionImage, transitionBackground, renderTransition, renderSegment, renderEndscreen, renderAudio, QUALITY, safeName };
+module.exports = { visualFor, backgroundFor, groupKey, exportProject, plan, chapterList, transitionImage, transitionBackground, renderTransition, renderSegment, renderEndscreen, renderAudio, QUALITY, safeName };

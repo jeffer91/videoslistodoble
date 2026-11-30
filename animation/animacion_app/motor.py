@@ -192,6 +192,114 @@ def _pegar_tile(frame, tile, masc, x, y, f=1.0):
         reg[..., 3] = np.clip(oa * 255, 0, 255).astype(np.uint8)
 
 
+# ---------------------------------------------------------------------------
+# Lápiz realista (madera, facetas, virola, goma y sombra) — se dibuja una vez y se rota
+# ---------------------------------------------------------------------------
+
+_SPRITES = {}
+
+
+def _sprite_lapiz(cuerpo_bgr, punta_bgr, s, grafito=True):
+    """Lápiz horizontal con la punta a la izquierda. Devuelve (rgba float32 premultiplicado, ancla_x, ancla_y)."""
+    L = int(560 * s)
+    R = max(6, int(19 * s))                     # radio del cuerpo
+    pad = int(30 * s)
+    Wt, Ht = L + 2 * pad, 2 * R + 2 * pad
+    cy = Ht / 2.0
+    xs = np.arange(Wt, dtype=np.float32)[None, :].repeat(Ht, 0)
+    ys = np.arange(Ht, dtype=np.float32)[:, None].repeat(Wt, 1)
+    u = xs - pad                                  # distancia desde la punta
+    v = (ys - cy) / R                             # -1..1 a lo ancho
+    tip, cone, ferr0, ferr1 = 30 * s, 104 * s, 452 * s, 500 * s
+    end = (L if grafito else 470 * s)
+    # Contorno: cono (punta + madera) y cilindro.
+    half = np.where(u < cone, np.clip(u / cone, 0, 1), 1.0) * R
+    dentro = (u >= 0) & (u <= end) & (np.abs(ys - cy) <= half + 0.5)
+    alpha = np.clip(half + 0.5 - np.abs(ys - cy), 0, 1) * dentro
+    col = np.zeros((Ht, Wt, 3), np.float32)
+    # Sombreado cilíndrico (luz arriba) + facetas del hexágono.
+    luz = 0.62 + 0.38 * np.cos(np.clip(v, -1, 1) * 1.35 + 0.55)
+    faceta = np.where(np.abs(v) < 0.33, 1.06, np.where(v < 0, 1.13, 0.86))
+    cuerpo = np.array(cuerpo_bgr, np.float32)[None, None, :] * (luz * faceta)[..., None]
+    col[:] = cuerpo
+    # Brillo fino a lo largo.
+    brillo = np.exp(-((v + 0.55) / 0.08) ** 2) * 70
+    col += brillo[..., None] * (u >= cone)[..., None]
+    # Madera del cono con vetas.
+    madera = (np.array([132, 178, 222], np.float32)[None, None, :] * (0.82 + 0.18 * np.sin(u * 0.9 / max(s, 0.3) + v * 3.0))[..., None]
+              * (0.75 + 0.25 * luz)[..., None])
+    en_cono = (u < cone)[..., None]
+    col = np.where(en_cono, madera, col)
+    # Borde ondulado entre madera y pintura.
+    onda = cone + np.sin(v * 6.0) * 6 * s
+    col = np.where(((u >= cone - 2 * s) & (u < onda))[..., None], madera, col)
+    # Mina (grafito o color) en la punta.
+    mina = np.array(punta_bgr, np.float32)[None, None, :] * (0.65 + 0.35 * luz)[..., None]
+    col = np.where((u < tip)[..., None], mina, col)
+    if grafito:
+        # Virola metálica con anillos y goma rosa.
+        metal = 150 + 80 * np.cos(np.clip(v, -1, 1) * 1.5 + 0.4) + 18 * np.sin(u * 1.4 / max(s, 0.3))
+        metal = np.repeat(metal[..., None], 3, 2) * np.array([0.98, 1.0, 1.02], np.float32)
+        col = np.where(((u >= ferr0) & (u < ferr1))[..., None], metal, col)
+        goma = np.array([150, 140, 235], np.float32)[None, None, :] * (0.7 + 0.3 * luz)[..., None]
+        col = np.where((u >= ferr1)[..., None], goma, col)
+    else:
+        # Lápiz de color: extremo pintado más oscuro.
+        col = np.where((u >= end - 14 * s)[..., None], col * 0.72, col)
+    # Contorno fino.
+    borde = alpha - cv2.erode(alpha, np.ones((3, 3), np.uint8))
+    col = col * (1 - 0.55 * borde[..., None])
+    col = np.clip(col, 0, 255)
+    # Sombra suave sobre el papel (desplazada abajo-derecha).
+    sombra = cv2.GaussianBlur(alpha, (0, 0), max(2.0, 7 * s)) * 0.38
+    M = np.float32([[1, 0, 16 * s], [0, 1, 20 * s]])
+    sombra = cv2.warpAffine(sombra, M, (Wt, Ht))
+    a = alpha + sombra * (1 - alpha)
+    rgb_pm = col * alpha[..., None]                # la sombra es negra
+    rgba = np.dstack([rgb_pm, a * 255.0]).astype(np.float32)
+    return rgba, float(pad), float(cy)
+
+
+def _lapiz_rotado(tipo, s, ang_deg, cuerpo, punta):
+    """Sprite rotado (en caché por color y ángulo de 2°): (rgba premultiplicado, ancla x, ancla y, dirección)."""
+    ang = int(round(ang_deg / 2.0) * 2)
+    clave = (tipo, round(s, 3), ang, tuple(int(c) for c in cuerpo), tuple(int(c) for c in punta))
+    if clave not in _SPRITES:
+        base, ax, ay = _sprite_lapiz(cuerpo, punta, s, grafito=(tipo == "lapiz"))
+        h, w = base.shape[:2]
+        D = int(np.hypot(w, h)) + 4
+        M = cv2.getRotationMatrix2D((ax, ay), -ang, 1.0)   # ángulo en grados de pantalla (y hacia abajo)
+        M[0, 2] += D / 2.0 - ax
+        M[1, 2] += D / 2.0 - ay
+        rot = cv2.warpAffine(base, M, (D, D), flags=cv2.INTER_LINEAR)
+        a = np.deg2rad(ang)
+        if len(_SPRITES) > 400:
+            _SPRITES.clear()
+        _SPRITES[clave] = (rot, D / 2.0, D / 2.0, np.array([np.cos(a), np.sin(a)], np.float32))
+    return _SPRITES[clave]
+
+
+def _pegar_rgba(frame, rgba, x, y, f=1.0):
+    """Compone un sprite premultiplicado (float) sobre el fotograma BGR o BGRA."""
+    h, w = frame.shape[:2]
+    th, tw = rgba.shape[:2]
+    xa, ya = max(0, x), max(0, y)
+    xb, yb = min(w, x + tw), min(h, y + th)
+    if xa >= xb or ya >= yb:
+        return
+    t = rgba[ya - y:yb - y, xa - x:xb - x]
+    ta = t[..., 3] / 255.0 * f
+    reg = frame[ya:yb, xa:xb]
+    if frame.shape[2] == 3:
+        reg[:] = np.clip(t[..., :3] * f + reg.astype(np.float32) * (1 - ta[..., None]), 0, 255).astype(np.uint8)
+    else:
+        fa = reg[..., 3].astype(np.float32) / 255.0
+        oa = ta + fa * (1 - ta)
+        rgb = (t[..., :3] * f + reg[..., :3].astype(np.float32) * (fa * (1 - ta))[..., None]) / np.maximum(oa, 1e-4)[..., None]
+        reg[..., :3] = np.clip(rgb, 0, 255).astype(np.uint8)
+        reg[..., 3] = np.clip(oa * 255, 0, 255).astype(np.uint8)
+
+
 class _Pluma:
     """Dibuja progresivamente un recorrido sobre uno o varios lienzos de máscara."""
 
@@ -305,6 +413,9 @@ class Animador:
             self.pluma_sombra = _Pluma(self.rec_sombra, (rh, rw), max(1, int(round(1.4 * esc))), 3)
             self.k_nivel = (0.34, 0.32, 0.30)
             self.T3, self.soft3 = _barrido(rh, rw, rng)
+        elif cfg.estilo == "colores":
+            avisa("Preparando lápices de colores")
+            self._preparar_colores(rng)
         else:
             avisa("Preparando pincel")
             self.banda = max(24, int(round(80 * esc)))
@@ -357,15 +468,34 @@ class Animador:
         giro = float(np.clip(self.dir[0] / (14 * self.esc), -1, 1)) * 11.0
         ang = -52.0 + giro
         col = (60, 60, 60)
+        r = _suave(retiro)
+        if tipo == "lapiz":
+            # Lápiz de grafito realista, grande y con sombra.
+            spr, ax, ay, d = _lapiz_rotado("lapiz", self.esc * 1.15, ang, (40, 196, 246), (70, 68, 72))
+            x += d[0] * 620 * self.esc * r
+            y += d[1] * 620 * self.esc * r
+            _pegar_rgba(full, spr, int(round(x - ax)), int(round(y - ay)), 1.0 - r)
+            return
         if tipo == "pincel":
             cy = int(np.clip(punta[1], 0, self.cr.shape[0] - 1))
             cx = int(np.clip(punta[0], 0, self.cr.shape[1] - 1))
             col = tuple(int(v) for v in self.cr[cy, cx])
         tile, masc, ax, ay, d = _tile_herramienta(tipo, self.esc, ang, col)
-        r = _suave(retiro)
         x += d[0] * 480 * self.esc * r
         y += d[1] * 480 * self.esc * r
         _pegar_tile(full, tile, masc, int(round(x)) - ax, int(round(y)) - ay, 1.0 - r)
+
+    def _lapiz_color(self, full, punta, color, ang, retiro=0.0):
+        """Un lápiz de color (cuerpo y mina del color de su zona) en la punta dada."""
+        if punta is None:
+            return
+        x0, y0, _, _ = self.roi
+        cuerpo = tuple(int(np.clip(c * 0.95 + 8, 0, 255)) for c in color)
+        spr, ax, ay, d = _lapiz_rotado("color", self.esc * 1.05, ang, cuerpo, color)
+        r = _suave(retiro)
+        x = float(punta[0] + x0) + d[0] * 620 * self.esc * r
+        y = float(punta[1] + y0) + d[1] * 620 * self.esc * r
+        _pegar_rgba(full, spr, int(round(x - ax)), int(round(y - ay)), 1.0 - r)
 
     # -------------------------------------------------------------- generación
     def cuadros(self):
@@ -400,6 +530,8 @@ class Animador:
 
         if cfg.estilo == "lapiz":
             yield from self._lapiz(ink_rgb, ink_a, emite)
+        elif cfg.estilo == "colores":
+            yield from self._colores(ink_rgb, ink_a, emite)
         else:
             yield from self._pintura(ink_rgb, ink_a, emite)
 
@@ -464,4 +596,70 @@ class Animador:
             full = self._frame(rgb, a)
             if f < nr:
                 self._herramienta(full, punta, "pincel", retiro=(f + 1) / nr)
+            yield emite("Color", full)
+
+
+    # --------------------------------------------------------- lápices de colores
+    def _preparar_colores(self, rng, k=4):
+        """Varios lápices a la vez: uno por color principal de la imagen, cada uno colorea su zona."""
+        esc = self.esc
+        rh, rw = self.ar.shape
+        dentro = self.ar > 0.3
+        px = self.cr[dentro].reshape(-1, 3).astype(np.float32)
+        if len(px) > 40000:
+            px = px[rng.choice(len(px), 40000, replace=False)]
+        k = int(max(2, min(k, len(px) // 50 or 2)))
+        crit = (cv2.TERM_CRITERIA_EPS + cv2.TERM_CRITERIA_MAX_ITER, 20, 1.0)
+        _, _, centros = cv2.kmeans(px, k, None, crit, 3, cv2.KMEANS_PP_CENTERS)
+        # Etiqueta de cada píxel (zona del color más cercano), suavizada.
+        lab = self.cr.reshape(-1, 3).astype(np.float32)
+        dist = ((lab[:, None, :] - centros[None, :, :]) ** 2).sum(-1)
+        etiquetas = dist.argmin(1).reshape(rh, rw)
+        self.colores, self.plumas_color, self.recs_color, self.zonas = [], [], [], []
+        sep = max(4, int(round(9 * esc)))
+        angulos = (35, 125, 60, 150, 15, 100)
+        for i in range(k):
+            zona = ((etiquetas == i) & dentro).astype(np.uint8) * 255
+            zona = cv2.morphologyEx(zona, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
+            if zona.sum() < 255 * 200:
+                continue
+            runs = rc.runs_hachurado(zona, angulos[i % len(angulos)], sep, esc)
+            if not runs:
+                continue
+            rec = rc.construir_recorrido(runs, True, esc)
+            self.recs_color.append(rec)
+            self.plumas_color.append(_Pluma(rec, (rh, rw), max(3, int(sep * 1.5))))
+            self.colores.append(tuple(int(c) for c in centros[i]))
+            self.zonas.append(zona.astype(np.float32) / 255.0)
+        # Grano de papel: el color de lápiz no tapa todo, deja textura.
+        g = rng.random((rh, rw)).astype(np.float32)
+        self.grano = 0.72 + 0.28 * cv2.GaussianBlur(g, (0, 0), 1.0)
+        self.angs = [-52.0 + 14 * ((j % 3) - 1) for j in range(len(self.plumas_color))]
+
+    def _colores(self, ink_rgb, ink_a, emite):
+        # fase 2: todos los lápices de colores a la vez, cada uno en su zona
+        for f in range(self.n2):
+            t = (f + 1) / self.n2
+            m = np.zeros(self.ar.shape, np.float32)
+            for pl, rec in zip(self.plumas_color, self.recs_color):
+                pl.hasta(rec.indice(t))
+                m = np.maximum(m, pl.lienzos[0].astype(np.float32) / 255.0)
+            m = cv2.GaussianBlur(m, (0, 0), max(1.0, 1.2 * self.esc)) * self.grano
+            c_rgb, c_a = self.col_pm * m[..., None], self.ar * m
+            rgb, a = self._sobre(ink_rgb, ink_a, c_rgb, c_a)
+            full = self._frame(rgb, a)
+            for j, (pl, col) in enumerate(zip(self.plumas_color, self.colores)):
+                self._lapiz_color(full, pl.punta(), col, self.angs[j])
+            yield emite("Colores", full)
+        # fase 3: se completa el color, se borra el contorno y los lápices se retiran
+        nr = max(1, min(int(0.7 * self.cfg.fps), self.n3))
+        puntas = [pl.punta() for pl in self.plumas_color]
+        for f in range(self.n3):
+            t = _suave((f + 1) / self.n3)
+            m = np.maximum(m, t)
+            rgb, a = self._sobre(ink_rgb * (1 - t), ink_a * (1 - t), self.col_pm * m[..., None], self.ar * m)
+            full = self._frame(rgb, a)
+            if f < nr:
+                for j, (p, col) in enumerate(zip(puntas, self.colores)):
+                    self._lapiz_color(full, p, col, self.angs[j], retiro=(f + 1) / nr)
             yield emite("Color", full)

@@ -129,6 +129,27 @@ Sin Whisper instalado, el modo B funciona solo con el detector de voz y lo indic
 
 **Recorte manual y composiciones por forma (v0.27).** Cada bloque guarda su recorte normalizado `crop {x,y,w,h}` (0–1) y la imagen guarda uno por defecto (el primero que hace el usuario o el de la bandeja). `Layout.familyOf(ancho/alto)` da la familia: cuadrada entre 0,8 y 1,25, horizontal por encima y vertical por debajo. Hay 9 composiciones nuevas (`S1–S3`, `H1–H3`, `V1–V3`). `Layout.boxes(seg, conFoto, proporción)` coloca la foto con `fitBox`: la caja más grande con **la proporción exacta del recorte**, así la foto nunca se deforma ni se vuelve a recortar. El presentador puede ser rectangular (`w × h`, en «Pantalla dividida»). En el render, `graphics.cropped` recorta con sharp antes del movimiento (zoompan o clip animado), `graphics.blurFill` hace el fondo desenfocado de «Vertical centrada» y la máscara del presentador usa `w × h`. La vista en vivo (DOM), el ajuste fino (canvas) y el MP4 usan la misma geometría. La intensidad (`suave/normal/fuerte`) cambia la amplitud del zoom: 8 %, 16 % o 30 %.
 
+**Aprobación por pasos (v0.30).** Cada parte guarda `steps: { limpiar, imagenes, extras }`; `approved` vale solo cuando los tres están aprobados (`syncApproved`).
+- **Aprobar**: `section.approve` acepta `step`; sin `step` aprueba los tres. El corte inteligente aprende solo al aprobar Limpiar.
+- **Quitar el ✅**: `updateSection` compara antes y después y quita la aprobación del paso dueño de cada campo:
+  - `cuts` → Limpiar;
+  - `layouts` → Imágenes;
+  - `reactions`, `ctas`, `ctaOff` → Extras.
+- **Migración**: un `approved` antiguo sin `steps` pasa a `steps.limpiar`.
+
+**Efectos de foto (v0.30).** Todos los hace el motor (Python + OpenCV, `animation/`).
+- **Lápiz realista**: `_sprite_lapiz` dibuja un sprite con facetas, madera, mina, virola, goma y sombra. Se rota en caché cada 2°.
+- **Lápices de colores**: el estilo `colores` (lo usa el efecto «pintura»):
+  - k-means de 4 colores;
+  - un recorrido de sombreado (`runs_hachurado`) por zona;
+  - un lápiz por zona del color de su centro, todos a la vez, con grano de papel.
+- **Efectos llamativos**: están en `animation/efectos.py`, cada uno con `prep_*` y `fx_*(ctx, t, segundos)`.
+  - Los que necesitan al jugador usan la máscara U²-Net, con una elipse central si no hay modelo: pegatina, foco, marcador, VAR y sale del marco.
+  - «Sale del marco» rellena el hueco del jugador (inpaint) para que no se vea dos veces.
+- **Caché**: los clips van en `Recursos/Directos/Animadas`, con clave por foto, efecto, duración y opciones (colores del duotono). `motion.preview` los prepara para el editor en vivo (`records://direct/anim/…`).
+- **Rotación**: `nextEffect` en `direct-wave.js`.
+- **Sonidos**: se sintetizan con FFmpeg (`fx-*` en `direct-audio.cjs`, `EFFECT_SOUNDS`). Se mezclan al inicio de cada foto. Los de dibujo y el proyector duran el 85 % de la foto. `layout.mute` los silencia.
+
 **Corte inteligente que aprende (v0.28).** Lo hace `backend/direct-learn.cjs`, sin red ni modelos externos: aprende la app en el PC, no un servicio.
 - **Medición**: sobre los niveles de la banda de voz (cada 10 ms) se calcula la envolvente, el suelo de ruido y el nivel de la voz. Con doble umbral salen los tramos con sonido.
 - **Habla real**: un tramo de 0,45 s o más que llega cerca del nivel de la voz. Lo anterior al primero es «inicio» y lo posterior al último, «final».

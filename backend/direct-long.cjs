@@ -20,6 +20,7 @@ const { createYouTube } = require('./direct-youtube.cjs');
 const auto = require('./direct-auto.cjs');
 const Layout = require('../renderer/direct-layout.js');
 const learner = require('./direct-learn.cjs');
+const motion = require('./direct-motion.cjs');
 const library = require('./direct-library.cjs');
 const rhythm = require('./direct-rhythm.cjs');
 const fun = require('./direct-fun.cjs');
@@ -495,6 +496,20 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
     },
     'image.remove': data => directStore.removeImage(root, data),
     'image.crop': data => directStore.setImageCrop(root, data),
+    /**
+     * El efecto real de una foto para verlo en el editor en vivo (lápiz dibujando, pegatina…).
+     * Se prepara una vez y queda en caché: lo usan también la vista previa y la exportación.
+     */
+    'motion.preview': async ({ id, sectionId, start }) => {
+      const project = directStore.read(root, id);
+      const section = project.sections.find(s => s.id === sectionId);
+      const layout = section?.layouts.find(l => Math.abs(l.start - Number(start)) < 0.02);
+      if (!layout || !motion.ANIMATED.has(layout.effect) || !animation) return null;
+      const visual = await render.visualFor(root, project, layout);
+      if (!visual || visual.clip) return null;
+      const file = await motion.animate(root, visual.still, layout.effect, layout.end - layout.start, animation, { media, opts: motion.optionsOf(layout) });
+      return file ? { url: 'records://direct/anim/' + path.basename(file), effect: layout.effect, start: layout.start } : null;
+    },
     'image.duplicate': data => directStore.duplicateImage(root, data),
     // Clips de video: se elige el video y luego los tramos (≤ 4 s, sin sonido).
     'video.import': async ({ id, file }) => {
@@ -758,7 +773,8 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
     },
     'section.approve': async data => {
       const project = directStore.approveSection(root, data);
-      if (data.approved !== false) {
+      // El corte inteligente aprende al aprobar la limpieza.
+      if (data.approved !== false && (!data.step || data.step === 'limpiar')) {
         const summary = await learnFromApproval(data.id, data.sectionId).catch(() => null);
         if (summary) return { ...directStore.read(root, data.id), learned: summary };
       }
@@ -999,6 +1015,7 @@ function serve(root, request, url) {
   else if (kind === 'crest' && pieces.length === 1) file = require('./match.cjs').crestFile(root, pieces[0]);
   else if (kind === 'graphic' && pieces.length === 1 && /^[a-f0-9]{20}\.png$/.test(pieces[0])) file = path.join(graphics.cacheDir(root), pieces[0]);
   else if (kind === 'photo' && pieces.length === 1 && /^[a-f0-9-]{36}\.jpg$/.test(pieces[0])) file = path.join(library.dir(root), pieces[0]);
+  else if (kind === 'anim' && pieces.length === 1 && /^[a-f0-9]{24}\.mp4$/.test(pieces[0])) file = path.join(root, 'Recursos', 'Directos', 'Animadas', pieces[0]);
   else if (kind === 'thumb' && pieces.length === 1 && /^[a-f0-9]{24}\.jpg$/.test(pieces[0])) file = path.join(root, 'Recursos', 'Directos', 'Miniaturas', pieces[0]);
   else if (kind === 'sample' && pieces.length === 1 && /^[a-f0-9]{16}-[a-z]+\.(wav|m4a)$/.test(pieces[0])) file = path.join(root, 'Recursos', 'Directos', 'Muestras', pieces[0]);
   else if (kind === 'narrator' && pieces.length === 1 && /^[a-f0-9]{24}\.m4a$/.test(pieces[0])) file = narrator.fileFor(root, pieces[0].slice(0, 24));

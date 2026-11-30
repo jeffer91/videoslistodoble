@@ -347,7 +347,7 @@ function setEnabled(root, enabled) { const all = readAll(root); all.enabled = en
 async function bootstrap(root, projects, levelsOf, { mode = 'normal', limit = 40, onProgress = () => {} } = {}) {
   const all = readAll(root);
   const parts = [];
-  for (const project of projects) for (const s of project.sections || []) if (s.approved && s.take && (s.cuts || []).length) parts.push({ project, s });
+  for (const project of projects) for (const s of project.sections || []) if ((s.approved || s.steps?.limpiar) && s.take && (s.cuts || []).length) parts.push({ project, s });
   let done = 0;
   for (const { project, s } of parts.slice(-limit)) {
     onProgress({ done, total: Math.min(limit, parts.length) });

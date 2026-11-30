@@ -40,7 +40,9 @@
   const groups = () => project().sections.filter(s => !(s.part?.index > 0));
   const partsOf = first => project().sections.filter(s => groupKey(s) === groupKey(first));
   /** Subsección (o sección sin partes) que se edita: la elegida o la primera grabada sin aprobar. */
-  const cur = () => { const all = project().sections; return all.find(x => x.id === R.sec) || all.find(x => x.take && !x.approved) || all.find(x => x.take) || all[0]; };
+  const stepOk = (x, k = R.tab) => Boolean(x?.steps?.[k]);
+  const cur = () => { const all = project().sections; return all.find(x => x.id === R.sec) || all.find(x => x.take && !stepOk(x)) || all.find(x => x.take) || all[0]; };
+  const STEP_NAME = { limpiar: 'Limpiar', imagenes: 'Imágenes', extras: 'Extras' };
   const currentGroup = () => { const c = cur(); return c ? partsOf(c)[0] : null; };
   const editingPart = () => cur();
   const labelOf = x => x.intro ? 'Intro' : x.part ? x.part.label : String(x.number).padStart(2, '0');
@@ -204,14 +206,18 @@
   function stateOf(x) {
     if (!x.take) return ['🎙', 'Falta grabar'];
     if (x.approved) return ['✅', 'Aprobada'];
-    return ['✏️', 'Por editar'];
+    return [stepOk(x) ? '☑️' : '✏️', 'Falta ' + ['limpiar', 'imagenes', 'extras'].filter(k => !stepOk(x, k)).map(k => STEP_NAME[k]).join(', ')];
   }
+  /** Marcas ✂ 🖼 ⭐ de una parte: verdes = paso aprobado. */
+  const marks = x => x.take ? '<span class="rv-marks">' + [['limpiar', '✂'], ['imagenes', '🖼'], ['extras', '⭐']].map(([k, i]) => '<i class="' + (stepOk(x, k) ? 'ok' : '') + '" title="' + STEP_NAME[k] + (stepOk(x, k) ? ' aprobado' : ' pendiente') + '">' + i + '</i>').join('') + '</span>' : '';
+  /** Partes grabadas en orden (para ◀ ▶). */
+  const takenParts = () => project().sections.filter(x => x.take);
 
   function sectionsHtml(modes = '') {
     const c = cur();
     if (!c) return '';
     R.sec = c.id;
-    const item = x => { const [icon, label] = stateOf(x); return '<li><button data-dl="rv-sec" data-id="' + esc(x.id) + '" class="' + (x.id === c.id ? 'active' : '') + (x.part ? ' rv-sub' : '') + '"><span class="rv-sec-icon">' + icon + '</span><span><strong>' + esc(labelOf(x) + ' · ' + titleOf(x)) + '</strong><small>' + esc(label) + '</small></span></button></li>'; };
+    const item = x => { const [icon, label] = stateOf(x); return '<li><button data-dl="rv-sec" data-id="' + esc(x.id) + '" class="' + (x.id === c.id ? 'active' : '') + (x.part ? ' rv-sub' : '') + '"><span class="rv-sec-icon">' + icon + '</span><span><strong>' + esc(labelOf(x) + ' · ' + titleOf(x)) + '</strong><small>' + esc(label) + '</small></span>' + marks(x) + '</button></li>'; };
     const gdur = g => R.timeline?.groups?.[groupKey(g)];
     const list = groups().map(g => {
       const parts = partsOf(g);
@@ -221,14 +227,15 @@
     const all = project().sections, done = all.filter(x => x.approved).length;
     const allDone = all.every(x => x.approved);
     // Barra única arriba: parte (abre la lista), pasos, reloj, ver, regrabar y aprobar.
-    const bar = '<div class="rv-topbar">' +
-      btn('rv-drawer', '☰ ' + labelOf(c) + ' · ' + titleOf(c) + ' ▾', 'secondary rv-drawer-btn', 'title="Ver todas las secciones (' + done + '/' + all.length + ' aprobadas)"') +
-      (c.take && !R.library ? '<nav class="rv-steps3">' + TABS.map(([id, t]) => '<button data-dl="rv-tab" data-tab="' + id + '" class="' + (R.tab === id ? 'active' : '') + '">' + t + '</button>').join('') + '</nav>' : '') +
+    const bar = '<div class="rv-topbar">' + btn('rv-prev', '◀', 'secondary rv-nav', 'title="Parte anterior" aria-label="Parte anterior"') +
+      btn('rv-drawer', '☰ ' + labelOf(c) + ' · ' + titleOf(c) + ' ▾', 'secondary rv-drawer-btn', 'title="Ver todas las secciones (' + done + '/' + all.length + ' aprobadas)"') + btn('rv-next', '▶', 'secondary rv-nav', 'title="Parte siguiente" aria-label="Parte siguiente"') +
+      (c.take && !R.library ? '<nav class="rv-steps3">' + TABS.map(([id, t]) => '<button data-dl="rv-tab" data-tab="' + id + '" class="' + (R.tab === id ? 'active' : '') + (stepOk(c, id) ? ' done' : '') + '">' + t + '</button>').join('') + '</nav>' : '') +
       clockHtml(c) +
       '<span class="rv-topbar-right">' +
       (c.take && !R.library ? '<span class="rv-views">' + btn('rv-view', '✂ En vivo', R.view === 'editar' ? 'active' : '', 'data-view="editar" aria-label="✂ Editar en vivo" title="Editar en vivo"') + btn('rv-view', '🎬 Final', R.view === 'resultado' ? 'active' : '', 'data-view="resultado" aria-label="🎬 Resultado final" title="El video ya montado (intro, imágenes animadas, narrador)"') + '</span>' +
         '<details class="rv-menu"><summary title="Volver a grabar">🎙</summary><div>' + btn('rv-rerecord', '🎙 Volver a grabar esta parte', 'secondary') + btn('rv-resume', '🎙 Regrabar desde aquí', 'secondary') + '</div></details>' : '') +
-      (!c.take ? '' : c.approved ? '<span class="rv-ok">✅ Aprobada</span>' + btn('rv-unapprove', '✏️ Editar de nuevo', 'secondary') : btn('rv-approve', '✅ Aprobar y seguir', 'rv-auto', R.busy ? 'disabled' : 'title="Queda lista para el video final y pasas a la siguiente"')) +
+      (!c.take || R.library ? '' : stepOk(c) ? '<span class="rv-ok">✅ ' + STEP_NAME[R.tab] + ' aprobado</span>' + btn('rv-unapprove', '✏️ Editar de nuevo', 'secondary') :
+        btn('rv-approve', '✅ Aprobar', 'rv-auto', 'aria-label="✅ Aprobar y seguir" ' + (R.busy ? 'disabled' : 'title="Apruebas «' + STEP_NAME[R.tab] + '» de esta parte y pasas a la siguiente"'))) +
       '</span><div class="rv-status" id="rv-status">' + (R.busy ? statusHtml() : '') + '</div></div>';
     // Lista de secciones, intro/ending y exportar: solo cuando la abres.
     const drawer = R.drawer ? '<div class="rv-drawer"><div class="rv-drawer-head">' + modes + btn('rv-drawer', '✕', 'secondary', 'title="Cerrar"') + '</div><small>' + done + '/' + all.length + ' partes aprobadas</small><ol class="rv-seclist">' + list + '</ol>' + clipsBox() +
@@ -303,7 +310,7 @@
 
   /** Al abrir una parte grabada sin cortes, la app los detecta y aplica sola (una vez por toma). */
   function autoDetect(c) {
-    if (!c.take || c.approved || c.cutProposal || (c.cuts || []).some(x => x.auto) || R.autoTried[c.take.id] || R.busy) return '';
+    if (!c.take || stepOk(c, 'limpiar') || c.cutProposal || (c.cuts || []).some(x => x.auto) || R.autoTried[c.take.id] || R.busy) return '';
     R.autoTried[c.take.id] = true;
     setTimeout(async () => {
       try {
@@ -402,12 +409,24 @@
   }
 
   async function nextAfterApprove() {
-    // La siguiente parte grabada sin aprobar, en orden; si no queda, la primera pendiente.
+    // La siguiente parte grabada con este paso sin aprobar, en orden; si no queda, el paso siguiente.
     const list = project().sections;
     const at = list.findIndex(x => x.id === R.sec);
-    const pending = x => x.take && !x.approved && x.id !== R.sec;
-    const next = list.slice(at + 1).find(pending) || list.find(pending) || null;
-    R.tab = 'limpiar'; R.search = null;
+    const pending = x => x.take && !stepOk(x) && x.id !== R.sec;
+    let next = list.slice(at + 1).find(pending) || list.find(pending) || null;
+    R.search = null;
+    if (!next) {
+      const order = ['limpiar', 'imagenes', 'extras'];
+      const step = order.find(k => list.some(x => x.take && !stepOk(x, k)));
+      if (step) {
+        const done = R.tab;
+        R.tab = step;
+        next = list.find(x => x.take && !stepOk(x, step));
+        R.sec = next.id; R.view = 'editar';
+        api.render();
+        return api.toast('✅ Terminaste ' + STEP_NAME[done] + ' en todas las partes. Ahora: ' + STEP_NAME[step] + ', desde «' + titleOf(next) + '».');
+      }
+    }
     if (!next) {
       const missing = list.find(x => !x.take);
       if (missing) { R.sec = missing.id; api.render(); return api.toast('Aprobadas todas las partes grabadas. Falta grabar «' + titleOf(missing) + '».'); }
@@ -550,12 +569,18 @@
       return runSection(g.id, force);
     }
     if (action === 'rv-approve') {
-      const { learned, ...approved } = await api.call('section.approve', { id: p.id, sectionId: c.id, approved: true });
+      const { learned, ...approved } = await api.call('section.approve', { id: p.id, sectionId: c.id, approved: true, step: R.tab });
       S.project = approved;
-      api.toast('✅ «' + labelOf(c) + ' · ' + titleOf(c) + '» aprobada' + (learned ? ' · 🧠 aprendí de ' + (learned.good + learned.bad) + ' correcciones' : ''));
+      api.toast('✅ ' + STEP_NAME[R.tab] + ' de «' + labelOf(c) + ' · ' + titleOf(c) + '» aprobado' + (learned ? ' · 🧠 aprendí de ' + (learned.good + learned.bad) + ' correcciones' : ''));
       return nextAfterApprove();
     }
-    if (action === 'rv-unapprove') { S.project = await api.call('section.approve', { id: p.id, sectionId: c.id, approved: false }); return api.render(); }
+    if (action === 'rv-unapprove') { S.project = await api.call('section.approve', { id: p.id, sectionId: c.id, approved: false, step: R.tab }); return api.render(); }
+    if (action === 'rv-prev' || action === 'rv-next') {
+      const list = takenParts(), i = list.findIndex(x => x.id === c.id);
+      const to = list[(i + (action === 'rv-next' ? 1 : -1) + list.length) % list.length];
+      if (to) { R.sec = to.id; R.search = null; R.view = 'editar'; R.drawer = false; }
+      return api.render();
+    }
     if (action === 'rv-library') { R.drawer = false; R.library = !R.library; R.libPreview = null; R.clips = await api.call('clips.list').catch(() => R.clips); return api.render(); }
     if (action === 'rv-clip-play') { R.libPreview = target.dataset.clip; return api.render(); }
     if (action === 'rv-clip-add') {

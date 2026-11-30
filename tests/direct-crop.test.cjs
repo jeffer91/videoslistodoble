@@ -183,3 +183,93 @@ test('13 composiciones para elegir con foto (9 por forma + 4 en espejo), primero
   assert.ok(a.presenter.x < 960 && b.presenter.x > 960, 'En espejo el presentador pasa al otro lado');
   assert.equal(a.image.w, b.image.w);
 });
+
+test('aprobación por pasos: Limpiar, Imágenes y Extras; editar quita el ✅ de su paso; lo viejo cuenta como Limpiar', () => {
+  const root = tempRoot();
+  try {
+    const p = directStore.createProject(root, { title: 'Pasos' });
+    const project = directStore.importScript(root, { id: p.id, text: 'SECCIÓN 01 · UNO\n\nTexto.' });
+    const sid = project.sections[0].id;
+    // Una parte grabada (simulada).
+    const raw = directStore.read(root, p.id); raw.sections[0].take = { id: 't1', original: 'x.webm', duration: 10 }; directStore.write(root, raw);
+    let s = directStore.approveSection(root, { id: p.id, sectionId: sid, step: 'limpiar' }).sections[0];
+    assert.ok(s.steps.limpiar && !s.steps.imagenes && !s.approved, 'Solo Limpiar');
+    directStore.approveSection(root, { id: p.id, sectionId: sid, step: 'imagenes' });
+    s = directStore.approveSection(root, { id: p.id, sectionId: sid, step: 'extras' }).sections[0];
+    assert.ok(s.approved, 'Con los tres pasos queda lista');
+    s = directStore.updateSection(root, { id: p.id, sectionId: sid, patch: { layouts: [{ start: 0, end: 3, layout: 'S1', imageId: null }] } }).sections[0];
+    assert.ok(s.steps.limpiar && !s.steps.imagenes && s.steps.extras && !s.approved, 'Cambiar imágenes quita solo su ✅');
+    s = directStore.updateSection(root, { id: p.id, sectionId: sid, patch: { layouts: s.layouts } }).sections[0];
+    assert.ok(s.steps.limpiar, 'Guardar lo mismo no quita nada');
+    s = directStore.approveSection(root, { id: p.id, sectionId: sid, approved: false, step: 'limpiar' }).sections[0];
+    assert.ok(!s.steps.limpiar && s.steps.extras);
+    // Proyecto viejo: «approved» sin pasos = Limpiar aprobado.
+    const old = directStore.read(root, p.id); old.sections[0].approved = { at: 'x' }; delete old.sections[0].steps;
+    directStore.write(root, old);
+    s = directStore.read(root, p.id).sections[0];
+    assert.deepEqual(s.steps.limpiar, { at: 'x' });
+    assert.ok(!s.steps.imagenes && !s.approved, 'Imágenes y Extras quedan por revisar');
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+// ── Efectos nuevos del motor (si hay Python con OpenCV) ─────────────────────
+const ENGINE_PY = process.env.RECORDS_PYTHON || (process.platform === 'win32' ? 'python' : 'python3');
+const HAS_ENGINE = require('node:child_process').spawnSync(ENGINE_PY, ['-c', 'import cv2, numpy'], { encoding: 'utf8' }).status === 0;
+const WORKER = path.join(__dirname, '..', 'animation', 'worker.py');
+
+test('los 12 efectos nuevos y los lápices de colores crean su clip (y cambian con el tiempo)', { skip: !HAS_ENGINE && 'Sin Python + OpenCV', timeout: 600000 }, async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fx-'));
+  try {
+    const photo = path.join(dir, 'foto.png');
+    await sharp({ create: { width: 640, height: 480, channels: 3, background: '#2f8a3c' } })
+      .composite([{ input: Buffer.from('<svg width="640" height="480"><rect width="640" height="200" fill="#6fa8e0"/><circle cx="320" cy="150" r="60" fill="#d9a27a"/><rect x="250" y="210" width="140" height="230" fill="#d22"/></svg>') }]).png().toFile(photo);
+    const styles = ['pegatina', 'foco', 'marcador', 'periodico', 'polaroid', 'cromo', 'var', 'sale', 'duotono', 'pelicula', 'tinta', 'mosaico', 'colores'];
+    for (const style of styles) {
+      const out = path.join(dir, style + '.mp4');
+      await media.command(ENGINE_PY, [WORKER, photo, out, style, '2', media.toolPath('ffmpeg'), JSON.stringify({ focus: [0.5, 0.4], duo1: '#112244', duo2: '#ffcc00' })]);
+      const info = await media.probe(out);
+      assert.ok(info.duration >= 1.8, style + ' dura ' + info.duration);
+      // El primer y el último fotograma son distintos: hay animación.
+      const grab = async at => (await sharp(await frameAt(out, at, dir)).resize(32, 24).raw().toBuffer());
+      const a = await grab(0.05), b = await grab(info.duration - 0.1);
+      const diff = a.reduce((n, v, i) => n + Math.abs(v - b[i]), 0) / a.length;
+      assert.ok(diff > 4, style + ' cambia (' + diff.toFixed(1) + ')');
+    }
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+async function frameAt(file, at, dir) {
+  const out = path.join(dir, 'f-' + path.basename(file) + '-' + at.toFixed(2) + '.png');
+  await ffmpeg(['-ss', at.toFixed(3), '-i', file, '-frames:v', '1', out]);
+  return out;
+}
+
+test('sonidos de los efectos: existen, no salen en el catálogo y se mezclan salvo «sin sonido»', { timeout: 600000 }, async () => {
+  const audioLib = require('../backend/direct-audio.cjs');
+  for (const name of Object.values(audioLib.EFFECT_SOUNDS)) assert.ok(audioLib.SOUNDS[name], 'Sonido ' + name);
+  assert.ok(!audioLib.catalog().sounds.some(s => s.id.startsWith('fx-')), 'Los sonidos de efectos no se ofrecen como transición');
+  const root = tempRoot();
+  try {
+    const take = path.join(root, 'toma.webm');
+    await makeTake(take, 8);
+    const p = directStore.createProject(root, { title: 'Sonidos' });
+    const project = directStore.importScript(root, { id: p.id, text: 'SECCIÓN 01 · PRUEBA\n\nTexto.' });
+    const sec = project.sections[0];
+    const draft = await addTake(root, p.id, sec.id, take);
+    await directStore.commitTake(root, { id: p.id, takeId: draft.id });
+    const { image } = await directStore.saveImage(root, p.id, await sharp({ create: { width: 800, height: 450, channels: 3, background: '#335577' } }).png().toBuffer(), { name: 'F' });
+    directStore.saveSettings(root, { id: p.id, settings: { transitions: { enabled: false }, cta: { enabled: false, endscreen: false }, music: { enabled: false } } });
+    directStore.updateSection(root, { id: p.id, sectionId: sec.id, patch: { layouts: [
+      { start: 0.5, end: 3.5, layout: 'H2', imageId: image.id, effect: 'marcador' },
+      { start: 4.5, end: 7.5, layout: 'H2', imageId: image.id, effect: 'marcador', mute: true }] } });
+    assert.equal(directStore.read(root, p.id).sections[0].layouts.find(l => l.mute)?.mute, true);
+    await render.exportProject(root, p.id, { preview: true, send: () => {} });
+    const output = directStore.resolveFile(root, p.id, directStore.read(root, p.id).preview.file);
+    const band = async (from) => {
+      const r = await media.command(media.toolPath('ffmpeg'), ['-hide_banner', '-ss', String(from), '-t', '1.5', '-i', output, '-af', 'bandpass=f=1800:width_type=o:w=1,volumedetect', '-f', 'null', '-']);
+      return Number(/mean_volume: (-?[\d.]+)/.exec(r.stderr || '')?.[1] ?? -99);
+    };
+    const withSound = await band(0.8), muted = await band(4.8);
+    assert.ok(withSound > muted + 8, 'El plumón suena en la primera foto y no en la silenciada (' + withSound + ' / ' + muted + ' dB)');
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});

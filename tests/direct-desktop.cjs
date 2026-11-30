@@ -511,20 +511,32 @@ async function run() {
     await page.locator('#rv-video').waitFor({ timeout: 300000 });
     assert.ok(await page.evaluate(() => Boolean(window.DirectLong.state.project.sections[1].preview?.file)), 'Vista previa de la sección');
     await page.getByRole('button', { name: '✂ Editar en vivo' }).click();
-    // Aprobar solo esta parte y pasar sola a la siguiente parte grabada.
+    // Aprobar el paso «Limpiar» de esta parte y pasar sola a la siguiente parte grabada (en el mismo paso).
+    await page.locator('.rv-topbar [data-dl="rv-tab"][data-tab="limpiar"]').click();
     await page.getByRole('button', { name: '✅ Aprobar y seguir' }).click();
-    await page.waitForFunction(() => window.DirectLong.state.project.sections[1].approved);
+    await page.waitForFunction(() => window.DirectLong.state.project.sections[1].steps.limpiar && !window.DirectLong.state.project.sections[1].steps.imagenes);
+    assert.ok(await page.evaluate(() => !window.DirectLong.state.project.sections[1].approved), 'Falta aprobar Imágenes y Extras');
     // Al aprobar, la app aprendió de las correcciones de esta parte.
     assert.ok(await page.evaluate(async () => (await window.DirectLong.call('learn.status', { mic: window.DirectLong.state.project.sections[1].take.mic || '' })).parts >= 1), 'La app aprendió al aprobar');
-    const nextId = await page.evaluate(() => window.DirectLong.state.project.sections.slice(2).find(x => x.take && !x.approved)?.id);
+    const nextId = await page.evaluate(() => window.DirectLong.state.project.sections.slice(2).find(x => x.take && !x.steps.limpiar)?.id);
     await drawer();
     await page.waitForFunction(id => document.querySelector('.rv-seclist button.active')?.dataset.id === id, nextId);
-    assert.ok(await page.evaluate(() => !window.DirectLong.state.project.sections[2].approved), 'La siguiente sigue sin aprobar');
-    assert.match(await page.locator('.rv-seclist').innerText(), /✅/);
+    assert.ok(await page.evaluate(() => !window.DirectLong.state.project.sections[2].steps.limpiar), 'La siguiente sigue sin aprobar');
+    assert.equal(await page.locator('.rv-seclist button[data-id="' + secId + '"] .rv-marks i.ok').count(), 1, 'Marca ✂ verde en la parte aprobada');
+    // Cambiar algo de un paso aprobado le quita el ✅.
+    await page.evaluate(async id => { const D = window.DirectLong, s = D.state.project.sections.find(x => x.id === id); D.state.project = await D.call('section.approve', { id: D.state.project.id, sectionId: id, step: 'extras' }); }, secId);
+    await page.evaluate(async id => { const D = window.DirectLong, s = D.state.project.sections.find(x => x.id === id); D.state.project = await D.call('section.update', { id: D.state.project.id, sectionId: id, patch: { reactions: [] , ctas: [{ type: 'like', start: 1 }] } }); }, secId);
+    assert.ok(await page.evaluate(id => { const s = window.DirectLong.state.project.sections.find(x => x.id === id); return s.steps.limpiar && !s.steps.extras; }, secId), 'Editar Extras quita solo su ✅');
     // «Editar de nuevo» la desbloquea.
     await page.locator('.rv-seclist button[data-id="' + secId + '"]').click();
     await page.getByRole('button', { name: '✏️ Editar de nuevo' }).click();
-    await page.waitForFunction(() => !window.DirectLong.state.project.sections[1].approved);
+    await page.waitForFunction(() => !window.DirectLong.state.project.sections[1].steps.limpiar);
+    // ◀ ▶ recorren las partes grabadas sin aprobar.
+    const partBefore = await page.locator('.rv-topbar .rv-drawer-btn').innerText();
+    await page.locator('.rv-topbar [data-dl="rv-next"]').click();
+    await page.waitForFunction(t => document.querySelector('.rv-topbar .rv-drawer-btn').innerText !== t, partBefore);
+    await page.locator('.rv-topbar [data-dl="rv-prev"]').click();
+    await page.waitForFunction(t => document.querySelector('.rv-topbar .rv-drawer-btn').innerText === t, partBefore);
     // El editor detallado sigue en «Ajuste fino» (modo «Video completo»).
     await drawer();
     await page.getByRole('button', { name: 'Video completo' }).click();

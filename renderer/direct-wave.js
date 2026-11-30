@@ -36,7 +36,29 @@
   const ratioOf = (seg, image) => image ? L.cropRatio(image.width, image.height, seg.crop || image.crop) : null;
   const familyFor = (seg, image) => image ? L.familyOf(ratioOf(seg, image)) : null;
   const isClip = image => image?.kind === 'video' && image.clip;
-  const EFFECTS = [['in', 'Acercar'], ['out', 'Alejar'], ['pan', 'Paneo →'], ['pan-r', 'Paneo ←'], ['lapiz', 'Lápiz'], ['pintura', 'Pintura'], ['profundidad', 'Profundidad 2.5D'], ['destacado', 'Jugador destacado'], ['impacto', 'Impacto']];
+  const EFFECT_GROUPS = [
+    ['Movimiento', [['in', 'Acercar'], ['out', 'Alejar'], ['pan', 'Paneo →'], ['pan-r', 'Paneo ←']]],
+    ['Dibujo', [['lapiz', '✏️ Lápiz dibujando'], ['pintura', '🖍️ Lápices de colores']]],
+    ['Llamativos', [['pegatina', '✂️ Pegatina recortada'], ['foco', '🔦 Foco de estadio'], ['marcador', '⭕ Marcador de análisis'], ['periodico', '📰 Recorte de periódico'],
+      ['polaroid', '📸 Polaroid que se revela'], ['cromo', '🃏 Cromo de álbum'], ['var', '📺 Repetición VAR'], ['sale', '🧍 Sale del marco (3D)'],
+      ['duotono', '🎨 Duotono del club'], ['pelicula', '🎞️ Película antigua'], ['tinta', '🖋️ Tinta que se expande'], ['mosaico', '🧩 Mosaico que se arma'],
+      ['profundidad', 'Profundidad 2.5D'], ['destacado', 'Jugador destacado'], ['impacto', '💥 Impacto']]]];
+  const EFFECTS = EFFECT_GROUPS.flatMap(([, list]) => list);
+  const SOFT = ['in', 'out', 'pan', 'pan-r'], DRAWN = ['lapiz', 'pintura'];
+  const FANCY = EFFECTS.map(([k]) => k).filter(k => !SOFT.includes(k));
+  /**
+   * Efecto al soltar una foto: va variando solo. No repite los dos anteriores de la parte,
+   * mete uno llamativo más o menos cada tres fotos y nunca pone dos dibujos seguidos.
+   */
+  function nextEffect(p, at) {
+    const before = (p.layouts || []).filter(l => l.imageId && L.usesImage(l.layout) && l.start < at - 0.01).sort((a, b) => a.start - b.start).map(l => l.effect);
+    const recent = before.slice(-2), last = before.at(-1);
+    const fancyGap = before.length - before.map(e => FANCY.includes(e)).lastIndexOf(true) - 1;
+    const wantFancy = before.length ? fancyGap >= 2 : Math.random() < 0.34;
+    let pool = (wantFancy ? FANCY : SOFT).filter(e => !recent.includes(e) && !(DRAWN.includes(last) && DRAWN.includes(e)));
+    if (!pool.length) pool = SOFT.filter(e => e !== last);
+    return pool[Math.floor(Math.random() * pool.length)];
+  }
   const MIN = 0.5; // un tramo nunca dura menos de 15 fotogramas
   const withImage = l => DirectLayout.usesImage(l.layout) && l.imageId;
   const imageOf = id => S.project.images.find(i => i.id === id);
@@ -92,7 +114,7 @@
     W.partId = p.id;
     const src = D().fileUrl(p.take.master || p.take.original);
     W.seg = null;
-    return '<div class="rv-stage' + (W.comp ? ' comp' : '') + '" id="rv-stage"><div class="rv-st-bg" id="rv-st-bg"></div><div class="rv-st-blur" id="rv-st-blur"></div><div class="rv-st-img" id="rv-st-img"><div class="rv-st-crop"><img alt="" draggable="false"><video muted playsinline loop preload="auto" style="display:none"></video></div></div>' +
+    return '<div class="rv-stage' + (W.comp ? ' comp' : '') + '" id="rv-stage"><div class="rv-st-bg" id="rv-st-bg"></div><div class="rv-st-blur" id="rv-st-blur"></div><div class="rv-st-img" id="rv-st-img"><div class="rv-st-crop"><img alt="" draggable="false"><video muted playsinline loop preload="auto" style="display:none"></video></div><video class="rv-st-anim" muted playsinline preload="auto" style="display:none"></video></div>' +
       '<div class="rv-st-pres" id="rv-st-pres"><video id="rv-live" preload="metadata" playsinline src="' + src + '"></video></div><div class="rv-st-fun" id="rv-st-fun"></div><div class="rv-st-badge" id="rv-st-badge"></div></div>' +
       '<div class="rv-st-bar">' + btn('wv-play-v', '▶ Reproducir', '', 'id="rv-st-play" title="Reproducir (barra espaciadora)"') + btn('wv-pause', '⏸ Pausa', 'secondary', 'id="rv-st-pause" disabled title="Pausar (barra espaciadora)"') +
         btn('wv-stop', '⏹ Detener', 'secondary', 'id="rv-st-stop" title="Detener y volver al inicio de la parte"') + '<span id="rv-st-time">0:00</span>' +
@@ -179,9 +201,12 @@
       '<label>Intensidad <select id="wv-intensity">' + INTENSITY.map(([k, t]) => '<option value="' + k + '"' + ((b.intensity || 'normal') === k ? ' selected' : '') + '>' + t + '</option>').join('') + '</select></label>' +
       '<label>Empieza <input id="wv-b-start" type="number" step=".1" min="0" value="' + b.start.toFixed(1) + '"></label>' + btn('wv-nudge', '−0,5', 'secondary', 'data-edge="start" data-d="-0.5"') + btn('wv-nudge', '+0,5', 'secondary', 'data-edge="start" data-d="0.5"') + btn('wv-b-here', '⤓ aquí', 'secondary', 'data-edge="start" title="Empieza donde está el video"') +
       '<label>Termina <input id="wv-b-end" type="number" step=".1" min="0" value="' + b.end.toFixed(1) + '"></label>' + btn('wv-nudge', '−0,5', 'secondary', 'data-edge="end" data-d="-0.5"') + btn('wv-nudge', '+0,5', 'secondary', 'data-edge="end" data-d="0.5"') + btn('wv-b-here', '⤓ aquí', 'secondary', 'data-edge="end" title="Termina donde está el video"') +
-      '<label>Dura <input id="wv-b-len" type="number" step=".1" min="0.5" value="' + len.toFixed(1) + '"> s</label>' + btn('wv-split', '✂ Partir en el cursor', 'secondary') + '</div>' : '';
+      '<label>Dura <input id="wv-b-len" type="number" step=".1" min="0.5" value="' + len.toFixed(1) + '"> s</label>' + btn('wv-split', '✂ Partir en el cursor', 'secondary') +
+      btn('wv-mute', b.mute ? '🔇 Sin sonido' : '🔊 Con sonido', 'secondary', 'title="Sonido del efecto (lápiz rayando, tijera, cámara…)"') + '</div>' : '';
     return '<div class="rv-blkbar"><span class="rv-pgs">' + thumbs + '</span>' +
-      '<select id="wv-effect" title="Efecto">' + EFFECTS.map(([k, t]) => '<option value="' + k + '"' + (b.effect === k ? ' selected' : '') + '>' + t + '</option>').join('') + '</select>' +
+      '<select id="wv-effect" title="Efecto">' + EFFECT_GROUPS.map(([g, list]) => '<optgroup label="' + g + '">' + list.map(([k, t]) => '<option value="' + k + '"' + (b.effect === k ? ' selected' : '') + '>' + t + '</option>').join('') + '</optgroup>').join('') + '</select>' +
+      (b.effect === 'duotono' ? '<label class="rv-duo" title="Colores del club">🎨 <input type="color" id="wv-duo1" value="' + esc(b.duo1 || '#0a1c5a') + '"><input type="color" id="wv-duo2" value="' + esc(b.duo2 || '#f5c83c') + '"></label>' : '') +
+      ((DRAWN.includes(b.effect) && len < 4) ? '<span class="warn" title="El dibujo se ve mejor con 4 s o más">✏️ alárgala a 4 s</span>' : '') +
       btn('wv-crop', '✂ Recortar', 'secondary', 'title="Recorta a mano"') + btn('wv-more', W.more ? '⋯ Menos' : '⋯', 'secondary', 'title="Intensidad, tiempos exactos y partir"') +
       btn('wv-del', '🗑', 'secondary', 'title="Quitar esta foto (Supr)" aria-label="Quitar esta foto"') +
       (len > 5 ? '<span class="warn" id="wv-long" title="Más de 5 s con la misma imagen puede cansar">⚠ ' + s1(len) + ' s</span>' : '') +
@@ -215,11 +240,11 @@
       const want = isClip(image) ? Math.min(4, image.duration || 4) : 4;
       const start = Math.max(target.start, Math.min(t - want / 2, target.end - want)), end = Math.min(target.end, start + want);
       if (end - start < MIN) return api.toast('No cabe aquí: elige otro momento', true);
-      list.splice(segs.indexOf(at), 1, ...[target.start < start - 0.01 ? { ...target, end: start } : null, { layout: first, start, end, imageId, effect: 'in', intensity: 'normal', source: 'manual', side: 'left', corner: 'br', scale: 1 }, end < target.end - 0.01 ? { ...target, start: end } : null].filter(Boolean));
+      list.splice(segs.indexOf(at), 1, ...[target.start < start - 0.01 ? { ...target, end: start } : null, { layout: first, start, end, imageId, effect: nextEffect(p, start), intensity: 'normal', source: 'manual', side: 'left', corner: 'br', scale: 1 }, end < target.end - 0.01 ? { ...target, start: end } : null].filter(Boolean));
       W.blk[p.id] = start;
     } else {
       const same = L.familyOfLayout(target.layout) === fam;
-      Object.assign(target, { imageId, source: 'manual', effect: target.effect || 'in', crop: null });
+      Object.assign(target, { imageId, source: 'manual', effect: target.effect || nextEffect(p, target.start), crop: null });
       // La forma de la foto manda: si es de otra familia se pone la primera composición de la suya.
       if (!same) target.layout = first;
       W.blk[p.id] = target.start;
@@ -285,7 +310,44 @@
     if (v && p) compose(p, v);
   }
 
-  const EFFECT_CLASS = { in: 'fx-in', out: 'fx-out', pan: 'fx-pan', 'pan-r': 'fx-panr', lapiz: 'fx-lapiz', pintura: 'fx-pintura', profundidad: 'fx-in', destacado: 'fx-destacado', impacto: 'fx-impacto' };
+  // Mientras se prepara el efecto real, una versión rápida (el dibujo empieza en papel en blanco).
+  const EFFECT_CLASS = { in: 'fx-in', out: 'fx-out', pan: 'fx-pan', 'pan-r': 'fx-panr', lapiz: 'fx-lapiz', pintura: 'fx-pintura', profundidad: 'fx-in', destacado: 'fx-destacado', impacto: 'fx-impacto',
+    tinta: 'fx-pintura', pelicula: 'fx-lapiz', duotono: 'fx-in', foco: 'fx-destacado', var: 'fx-impacto' };
+  const FX_SOUND = { lapiz: 'fx-lapiz', pintura: 'fx-colores', pegatina: 'fx-tijera', foco: 'fx-foco', marcador: 'fx-plumon', periodico: 'fx-papel', polaroid: 'fx-camara',
+    cromo: 'fx-carta', var: 'fx-tv', sale: 'fx-salida', duotono: 'whoosh', pelicula: 'fx-proyector', tinta: 'fx-gotas', mosaico: 'fx-fichas', impacto: 'impacto' };
+  W.sfx = W.sfx || {};
+  function playEffectSound(p, seg, t, v) {
+    const name = FX_SOUND[seg.effect];
+    const key = p.id + '|' + seg.start;
+    if (v.paused || !name || seg.mute || !seg.imageId || t - seg.start > 0.3) { if (v.paused) W.sfxPlaying?.pause(); return; }
+    if (W.sfxLast === key) return;
+    W.sfxLast = key;
+    const go = url => {
+      W.sfxPlaying?.pause();
+      const a = new Audio(url);
+      a.volume = ['fx-lapiz', 'fx-colores', 'fx-proyector'].includes(name) ? 0.35 : 0.5;
+      const stop = Math.max(0.5, (seg.end - seg.start) * 0.85);
+      a.addEventListener('timeupdate', () => { if (a.currentTime > stop) a.pause(); });
+      a.play().catch(() => {});
+      W.sfxPlaying = a;
+    };
+    if (W.sfx[name]) return go(W.sfx[name]);
+    api.call('audio.sample', { kind: 'sfx', name }).then(url => { W.sfx[name] = url; if (W.sfxLast === key) go(url); }).catch(() => {});
+  }
+  /** Efecto real (clip del motor) para la vista en vivo: se pide una vez por foto/efecto/duración. */
+  W.anim = W.anim || {};
+  const animKey = (p, seg, image) => [p.id, seg.start.toFixed(2), seg.end.toFixed(2), seg.effect, seg.imageId, JSON.stringify(seg.crop || image.crop || null), seg.duo1 || '', seg.duo2 || ''].join('|');
+  function wantAnim(p, seg, image) {
+    if (!FANCY.includes(seg.effect) || isClip(image)) return null;
+    const key = animKey(p, seg, image);
+    if (!(key in W.anim)) {
+      W.anim[key] = 'loading';
+      api.call('motion.preview', { id: S.project.id, sectionId: p.id, start: seg.start })
+        .then(r => { W.anim[key] = r?.url || null; W.seg = null; if (live() && part()) tick(); })
+        .catch(() => { W.anim[key] = null; });
+    }
+    return W.anim[key];
+  }
   const pct = (v, of) => (100 * v / of) + '%';
   function background(style) {
     const key = style || '';
@@ -341,6 +403,15 @@
         Object.assign(inner.style, { width: (100 / crop.w) + '%', height: (100 / crop.h) + '%', left: (-100 * crop.x / crop.w) + '%', top: (-100 * crop.y / crop.h) + '%' });
         const src = D().fileUrl(image.file);
         if (img.getAttribute('src') !== src) img.setAttribute('src', src);
+        // Con el efecto real listo, se ve ese clip (p. ej. el lápiz dibujando de verdad).
+        const animEl = imgBox.querySelector('.rv-st-anim');
+        const anim = wantAnim(p, seg, image);
+        imgBox.classList.toggle('rv-st-loading', anim === 'loading');
+        imgBox.classList.toggle('rv-st-paper', DRAWN.includes(seg.effect));
+        if (anim && anim !== 'loading') {
+          if (animEl.getAttribute('src') !== anim) animEl.setAttribute('src', anim);
+          animEl.style.display = ''; animEl.dataset.start = seg.start;
+        } else { animEl.removeAttribute('src'); animEl.style.display = 'none'; }
         const fxEl = isClip(image) ? clipEl : img;
         if (isClip(image)) {
           const vsrc = D().fileUrl(image.clip);
@@ -354,6 +425,16 @@
       } else { imgBox.style.display = 'none'; clipEl.pause?.(); }
       const names = Object.fromEntries(EFFECTS);
       document.getElementById('rv-st-badge').textContent = LAY_NAME[box.layout] + (box.image && image ? ' · ' + (names[seg.effect] || 'Movimiento') : '') + (seg.punch > 1.01 ? ' · zoom a la cara' : '');
+    }
+    // Sonido del efecto al entrar en la foto mientras se reproduce (lápiz rayando, tijera…).
+    playEffectSound(p, seg, t, v);
+    // El efecto real sigue al video (también en pausa y al saltar).
+    const animEl = imgBox.querySelector('.rv-st-anim');
+    if (animEl?.getAttribute('src') && imgBox.style.display !== 'none') {
+      animEl.muted = true;
+      const want = Math.max(0, t - seg.start);
+      if (animEl.readyState > 0 && Math.abs(animEl.currentTime - want) > 0.25) animEl.currentTime = Math.min(want, (animEl.duration || 99) - 0.05);
+      if (v.paused && !animEl.paused) animEl.pause(); else if (!v.paused && animEl.paused) animEl.play().catch(() => {});
     }
     // El movimiento de la foto sigue al video (también en pausa y al saltar).
     const img = imageOf(seg.imageId) && isClip(imageOf(seg.imageId)) ? imgBox.querySelector('video') : imgBox.querySelector('img');
@@ -503,11 +584,11 @@
     if (drag.kind !== 'new' || drag.moved) refresh();
   });
   document.addEventListener('change', e => {
-    if (!['wv-effect', 'wv-intensity'].includes(e.target?.id) || !part()) return;
+    if (!['wv-effect', 'wv-intensity', 'wv-duo1', 'wv-duo2'].includes(e.target?.id) || !part()) return;
     const p = part(), b = pickedBlock(p);
     if (!b) return;
-    const key = e.target.id === 'wv-effect' ? 'effect' : 'intensity';
-    saveLayouts(p, (p.layouts || []).map(l => Math.abs(l.start - b.start) < 0.01 ? { ...l, [key]: e.target.value, source: 'manual' } : l), key === 'effect' ? 'Animación cambiada' : 'Intensidad: ' + e.target.value);
+    const key = { 'wv-effect': 'effect', 'wv-intensity': 'intensity', 'wv-duo1': 'duo1', 'wv-duo2': 'duo2' }[e.target.id];
+    saveLayouts(p, (p.layouts || []).map(l => Math.abs(l.start - b.start) < 0.01 ? { ...l, [key]: e.target.value, source: 'manual' } : l), key === 'effect' ? 'Efecto: ' + (EFFECTS.find(([k]) => k === e.target.value)?.[1] || e.target.value) : key === 'intensity' ? 'Intensidad: ' + e.target.value : 'Colores del duotono');
   });
   document.addEventListener('change', e => {
     if (!['wv-b-start', 'wv-b-end', 'wv-b-len'].includes(e.target?.id) || !part() || W.rendering) return;
@@ -567,7 +648,7 @@
       return;
     }
     if (action === 'wv-more') { W.more = !W.more; return refresh(); }
-    if (['wv-lay', 'wv-noimg', 'wv-split', 'wv-del', 'wv-blk-close', 'wv-crop', 'wv-nudge', 'wv-b-here'].includes(action)) return blockAction(p, action, target);
+    if (['wv-lay', 'wv-noimg', 'wv-split', 'wv-del', 'wv-blk-close', 'wv-crop', 'wv-nudge', 'wv-b-here', 'wv-mute'].includes(action)) return blockAction(p, action, target);
     if (action === 'wv-crop-img') return cropImage(target.dataset.image);
     if (action === 'wv-video') return videoClips(p);
     if (action === 'wv-play-v') { if (v) { W.playSel = false; W.stopAt = null; v.play().catch(() => {}); } return tick(); }
@@ -640,6 +721,7 @@
     if (action === 'wv-nudge') { const d = Number(target.dataset.d) || 0; return setBlockTime(p, b, target.dataset.edge === 'start' ? { start: b.start + d } : { end: b.end + d }); }
     if (action === 'wv-b-here') { const t = live()?.currentTime ?? 0; return setBlockTime(p, b, target.dataset.edge === 'start' ? { start: t } : { end: t }); }
     if (action === 'wv-crop') return cropBlock(p, b);
+    if (action === 'wv-mute') return saveLayouts(p, (p.layouts || []).map(l => Math.abs(l.start - b.start) < 0.01 ? { ...l, mute: !b.mute } : l), b.mute ? '🔊 Efecto con sonido' : '🔇 Efecto sin sonido');
     if (action === 'wv-noimg') { Object.assign(seg, { imageId: null, layout: 'A', source: 'manual' }); return saveLayouts(p, list, 'Imagen quitada: se ve solo al presentador'); }
     if (action === 'wv-split') {
       const t = live()?.currentTime ?? (seg.start + seg.end) / 2;

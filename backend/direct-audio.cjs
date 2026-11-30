@@ -35,7 +35,21 @@ const SOUNDS = {
   rasguno: { label: 'Rasguño de disco', seconds: 0.8, fun: true },
   trombon: { label: 'Trombón triste', seconds: 2.6, fun: true },
   pop: { label: 'Pop', seconds: 0.35, fun: true },
-  tambor: { label: 'Ba-dum-tss', seconds: 1.6, fun: true }
+  tambor: { label: 'Ba-dum-tss', seconds: 1.6, fun: true },
+  // Sonidos de los efectos de las fotos (se ponen solos al aplicar el efecto).
+  'fx-lapiz': { label: 'Lápiz rayando', seconds: 8, fx: true },
+  'fx-colores': { label: 'Lápices de colores', seconds: 8, fx: true },
+  'fx-tijera': { label: 'Tijera y pegatina', seconds: 2.4, fx: true },
+  'fx-foco': { label: 'Foco que se enciende', seconds: 2.6, fx: true },
+  'fx-plumon': { label: 'Plumón rayando', seconds: 2.2, fx: true },
+  'fx-papel': { label: 'Papel y cinta', seconds: 1.6, fx: true },
+  'fx-camara': { label: 'Cámara instantánea', seconds: 1.8, fx: true },
+  'fx-carta': { label: 'Carta que gira y brilla', seconds: 2, fx: true },
+  'fx-tv': { label: 'Pitido de repetición', seconds: 1.6, fx: true },
+  'fx-salida': { label: 'Salto 3D', seconds: 1.3, fx: true },
+  'fx-proyector': { label: 'Proyector antiguo', seconds: 6, fx: true },
+  'fx-gotas': { label: 'Gotas de tinta', seconds: 1.8, fx: true },
+  'fx-fichas': { label: 'Fichas que encajan', seconds: 2, fx: true }
 };
 
 const f = x => x.toFixed(3);
@@ -106,6 +120,33 @@ function soundGraph(name, seconds) {
   }
   if (name === 'pop') return { expr: 'sin(2*PI*(1100-2200*t)*t)*exp(-26*t)*0.8', filter: 'highpass=f=200' };
   if (name === 'tambor') return { expr: '0.7*sin(2*PI*(160+90*exp(-30*t))*t)*exp(-12*t)+if(gt(t,0.17),0.7*sin(2*PI*(110+70*exp(-30*(t-0.17)))*(t-0.17))*exp(-12*(t-0.17)),0)+if(gt(t,0.4),(random(1)*2-1)*exp(-2.6*(t-0.4))*0.45,0)', filter: 'aecho=0.6:0.4:30:0.15' };
+  // ── Efectos de las fotos ──
+  // Lápiz: trazos de grafito (ruido agudo) que van y vienen a ritmo irregular.
+  if (name === 'fx-lapiz') return { expr: '(random(1)*2-1)*(0.25+0.75*pow(abs(sin(2*PI*(2.7+0.9*sin(2*PI*0.31*t))*t)),2.5))*(0.8+0.2*sin(2*PI*0.17*t))*min(1,t/0.05)', filter: 'highpass=f=1900,lowpass=f=7500,equalizer=f=3800:t=q:w=1.5:g=6' };
+  // Lápices de colores: más suaves y cerosos, varios a la vez (dos ritmos superpuestos).
+  if (name === 'fx-colores') return { expr: '((random(1)*2-1)*pow(abs(sin(2*PI*2.2*t)),2)*0.6+(random(2)*2-1)*pow(abs(sin(2*PI*3.3*t+1.3)),2)*0.5+(random(3)*2-1)*pow(abs(sin(2*PI*1.6*t+2.1)),2)*0.4)*min(1,t/0.05)', filter: 'highpass=f=900,lowpass=f=4200,equalizer=f=2200:t=q:w=1.4:g=4' };
+  // Tijera: cuatro cortes metálicos y la pegatina que se despega al final.
+  if (name === 'fx-tijera') return { expr: 'st(0,mod(t,0.32));if(lt(t,1.3),((random(1)*2-1)*0.7+sin(2*PI*3400*ld(0))*0.5)*exp(-55*ld(0)),0)+if(gt(t,1.5),(random(2)*2-1)*sin(PI*min(1,(t-1.5)/0.6))*0.55,0)', filter: 'highpass=f=700,aecho=0.6:0.4:25:0.15' };
+  // Foco: golpe seco de interruptor de estadio y zumbido eléctrico que se queda.
+  if (name === 'fx-foco') return { expr: '0.9*sin(2*PI*(55+140*exp(-18*t))*t)*exp(-5*t)+(random(1)*2-1)*exp(-30*t)*0.6+if(gt(t,0.1),(sin(2*PI*100*t)*0.25+sin(2*PI*200*t)*0.12)*min(1,(t-0.1)/0.3)*min(1,(2.6-t)/0.6),0)', filter: 'lowpass=f=6000,aecho=0.8:0.7:120|260:0.35|0.2' };
+  // Plumón: chirrido de marcador sobre la pizarra (círculo y flecha).
+  if (name === 'fx-plumon') return { expr: '(sin(2*PI*(1300+260*sin(2*PI*5.5*t))*t)*0.35+(random(1)*2-1)*0.45)*pow(abs(sin(2*PI*1.1*t)),1.2)*min(1,t/0.03)', filter: 'bandpass=f=1800:width_type=o:w=2' };
+  // Papel: el recorte entra con roce de papel y dos tiras de cinta.
+  if (name === 'fx-papel') return { expr: '(random(1)*2-1)*(exp(-6*t)*0.8+if(gt(t,0.75),exp(-14*(t-0.75))*0.7,0)+if(gt(t,1.0),exp(-14*(t-1.0))*0.7,0))', filter: 'highpass=f=1200,lowpass=f=9000' };
+  // Cámara instantánea: obturador y el motor que expulsa la foto.
+  if (name === 'fx-camara') return { expr: '((random(1)*2-1)*exp(-90*t)+(random(2)*2-1)*if(gt(t,0.07),exp(-90*(t-0.07)),0))*0.9+if(gt(t,0.25)*lt(t,1.3),sin(2*PI*(150+20*sin(2*PI*30*t))*t)*0.25*min(1,(t-0.25)/0.05)*min(1,(1.3-t)/0.1),0)', filter: 'highpass=f=120,lowpass=f=8000' };
+  // Carta: giro (whoosh corto) y destello brillante.
+  if (name === 'fx-carta') return { expr: '(random(1)*2-1)*pow(sin(PI*min(1,t/0.55)),2)*0.7*lt(t,0.55)+if(gt(t,0.7),(sin(2*PI*2093*t)+0.6*sin(2*PI*2637*t)+0.4*sin(2*PI*3136*t))*exp(-3.5*(t-0.7))*0.25,0)', filter: 'highpass=f=400,aecho=0.7:0.5:50|90:0.3|0.2' };
+  // Repetición: dos pitidos de TV y un chasquido de interferencia.
+  if (name === 'fx-tv') return { expr: '(random(1)*2-1)*exp(-14*t)*0.7+if(gt(t,0.2)*lt(t,0.38),sin(2*PI*1000*t)*0.45,0)+if(gt(t,0.5)*lt(t,0.68),sin(2*PI*1000*t)*0.45,0)', filter: 'highpass=f=200,lowpass=f=7000' };
+  // Salto 3D: subida rápida y un «pop» al salir del marco.
+  if (name === 'fx-salida') return { expr: '(random(1)*2-1)*pow(min(1,t/0.45),2)*lt(t,0.45)*0.7+if(gt(t,0.45),sin(2*PI*(900-1600*(t-0.45))*(t-0.45))*exp(-14*(t-0.45))*0.8,0)', filter: 'highpass=f=250' };
+  // Proyector: traqueteo de la película (24 golpes por segundo) y zumbido del motor.
+  if (name === 'fx-proyector') return { expr: '((random(1)*2-1)*exp(-160*mod(t,0.0417))*0.5+sin(2*PI*48*t)*0.12+(random(2)*2-1)*0.05)*min(1,t/0.2)', filter: 'bandpass=f=1600:width_type=o:w=3,lowpass=f=6000' };
+  // Tinta: gotas que caen (tonos que suben rápido).
+  if (name === 'fx-gotas') return { expr: 'st(0,mod(t,0.42));sin(2*PI*(500+1800*ld(0))*ld(0))*exp(-30*ld(0))*0.7', filter: 'aecho=0.7:0.6:40|90:0.3|0.2' };
+  // Fichas: muchos golpecitos de madera que se van juntando.
+  if (name === 'fx-fichas') return { expr: 'st(0,mod(t,0.07+0.05*exp(-2*t)));(sin(2*PI*(700+300*random(1))*ld(0))*0.6+(random(2)*2-1)*0.3)*exp(-70*ld(0))*min(1,(2-t)/0.4)', filter: 'highpass=f=300,lowpass=f=6000' };
   if (name === 'clic') return { expr: '(sin(2*PI*1800*t)*0.6+sin(2*PI*2600*t)*0.3)*exp(-38*t)+(random(1)*2-1)*exp(-120*t)*0.4', filter: 'highpass=f=300,aecho=0.6:0.4:30:0.2' };
   // Música deportiva breve: golpe de metales con timbal.
   const stab = [N.D3, N.A3, N.D4, N.F4].map(n => '(' + tone(note(n), [1, 0.6, 0.4, 0.25, 0.15]) + ')').join('+');
@@ -187,8 +228,12 @@ function sting(root, seconds, media = require('./media.cjs')) {
 function catalog() {
   return {
     music: Object.entries(MUSIC).map(([id, v]) => ({ id, label: v.label, seconds: v.seconds, license: 'Original de la aplicación · uso libre en YouTube' })),
-    sounds: Object.entries(SOUNDS).map(([id, v]) => ({ id, label: v.label, seconds: v.seconds, license: 'Original de la aplicación · uso libre en YouTube' }))
+    sounds: Object.entries(SOUNDS).filter(([, v]) => !v.fx).map(([id, v]) => ({ id, label: v.label, seconds: v.seconds, license: 'Original de la aplicación · uso libre en YouTube' }))
   };
 }
 
-module.exports = { ensure, fileFor, sting, stingFile, stingExpression, catalog, musicExpression, soundGraph, MUSIC, SOUNDS, libraryDir };
+/** Sonido de cada efecto de foto y cuánto dura (los de dibujo acompañan todo el trazo). */
+const EFFECT_SOUNDS = { lapiz: 'fx-lapiz', pintura: 'fx-colores', pegatina: 'fx-tijera', foco: 'fx-foco', marcador: 'fx-plumon', periodico: 'fx-papel',
+  polaroid: 'fx-camara', cromo: 'fx-carta', var: 'fx-tv', sale: 'fx-salida', duotono: 'whoosh', pelicula: 'fx-proyector', tinta: 'fx-gotas', mosaico: 'fx-fichas', impacto: 'impacto' };
+
+module.exports = { EFFECT_SOUNDS, ensure, fileFor, sting, stingFile, stingExpression, catalog, musicExpression, soundGraph, MUSIC, SOUNDS, libraryDir };

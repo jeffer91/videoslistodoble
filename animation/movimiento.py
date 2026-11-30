@@ -16,7 +16,9 @@ FPS = 30
 LONG_SIDE = 1080
 CLASSIC = {"still", "in", "out", "pan"}
 LAYERED = {"profundidad", "destacado"}
-STYLES = CLASSIC | LAYERED | {"impacto"}
+import efectos  # efectos llamativos (pegatina, foco, VAR, polaroid…)
+
+STYLES = CLASSIC | LAYERED | {"impacto"} | efectos.STYLES
 LIGHT = (235, 248, 255)  # luz blanca cálida (BGR)
 
 
@@ -215,12 +217,21 @@ def render(source, destination, style, seconds, ffmpeg, options):
             style = "in"
         else:
             layers = (image, clean_plate(image, mask), mask, subject_center(mask))
+    fx = None
+    if style in efectos.STYLES:
+        mask = None
+        model = options.get("model")
+        if style in efectos.NEEDS_SUBJECT and model and Path(model).is_file():
+            mask = subject_mask(image, model, focus)
+        fx = efectos.prepare(style, image, size, mask, options)
     frames = max(1, int(round(seconds * FPS)))
     process = encoder(ffmpeg, destination, size)
     try:
         for index in range(frames):
             t = index / max(1, frames - 1)
-            if style == "profundidad":
+            if fx is not None:
+                frame = efectos.frame(fx, t, seconds)
+            elif style == "profundidad":
                 frame = depth(layers, size, t)
             elif style == "destacado":
                 frame = spotlight(layers, size, t, seconds)

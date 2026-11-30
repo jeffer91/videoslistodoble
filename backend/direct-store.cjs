@@ -21,7 +21,9 @@ const cleanCrop = c => { if (!c || typeof c !== 'object') return null; const r =
 const CORNERS = ['tl', 'tr', 'bl', 'br'];
 const SIDES = ['left', 'right'];
 // Movimiento de cada imagen (nunca quieta): simples con FFmpeg y animados con el motor de Shorts.
-const EFFECTS = ['in', 'out', 'pan', 'pan-r', 'lapiz', 'pintura', 'profundidad', 'destacado', 'impacto'];
+const EFFECTS = ['in', 'out', 'pan', 'pan-r', 'lapiz', 'pintura', 'profundidad', 'destacado', 'impacto',
+  'pegatina', 'foco', 'marcador', 'periodico', 'polaroid', 'cromo', 'var', 'sale', 'duotono', 'pelicula', 'tinta', 'mosaico'];
+const HEX = v => /^#[0-9a-f]{6}$/i.test(String(v || '')) ? String(v).toLowerCase() : null;
 const BACKGROUNDS = ['estadio', 'tunel', 'cesped', 'luces', 'grafico', 'movimiento'];
 const TRANSITION_STYLES = ['auto', ...BACKGROUNDS];
 const MOODS = ['epica', 'emotiva', 'tension', 'ambiental'];
@@ -73,7 +75,7 @@ function newSection(input = {}, index = 0) {
   return {
     id: uid(), number: Number.isFinite(Number(input.number)) ? Number(input.number) : index + 1,
     title, text: text(input.text, 200000), intro: input.intro === true,
-    take: null, transcript: null, layouts: [], imageIds: [], cuts: [], ctas: [], ctaOff: [], auto: null, reactions: [], voice: 'auto', approved: null, preview: null,
+    take: null, transcript: null, layouts: [], imageIds: [], cuts: [], ctas: [], ctaOff: [], auto: null, reactions: [], voice: 'auto', approved: null, steps: { limpiar: null, imagenes: null, extras: null }, preview: null,
     part: normalizePart(input.part),
     transition: defaultTransition(),
     audio: { musicId: null, mood: 'auto', volume: null }
@@ -127,15 +129,28 @@ function groupOf(project, sectionId) {
  * Aprobar una sección (con todas sus subsecciones): queda lista para el video
  * final y la edición automática ya no la toca. `approved: false` la desbloquea.
  */
-function approveSection(root, { id, sectionId, approved = true }) {
+function approveSection(root, { id, sectionId, approved = true, step = null }) {
   const project = read(root, id);
-  // Cada subsección se aprueba sola; la sección está lista cuando lo están todas sus partes.
+  // Cada subsección se aprueba sola, paso a paso (Limpiar, Imágenes, Extras).
   const target = project.sections.find(s => s.id === sectionId);
   if (!target) throw Error('No se encontró la parte');
   if (approved && !target.take) throw Error('Graba esta parte antes de aprobarla');
-  target.approved = approved ? { at: now() } : null;
+  const steps = step ? [pick(step, STEPS, 'limpiar')] : STEPS;
+  for (const k of steps) target.steps[k] = approved ? { at: now() } : null;
+  syncApproved(target);
   write(root, project);
   return project;
+}
+
+// ── Aprobación por pasos ─────────────────────────────────────────────────
+const STEPS = ['limpiar', 'imagenes', 'extras'];
+/** Qué cambios deshacen la aprobación de cada paso (si cambias algo aprobado, hay que revisarlo otra vez). */
+const STEP_FIELDS = { limpiar: ['cuts'], imagenes: ['layouts'], extras: ['reactions', 'ctas', 'ctaOff'] };
+/** La parte está lista para el video final cuando sus tres pasos están aprobados. */
+function syncApproved(s) {
+  s.steps ||= { limpiar: null, imagenes: null, extras: null };
+  const all = STEPS.every(k => s.steps[k]);
+  s.approved = all ? (s.approved || { at: STEPS.map(k => s.steps[k].at).sort().at(-1) }) : null;
 }
 
 function defaults() {
@@ -182,6 +197,9 @@ function read(root, id) {
     section.reactions ||= [];
     section.voice ||= 'auto';
     if (section.approved === undefined) section.approved = null;
+    // Antes había una sola aprobación: cuenta como «Limpiar» aprobado; Imágenes y Extras quedan por revisar.
+    if (!section.steps) section.steps = { limpiar: section.approved || null, imagenes: null, extras: null };
+    syncApproved(section);
     if (section.preview === undefined) section.preview = null;
     if (section.auto === undefined) section.auto = null;
     if (section.transition && !section.transition.image) section.transition.image = 'auto';
@@ -300,7 +318,8 @@ function normalizeLayouts(list, duration) {
     imageId: store.safeId(item.imageId) ? item.imageId : null, background: pick(item.background, ['', ...BACKGROUNDS], ''),
     zoom: item.zoom === false ? false : true, source: item.source === 'auto' ? 'auto' : 'manual', reason: text(item.reason, 160),
     effect: pick(item.effect, EFFECTS, 'in'), punch: clamp(item.punch, 1, 1.5, 1),
-    crop: cleanCrop(item.crop), intensity: pick(item.intensity, INTENSITIES, 'normal')
+    crop: cleanCrop(item.crop), intensity: pick(item.intensity, INTENSITIES, 'normal'),
+    ...(HEX(item.duo1) ? { duo1: HEX(item.duo1) } : {}), ...(HEX(item.duo2) ? { duo2: HEX(item.duo2) } : {}), ...(item.mute === true ? { mute: true } : {})
   })).filter(item => item.end - item.start >= FRAME * 15).sort((a, b) => a.start - b.start);
   for (let i = 1; i < items.length; i++) if (items[i].start < items[i - 1].end) items[i].start = items[i - 1].end;
   return items.filter(item => item.end - item.start >= FRAME * 15);
@@ -309,6 +328,7 @@ function normalizeLayouts(list, duration) {
 function updateSection(root, { id, sectionId, patch = {} }) {
   const project = read(root, id);
   const s = section(project, sectionId);
+  const before = Object.fromEntries(Object.values(STEP_FIELDS).flat().map(k => [k, JSON.stringify(s[k] ?? null)]));
   if (patch.title !== undefined) {
     // El título es de la sección: se aplica a todas sus subsecciones.
     s.title = text(patch.title, 140).trim() || s.title;
@@ -350,6 +370,10 @@ function updateSection(root, { id, sectionId, patch = {} }) {
     if (!s.take || patch.transcript?.takeId !== s.take.id) throw Error('La toma cambió. Vuelve a transcribir.');
     s.transcript = { takeId: s.take.id, words: normalizeWords(patch.transcript.words, s.take.duration), edited: true, engine: s.transcript?.engine || 'manual' };
   }
+  // Cambiar algo de un paso aprobado le quita el ✅ (para que no se olvide revisarlo).
+  s.steps ||= { limpiar: null, imagenes: null, extras: null };
+  for (const [k, fields] of Object.entries(STEP_FIELDS)) if (s.steps[k] && fields.some(f => JSON.stringify(s[f] ?? null) !== before[f])) s.steps[k] = null;
+  syncApproved(s);
   return write(root, project);
 }
 
@@ -587,6 +611,7 @@ async function commitTake(root, { id, takeId }, media = require('./media.cjs')) 
   const previous = target.take;
   // Una toma nueva deshace la aprobación de su sección (hay que revisarla otra vez).
   target.approved = null;
+  target.steps = { limpiar: null, imagenes: null, extras: null };
   target.take = { id: takeId, original: relative, master: null, duration: frame(info.duration), width: info.width, height: info.height,
     size: copied, recordedAt: draft.at, mic: draft.mic || '' };
   if (target.transcript?.takeId !== takeId) target.transcript = null;
@@ -1059,7 +1084,7 @@ module.exports = {
   approveSection, groupOf,
   EFFECTS, FUN_SOUNDS, normalizeReactions, importMemes, deleteMeme, memeFiles,
   splitParts, sameGroup,
-  setCutProposal, CUT_KINDS, setImageCrop, duplicateImage, importVideoSource, makeClip, VIDEO_EXT, CLIP_MAX, INTENSITIES, cleanCrop,
+  STEPS, setCutProposal, CUT_KINDS, setImageCrop, duplicateImage, importVideoSource, makeClip, VIDEO_EXT, CLIP_MAX, INTENSITIES, cleanCrop,
   DIR, LAYOUTS, BACKGROUNDS, MOODS, SOUNDS, SUB_STYLES, FRAME, frame,
   projectDir, resolveFile, listProjects, createProject, getProject, renameProject, deleteProject, write, read,
   importScript, updateSection, addSection, removeSection, moveSection, saveSettings, normalizeLayouts, normalizeWords, progress, summary,

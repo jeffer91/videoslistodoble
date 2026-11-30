@@ -128,6 +128,19 @@ Este apartado sirve para documentales, historias y análisis de varios minutos g
    Debajo de la onda:
    - **Onda de voz (como en Mis récords)**: arrastra sobre la onda para elegir un tramo (o ajusta A y B), escúchalo y pulsa **✂ Cortar (audio y video)**. Los cortes salen en rojo; toca uno para restaurarlo. Hay zoom, y el video en vivo salta los cortes. «🎬 Resultado final» → **🎬 Montar la sección** muestra la sección montada (intro, imágenes animadas, narrador);
    - **Pistas de pantalla e imágenes**: bajo la onda, en el mismo eje de tiempo, la pista **Pantalla** muestra qué se ve en cada momento (solo yo, los dos, yo pequeño, solo imagen, yo + fondo) y la pista **Imágenes** qué foto sale. Toca un bloque para cambiar la distribución, el efecto o quitar la imagen; estíralo por los bordes, arrástralo para moverlo, pártelo en el cursor o quítalo. Arrastra una foto de la **🖼 Bandeja** a la pista (o tócala con un bloque elegido) para ponerla en ese momento. Deshacer y rehacer valen también para la pantalla;
+   - **Aprobar paso a paso (v0.30)**
+     - **Cada parte tiene tres ✅**: Limpiar, Imágenes y Extras.
+     - **«✅ Aprobar»** aprueba el paso en el que estás y te lleva a la siguiente parte **en el mismo paso**. Al terminar un paso en todas las partes, pasa solo al siguiente paso.
+     - **Moverte**: ◀ ▶ recorren las partes. En la lista (☰), cada parte muestra sus marcas ✂ 🖼 ⭐ en verde (aprobado) o gris (pendiente).
+     - **Si cambias algo de un paso aprobado**, se le quita el ✅ para que lo revises otra vez. «✏️ Editar de nuevo» lo desaprueba a mano.
+     - **Lo aprobado antes** de esta versión cuenta como Limpiar aprobado.
+   - **Efectos de foto (v0.30)**
+     - **Lápiz dibujando**: un lápiz de grafito grande y realista (madera, virola, goma y sombra) traza el contorno, sombrea y al final aparece el color.
+     - **Lápices de colores** (antes «Pintura»): el lápiz de grafito dibuja el contorno y luego **varios lápices de colores a la vez**, cada uno del color de su zona, colorean la foto.
+     - **12 efectos llamativos nuevos**: pegatina recortada, foco de estadio, marcador de análisis, recorte de periódico, polaroid que se revela, cromo de álbum, repetición VAR, sale del marco (3D), duotono del club (eliges los dos colores), película antigua, tinta que se expande y mosaico que se arma.
+     - **El efecto va variando solo** al soltar cada foto: no repite los dos anteriores, mete uno llamativo más o menos cada tres fotos y nunca pone dos dibujos seguidos. Lo cambias cuando quieras.
+     - **En el editor en vivo se ve el efecto real**: la app lo prepara en segundo plano y, mientras tanto, muestra una versión rápida que empieza en papel en blanco.
+     - **Cada efecto trae su sonido**: lápiz rayando, lápices de colores, tijera, foco, plumón, papel, cámara, carta, pitido de TV, salto, proyector, gotas y fichas. «⋯ → 🔇» lo silencia en una foto.
    - **Edición compacta (v0.29)**: todo en una pantalla, sin bajar.
      - **Arriba, una sola barra**: la parte que editas (☰ abre la lista de secciones, la intro/ending, la biblioteca y «Video completo»), los pasos **1 · Limpiar / 2 · Imágenes / 3 · Extras**, el reloj, «En vivo / Final», 🎙 regrabar y **✅ Aprobar**.
      - **Centro**: el video en vivo y, a su lado, el panel del paso. En Imágenes ese panel es la **bandeja**, con pegar, examinar, buscar y clip.

@@ -549,3 +549,20 @@ details.dl-panel video,.dl-export video{width:100%;border-radius:12px;background
 .dl-card .dl-row{display:flex;flex-wrap:wrap;gap:8px;align-self:end}
 .dl-card .dl-row button{white-space:nowrap}
 .dl-card .dl-row .danger{margin-left:auto}
+.rv-marks{margin-left:auto;display:inline-flex;gap:2px;font-style:normal}
+.rv-marks i{font-style:normal;font-size:12px;opacity:.35;filter:grayscale(1)}
+.rv-marks i.ok{opacity:1;filter:none}
+.rv-seclist button{display:flex;align-items:center;gap:8px}
+.rv-steps3 button.done::after{content:' ✓';color:#7be3a5}
+/* Efecto real en el editor en vivo (v0.30) */
+.rv-st-img .rv-st-anim{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;z-index:2;background:#efe9dc}
+.rv-st-img.rv-st-paper{background:#efe9dc}
+.rv-st-img.rv-st-loading::after{content:'Preparando el efecto…';position:absolute;left:8px;bottom:8px;z-index:3;font-size:12px;padding:2px 8px;border-radius:6px;background:#000a;color:#fff}
+@keyframes fx-lapiz{0%{clip-path:inset(0 100% 0 0);filter:grayscale(1) contrast(1.8) brightness(1.25)}65%{clip-path:inset(0 0 0 0);filter:grayscale(1) contrast(1.5) brightness(1.15)}100%{clip-path:inset(0 0 0 0);filter:none}}
+@keyframes fx-pintura{0%{clip-path:circle(0% at 30% 40%);filter:saturate(1.6) contrast(1.2)}70%{clip-path:circle(80% at 50% 50%)}100%{clip-path:circle(100% at 50% 50%);filter:none}}
+#rv-wave .rv-duo{display:inline-flex;gap:3px;align-items:center}
+#rv-wave .rv-duo input{width:30px;height:26px;padding:0;border:0;background:none}
+.rv-topbar .rv-nav{padding:5px 8px;min-width:0}
+.rv-topbar .rv-drawer-btn{max-width:260px}
+#rv-wave .rv-blkbar #wv-effect{max-width:200px}
+@media (max-width:1500px){.rv-topbar .rv-clock>span:nth-child(2){display:none}.rv-topbar .rv-drawer-btn{max-width:190px}.rv-topbar .rv-steps3 button{padding:6px 9px}}
