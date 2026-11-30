@@ -128,6 +128,19 @@ Este apartado sirve para documentales, historias y análisis de varios minutos g
    Debajo de la onda:
    - **Onda de voz (como en Mis récords)**: arrastra sobre la onda para elegir un tramo (o ajusta A y B), escúchalo y pulsa **✂ Cortar (audio y video)**. Los cortes salen en rojo; toca uno para restaurarlo. Hay zoom, y el video en vivo salta los cortes. «🎬 Resultado final» → **🎬 Montar la sección** muestra la sección montada (intro, imágenes animadas, narrador);
    - **Pistas de pantalla e imágenes**: bajo la onda, en el mismo eje de tiempo, la pista **Pantalla** muestra qué se ve en cada momento (solo yo, los dos, yo pequeño, solo imagen, yo + fondo) y la pista **Imágenes** qué foto sale. Toca un bloque para cambiar la distribución, el efecto o quitar la imagen; estíralo por los bordes, arrástralo para moverlo, pártelo en el cursor o quítalo. Arrastra una foto de la **🖼 Bandeja** a la pista (o tócala con un bloque elegido) para ponerla en ese momento. Deshacer y rehacer valen también para la pantalla;
+   - **Edición compacta (v0.29)**: todo en una pantalla, sin bajar.
+     - **Arriba, una sola barra**: la parte que editas (☰ abre la lista de secciones, la intro/ending, la biblioteca y «Video completo»), los pasos **1 · Limpiar / 2 · Imágenes / 3 · Extras**, el reloj, «En vivo / Final», 🎙 regrabar y **✅ Aprobar**.
+     - **Centro**: el video en vivo y, a su lado, el panel del paso. En Imágenes ese panel es la **bandeja**, con pegar, examinar, buscar y clip.
+     - **Debajo**: la onda y **una sola pista de fotos**. Donde no hay fotos sales solo tú.
+     - **Cómo se usan las fotos**:
+       - arrastras una foto a la pista (o encima de otra para cambiarla);
+       - la estiras por los bordes o la mueves;
+       - la quitas con ✕ o con **Supr**.
+     - **Al tocar una foto de la pista** aparece una sola barra con:
+       - **13 composiciones en dibujos**: las 9 por forma más 4 en espejo, primero las que van con la forma de la foto;
+       - el efecto (al soltar ya lleva «Acercar»);
+       - ✂ Recortar;
+       - «⋯» con la intensidad, los tiempos exactos y partir.
    - **🧠 Corte inteligente que aprende (v0.28)**: al abrir una parte grabada, la app **detecta y aplica los cortes sola**.
      - **Qué busca**: pausas, respiraciones, muletillas («eeh», «mmm»), clics o ruidos, frases repetidas (por parecido de la onda) y lo que sobra al **inicio y final de la toma** (el clic, la respiración o el «ok» antes de hablar).
      - **Cómo lo marca**: lo seguro va en rojo (se corta); lo dudoso va en **amarillo como sugerencia** (no se corta hasta que pulses «✓ Cortar»).

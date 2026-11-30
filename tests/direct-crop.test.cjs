@@ -174,3 +174,12 @@ test('exportación: foto recortada en «Pantalla dividida», clip mudo en «Comp
     assert.ok(loud < -35, 'Sin sonido del clip (' + loud + ' dB a 440 Hz)');
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
+
+test('13 composiciones para elegir con foto (9 por forma + 4 en espejo), primero las de su forma', () => {
+  const list = Layout.choices('vertical');
+  assert.equal(list.length, 13);
+  assert.deepEqual(list.slice(0, 3).map(x => x.family), ['vertical', 'vertical', 'vertical']);
+  const a = Layout.boxes({ layout: 'S1' }, true, 1), b = Layout.boxes({ layout: 'S1', side: 'right' }, true, 1);
+  assert.ok(a.presenter.x < 960 && b.presenter.x > 960, 'En espejo el presentador pasa al otro lado');
+  assert.equal(a.image.w, b.image.w);
+});

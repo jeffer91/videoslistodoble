@@ -144,7 +144,10 @@ async function run() {
 
     // Edición con propuesta inteligente.
     // Edición sencilla: «Editar automáticamente» lo hace todo y deja una vista previa del video completo.
+    // La lista de secciones (y «Video completo») se abre desde la barra de arriba.
+    const drawer = async () => { if (!(await page.locator('.rv-drawer').count())) await page.locator('.rv-topbar [data-dl="rv-drawer"]').click(); await page.locator('.rv-drawer').waitFor(); };
     await page.getByRole('button', { name: '3 · Edición' }).click();
+    await drawer();
     await page.getByRole('button', { name: 'Video completo' }).click();
     await page.getByRole('button', { name: '✨ Editar automáticamente' }).click();
     await page.waitForFunction(() => document.querySelector('#rv-video') || !window.DirectReview.busy(), null, { timeout: 300000 });
@@ -194,11 +197,13 @@ async function run() {
     await page.getByRole('button', { name: '3 · Edición' }).click();
     await page.getByRole('button', { name: 'Por secciones' }).click();
     const secId = await page.evaluate(() => window.DirectLong.state.project.sections[1].id);
+    await drawer();
     await page.locator('.rv-seclist button[data-id="' + secId + '"]').click();
     assert.equal(await page.getByRole('button', { name: /✨ (Editar esta sección|Volver a editar sola)/ }).count(), 0, 'Sin edición automática');
     await page.getByRole('button', { name: '1 · ✂ Limpiar' }).waitFor();
     // (El modo «Video completo» de arriba la editó sola; aquí se empieza de cero, como una parte nueva.)
     await page.evaluate(async () => { const D = window.DirectLong, s = D.state.project.sections[1]; D.state.project = await D.call('section.update', { id: D.state.project.id, sectionId: s.id, patch: { layouts: [], cuts: [], reactions: [] } }); });
+    await drawer();
     await page.locator('.rv-seclist button[data-id="' + secId + '"]').click();
     // Editor de onda (como Mis récords): la onda se dibuja y se corta audio y video.
     await page.waitForFunction(() => document.querySelectorAll('#rv-wave svg rect').length > 20, null, { timeout: 60000 });
@@ -269,11 +274,12 @@ async function run() {
     }
     assert.ok(seeked, 'Tocar la onda mueve el video en vivo: ' + await page.evaluate(() => { const v = document.querySelector('#rv-live'); return v.currentTime + ' rs=' + v.readyState + ' dur=' + v.duration + ' seekable=' + v.seekable.length; }));
     // En «Limpiar» no se ven las pistas; la subsección empieza sin composición.
-    assert.equal(await page.locator('#rv-wave [data-track="lay"]').isVisible(), false);
+    assert.equal(await page.locator('#rv-wave [data-track="img"]').isVisible(), false);
     assert.equal(await page.evaluate(() => window.DirectLong.state.project.sections[1].layouts.length), 0, 'Nada se compone solo');
     // Paso 2: tres fotos propias (sin internet): Ctrl+V y «📋 Pegar».
-    await page.getByRole('button', { name: '2 · 🖼 Imágenes y pantalla' }).click();
-    await page.locator('#rv-wave [data-track="lay"]').waitFor();
+    await page.getByRole('button', { name: '2 · 🖼 Imágenes' }).click();
+    await page.locator('#rv-wave [data-track="img"]').waitFor();
+    assert.equal(await page.locator('.rv-sections, .rv-seclist').count(), 0, 'Solo se ve la parte que editas');
     const imagesOf = () => page.evaluate(() => window.DirectLong.state.project.sections[1].imageIds.length);
     for (const [i, [r, g, b]] of [[200, 40, 40], [40, 160, 60], [40, 70, 200]].entries()) {
       await app.evaluate(({ clipboard, nativeImage }, c) => {
@@ -282,16 +288,16 @@ async function run() {
         clipboard.writeImage(nativeImage.createFromBitmap(buf, { width: w, height: h }));
       }, [r, g, b]);
       const n = await imagesOf();
-      if (i === 0) { await page.locator('.rv-sec-head h2').click(); await page.keyboard.press('Control+V'); }
+      if (i === 0) { await page.locator('.rv-topbar').click({ position: { x: 5, y: 5 } }); await page.keyboard.press('Control+V'); }
       else await page.getByRole('button', { name: '📋 Pegar' }).click();
       await page.waitForFunction(k => window.DirectLong.state.project.sections[1].imageIds.length === k + 1, n, { timeout: 30000 });
     }
-    assert.equal(await page.locator('#rv-wave .rv-tray-img').count() >= 3, true, 'Las fotos están en la bandeja');
+    assert.equal(await page.locator('#rv-panel .rv-tray-img').count() >= 3, true, 'Las fotos están en la bandeja');
     const layOf = () => page.evaluate(() => window.DirectLong.state.project.sections[1].layouts.map(l => ({ start: l.start, end: l.end, layout: l.layout, imageId: l.imageId })));
     // Arrastrar la primera foto (horizontal) a la pista crea un bloque «Completa + yo pequeño» y queda elegido.
     {
-      await center('#rv-wave .rv-tray');
-      const t0 = await page.locator('#rv-wave .rv-tray-img').first().boundingBox();
+      await center('#rv-stage');
+      const t0 = await page.locator('#rv-panel .rv-tray-img').first().boundingBox();
       const tr = await page.locator('#rv-wave [data-track="img"]').boundingBox(), ct = await page.locator('#rv-wave-content').boundingBox(), vw = await page.locator('#rv-wave-scroll').boundingBox();
       await page.mouse.move(t0.x + t0.width / 2, t0.y + t0.height / 2);
       await page.mouse.down();
@@ -301,7 +307,11 @@ async function run() {
     }
     await page.locator('#rv-wave .rv-blkbar').waitFor();
     const picked = await page.evaluate(() => window.DirectWave.state.blk[window.DirectLong.state.project.sections[1].id]);
-    await page.locator('#rv-wave .rv-blkbar').getByRole('button', { name: 'Solo foto' }).click();
+    // Todo a la vista sin bajar: bandeja, video y pista de fotos a la vez.
+    const fits = await page.evaluate(() => ['#rv-stage', '#rv-panel .rv-tray', '#rv-wave [data-track="img"]', '#rv-wave .rv-blkbar'].map(q => { const r = document.querySelector(q).getBoundingClientRect(); return [q, Math.round(r.top), Math.round(r.bottom), innerHeight]; }));
+    assert.ok(fits.every(([, t, b, h]) => t >= 0 && b <= h + 1), 'Sin scroll: ' + JSON.stringify(fits));
+    assert.ok(await page.locator('#rv-wave .rv-blkbar .rv-pg').count() >= 13, 'Hay 9 composiciones o más (con espejos)');
+    await page.locator('#rv-wave .rv-blkbar').getByRole('button', { name: 'Solo foto', exact: true }).click();
     await page.waitForFunction(t => window.DirectLong.state.project.sections[1].layouts.some(l => Math.abs(l.start - t) < 0.02 && l.layout === 'H2' && l.imageId), picked);
     // Composición en vivo: en un bloque «Solo imagen» se ve la foto a pantalla completa.
     await page.waitForFunction(() => document.querySelector('#rv-live').readyState >= 1, null, { timeout: 30000 });
@@ -341,9 +351,8 @@ async function run() {
     await page.screenshot({ path: path.join(os.tmpdir(), 'rv-composicion.png') });
     // Estirar el borde inicial hacia la derecha acorta el bloque; deshacer lo devuelve.
     const lay1 = (await layOf()).find(l => Math.abs(l.start - picked) < 0.02);
-    await center('#rv-wave [data-track="lay"]');
-    await page.locator('#rv-wave [data-track="lay"] .rv-blk-on .rv-blk-edge[data-edge="start"]').scrollIntoViewIfNeeded();
-    const edge = await page.locator('#rv-wave [data-track="lay"] .rv-blk-on .rv-blk-edge[data-edge="start"]').boundingBox();
+    await page.locator('#rv-wave [data-track="img"] .rv-blk-on .rv-blk-edge[data-edge="start"]').scrollIntoViewIfNeeded();
+    const edge = await page.locator('#rv-wave [data-track="img"] .rv-blk-on .rv-blk-edge[data-edge="start"]').boundingBox();
     const pxPerSec = (await page.locator('#rv-wave-content').boundingBox()).width / (await page.evaluate(() => window.DirectLong.state.project.sections[1].take.duration));
     await page.mouse.move(edge.x + edge.width / 2, edge.y + edge.height / 2);
     await page.mouse.down();
@@ -353,8 +362,8 @@ async function run() {
     await page.getByRole('button', { name: '↶ Deshacer' }).click();
     await page.waitForFunction(([t, end]) => window.DirectLong.state.project.sections[1].layouts.some(l => Math.abs(l.start - t) < 0.02 && Math.abs(l.end - end) < 0.02), [picked, lay1.end]);
     // Arrastrar una foto de la bandeja a la pista la pone en ese momento.
-    await center('#rv-wave .rv-tray');
-    const tray = page.locator('#rv-wave .rv-tray-img').first();
+    await center('#rv-stage');
+    const tray = page.locator('#rv-panel .rv-tray-img').first();
     const imageId = await tray.getAttribute('data-image');
     const trayBox = await tray.boundingBox();
     const track = await page.locator('#rv-wave [data-track="img"]').boundingBox();
@@ -377,9 +386,10 @@ async function run() {
     await page.evaluate(start => { const W = window.DirectWave; W.state.blk[window.DirectLong.state.project.sections[1].id] = start; W.refresh(); }, chosen.start);
     await page.evaluate(t => { const v = document.querySelector('#rv-live'); v.pause(); document.querySelector('#rv-live').currentTime = t; }, (chosen.start + chosen.end) / 2);
     await page.waitForFunction(t => Math.abs(document.querySelector('#rv-live').currentTime - t) < 0.2, (chosen.start + chosen.end) / 2);
+    await page.locator('#rv-wave .rv-blkbar [data-dl="wv-more"]').click();
     await page.locator('#rv-wave .rv-blkbar').getByRole('button', { name: '✂ Partir en el cursor' }).click();
     await page.waitForFunction(n => window.DirectLong.state.project.sections[1].layouts.length === n + 1, count);
-    await page.locator('#rv-wave .rv-blkbar').getByRole('button', { name: '🗑 Quitar bloque' }).click();
+    await page.locator('#rv-wave .rv-blkbar').getByRole('button', { name: 'Quitar esta foto' }).click();
     await page.waitForFunction(n => window.DirectLong.state.project.sections[1].layouts.length === n, count);
     await page.screenshot({ path: path.join(os.tmpdir(), 'rv-paso2.png') });
     // Recorte manual desde un bloque con foto: 9:16 cambia de familia y pide composición nueva.
@@ -405,6 +415,7 @@ async function run() {
       await page.waitForFunction(() => /Pantalla dividida/.test(document.querySelector('#rv-st-badge').textContent) && document.querySelector('#rv-st-pres').style.width === document.querySelector('#rv-st-img').style.width);
       // Duración: +0,5 al final y «dura» escrito a mano.
       const before = (await layOf()).find(l => Math.abs(l.start - target.start) < 0.02);
+      if (!(await page.locator('#wv-b-len').count())) await page.locator('#rv-wave .rv-blkbar [data-dl="wv-more"]').click();
       await page.locator('#wv-b-len').fill('1.5');
       await page.locator('#wv-b-len').press('Enter');
       await page.waitForFunction(t => window.DirectLong.state.project.sections[1].layouts.some(l => Math.abs(l.start - t) < 0.02 && Math.abs(l.end - l.start - 1.5) < 0.05), target.start);
@@ -429,6 +440,7 @@ async function run() {
     await media.command(media.toolPath('ffmpeg'), ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=s=320x240:r=10:d=1', path.join(src, 'risa.gif')]);
     await page.evaluate(([a, b]) => Promise.all([window.DirectLong.call('clips.addFiles', { kind: 'intro', files: [a] }), window.DirectLong.call('clips.addFiles', { kind: 'meme', files: [b] })]), [path.join(src, 'Intro canal.mp4'), path.join(src, 'risa.gif')]);
     const noIntro = (await summary()).total;
+    await drawer();
     await page.getByRole('button', { name: '📚 Biblioteca de clips' }).click();
     await page.locator('.rv-library').getByText('Intro canal').waitFor();
     await page.locator('.rv-shelf').first().getByRole('button', { name: 'Usar' }).click();
@@ -436,6 +448,7 @@ async function run() {
     const withIntro = (await summary()).total;
     assert.ok(Math.abs(withIntro - noIntro - 2) < 0.15, 'El contador suma la intro: ' + noIntro + ' → ' + withIntro);
     await page.locator('.rv-library').getByRole('button', { name: '✕ Cerrar', exact: true }).click();
+    await drawer();
     assert.equal(await page.locator('#rv-clip-intro').inputValue() !== '', true, 'La intro elegida se ve en el selector');
     await page.waitForFunction(t => document.querySelector('#rv-clock b')?.textContent === Math.floor(t / 60) + ':' + String(Math.floor(t % 60)).padStart(2, '0'), withIntro);
     // Meme de la biblioteca en el segundo donde está el video.
@@ -446,6 +459,8 @@ async function run() {
     // Quitar la intro (la prueba exporta más abajo sin ella).
     await page.locator('#rv-clip-intro').selectOption('');
     await page.waitForFunction(() => !window.DirectLong.state.project.settings.clips.intro);
+    await page.locator('.rv-topbar [data-dl="rv-drawer"]').click();
+    await page.waitForFunction(() => !document.querySelector('.rv-drawer'));
     // Cortar baja el contador.
     {
       await page.getByRole('button', { name: '1 · ✂ Limpiar' }).click();
@@ -479,7 +494,7 @@ async function run() {
     }
     await page.locator('.rv-sil').getByRole('button', { name: 'Normal' }).click();
     await page.waitForFunction(() => window.DirectLong.state.project.settings.silence.mode === 'normal');
-    await center('.rv-sec-head');
+    await center('.rv-topbar');
     await page.screenshot({ path: path.join(os.tmpdir(), 'rv-paso1.png') });
     // La sección montada se ve en «🎬 Resultado final» cuando se pide.
     await page.getByRole('button', { name: '🎬 Resultado final' }).click();
@@ -493,6 +508,7 @@ async function run() {
     // Al aprobar, la app aprendió de las correcciones de esta parte.
     assert.ok(await page.evaluate(async () => (await window.DirectLong.call('learn.status', { mic: window.DirectLong.state.project.sections[1].take.mic || '' })).parts >= 1), 'La app aprendió al aprobar');
     const nextId = await page.evaluate(() => window.DirectLong.state.project.sections.slice(2).find(x => x.take && !x.approved)?.id);
+    await drawer();
     await page.waitForFunction(id => document.querySelector('.rv-seclist button.active')?.dataset.id === id, nextId);
     assert.ok(await page.evaluate(() => !window.DirectLong.state.project.sections[2].approved), 'La siguiente sigue sin aprobar');
     assert.match(await page.locator('.rv-seclist').innerText(), /✅/);
@@ -501,6 +517,7 @@ async function run() {
     await page.getByRole('button', { name: '✏️ Editar de nuevo' }).click();
     await page.waitForFunction(() => !window.DirectLong.state.project.sections[1].approved);
     // El editor detallado sigue en «Ajuste fino» (modo «Video completo»).
+    await drawer();
     await page.getByRole('button', { name: 'Video completo' }).click();
     await page.getByRole('button', { name: 'Ajuste fino' }).click();
     await page.locator('#ed-canvas').waitFor();

@@ -130,6 +130,7 @@ async function run() {
     // Edición: cada subsección tiene su editor; las siguientes no llevan cartela.
     await page.getByRole('button', { name: '3 · Edición' }).click();
     // Por secciones: cada subsección aparece sola bajo su sección y se aprueba sola.
+    if (!(await page.locator('.rv-drawer').count())) await page.locator('.rv-topbar [data-dl="rv-drawer"]').click();
     await page.locator('.rv-seclist .rv-grp').getByText(/La historia de wayne rooney/i).waitFor();
     assert.equal(await page.locator('.rv-seclist button.rv-sub').count(), 3);
     await page.getByRole('button', { name: '✅ Aprobar y seguir' }).click();

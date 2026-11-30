@@ -23,7 +23,7 @@
   const R = { step: 'limpiar', busy: false, status: '', percent: 0, summary: null, mode: 'secciones', sec: null, tab: 'limpiar', search: null, timeline: null, clips: null, library: false, libPreview: null, busySection: null, view: 'editar', part: null, autoTried: {}, brain: null };
   const KIND = { pausa: 'Pausa', respiracion: 'Respiración', muletilla: 'Muletilla', click: 'Clic/ruido', repeticion: 'Frase repetida', inicio: 'Inicio de la toma', final: 'Final de la toma' };
   const LAYOUT_BUTTONS = [['A', 'Solo yo'], ['B', 'Los dos'], ['C', 'Yo pequeño'], ['D', 'Solo imagen'], ['E', 'Yo + fondo']];
-  const TABS = [['limpiar', '1 · ✂ Limpiar'], ['imagenes', '2 · 🖼 Imágenes y pantalla'], ['extras', '3 · ⭐ Extras']];
+  const TABS = [['limpiar', '1 · ✂ Limpiar'], ['imagenes', '2 · 🖼 Imágenes'], ['extras', '3 · ⭐ Extras']];
   let api = null, S = null;
 
   const D = () => window.DirectLong;
@@ -75,7 +75,7 @@
     const preview = p.preview;
     const seconds = p.settings.rhythm?.seconds || 4;
     const modes = '<nav class="rv-modes">' + btn('rv-mode', 'Por secciones', R.mode === 'secciones' ? 'active' : '', 'data-mode="secciones"') + btn('rv-mode', 'Video completo', R.mode === 'video' ? 'active' : '', 'data-mode="video"') + '</nav>';
-    if (R.mode === 'secciones') return '<div class="rv">' + modes + sectionsHtml() + '</div>';
+    if (R.mode === 'secciones') return '<div class="rv rv-compact">' + sectionsHtml(modes) + '</div>';
     return '<div class="rv">' + modes +
       '<div class="rv-top">' + btn('rv-auto', preview ? '✨ Volver a editar automáticamente' : '✨ Editar automáticamente', 'rv-auto', R.busy ? 'disabled' : '') +
         '<label class="rv-rhythm">Ritmo <select id="rv-rhythm">' + [[3, 'Intenso · cambio cada 3 s'], [4, 'Normal · cada 4 s'], [5, 'Tranquilo · cada 5 s']]
@@ -97,13 +97,8 @@
     if (R.mode === 'secciones') {
       const g = currentGroup();
       const parts = partsOf(g);
-      const views = '<div class="rv-views">' + btn('rv-view', '✂ Editar en vivo', R.view === 'editar' ? 'active' : '', 'data-view="editar"') + btn('rv-view', '🎬 Resultado final', R.view === 'resultado' ? 'active' : '', 'data-view="resultado" title="El video ya montado (intro, imágenes animadas, narrador)"') +
-        '</div>';
-      if (R.view === 'editar') {
-        const p = editingPart(g);
-        return views + (window.DirectWave ? window.DirectWave.html(p, S) : '') + (p?.take ? '<div class="rv-under"><small>Si algo no te gusta, grábalo otra vez</small><span>' +
-          btn('rv-rerecord', '🎙 Volver a grabar esta parte', 'secondary') + btn('rv-resume', '🎙 Regrabar desde aquí', 'secondary') + '</span></div>' : '');
-      }
+      const views = '';
+      if (R.view === 'editar') return window.DirectWave ? window.DirectWave.html(editingPart(g), S) : '';
       if (!g?.preview) return views + '<div class="rv-empty"><p>Aquí ves la sección montada (intro, imágenes animadas, narrador)' + (parts.length > 1 ? ', con sus ' + parts.length + ' partes unidas' : '') + '.</p>' + btn('rv-refresh', '🎬 Montar la sección', '', R.busy ? 'disabled' : '') + '</div>';
       return views + (stale() ? '<div class="rv-stale">Hiciste cambios ' + btn('rv-refresh', '↻ Actualizar vista previa', 'secondary', R.busy ? 'disabled' : '') + '</div>' : '') +
         '<video id="rv-video" controls preload="metadata" src="' + D().fileUrl(g.preview.file) + '"></video>' + underHtml();
@@ -212,7 +207,7 @@
     return ['✏️', 'Por editar'];
   }
 
-  function sectionsHtml() {
+  function sectionsHtml(modes = '') {
     const c = cur();
     if (!c) return '';
     R.sec = c.id;
@@ -224,18 +219,25 @@
       return parts.length > 1 ? '<li class="rv-grp">' + esc(String(g.number).padStart(2, '0') + ' · ' + g.title + d) + '</li>' + parts.map(item).join('') : item(g);
     }).join('');
     const all = project().sections, done = all.filter(x => x.approved).length;
-    const head = clockHtml(c) + '<div class="rv-sec-head"><div><small>' + done + '/' + all.length + ' partes aprobadas</small><h2>' + esc(labelOf(c) + ' · ' + titleOf(c)) + '</h2></div><span>' +
-      (!c.take ? '' : c.approved ? btn('rv-unapprove', '✏️ Editar de nuevo', 'secondary') : btn('rv-approve', '✅ Aprobar y seguir', 'rv-auto', R.busy ? 'disabled' : 'title="Queda lista para el video final y pasas a la siguiente"')) + '</span></div>' +
-      '<div class="rv-status" id="rv-status">' + (R.busy ? statusHtml() : '') + '</div>' +
-      (c.approved ? '<p class="rv-approved">✅ Aprobada: lista para el video final.</p>' : '');
     const allDone = all.every(x => x.approved);
-    const left = '<div class="rv-sections"><ol class="rv-seclist">' + list + '</ol>' + clipsBox() + (allDone ? btn('rv-export', '⬇ Ir a exportar', 'rv-auto') : '<p class="dl-note">Cuando todas estén ✅ se une y se exporta el video.</p>') + '</div>';
-    if (R.library) return left + '<div class="rv-sec-main">' + libraryHtml() + '</div>';
-    if (!c.take) return left + '<div class="rv-sec-main">' + head + '<p class="dl-note">Graba esta parte para editarla. ' + btn('tab', 'Ir a Grabación', 'secondary', 'data-tab="grabacion"') + '</p></div>';
+    // Barra única arriba: parte (abre la lista), pasos, reloj, ver, regrabar y aprobar.
+    const bar = '<div class="rv-topbar">' +
+      btn('rv-drawer', '☰ ' + labelOf(c) + ' · ' + titleOf(c) + ' ▾', 'secondary rv-drawer-btn', 'title="Ver todas las secciones (' + done + '/' + all.length + ' aprobadas)"') +
+      (c.take && !R.library ? '<nav class="rv-steps3">' + TABS.map(([id, t]) => '<button data-dl="rv-tab" data-tab="' + id + '" class="' + (R.tab === id ? 'active' : '') + '">' + t + '</button>').join('') + '</nav>' : '') +
+      clockHtml(c) +
+      '<span class="rv-topbar-right">' +
+      (c.take && !R.library ? '<span class="rv-views">' + btn('rv-view', '✂ En vivo', R.view === 'editar' ? 'active' : '', 'data-view="editar" aria-label="✂ Editar en vivo" title="Editar en vivo"') + btn('rv-view', '🎬 Final', R.view === 'resultado' ? 'active' : '', 'data-view="resultado" aria-label="🎬 Resultado final" title="El video ya montado (intro, imágenes animadas, narrador)"') + '</span>' +
+        '<details class="rv-menu"><summary title="Volver a grabar">🎙</summary><div>' + btn('rv-rerecord', '🎙 Volver a grabar esta parte', 'secondary') + btn('rv-resume', '🎙 Regrabar desde aquí', 'secondary') + '</div></details>' : '') +
+      (!c.take ? '' : c.approved ? '<span class="rv-ok">✅ Aprobada</span>' + btn('rv-unapprove', '✏️ Editar de nuevo', 'secondary') : btn('rv-approve', '✅ Aprobar y seguir', 'rv-auto', R.busy ? 'disabled' : 'title="Queda lista para el video final y pasas a la siguiente"')) +
+      '</span><div class="rv-status" id="rv-status">' + (R.busy ? statusHtml() : '') + '</div></div>';
+    // Lista de secciones, intro/ending y exportar: solo cuando la abres.
+    const drawer = R.drawer ? '<div class="rv-drawer"><div class="rv-drawer-head">' + modes + btn('rv-drawer', '✕', 'secondary', 'title="Cerrar"') + '</div><small>' + done + '/' + all.length + ' partes aprobadas</small><ol class="rv-seclist">' + list + '</ol>' + clipsBox() +
+      (allDone ? btn('rv-export', '⬇ Ir a exportar', 'rv-auto') : '<p class="dl-note">Cuando todas estén ✅ se une y se exporta el video.</p>') + '</div>' : '';
+    if (R.library) return bar + drawer + '<div class="rv-sec-main">' + libraryHtml() + '</div>';
+    if (!c.take) return bar + drawer + '<div class="rv-sec-main"><p class="dl-note">Graba esta parte para editarla. ' + btn('tab', 'Ir a Grabación', 'secondary', 'data-tab="grabacion"') + '</p></div>';
     S.rvStep = R.tab;
-    return left + '<div class="rv-sec-main">' + head +
-      '<nav class="rv-steps rv-steps3">' + TABS.map(([id, t]) => '<button data-dl="rv-tab" data-tab="' + id + '" class="' + (R.tab === id ? 'active' : '') + '">' + t + '</button>').join('') + '</nav>' +
-      '<div class="rv-main"><section class="rv-player">' + playerHtml() + '</section><div class="rv-panel" id="rv-panel">' + sectionPanel(c) + '</div></div></div>';
+    return bar + drawer + '<div class="rv-work rv-work-' + R.tab + '"><section class="rv-player">' + playerHtml() + '</section><div class="rv-panel" id="rv-panel">' + sectionPanel(c) + '</div></div>' +
+      (R.view === 'editar' && window.DirectWave ? window.DirectWave.bottom(editingPart(), S) : '');
   }
 
   const usedImages = parts => new Set(parts.flatMap(x => x.layouts.filter(l => l.imageId && DirectLayout.usesImage(l.layout)).map(l => l.imageId)));
@@ -352,20 +354,16 @@
           .map(([m, t, tip]) => '<button data-dl="rv-sil-mode" data-mode="' + m + '" class="' + ((p.settings.silence?.mode || 'normal') === m ? 'active' : '') + '" title="' + tip + '">' + t + '</button>').join('') + '</div>' +
         '<div class="row wrap rv-brain-row">' + btn('rv-silences', c.cuts.some(x => x.auto) ? '🧠 Volver a detectar' : '🧠 Detectar cortes', '', R.busy ? 'disabled' : 'title="Pausas, respiraciones, «eeh», clics, frases repetidas e inicio/final de la toma. Usa lo que la app aprendió de ti"') +
           btn('rv-brain', '🧠 Lo que aprendí', 'secondary', 'title="Reglas que la app aprendió de tus correcciones, en tu PC"') + '</div>' +
-        '<p class="dl-note">Lo rojo se corta (audio y video); lo amarillo es una <b>sugerencia</b> sin cortar. Corrige y la app aprende al <b>✅ Aprobar</b>: 🗑 o «✗ Dejarlo» = estaba mal · «✓ Cortar» en una sugerencia = estaba bien · ✂ tus cortes = lo que faltó · mover los bordes = el margen que quieres.</p>' +
+        '<p class="dl-note" title="🗑 o «✗ Dejarlo» = estaba mal · «✓ Cortar» en una sugerencia = estaba bien · ✂ tus cortes = lo que faltó · mover los bordes = el margen que quieres">Rojo = se corta · amarillo = sugerencia. Corrige y la app aprende al ✅ Aprobar.</p>' +
         list(cuts.map(x => row({ at: x.start, text: (x.kind ? KIND[x.kind] + ' · ' : '') + (x.reason || 'Corte manual'), sub: (x.end - x.start).toFixed(1).replace('.', ',') + ' s' + (x.suggested && x.enabled === false ? ' · sugerencia' : '') + (x.moved ? ' · bordes ajustados' : ''), off: x.enabled === false,
           actions: btn('rv-cut-try', '▶', 'secondary', 'data-cut="' + esc(x.id) + '" title="Escuchar cómo queda"') + btn('rv-cut-del', '🗑', 'secondary', 'data-cut="' + esc(x.id) + '" title="Eliminar este corte (si está mal)"') + (x.enabled === false ? btn('rv-cut', x.suggested ? '✓ Cortar' : '✓ Quitar de nuevo', 'secondary', data(c, 'data-cut="' + esc(x.id) + '" data-on="1"')) : btn('rv-cut', '✗ Dejarlo', 'secondary', data(c, 'data-cut="' + esc(x.id) + '" data-on="0"'))) })), 'Sin cortes todavía.') + autoDetect(c);
     }
     if (R.tab === 'imagenes') {
-      const ids = c.imageIds || [];
-      const used = new Set((c.layouts || []).filter(l => l.imageId && DirectLayout.usesImage(l.layout)).map(l => l.imageId));
-      const cards = ids.map(imageOf).filter(Boolean).map(img => '<div class="rv-img' + (used.has(img.id) ? ' used' : '') + '"><img src="' + D().fileUrl(img.file) + '" alt=""><small>' + esc(img.name || 'Imagen') + '</small><span>' + (used.has(img.id) ? '<em>En uso</em>' : '<em>En la bandeja</em>') +
-        btn('rv-img-drop', '✗', 'secondary', 'data-image="' + esc(img.id) + '" title="Quitar de esta parte"') + '</span></div>').join('');
       const search = R.search ? '<div class="rv-results">' + (R.search.results || []).map(r => '<button class="rv-result" data-dl="rv-search-pick" data-title="' + esc(r.title) + '">' + (r.thumb ? '<img src="' + r.thumb + '" alt="">' : '') + '<small>' + esc(r.license || '') + '</small></button>').join('') + '</div>' : '';
-      return '<div class="rv-choice">' + btn('rv-img-paste', '📋 Pegar', '', 'title="Pega una imagen copiada (también con Ctrl+V)"') + btn('rv-img-upload', '📁 Examinar…', 'secondary', 'title="Elige fotos de tu PC (varias a la vez)"') + '</div>' +
+      return '<div class="rv-choice">' + btn('rv-img-paste', '📋 Pegar', '', 'title="Pega una imagen copiada (también con Ctrl+V)"') + btn('rv-img-upload', '📁 Examinar…', 'secondary', 'title="Elige fotos de tu PC (varias a la vez)"') +
+          btn('wv-video', '🎞 Clip', 'secondary', 'title="Saca tramos de hasta 4 s de un video (sin sonido)"') + '</div>' +
         '<div class="rv-search"><input id="rv-search-q" placeholder="Buscar en internet (licencia libre)" value="' + esc(R.search?.query || '') + '">' + btn('rv-search', '🔎', 'secondary') + '</div>' + search +
-        '<p class="dl-note">Las fotos van a la 🖼 Bandeja, debajo de la onda. Arrástralas a la pista y toca un bloque para elegir la pantalla y el efecto.</p>' +
-        (cards ? '<div class="rv-imgs">' + cards + '</div>' : '');
+        (window.DirectWave ? window.DirectWave.trayHtml(c, S) : '');
     }
     const fun = (c.reactions || []).slice().sort((x, y) => x.start - y.start);
     return '<p class="dl-note">Reacciones y memes de esta parte. «＋ Reacción aquí» la pone donde está el video.</p>' + list(fun.map(r => {
@@ -539,8 +537,9 @@
     if (action === 'rv-view') { R.view = target.dataset.view; return api.render(); }
     if (action === 'rv-part') { R.part = target.dataset.id; return api.render(); }
     // ── Por secciones ──
-    if (action === 'rv-mode') { R.mode = target.dataset.mode; R.search = null; return api.render(); }
-    if (action === 'rv-sec') { R.sec = target.dataset.id; R.search = null; R.view = 'editar'; return api.render(); }
+    if (action === 'rv-mode') { R.drawer = false; R.mode = target.dataset.mode; R.search = null; return api.render(); }
+    if (action === 'rv-sec') { R.sec = target.dataset.id; R.search = null; R.view = 'editar'; R.drawer = false; R.library = false; return api.render(); }
+    if (action === 'rv-drawer') { R.drawer = !R.drawer; return api.render(); }
     if (action === 'rv-seek-live') { const v = document.getElementById('rv-live'); if (v) v.currentTime = Number(target.dataset.t); return; }
     if (action === 'rv-tab') { R.tab = target.dataset.tab; return api.render(); }
     const g = R.mode === 'secciones' ? currentGroup() : null;
@@ -557,7 +556,7 @@
       return nextAfterApprove();
     }
     if (action === 'rv-unapprove') { S.project = await api.call('section.approve', { id: p.id, sectionId: c.id, approved: false }); return api.render(); }
-    if (action === 'rv-library') { R.library = !R.library; R.libPreview = null; R.clips = await api.call('clips.list').catch(() => R.clips); return api.render(); }
+    if (action === 'rv-library') { R.drawer = false; R.library = !R.library; R.libPreview = null; R.clips = await api.call('clips.list').catch(() => R.clips); return api.render(); }
     if (action === 'rv-clip-play') { R.libPreview = target.dataset.clip; return api.render(); }
     if (action === 'rv-clip-add') {
       target.disabled = true;

@@ -21,6 +21,18 @@
   // Familias por la forma del recorte (las elige el usuario al recortar a mano).
   const FAMILIES = { cuadrada: ['S1', 'S2', 'S3'], horizontal: ['H1', 'H2', 'H3'], vertical: ['V1', 'V2', 'V3'] };
   const FAMILY_NAMES = { cuadrada: 'Cuadrada', horizontal: 'Horizontal', vertical: 'Vertical' };
+  const MIRRORABLE = ['S1', 'H3', 'V1', 'V2'];
+  /** Opciones para elegir con foto: las 9 por forma y sus espejos (13). Primero las de la forma de la foto. */
+  function choices(family) {
+    const all = [];
+    for (const fam of [family, ...Object.keys(FAMILIES).filter(f => f !== family)]) {
+      for (const k of FAMILIES[fam] || []) {
+        all.push({ layout: k, side: 'left', family: fam, name: NAMES[k] });
+        if (MIRRORABLE.includes(k)) all.push({ layout: k, side: 'right', family: fam, name: NAMES[k] + ' (al otro lado)' });
+      }
+    }
+    return all;
+  }
   const IMAGE_LAYOUTS = ['B', 'C', 'D', ...FAMILIES.cuadrada, ...FAMILIES.horizontal, ...FAMILIES.vertical];
   const usesImage = layout => IMAGE_LAYOUTS.includes(layout);
   /** Recorte normalizado (0–1) válido o el de la imagen completa. */
@@ -116,7 +128,11 @@
       image = fitBox({ x: 980, y: 40, w: 600, h: 1000 }, ratio);
       presenter = { x: even(960 - 20 - image.w), y: image.y, w: image.w, h: image.h, size: Math.min(image.w, image.h) };
     } else if (layout === 'V3') { image = fitBox({ x: 460, y: 40, w: 1000, h: 1000 }, ratio); presenter = small(320); radius = 24; blurBack = true; }
-    return { layout, presenter, image, lowerThird: false, radius, side: 'left', blurBack, family: familyOfLayout(layout) };
+    // Espejo: con `side: 'right'` el presentador pasa al otro lado (más composiciones para elegir).
+    const mirror = segment?.side === 'right' && MIRRORABLE.includes(layout);
+    const flip = r => r && ({ ...r, x: even(W - r.x - (r.w || r.size)) });
+    if (mirror) { presenter = flip(presenter); image = flip(image); }
+    return { layout, presenter, image, lowerThird: false, radius, side: mirror ? 'right' : 'left', blurBack, family: familyOfLayout(layout) };
   }
 
   /** Recorte «cover» de una imagen de w×h dentro de una caja. */
@@ -337,5 +353,5 @@
     return (h ? h + ':' + String(m).padStart(2, '0') : String(m).padStart(2, '0')) + ':' + String(r).padStart(2, '0');
   }
 
-  return { FAMILIES, FAMILY_NAMES, IMAGE_LAYOUTS, usesImage, cropOf, cropRatio, familyOf, familyOfLayout, fitBox, W, H, FPS, NAMES, BACKGROUND_NAMES, effective, boxes, cover, fill, frames, at, normalize, tokens, similar, align, stamp, marks, stripMarks, subsections, SUBHEADER, kept, keptDuration, mapTime, skip, pieces, ctaBox };
+  return { MIRRORABLE, choices, FAMILIES, FAMILY_NAMES, IMAGE_LAYOUTS, usesImage, cropOf, cropRatio, familyOf, familyOfLayout, fitBox, W, H, FPS, NAMES, BACKGROUND_NAMES, effective, boxes, cover, fill, frames, at, normalize, tokens, similar, align, stamp, marks, stripMarks, subsections, SUBHEADER, kept, keptDuration, mapTime, skip, pieces, ctaBox };
 });

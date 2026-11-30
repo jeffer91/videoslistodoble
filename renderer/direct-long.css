@@ -451,3 +451,79 @@ details.dl-panel video,.dl-export video{width:100%;border-radius:12px;background
 .rv-brain-rules{margin:8px 0 10px 18px;padding:0;line-height:1.5}
 .rv-brain-acc{font-size:15px;margin:6px 0}
 .rv-brain-on{margin-right:auto;display:flex;gap:6px;align-items:center;font-size:13px}
+
+/* Edición compacta (v0.29): una barra arriba, video + panel, y onda con una sola pista de fotos debajo, sin bajar */
+.rv-compact{position:relative;display:block}
+.rv-topbar{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:6px 8px;margin-bottom:8px;border:1px solid rgba(255,255,255,.08);border-radius:12px;background:rgba(255,255,255,.02)}
+.rv-topbar .rv-drawer-btn{font-weight:700;max-width:340px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rv-topbar .rv-steps3 button{padding:6px 12px}
+.rv-topbar-right{margin-left:auto;display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.rv-topbar .rv-views{display:flex;gap:4px}
+.rv-topbar .rv-views button{padding:5px 10px;font-size:13px}
+.rv-topbar .rv-views button.active{outline:2px solid #31c870}
+.rv-topbar .rv-status:empty{display:none}
+.rv-topbar .rv-status{flex-basis:100%}
+.rv-ok{color:#7be3a5;font-weight:700;font-size:13px}
+.rv-compact .rv-clock{padding:4px 10px;margin:0;border-radius:10px;gap:10px;font-size:13px}
+.rv-compact .rv-clock b{font-size:16px}
+.rv-compact .rv-clock .rv-clock-tip{display:none}
+.rv-menu{position:relative}
+.rv-menu summary{list-style:none;cursor:pointer;padding:5px 10px;border-radius:8px;border:1px solid rgba(255,255,255,.16)}
+.rv-menu summary::-webkit-details-marker{display:none}
+.rv-menu[open]>div{position:absolute;right:0;top:110%;z-index:60;display:grid;gap:6px;padding:8px;border-radius:10px;background:#10201a;border:1px solid #ffd76a55;min-width:240px}
+.rv-drawer{position:absolute;left:0;top:52px;z-index:50;width:340px;max-height:80vh;overflow:auto;display:grid;gap:10px;padding:12px;border-radius:12px;background:#0f1d15;border:1px solid #ffd76a55;box-shadow:0 12px 30px #000a}
+.rv-drawer-head{display:flex;gap:6px;align-items:center;justify-content:space-between}
+.rv-drawer .rv-modes{margin:0}
+.rv-work{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:12px;align-items:start}
+.rv-compact .rv-stage{width:min(100%,calc(44vh * 16 / 9));max-height:none;margin:0 auto}
+.rv-compact .rv-player video#rv-video{max-height:46vh}
+.rv-compact .rv-st-bar{justify-content:center;margin:4px 0 0}
+.rv-compact .rv-panel{max-height:calc(44vh + 52px);overflow:auto;padding:10px 12px}
+.rv-compact .rv-choice{display:flex;gap:6px;flex-wrap:wrap}
+.rv-compact .rv-search{margin:8px 0}
+.rv-panel .rv-tray{display:grid;grid-template-columns:repeat(auto-fill,minmax(92px,1fr));gap:6px;margin:6px 0;padding:0;background:none}
+.rv-panel .rv-tray-item{position:relative;display:block}
+.rv-panel .rv-tray-img{width:100%;height:60px;object-fit:cover;border-radius:6px;cursor:grab;border:2px solid transparent;touch-action:none;display:block}
+.rv-panel .rv-tray-img:hover{border-color:#ffd76a}
+.rv-panel .rv-tray-img.used{opacity:.6}
+.rv-panel .rv-tray-crop,.rv-panel .rv-tray-drop{position:absolute;top:3px;padding:0 5px;font-size:11px;line-height:17px;min-height:0;border-radius:4px;background:#000b;color:#fff;border:0}
+.rv-panel .rv-tray-crop{right:3px}.rv-panel .rv-tray-drop{left:3px}
+.rv-panel .rv-tray-dur,.rv-panel .rv-tray-shape{position:absolute;left:3px;bottom:3px;font-size:10px;padding:0 3px;border-radius:3px;background:#000b;color:#fff;pointer-events:none}
+.rv-panel .rv-tray-shape{left:auto;right:3px}
+.rv-tray-empty{grid-column:1/-1;color:#9fb5a7}
+.rv-compact #rv-wave{margin-top:8px}
+.rv-compact #rv-wave.rv-step-imagenes .wave-bars svg{height:40px}
+#rv-wave .rv-track-img{height:66px;margin-top:2px}
+#rv-wave .rv-blk-plain{background:#2a5a4a}
+#rv-wave .rv-blk-x{position:absolute;right:10px;top:3px;z-index:6;padding:0 6px;line-height:18px;min-height:0;font-size:12px;border-radius:4px;border:0;background:#c0392b;color:#fff;cursor:pointer}
+#rv-wave .rv-blkbar{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:6px 0;padding:6px 8px;border-radius:10px;background:#13261b;border:1px solid #ffd76a55;min-height:44px}
+#rv-wave .rv-blkbar.rv-blk-hint{color:#9fc4ae;font-size:13px;border-style:dashed;border-color:#ffffff22;background:none}
+#rv-wave .rv-blkbar select,#rv-wave .rv-blkbar button{padding:4px 8px;font-size:13px}
+.rv-pgs{display:flex;align-items:center;gap:3px;flex-wrap:wrap}
+.rv-pg{padding:2px!important;border-radius:5px;border:1px solid #ffffff22;background:transparent;line-height:0;cursor:pointer}
+.rv-pg.rec{border-color:#31c87066}
+.rv-pg.active{outline:2px solid #ffd76a;border-color:#ffd76a}
+.rv-pg:hover{border-color:#ffd76a}
+.rv-pg-sep{width:1px;height:22px;background:#ffffff33;margin:0 4px}
+.rv-pg svg .pg-bg{fill:#0b1a12}.rv-pg svg .pg-img{fill:#4a90d9}.rv-pg svg .pg-me{fill:#31c870}
+#rv-wave .rv-blk-more{flex-basis:100%;display:flex;flex-wrap:wrap;gap:6px;align-items:center;font-size:12px;padding-top:6px;border-top:1px solid #ffffff14}
+#rv-wave .rv-blk-more input{width:64px}
+@media (max-width:1200px){.rv-work{grid-template-columns:minmax(0,1fr) 280px}}
+.rv-topbar{flex-wrap:nowrap}
+.rv-topbar .rv-steps3{flex-wrap:nowrap}
+.rv-topbar-right,.rv-compact .rv-bar-right{flex-wrap:nowrap}
+.rv-compact .rv-menu{display:inline-block}
+.rv-topbar .rv-auto{padding:6px 14px;font-size:14px;min-height:0}
+.rv-topbar .rv-clock{white-space:nowrap}
+.rv-topbar .rv-clock small{display:none}
+@media (max-width:1400px){.rv-topbar .rv-clock>span:nth-child(2){display:none}.rv-topbar .rv-drawer-btn{max-width:220px}}
+.rv-compact #rv-wave.rv-step-imagenes .wave-bars,.rv-compact #rv-wave.rv-step-extras .wave-bars{height:46px}
+.rv-compact #rv-wave.rv-step-imagenes .wave-bars svg,.rv-compact #rv-wave.rv-step-extras .wave-bars svg{height:40px}
+.rv-topbar .rv-status{flex-basis:auto}
+.rv-compact .rv-stage{width:min(100%,max(356px,calc((100vh - 530px) * 16 / 9)))}
+.rv-compact .rv-player video#rv-video{max-height:calc(100vh - 480px)}
+.rv-compact .rv-panel{max-height:max(250px,calc(100vh - 478px))}
+.rv-compact .rv-topbar{margin-bottom:6px;padding:4px 8px}
+.rv-compact #rv-wave .wave-editor{margin-top:2px}
+.rv-compact #rv-wave.rv-step-limpiar .rv-wave-row,.rv-compact #rv-wave.rv-step-limpiar .cut-actions{display:inline-flex;flex-wrap:wrap;align-items:center;gap:6px;margin:4px 8px 0 0;vertical-align:middle}
+.rv-compact #rv-wave .wave-legend{margin-top:2px}
