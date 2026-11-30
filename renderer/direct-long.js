@@ -266,7 +266,7 @@
 
   function cardBlock(s) {
     const id = esc(s.id);
-    return '<div class="dl-card"><div class="dl-card-thumb" data-card="' + id + '"><span class="dl-card-wait">Preparando cartela…</span></div>' +
+    return '<div class="dl-tcard"><div class="dl-card-thumb" data-card="' + id + '"><span class="dl-card-wait">Preparando cartela…</span></div>' +
       '<div class="dl-card-side"><strong>Cartela de transición</strong><small class="dl-card-info" data-card-info="' + id + '"></small>' +
       '<label class="dl-field">Fondo<select data-card-image="' + id + '">' + photoOptions(s.transition.image || 'auto') + '</select></label>' +
       '<div class="dl-row wrap">' + btn('card-find', '🔍 Buscar foto', 'secondary', 'data-id="' + id + '" title="Usa la primera marca [IMAGEN: …] de la sección, o el personaje o el título"') +
