@@ -527,3 +527,14 @@ details.dl-panel video,.dl-export video{width:100%;border-radius:12px;background
 .rv-compact #rv-wave .wave-editor{margin-top:2px}
 .rv-compact #rv-wave.rv-step-limpiar .rv-wave-row,.rv-compact #rv-wave.rv-step-limpiar .cut-actions{display:inline-flex;flex-wrap:wrap;align-items:center;gap:6px;margin:4px 8px 0 0;vertical-align:middle}
 .rv-compact #rv-wave .wave-legend{margin-top:2px}
+@media (max-height:780px){
+  .rv-compact .rv-stage{width:min(100%,max(300px,calc((100vh - 500px) * 16 / 9)))}
+  .rv-compact .rv-panel{max-height:max(200px,calc(100vh - 450px))}
+  .rv-compact #rv-wave.rv-step-imagenes .wave-bars,.rv-compact #rv-wave.rv-step-extras .wave-bars{height:30px;padding-top:2px}
+  .rv-compact #rv-wave.rv-step-imagenes .wave-bars svg,.rv-compact #rv-wave.rv-step-extras .wave-bars svg{height:26px}
+  #rv-wave .rv-track-img{height:54px}
+  #rv-wave .rv-blk-img img{height:44px;width:60px}
+  #rv-wave .rv-blkbar{min-height:36px;padding:3px 6px;margin:4px 0}
+  .rv-compact .rv-st-bar{margin-top:2px}
+  .rv-compact .rv-st-bar button{padding:4px 10px}
+}
