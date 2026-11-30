@@ -214,7 +214,7 @@ test('transmisión a YouTube: crea el live, envía la señal H.264/AAC por RTMP 
     await yt.waitRtmp();
     const info = await media.probe(yt.state.received);
     assert.ok(info.width === 1920 && info.height === 1080 && info.hasAudio && info.duration > 3, 'Llegó la señal 1080p con sonido: ' + JSON.stringify(info));
-    const codecs = require('node:child_process').spawnSync(media.toolPath('ffprobe'), ['-v', 'error', '-show_entries', 'stream=codec_name', '-of', 'csv=p=0', yt.state.received], { encoding: 'utf8' }).stdout.trim().split('\n').sort();
+    const codecs = require('node:child_process').spawnSync(media.toolPath('ffprobe'), ['-v', 'error', '-show_entries', 'stream=codec_name', '-of', 'csv=p=0', yt.state.received], { encoding: 'utf8' }).stdout.trim().split(/\r?\n/).map(x => x.trim()).sort();
     assert.deepEqual(codecs, ['aac', 'h264']);
     // Si el live nunca salió al aire, avisa en lugar de fallar.
     yt.relisten(); yt.state.status = 'ready';
