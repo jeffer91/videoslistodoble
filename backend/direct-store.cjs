@@ -13,7 +13,10 @@ const scripts = require('./direct-script.cjs');
 const Layout = require('../renderer/direct-layout.js');
 
 const DIR = 'Directos';
-const LAYOUTS = ['A', 'B', 'C', 'D', 'E'];
+const LAYOUTS = ['A', 'B', 'C', 'D', 'E', 'S1', 'S2', 'S3', 'H1', 'H2', 'H3', 'V1', 'V2', 'V3'];
+const INTENSITIES = ['suave', 'normal', 'fuerte'];
+/** Recorte normalizado o null si es la imagen completa. */
+const cleanCrop = c => { if (!c || typeof c !== 'object') return null; const r = Layout.cropOf(c); return r.x < 0.001 && r.y < 0.001 && r.w > 0.999 && r.h > 0.999 ? null : { x: +r.x.toFixed(4), y: +r.y.toFixed(4), w: +r.w.toFixed(4), h: +r.h.toFixed(4) }; };
 const CORNERS = ['tl', 'tr', 'bl', 'br'];
 const SIDES = ['left', 'right'];
 // Movimiento de cada imagen (nunca quieta): simples con FFmpeg y animados con el motor de Shorts.
@@ -295,7 +298,8 @@ function normalizeLayouts(list, duration) {
     scale: clamp(item.scale, 0.3, 1.25, 1), offsetX: clamp(item.offsetX, -0.5, 0.5, 0), offsetY: clamp(item.offsetY, -0.5, 0.5, 0),
     imageId: store.safeId(item.imageId) ? item.imageId : null, background: pick(item.background, ['', ...BACKGROUNDS], ''),
     zoom: item.zoom === false ? false : true, source: item.source === 'auto' ? 'auto' : 'manual', reason: text(item.reason, 160),
-    effect: pick(item.effect, EFFECTS, 'in'), punch: clamp(item.punch, 1, 1.5, 1)
+    effect: pick(item.effect, EFFECTS, 'in'), punch: clamp(item.punch, 1, 1.5, 1),
+    crop: cleanCrop(item.crop), intensity: pick(item.intensity, INTENSITIES, 'normal')
   })).filter(item => item.end - item.start >= FRAME * 15).sort((a, b) => a.start - b.start);
   for (let i = 1; i < items.length; i++) if (items[i].start < items[i - 1].end) items[i].start = items[i - 1].end;
   return items.filter(item => item.end - item.start >= FRAME * 15);
@@ -811,6 +815,71 @@ async function importImageFile(root, id, file) {
   return saveImage(root, id, file, { name: path.basename(file) });
 }
 
+/** Recorte por defecto de una foto o clip (lo hace el usuario a mano). */
+function setImageCrop(root, { id, imageId, crop }) {
+  const project = read(root, id);
+  const image = project.images.find(i => i.id === imageId);
+  if (!image) throw Error('Imagen desconocida');
+  image.crop = cleanCrop(crop);
+  write(root, project);
+  return project;
+}
+
+/** Copia de una foto para recortarla de otra forma (comparte el archivo). */
+function duplicateImage(root, { id, imageId }) {
+  const project = read(root, id);
+  const image = project.images.find(i => i.id === imageId);
+  if (!image) throw Error('Imagen desconocida');
+  const copy = { ...image, id: uid(), name: text((image.name || 'Imagen') + ' (copia)', 160), addedAt: now(), shared: true };
+  project.images.push(copy);
+  for (const s of project.sections) if (s.imageIds.includes(imageId)) s.imageIds.push(copy.id);
+  write(root, project);
+  return { project, image: copy };
+}
+
+// ── Clips de video (máx. 4 s, siempre sin sonido) ──────────────────────────
+const VIDEO_EXT = new Set(['.mp4', '.mov', '.m4v', '.webm', '.mkv', '.avi']);
+const CLIP_MAX = 4;
+/** Guarda el video de origen en el proyecto (para sacar clips) y devuelve su información. */
+async function importVideoSource(root, id, file, media = require('./media.cjs')) {
+  if (!VIDEO_EXT.has(path.extname(file).toLowerCase())) throw Error('Selecciona un video (MP4, MOV, WEBM…)');
+  const info = await media.probe(file);
+  if (!(info.duration > 0.3) || !info.width) throw Error('Ese archivo no tiene video');
+  read(root, id);
+  const sourceId = uid();
+  const relative = 'Imagenes/fuentes/' + sourceId + path.extname(file).toLowerCase();
+  const target = resolveFile(root, id, relative);
+  fs.mkdirSync(path.dirname(target), { recursive: true });
+  fs.copyFileSync(file, target);
+  return { source: relative, name: path.parse(file).name.slice(0, 120), duration: info.duration, width: info.width, height: info.height };
+}
+/** Saca un clip (≤ 4 s, sin sonido) de un video de origen del proyecto y lo deja en la bandeja de la parte. */
+async function makeClip(root, { id, sectionId, source, start, end, name }, media = require('./media.cjs')) {
+  if (!/^Imagenes\/fuentes\/[\w-]+\.\w{2,4}$/.test(String(source))) throw Error('Video de origen desconocido');
+  const input = resolveFile(root, id, source);
+  if (!fs.existsSync(input)) throw Error('No se encontró el video de origen');
+  const info = await media.probe(input);
+  const a = Math.max(0, Math.min(Number(start) || 0, info.duration - 0.3));
+  const b = Math.min(info.duration, Math.max(a + 0.3, Number(end) || a + CLIP_MAX), a + CLIP_MAX);
+  const imageId = uid();
+  const clip = 'Imagenes/clips/' + imageId + '.mp4', thumb = 'Imagenes/clips/' + imageId + '.jpg';
+  fs.mkdirSync(path.dirname(resolveFile(root, id, clip)), { recursive: true });
+  // Sin sonido siempre (-an); a lo sumo 1920 px y 30 fps, listo para el render.
+  await media.command(media.toolPath('ffmpeg'), ['-hide_banner', '-loglevel', 'error', '-y', '-ss', a.toFixed(3), '-t', (b - a).toFixed(3), '-i', input, '-an',
+    '-vf', "scale='min(1920,iw)':-2,fps=30,format=yuv420p", '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '18', '-movflags', '+faststart', resolveFile(root, id, clip)]);
+  await media.command(media.toolPath('ffmpeg'), ['-hide_banner', '-loglevel', 'error', '-y', '-ss', ((b - a) / 2).toFixed(3), '-i', resolveFile(root, id, clip), '-frames:v', '1', '-q:v', '3', resolveFile(root, id, thumb)]);
+  const out = await media.probe(resolveFile(root, id, clip));
+  const project = read(root, id);
+  const image = { id: imageId, kind: 'video', file: thumb, clip, name: text((name || 'Clip') + ' · ' + a.toFixed(1).replace('.', ',') + '–' + b.toFixed(1).replace('.', ',') + ' s', 160),
+    width: out.width, height: out.height, duration: Math.round(out.duration * 1000) / 1000, from: { source, start: +a.toFixed(3), end: +b.toFixed(3) }, addedAt: now(),
+    source: { provider: 'propia', license: 'Video del usuario', attribution: '' } };
+  project.images.push(image);
+  const section = project.sections.find(x => x.id === sectionId);
+  if (section && !section.imageIds.includes(imageId)) section.imageIds.push(imageId);
+  write(root, project);
+  return { project, image };
+}
+
 function removeImage(root, { id, imageId }) {
   const project = read(root, id);
   const image = project.images.find(i => i.id === imageId);
@@ -978,6 +1047,7 @@ module.exports = {
   approveSection, groupOf,
   EFFECTS, FUN_SOUNDS, normalizeReactions, importMemes, deleteMeme, memeFiles,
   splitParts, sameGroup,
+  setImageCrop, duplicateImage, importVideoSource, makeClip, VIDEO_EXT, CLIP_MAX, INTENSITIES, cleanCrop,
   DIR, LAYOUTS, BACKGROUNDS, MOODS, SOUNDS, SUB_STYLES, FRAME, frame,
   projectDir, resolveFile, listProjects, createProject, getProject, renameProject, deleteProject, write, read,
   importScript, updateSection, addSection, removeSection, moveSection, saveSettings, normalizeLayouts, normalizeWords, progress, summary,

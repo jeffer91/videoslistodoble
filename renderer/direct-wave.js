@@ -29,10 +29,16 @@
   const fmt = t => { const n = Math.max(0, t); return Math.floor(n / 60) + ':' + String(Math.floor(n % 60)).padStart(2, '0'); };
   const dec = t => fmt(t) + ',' + Math.floor((Math.max(0, t) % 1) * 10);
   const LAYS = [['A', 'Solo yo'], ['B', 'Los dos'], ['C', 'Yo pequeño'], ['D', 'Solo imagen'], ['E', 'Yo + fondo']];
-  const LAY_NAME = Object.fromEntries(LAYS);
+  const LAY_NAME = { ...Object.fromEntries(LAYS), ...Object.fromEntries(Object.values(L.FAMILIES).flat().map(k => [k, L.NAMES[k]])) };
+  const INTENSITY = [['suave', 'Suave'], ['normal', 'Normal'], ['fuerte', 'Fuerte']];
+  const s1 = t => (Math.round(t * 10) / 10).toFixed(1).replace('.', ',');
+  /** Proporción de lo que se ve de la foto o clip de un bloque (su recorte manual). */
+  const ratioOf = (seg, image) => image ? L.cropRatio(image.width, image.height, seg.crop || image.crop) : null;
+  const familyFor = (seg, image) => image ? L.familyOf(ratioOf(seg, image)) : null;
+  const isClip = image => image?.kind === 'video' && image.clip;
   const EFFECTS = [['in', 'Acercar'], ['out', 'Alejar'], ['pan', 'Paneo →'], ['pan-r', 'Paneo ←'], ['lapiz', 'Lápiz'], ['pintura', 'Pintura'], ['profundidad', 'Profundidad 2.5D'], ['destacado', 'Jugador destacado'], ['impacto', 'Impacto']];
   const MIN = 0.5; // un tramo nunca dura menos de 15 fotogramas
-  const withImage = l => ['B', 'C', 'D'].includes(l.layout) && l.imageId;
+  const withImage = l => DirectLayout.usesImage(l.layout) && l.imageId;
   const imageOf = id => S.project.images.find(i => i.id === id);
   const segments = p => L.fill(p.layouts || [], p.take.duration);
   const clean = list => list.filter(l => !l.filler).map(({ filler, startFrame, frames, ...rest }) => rest);
@@ -86,7 +92,7 @@
     W.partId = p.id;
     const src = D().fileUrl(p.take.master || p.take.original);
     W.seg = null;
-    return '<div class="rv-stage' + (W.comp ? ' comp' : '') + '" id="rv-stage"><div class="rv-st-bg" id="rv-st-bg"></div><div class="rv-st-img" id="rv-st-img"><img alt="" draggable="false"></div>' +
+    return '<div class="rv-stage' + (W.comp ? ' comp' : '') + '" id="rv-stage"><div class="rv-st-bg" id="rv-st-bg"></div><div class="rv-st-blur" id="rv-st-blur"></div><div class="rv-st-img" id="rv-st-img"><div class="rv-st-crop"><img alt="" draggable="false"><video muted playsinline loop preload="auto" style="display:none"></video></div></div>' +
       '<div class="rv-st-pres" id="rv-st-pres"><video id="rv-live" preload="metadata" playsinline src="' + src + '"></video></div><div class="rv-st-fun" id="rv-st-fun"></div><div class="rv-st-badge" id="rv-st-badge"></div></div>' +
       '<div class="rv-st-bar">' + btn('wv-play-v', '▶ Reproducir', '', 'id="rv-st-play" title="Reproducir (barra espaciadora)"') + btn('wv-pause', '⏸ Pausa', 'secondary', 'id="rv-st-pause" disabled title="Pausar (barra espaciadora)"') +
         btn('wv-stop', '⏹ Detener', 'secondary', 'id="rv-st-stop" title="Detener y volver al inicio de la parte"') + '<span id="rv-st-time">0:00</span>' +
@@ -138,7 +144,7 @@
     const lay = segs.map((x, i) => box(x, i, '<b>' + x.layout + '</b><small>' + esc(LAY_NAME[x.layout]) + (x.punch > 1.01 ? ' 🔍' : '') + '</small>', 'rv-lay-' + x.layout + (x.filler ? ' rv-blk-filler' : ''))).join('');
     const img = segs.map((x, i) => {
       const image = withImage(x) ? imageOf(x.imageId) : null;
-      return image ? box(x, i, '<img src="' + D().fileUrl(image.file) + '" alt="" draggable="false"><small>' + esc(image.name || 'Imagen') + '</small>', 'rv-blk-img') : '';
+      return image ? box(x, i, '<img src="' + D().fileUrl(image.file) + '" alt="" draggable="false"><small>' + (isClip(image) ? '🎞 ' : '') + '<b>' + s1(x.end - x.start) + ' s</b> ' + esc(image.name || 'Imagen') + '</small>', 'rv-blk-img' + (x.end - x.start > 5 ? ' rv-blk-long' : '')) : '';
     }).join('');
     return '<div class="rv-track" data-track="lay"><span class="rv-track-name">Pantalla</span>' + lay + '</div>' +
       '<div class="rv-track rv-track-img" data-track="img"><span class="rv-track-name">Imágenes</span>' + (img || '<span class="rv-track-empty">Arrastra aquí una foto de la bandeja</span>') + '</div>';
@@ -149,10 +155,23 @@
     const b = pickedBlock(p);
     if (!b) return '<p class="rv-blk-hint">Toca un bloque de «Pantalla» para cambiar lo que se ve; estíralo por los bordes o arrástralo para moverlo.</p>';
     const image = withImage(b) ? imageOf(b.imageId) : null;
-    return '<div class="rv-blkbar"><strong>' + dec(b.start) + '–' + dec(b.end) + '</strong>' +
-      '<span class="rv-layouts">' + LAYS.map(([k, t]) => '<button data-dl="wv-lay" data-to="' + k + '" class="' + (b.layout === k ? 'active' : '') + '">' + t + '</button>').join('') + '</span>' +
-      (image ? '<label class="rv-blk-effect">Efecto <select id="wv-effect">' + EFFECTS.map(([k, t]) => '<option value="' + k + '"' + (b.effect === k ? ' selected' : '') + '>' + t + '</option>').join('') + '</select></label>' + btn('wv-noimg', 'Quitar imagen', 'secondary') : '') +
-      btn('wv-split', '✂ Partir en el cursor', 'secondary') + (b.filler ? '' : btn('wv-del', '🗑 Quitar bloque', 'secondary')) + btn('wv-blk-close', '✕', 'secondary', 'title="Cerrar"') + '</div>';
+    const len = b.end - b.start, fam = familyFor(b, image);
+    // Con foto: las 3 composiciones de su forma (más «solo yo»); sin foto, las 5 de siempre.
+    const lays = image ? [...L.FAMILIES[fam].map(k => [k, L.NAMES[k]]), ['A', 'Solo yo'], ['E', 'Yo + fondo']] : LAYS;
+    const dur = b.filler ? '' : '<div class="rv-blk-time"><label>Empieza <input id="wv-b-start" type="number" step=".1" min="0" value="' + b.start.toFixed(1) + '"></label>' +
+      btn('wv-nudge', '−0,5', 'secondary', 'data-edge="start" data-d="-0.5"') + btn('wv-nudge', '+0,5', 'secondary', 'data-edge="start" data-d="0.5"') + btn('wv-b-here', '⤓ Empieza aquí', 'secondary', 'data-edge="start" title="Donde está el video"') +
+      '<label>Termina <input id="wv-b-end" type="number" step=".1" min="0" value="' + b.end.toFixed(1) + '"></label>' +
+      btn('wv-nudge', '−0,5', 'secondary', 'data-edge="end" data-d="-0.5"') + btn('wv-nudge', '+0,5', 'secondary', 'data-edge="end" data-d="0.5"') + btn('wv-b-here', '⤓ Termina aquí', 'secondary', 'data-edge="end"') +
+      '<label>Dura <input id="wv-b-len" type="number" step=".1" min="0.5" value="' + len.toFixed(1) + '"> s</label>' +
+      (image && len > 5 ? '<span class="warn" id="wv-long">⚠ Más de 5 s con la misma imagen: puede cansar (puedes dejarlo así).</span>' : '') +
+      (isClip(image) && len > image.duration + 0.05 ? '<span class="warn">El clip dura ' + s1(image.duration) + ' s: se repetirá.</span>' : '') + '</div>';
+    return '<div class="rv-blkbar"><strong>' + dec(b.start) + '–' + dec(b.end) + '</strong>' + (image ? '<span class="rv-fam">' + (isClip(image) ? '🎞 Clip' : '🖼 Foto') + ' ' + L.FAMILY_NAMES[fam].toLowerCase() + '</span>' : '') +
+      '<span class="rv-layouts">' + lays.map(([k, t]) => '<button data-dl="wv-lay" data-to="' + k + '" class="' + (b.layout === k ? 'active' : '') + '">' + esc(t) + '</button>').join('') + '</span>' +
+      (image ? btn('wv-crop', '✂ Recortar', 'secondary', 'title="Recorta a mano: la forma decide la composición"') +
+        '<label class="rv-blk-effect">Animación <select id="wv-effect">' + EFFECTS.map(([k, t]) => '<option value="' + k + '"' + (b.effect === k ? ' selected' : '') + '>' + t + '</option>').join('') + '</select></label>' +
+        '<label class="rv-blk-effect">Intensidad <select id="wv-intensity">' + INTENSITY.map(([k, t]) => '<option value="' + k + '"' + ((b.intensity || 'normal') === k ? ' selected' : '') + '>' + t + '</option>').join('') + '</select></label>' +
+        btn('wv-noimg', 'Quitar imagen', 'secondary') : '') +
+      btn('wv-split', '✂ Partir en el cursor', 'secondary') + (b.filler ? '' : btn('wv-del', '🗑 Quitar bloque', 'secondary')) + btn('wv-blk-close', '✕', 'secondary', 'title="Cerrar"') + dur + '</div>';
   }
 
   /** Bandeja de fotos: primero las de la parte, luego otras del proyecto sin usar. */
@@ -161,25 +180,33 @@
     const own = (p.imageIds || []).map(imageOf).filter(Boolean);
     const others = S.project.images.filter(i => !own.includes(i) && !used.has(i.id) && !i.source?.stat).slice(0, Math.max(0, 24 - own.length));
     const list = [...own, ...others];
-    return '<div class="rv-tray"><span class="rv-tray-name">🖼 Bandeja</span>' + (list.length ? list.map(i => '<img class="rv-tray-img' + (used.has(i.id) ? ' used' : '') + '" data-image="' + esc(i.id) + '" src="' + D().fileUrl(i.file) + '" alt="' + esc(i.name || 'Imagen') + '" title="' + esc((i.name || 'Imagen') + ' · arrástrala a la pista') + '" draggable="false">').join('') :
-      '<small>Sin fotos: añádelas en la pestaña «Imágenes».</small>') + '</div>';
+    return '<div class="rv-tray"><span class="rv-tray-name">🖼 Bandeja</span>' + (list.length ? list.map(i => '<span class="rv-tray-item' + (isClip(i) ? ' clip' : '') + '"><img class="rv-tray-img' + (used.has(i.id) ? ' used' : '') + '" data-image="' + esc(i.id) + '" src="' + D().fileUrl(i.file) + '" alt="' + esc(i.name || 'Imagen') + '" title="' + esc((i.name || 'Imagen') + ' · arrástrala a la pista') + '" draggable="false">' +
+      (isClip(i) ? '<small class="rv-tray-dur">🎞 ' + s1(i.duration) + ' s</small>' : '') + (i.crop ? '<small class="rv-tray-shape">' + L.FAMILY_NAMES[familyFor({}, i)] + '</small>' : '') +
+      '<button class="rv-tray-crop" data-dl="wv-crop-img" data-image="' + esc(i.id) + '" title="Recortar">✂</button></span>').join('') :
+      '<small>Sin fotos: añádelas en la pestaña «Imágenes».</small>') + btn('wv-video', '🎞 Clips de un video', 'secondary', 'title="Saca tramos de hasta 4 s (sin sonido)"') + '</div>';
   }
 
   /** Pone una foto en el momento `t`: si allí solo se ve al presentador, crea un bloque «Los dos» de ~4 s. */
   function dropImage(p, imageId, t) {
     const segs = segments(p);
+    const image = imageOf(imageId);
+    if (!image) return;
+    const fam = familyFor({}, image), first = L.FAMILIES[fam][0];
     const at = segs.find(x => t >= x.start && t < x.end) || segs.at(-1);
     if (!at) return;
     const list = segs.map(x => ({ ...x }));
     const target = list[segs.indexOf(at)];
     if (target.filler) {
-      const start = Math.max(target.start, Math.min(t - 2, target.end - 4)), end = Math.min(target.end, start + 4);
+      const want = isClip(image) ? Math.min(4, image.duration || 4) : 4;
+      const start = Math.max(target.start, Math.min(t - want / 2, target.end - want)), end = Math.min(target.end, start + want);
       if (end - start < MIN) return api.toast('No cabe aquí: elige otro momento', true);
-      list.splice(segs.indexOf(at), 1, ...[target.start < start - 0.01 ? { ...target, end: start } : null, { layout: 'B', start, end, imageId, effect: 'in', source: 'manual', side: 'left', corner: 'br', scale: 1 }, end < target.end - 0.01 ? { ...target, start: end } : null].filter(Boolean));
+      list.splice(segs.indexOf(at), 1, ...[target.start < start - 0.01 ? { ...target, end: start } : null, { layout: first, start, end, imageId, effect: 'in', intensity: 'normal', source: 'manual', side: 'left', corner: 'br', scale: 1 }, end < target.end - 0.01 ? { ...target, start: end } : null].filter(Boolean));
       W.blk[p.id] = start;
     } else {
-      Object.assign(target, { imageId, source: 'manual', effect: target.effect || 'in' });
-      if (!['B', 'C', 'D'].includes(target.layout)) target.layout = 'B';
+      const same = L.familyOfLayout(target.layout) === fam;
+      Object.assign(target, { imageId, source: 'manual', effect: target.effect || 'in', crop: null });
+      // La forma de la foto manda: si es de otra familia se pone la primera composición de la suya.
+      if (!same) target.layout = first;
       W.blk[p.id] = target.start;
     }
     return saveLayouts(p, list, '🖼 Imagen puesta en ' + dec(t));
@@ -191,8 +218,10 @@
     const host = document.getElementById('rv-wave');
     const p = part();
     if (!host || !p) return;
+    if (W.rendering) return; // al quitar un campo con foco salta su «change»: no se redibuja dentro de otro redibujo
     const scroll = document.getElementById('rv-wave-scroll')?.scrollLeft || 0;
-    host.innerHTML = waveHtml(p);
+    W.rendering = true;
+    try { host.innerHTML = waveHtml(p); } finally { W.rendering = false; }
     const sc = document.getElementById('rv-wave-scroll');
     if (sc) sc.scrollLeft = scroll;
     tick();
@@ -269,34 +298,56 @@
     }
     const seg = segments(p).find(x => t >= x.start && t < x.end) || segments(p).at(-1);
     if (!seg) return;
-    const image = seg.imageId ? imageOf(seg.imageId) : null;
-    const box = L.boxes(seg, Boolean(image));
-    const key = [seg.start, seg.layout, seg.imageId, seg.effect, seg.punch, seg.side, seg.corner, seg.scale, seg.background, Math.round(k * 1000)].join('|');
+    const image = seg.imageId && L.usesImage(seg.layout) ? imageOf(seg.imageId) : null;
+    const box = L.boxes(seg, Boolean(image), ratioOf(seg, image));
+    const crop = image ? L.cropOf(seg.crop || image.crop) : null;
+    const key = [seg.start, seg.layout, seg.imageId, seg.effect, seg.intensity, JSON.stringify(crop), seg.punch, seg.side, seg.corner, seg.scale, seg.background, Math.round(k * 1000)].join('|');
     if (key !== W.seg) {
       W.seg = key;
       const url = background(seg.background || '');
       bg.style.backgroundImage = url ? 'url("' + url + '")' : '';
       if (box.presenter) {
         const b = box.presenter;
-        Object.assign(pres.style, { display: '', left: pct(b.x, L.W), top: pct(b.y, L.H), width: pct(b.size, L.W), height: pct(b.size, L.H), borderRadius: (box.radius * k) + 'px' });
+        Object.assign(pres.style, { display: '', left: pct(b.x, L.W), top: pct(b.y, L.H), width: pct(b.w || b.size, L.W), height: pct(b.h || b.size, L.H), borderRadius: (box.radius * k) + 'px' });
         v.style.transform = seg.punch > 1.001 ? 'scale(' + seg.punch + ')' : '';
       } else Object.assign(pres.style, { display: 'block', left: '0', top: '0', width: '1px', height: '1px' }); // sigue sonando
+      const blur = document.getElementById('rv-st-blur');
+      if (blur) blur.style.backgroundImage = box.blurBack && image ? 'url("' + D().fileUrl(image.file) + '")' : '';
+      const clipEl = imgBox.querySelector('video');
       if (box.image && image) {
         const b = box.image, img = imgBox.querySelector('img');
         Object.assign(imgBox.style, { display: '', left: pct(b.x, L.W), top: pct(b.y, L.H), width: pct(b.w, L.W), height: pct(b.h, L.H), borderRadius: (b.radius * k) + 'px' });
+        // El recorte: la foto entera, escalada para que la zona recortada llene la caja (sin deformar).
+        const inner = imgBox.querySelector('.rv-st-crop');
+        Object.assign(inner.style, { width: (100 / crop.w) + '%', height: (100 / crop.h) + '%', left: (-100 * crop.x / crop.w) + '%', top: (-100 * crop.y / crop.h) + '%' });
         const src = D().fileUrl(image.file);
         if (img.getAttribute('src') !== src) img.setAttribute('src', src);
-        img.className = EFFECT_CLASS[seg.effect] || 'fx-in';
-        img.style.animationDuration = Math.max(0.5, seg.end - seg.start) + 's';
-      } else imgBox.style.display = 'none';
+        const fxEl = isClip(image) ? clipEl : img;
+        if (isClip(image)) {
+          const vsrc = D().fileUrl(image.clip);
+          if (clipEl.getAttribute('src') !== vsrc) clipEl.setAttribute('src', vsrc);
+          clipEl.style.display = ''; img.style.visibility = 'hidden';
+        } else { clipEl.removeAttribute('src'); clipEl.style.display = 'none'; img.style.visibility = ''; }
+        for (const el of [img, clipEl]) el.className = el === fxEl ? (EFFECT_CLASS[seg.effect] || 'fx-in') : '';
+        fxEl.style.animationDuration = Math.max(0.5, seg.end - seg.start) + 's';
+        fxEl.style.transformOrigin = (100 * (crop.x + crop.w / 2)) + '% ' + (100 * (crop.y + crop.h / 2)) + '%';
+        imgBox.style.setProperty('--z', { suave: 0.08, normal: 0.16, fuerte: 0.3 }[seg.intensity || 'normal']);
+      } else { imgBox.style.display = 'none'; clipEl.pause?.(); }
       const names = Object.fromEntries(EFFECTS);
       document.getElementById('rv-st-badge').textContent = LAY_NAME[box.layout] + (box.image && image ? ' · ' + (names[seg.effect] || 'Movimiento') : '') + (seg.punch > 1.01 ? ' · zoom a la cara' : '');
     }
     // El movimiento de la foto sigue al video (también en pausa y al saltar).
-    const img = imgBox.querySelector('img');
+    const img = imageOf(seg.imageId) && isClip(imageOf(seg.imageId)) ? imgBox.querySelector('video') : imgBox.querySelector('img');
     if (img && imgBox.style.display !== 'none') {
       img.style.animationDelay = (-(t - seg.start)) + 's';
       img.style.animationPlayState = v.paused ? 'paused' : 'running';
+      if (img.tagName === 'VIDEO') {
+        // El clip sigue al video principal (siempre en silencio).
+        img.muted = true;
+        const want = (t - seg.start) % Math.max(0.3, imageOf(seg.imageId).duration || 4);
+        if (Math.abs(img.currentTime - want) > 0.25 && img.readyState > 0) img.currentTime = want;
+        if (v.paused && !img.paused) img.pause(); else if (!v.paused && img.paused) img.play().catch(() => {});
+      }
     }
     // Reacciones (texto de cómic o meme) del momento.
     const fun = (p.reactions || []).find(r => t >= r.start && t < r.start + (r.length || 2.5));
@@ -432,11 +483,31 @@
     if (drag.kind !== 'new' || drag.moved) refresh();
   });
   document.addEventListener('change', e => {
-    if (e.target?.id !== 'wv-effect' || !part()) return;
+    if (!['wv-effect', 'wv-intensity'].includes(e.target?.id) || !part()) return;
     const p = part(), b = pickedBlock(p);
     if (!b) return;
-    saveLayouts(p, (p.layouts || []).map(l => Math.abs(l.start - b.start) < 0.01 ? { ...l, effect: e.target.value, source: 'manual' } : l), 'Efecto cambiado');
+    const key = e.target.id === 'wv-effect' ? 'effect' : 'intensity';
+    saveLayouts(p, (p.layouts || []).map(l => Math.abs(l.start - b.start) < 0.01 ? { ...l, [key]: e.target.value, source: 'manual' } : l), key === 'effect' ? 'Animación cambiada' : 'Intensidad: ' + e.target.value);
   });
+  document.addEventListener('change', e => {
+    if (!['wv-b-start', 'wv-b-end', 'wv-b-len'].includes(e.target?.id) || !part() || W.rendering) return;
+    const p = part(), b = pickedBlock(p), v = Number(e.target.value);
+    if (!b || !Number.isFinite(v)) return;
+    if (e.target.id === 'wv-b-start') return setBlockTime(p, b, { start: v });
+    if (e.target.id === 'wv-b-end') return setBlockTime(p, b, { end: v });
+    return setBlockTime(p, b, { end: b.start + Math.max(MIN, v) });
+  });
+  /** Cambia inicio y/o fin del bloque elegido sin pisar a sus vecinos (mín. 0,5 s). */
+  function setBlockTime(p, b, { start = b.start, end = b.end }) {
+    const { lo, hi } = bounds(p, b);
+    start = Math.max(lo, Math.min(start, b.end - MIN));
+    end = Math.min(hi, Math.max(end, start + MIN));
+    if (start !== b.start) end = Math.max(end, start + MIN);
+    if (Math.abs(start - b.start) < 0.005 && Math.abs(end - b.end) < 0.005) { refresh(); return api.toast('No hay espacio: el bloque vecino está ahí', true); }
+    const list = (p.layouts || []).map(l => Math.abs(l.start - b.start) < 0.01 ? { ...l, start, end, source: 'manual' } : l);
+    W.blk[p.id] = start;
+    return saveLayouts(p, list, 'Imagen de ' + dec(start) + ' a ' + dec(end) + ' (' + s1(end - start) + ' s)');
+  }
   document.addEventListener('change', e => {
     if (!part() || !['rv-wave-a', 'rv-wave-b'].includes(e.target?.id)) return;
     const sel = selection(part()), v = Number(e.target.value);
@@ -475,7 +546,9 @@
       if (sc && content) sc.scrollLeft = WaveZoom.scrollForTime((sel.start + sel.end) / 2, p.take.duration, content.scrollWidth, sc.clientWidth);
       return;
     }
-    if (['wv-lay', 'wv-noimg', 'wv-split', 'wv-del', 'wv-blk-close'].includes(action)) return blockAction(p, action, target);
+    if (['wv-lay', 'wv-noimg', 'wv-split', 'wv-del', 'wv-blk-close', 'wv-crop', 'wv-nudge', 'wv-b-here'].includes(action)) return blockAction(p, action, target);
+    if (action === 'wv-crop-img') return cropImage(target.dataset.image);
+    if (action === 'wv-video') return videoClips(p);
     if (action === 'wv-play-v') { if (v) { W.playSel = false; W.stopAt = null; v.play().catch(() => {}); } return tick(); }
     if (action === 'wv-pause') { v?.pause(); return tick(); }
     if (action === 'wv-stop') { if (v) { v.pause(); W.playSel = false; W.stopAt = null; v.currentTime = 0; } return tick(); }
@@ -528,7 +601,7 @@
     if (action === 'wv-lay') {
       const to = target.dataset.to;
       Object.assign(seg, { layout: to, source: 'manual', filler: false });
-      if (['B', 'C', 'D'].includes(to) && !seg.imageId) {
+      if (DirectLayout.usesImage(to) && !seg.imageId) {
         const near = new Set([list[i - 1]?.imageId, list[i + 1]?.imageId]);
         const image = (p.imageIds || []).map(imageOf).find(x => x && !near.has(x.id)) || imageOf(p.imageIds?.[0]) || S.project.images.find(x => !x.source?.stat);
         if (!image) return api.toast('Esta parte no tiene fotos: añádelas en «Imágenes» o arrastra una a la pista', true);
@@ -537,6 +610,9 @@
       if (to === 'A' || to === 'E') seg.punch = 1;
       return saveLayouts(p, list, 'Pantalla: ' + LAY_NAME[to]);
     }
+    if (action === 'wv-nudge') { const d = Number(target.dataset.d) || 0; return setBlockTime(p, b, target.dataset.edge === 'start' ? { start: b.start + d } : { end: b.end + d }); }
+    if (action === 'wv-b-here') { const t = live()?.currentTime ?? 0; return setBlockTime(p, b, target.dataset.edge === 'start' ? { start: t } : { end: t }); }
+    if (action === 'wv-crop') return cropBlock(p, b);
     if (action === 'wv-noimg') { Object.assign(seg, { imageId: null, layout: 'A', source: 'manual' }); return saveLayouts(p, list, 'Imagen quitada: se ve solo al presentador'); }
     if (action === 'wv-split') {
       const t = live()?.currentTime ?? (seg.start + seg.end) / 2;
@@ -546,6 +622,49 @@
       return saveLayouts(p, list, 'Bloque partido en ' + dec(t));
     }
     if (action === 'wv-del') { list.splice(i, 1); delete W.blk[p.id]; return saveLayouts(p, list, 'Bloque quitado: ahí se ve solo al presentador'); }
+  }
+
+  /** Recorta la foto o clip de un bloque. Si su forma cambia de familia, se elige composición nueva. */
+  async function cropBlock(p, b) {
+    const image = imageOf(b.imageId);
+    if (!image) return;
+    const r = await window.DirectCrop.open({ src: D().fileUrl(image.file), video: isClip(image) ? D().fileUrl(image.clip) : '', width: image.width, height: image.height, crop: b.crop || image.crop, layout: b.layout, title: 'Recortar ' + (isClip(image) ? 'el clip' : 'la foto') + ' de este momento' });
+    if (!r) return;
+    const list = (p.layouts || []).map(l => Math.abs(l.start - b.start) < 0.01 ? { ...l, crop: r.crop, layout: r.layout || l.layout, source: 'manual' } : l);
+    // El primer recorte de una foto queda también como el suyo por defecto.
+    if (!image.crop) S.project = await api.call('image.crop', { id: S.project.id, imageId: image.id, crop: r.crop }).catch(() => S.project);
+    return saveLayouts(p, list, '✂ Recorte ' + L.FAMILY_NAMES[r.family].toLowerCase() + ' · ' + L.NAMES[r.layout || b.layout]);
+  }
+  /** Recorte por defecto de una foto de la bandeja (lo usan los bloques que no tienen uno propio). */
+  async function cropImage(imageId) {
+    const image = imageOf(imageId);
+    if (!image) return;
+    const r = await window.DirectCrop.open({ src: D().fileUrl(image.file), video: isClip(image) ? D().fileUrl(image.clip) : '', width: image.width, height: image.height, crop: image.crop, title: 'Recortar «' + (image.name || 'Imagen') + '»' });
+    if (!r) return;
+    try {
+      S.project = await api.call('image.crop', { id: S.project.id, imageId, crop: r.crop });
+      // Los bloques que usan esta foto sin recorte propio y quedaron en otra familia pasan a la primera composición de la nueva.
+      const p = part(), first = L.FAMILIES[r.family][0];
+      const stale = (p.layouts || []).filter(l => l.imageId === imageId && !l.crop && L.familyOfLayout(l.layout) && L.familyOfLayout(l.layout) !== r.family);
+      if (stale.length) {
+        await saveLayouts(p, p.layouts.map(l => stale.includes(l) ? { ...l, layout: first } : l), '✂ Nueva forma ' + L.FAMILY_NAMES[r.family].toLowerCase() + ': elige composición en el bloque');
+        W.blk[p.id] = stale[0].start;
+        return refresh();
+      }
+      onChange(); refresh();
+      api.toast('✂ Recorte guardado · forma ' + L.FAMILY_NAMES[r.family].toLowerCase());
+    } catch (error) { api.toast(error.message, true); }
+  }
+  /** Clips de un video: tramos de hasta 4 s, sin sonido, a la bandeja de esta parte. */
+  async function videoClips(p) {
+    let source;
+    try { source = await api.call('video.import', { id: S.project.id }); } catch (error) { return api.toast(error.message, true); }
+    if (!source) return;
+    const n = await window.DirectCrop.clips({ url: source.url, duration: source.duration, name: source.name, onAdd: async (start, end) => {
+      const r = await api.call('video.clip', { id: S.project.id, sectionId: p.id, source: source.source, start, end, name: source.name });
+      S.project = r.project; onChange(); refresh();
+    } });
+    if (n) api.toast('🎞 ' + n + (n === 1 ? ' clip en la bandeja' : ' clips en la bandeja') + ': arrástralos a la pista');
   }
 
   /** Escuchar cómo queda un corte: 1,5 s antes y después (si está activo, se salta). */
@@ -575,5 +694,5 @@
     if (v.paused) { W.playSel = false; W.stopAt = null; v.play().catch(() => {}); } else v.pause();
   });
 
-  window.DirectWave = { deleteCut, tryCut, html, mount, refresh, handles, click, state: W };
+  window.DirectWave = { deleteCut, tryCut, html, mount, refresh, handles, click, setBlockTime, state: W };
 })();

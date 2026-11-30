@@ -288,7 +288,7 @@ async function run() {
     }
     assert.equal(await page.locator('#rv-wave .rv-tray-img').count() >= 3, true, 'Las fotos están en la bandeja');
     const layOf = () => page.evaluate(() => window.DirectLong.state.project.sections[1].layouts.map(l => ({ start: l.start, end: l.end, layout: l.layout, imageId: l.imageId })));
-    // Arrastrar la primera foto a la pista crea un bloque «Los dos» y queda elegido.
+    // Arrastrar la primera foto (horizontal) a la pista crea un bloque «Completa + yo pequeño» y queda elegido.
     {
       await center('#rv-wave .rv-tray');
       const t0 = await page.locator('#rv-wave .rv-tray-img').first().boundingBox();
@@ -297,15 +297,15 @@ async function run() {
       await page.mouse.down();
       await page.mouse.move(Math.min(ct.x + ct.width * 0.35, vw.x + vw.width - 30), tr.y + tr.height / 2, { steps: 10 });
       await page.mouse.up();
-      await page.waitForFunction(() => window.DirectLong.state.project.sections[1].layouts.some(l => l.layout === 'B' && l.imageId));
+      await page.waitForFunction(() => window.DirectLong.state.project.sections[1].layouts.some(l => l.layout === 'H1' && l.imageId));
     }
     await page.locator('#rv-wave .rv-blkbar').waitFor();
     const picked = await page.evaluate(() => window.DirectWave.state.blk[window.DirectLong.state.project.sections[1].id]);
-    await page.locator('#rv-wave .rv-blkbar').getByRole('button', { name: 'Solo imagen' }).click();
-    await page.waitForFunction(t => window.DirectLong.state.project.sections[1].layouts.some(l => Math.abs(l.start - t) < 0.02 && l.layout === 'D' && l.imageId), picked);
+    await page.locator('#rv-wave .rv-blkbar').getByRole('button', { name: 'Solo foto' }).click();
+    await page.waitForFunction(t => window.DirectLong.state.project.sections[1].layouts.some(l => Math.abs(l.start - t) < 0.02 && l.layout === 'H2' && l.imageId), picked);
     // Composición en vivo: en un bloque «Solo imagen» se ve la foto a pantalla completa.
     await page.evaluate(t => { document.querySelector('#rv-live').currentTime = t; }, picked + 0.1);
-    await page.waitForFunction(() => /Solo imagen/.test(document.querySelector('#rv-st-badge').textContent) && document.querySelector('#rv-st-img').style.display !== 'none' && document.querySelector('#rv-st-img').style.width === '100%');
+    await page.waitForFunction(() => /Solo foto/.test(document.querySelector('#rv-st-badge').textContent) && document.querySelector('#rv-st-img').style.display !== 'none' && document.querySelector('#rv-st-img').style.width === '100%');
     assert.ok(await page.evaluate(() => document.querySelector('#rv-st-img img').getAttribute('src').length > 0));
     await page.waitForFunction(() => /^url\(/.test(document.querySelector('#rv-st-bg').style.backgroundImage), null, { timeout: 60000 });
     await page.getByRole('button', { name: '🎥 Solo cámara' }).click();
@@ -354,7 +354,7 @@ async function run() {
     assert.ok(await page.locator('#rv-tray-ghost').count() === 1, 'La foto sigue al ratón');
     await page.mouse.up();
     const dropAt = dur * (dropX - content.x) / content.width;
-    await page.waitForFunction(([id, t]) => window.DirectLong.state.project.sections[1].layouts.some(l => l.imageId === id && l.start <= t + 0.1 && l.end >= t - 0.1 && ['B', 'C', 'D'].includes(l.layout)), [imageId, dropAt]);
+    await page.waitForFunction(([id, t]) => window.DirectLong.state.project.sections[1].layouts.some(l => l.imageId === id && l.start <= t + 0.1 && l.end >= t - 0.1 && window.DirectLayout.usesImage(l.layout)), [imageId, dropAt]);
     assert.equal(await page.locator('#rv-tray-ghost').count(), 0);
     // Partir el bloque elegido en el cursor y quitar uno.
     const chosen = (await layOf()).find(l => l.imageId === imageId && l.start <= dropAt + 0.1 && l.end >= dropAt - 0.1);
@@ -368,6 +368,38 @@ async function run() {
     await page.locator('#rv-wave .rv-blkbar').getByRole('button', { name: '🗑 Quitar bloque' }).click();
     await page.waitForFunction(n => window.DirectLong.state.project.sections[1].layouts.length === n, count);
     await page.screenshot({ path: path.join(os.tmpdir(), 'rv-paso2.png') });
+    // Recorte manual desde un bloque con foto: 9:16 cambia de familia y pide composición nueva.
+    {
+      const target = (await layOf()).find(l => l.imageId && l.layout !== 'A');
+      await page.evaluate(start => { const W = window.DirectWave; W.state.blk[window.DirectLong.state.project.sections[1].id] = start; W.refresh(); }, target.start);
+      await page.locator('#rv-wave .rv-blkbar').getByRole('button', { name: '✂ Recortar' }).click();
+      await page.locator('#dc-modal').waitFor();
+      await page.locator('#dc-modal').getByRole('button', { name: '9:16 (TikTok)' }).click();
+      await page.waitForFunction(() => /Vertical/.test(document.querySelector('#dc-info').textContent) && document.querySelector('#dc-ok').disabled);
+      // Mover el marco a la derecha arrastrándolo.
+      const fr = await page.locator('#dc-frame').boundingBox();
+      await page.mouse.move(fr.x + fr.width / 2, fr.y + fr.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(fr.x + fr.width / 2 + 40, fr.y + fr.height / 2, { steps: 4 });
+      await page.mouse.up();
+      await page.locator('#dc-modal').getByRole('button', { name: 'Pantalla dividida' }).click();
+      await page.screenshot({ path: path.join(os.tmpdir(), 'rv-recorte.png') });
+      await page.locator('#dc-ok').click();
+      await page.waitForFunction(t => window.DirectLong.state.project.sections[1].layouts.some(l => Math.abs(l.start - t) < 0.02 && l.layout === 'V2' && l.crop && l.crop.x > 0 && Math.abs(l.crop.w * 320 / (l.crop.h * 180) - 9 / 16) < 0.03), target.start);
+      // La composición en vivo pone al presentador y la foto en mitades iguales.
+      await page.evaluate(t => { document.querySelector('#rv-live').currentTime = t; }, target.start + 0.1);
+      await page.waitForFunction(() => /Pantalla dividida/.test(document.querySelector('#rv-st-badge').textContent) && document.querySelector('#rv-st-pres').style.width === document.querySelector('#rv-st-img').style.width);
+      // Duración: +0,5 al final y «dura» escrito a mano.
+      const before = (await layOf()).find(l => Math.abs(l.start - target.start) < 0.02);
+      await page.locator('#wv-b-len').fill('1.5');
+      await page.locator('#wv-b-len').press('Enter');
+      await page.waitForFunction(t => window.DirectLong.state.project.sections[1].layouts.some(l => Math.abs(l.start - t) < 0.02 && Math.abs(l.end - l.start - 1.5) < 0.05), target.start);
+      await page.locator('#rv-wave .rv-blkbar [data-dl="wv-nudge"][data-edge="end"][data-d="0.5"]').click();
+      await page.waitForFunction(t => window.DirectLong.state.project.sections[1].layouts.some(l => Math.abs(l.start - t) < 0.02 && Math.abs(l.end - l.start - 2) < 0.05), target.start);
+      await page.locator('#wv-intensity').selectOption('fuerte');
+      await page.waitForFunction(t => window.DirectLong.state.project.sections[1].layouts.some(l => Math.abs(l.start - t) < 0.02 && l.intensity === 'fuerte'), target.start);
+      assert.ok(before);
+    }
     // Extras: una reacción donde está el video.
     await page.getByRole('button', { name: '3 · ⭐ Extras' }).click();
     await page.evaluate(() => { document.querySelector('#rv-live').currentTime = 1.5; });

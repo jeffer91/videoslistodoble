@@ -446,6 +446,17 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
       return directStore.saveImage(root, id, picture.toPNG(), { name: 'Imagen pegada' });
     },
     'image.remove': data => directStore.removeImage(root, data),
+    'image.crop': data => directStore.setImageCrop(root, data),
+    'image.duplicate': data => directStore.duplicateImage(root, data),
+    // Clips de video: se elige el video y luego los tramos (≤ 4 s, sin sonido).
+    'video.import': async ({ id, file }) => {
+      const files = file ? [file] : await pick({ title: 'Elegir un video para sacar clips', properties: ['openFile'],
+        filters: [{ name: 'Videos', extensions: ['mp4', 'mov', 'm4v', 'webm', 'mkv', 'avi'] }] });
+      if (!files.length) return null;
+      const source = await directStore.importVideoSource(root, id, files[0], media);
+      return { ...source, url: 'records://direct/file/' + id + '/' + source.source };
+    },
+    'video.clip': data => directStore.makeClip(root, data, media),
     'image.tag': ({ id, imageId, tags }) => {
       const project = directStore.read(root, id);
       const image = project.images.find(i => i.id === imageId);
@@ -550,7 +561,8 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
       const label = section.intro ? 'Introducción' : 'Sección ' + String(section.number).padStart(2, '0');
       const own = !segment.background && project.settings.background.imageId && project.images.find(i => i.id === project.settings.background.imageId);
       const bg = own ? await graphics.imageBackground(root, directStore.resolveFile(root, id, own.file)) : await graphics.background(root, segment.background || project.settings.background.style);
-      const fg = await graphics.foreground(root, segment, Boolean(image), { sectionLabel: label, sectionTitle: section.title, caption: segment.caption || '' });
+      const ratio = image ? Layout.cropRatio(image.width, image.height, segment.crop || image.crop) : null;
+      const fg = await graphics.foreground(root, segment, Boolean(image), { sectionLabel: label, sectionTitle: section.title, caption: segment.caption || '', ratio });
       return { background: 'records://direct/graphic/' + path.basename(bg), foreground: 'records://direct/graphic/' + path.basename(fg) };
     },
     'graphics.transition': async ({ id, sectionId }) => {

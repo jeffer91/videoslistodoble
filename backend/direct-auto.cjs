@@ -344,7 +344,7 @@ function applyMarks(project, section, layouts) {
     if (!seg) continue;
     if (mark.type === 'imagen') {
       const image = imageTagged(project, mark.value);
-      if (image) Object.assign(seg, { imageId: image.id, layout: ['B', 'C', 'D'].includes(seg.layout) ? seg.layout : (seg.end - seg.start > 8 ? 'C' : 'B'), reason: 'Guion: imagen «' + mark.value + '»' });
+      if (image) Object.assign(seg, { imageId: image.id, layout: require('../renderer/direct-layout.js').usesImage(seg.layout) ? seg.layout : (seg.end - seg.start > 8 ? 'C' : 'B'), reason: 'Guion: imagen «' + mark.value + '»' });
     } else if (mark.type === 'dato') {
       const image = project.images.find(i => i.source?.stat === statKey(markStat(mark.value)));
       if (image) Object.assign(seg, { imageId: image.id, layout: 'B', reason: 'Guion: dato «' + mark.value + '»' });

@@ -149,22 +149,41 @@ function photoBackground(root, imageFile) {
   return cached(root, ['bgphoto', imageFile, stat.size, stat.mtimeMs], sharp => sharp(imageFile).resize(PAN_W, PAN_H, { fit: 'cover', position: 'attention' }).blur(2.5).modulate({ brightness: 0.6, saturation: 1.05 }));
 }
 
+/** Recorte manual de una foto (x, y, w, h normalizados). Sin recorte devuelve la misma foto. */
+function cropped(root, imageFile, crop) {
+  const c = Layout.cropOf(crop);
+  if (!crop || (c.x < 0.001 && c.y < 0.001 && c.w > 0.999 && c.h > 0.999)) return Promise.resolve(imageFile);
+  const stat = fs.statSync(imageFile);
+  return cached(root, ['crop', imageFile, stat.size, stat.mtimeMs, c], async sharp => {
+    const meta = await sharp(imageFile).metadata();
+    const left = Math.round(c.x * meta.width), top = Math.round(c.y * meta.height);
+    return sharp(imageFile).extract({ left, top, width: Math.max(2, Math.min(meta.width - left, Math.round(c.w * meta.width))), height: Math.max(2, Math.min(meta.height - top, Math.round(c.h * meta.height))) });
+  });
+}
+
+/** Fondo desenfocado y oscurecido con la misma foto («Vertical centrada»). */
+function blurFill(root, imageFile) {
+  const stat = fs.statSync(imageFile);
+  return cached(root, ['blurfill', imageFile, stat.size, stat.mtimeMs], sharp => sharp(imageFile).resize(W, H, { fit: 'cover' }).blur(40).modulate({ brightness: 0.45, saturation: 1.1 }));
+}
+
 /** Máscara blanca con esquinas redondeadas para recortar al presentador o la imagen. */
 function mask(root, w, h, radius) {
   return cached(root, ['mask', w, h, radius], () => '<svg xmlns="http://www.w3.org/2000/svg" width="' + w + '" height="' + h + '"><rect width="' + w + '" height="' + h + '" fill="#000"/><rect width="' + w + '" height="' + h + '" rx="' + radius + '" fill="#fff"/></svg>');
 }
 
 /** Capa superior de la composición: marcos dorados, rótulo inferior y sello. */
-function foreground(root, segment, hasImage, { sectionLabel = '', sectionTitle = '', caption = '' } = {}) {
-  const box = Layout.boxes(segment, hasImage);
+function foreground(root, segment, hasImage, { sectionLabel = '', sectionTitle = '', caption = '', ratio = null } = {}) {
+  const box = Layout.boxes(segment, hasImage, ratio);
   return cached(root, ['fg', box, sectionLabel, sectionTitle, caption], () => {
     const parts = [];
     if (box.image && box.image.radius) parts.push('<rect x="' + (box.image.x - 3) + '" y="' + (box.image.y - 3) + '" width="' + (box.image.w + 6) + '" height="' + (box.image.h + 6) + '" rx="' + (box.image.radius + 3) + '" fill="none" stroke="' + GOLD + '" stroke-opacity=".9" stroke-width="5"/>');
     if (box.layout === 'C' || box.layout === 'D') parts.push('<rect width="' + W + '" height="' + H + '" fill="url(#shade)"/>');
     if (box.presenter) {
       const p = box.presenter;
-      parts.push('<rect x="' + (p.x - 4) + '" y="' + (p.y - 4) + '" width="' + (p.size + 8) + '" height="' + (p.size + 8) + '" rx="' + (box.radius + 4) + '" fill="none" stroke="' + GOLD + '" stroke-width="7"/>',
-        '<rect x="' + (p.x + 18) + '" y="' + (p.y + p.size - 12) + '" width="' + Math.min(220, p.size * 0.4) + '" height="6" rx="3" fill="' + GREEN + '"/>');
+      const pw = p.w || p.size, ph = p.h || p.size;
+      parts.push('<rect x="' + (p.x - 4) + '" y="' + (p.y - 4) + '" width="' + (pw + 8) + '" height="' + (ph + 8) + '" rx="' + (box.radius + 4) + '" fill="none" stroke="' + GOLD + '" stroke-width="7"/>',
+        '<rect x="' + (p.x + 18) + '" y="' + (p.y + ph - 12) + '" width="' + Math.min(220, pw * 0.4) + '" height="6" rx="3" fill="' + GREEN + '"/>');
     }
     if (box.lowerThird && (sectionTitle || sectionLabel)) {
       const left = box.side === 'left';
@@ -306,4 +325,4 @@ function endscreen(root, { title }) {
   });
 }
 
-module.exports = { reactionCard, memeFrame, ctaCard, endscreen, background, imageBackground, photoBackground, mask, foreground, titleCard, sweep, statCard, backgroundSvg, PAN_W, PAN_H, cacheDir };
+module.exports = { cropped, blurFill, reactionCard, memeFrame, ctaCard, endscreen, background, imageBackground, photoBackground, mask, foreground, titleCard, sweep, statCard, backgroundSvg, PAN_W, PAN_H, cacheDir };

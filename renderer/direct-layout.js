@@ -13,8 +13,35 @@
   const W = 1920, H = 1080, FPS = 30;
   const NAMES = {
     A: 'Presentador protagonista', B: 'Presentador e imagen', C: 'Presentador pequeño',
-    D: 'Imagen protagonista', E: 'Presentador sobre fondo deportivo'
+    D: 'Imagen protagonista', E: 'Presentador sobre fondo deportivo',
+    S1: 'Yo + foto al lado', S2: 'Foto grande + yo', S3: 'Solo foto, con fondo',
+    H1: 'Completa + yo pequeño', H2: 'Solo foto', H3: 'Foto + yo en franja',
+    V1: 'Yo + vertical al lado', V2: 'Pantalla dividida', V3: 'Vertical centrada + yo'
   };
+  // Familias por la forma del recorte (las elige el usuario al recortar a mano).
+  const FAMILIES = { cuadrada: ['S1', 'S2', 'S3'], horizontal: ['H1', 'H2', 'H3'], vertical: ['V1', 'V2', 'V3'] };
+  const FAMILY_NAMES = { cuadrada: 'Cuadrada', horizontal: 'Horizontal', vertical: 'Vertical' };
+  const IMAGE_LAYOUTS = ['B', 'C', 'D', ...FAMILIES.cuadrada, ...FAMILIES.horizontal, ...FAMILIES.vertical];
+  const usesImage = layout => IMAGE_LAYOUTS.includes(layout);
+  /** Recorte normalizado (0–1) válido o el de la imagen completa. */
+  function cropOf(c) {
+    const n = v => Math.min(1, Math.max(0, Number(v) || 0));
+    if (!c || typeof c !== 'object') return { x: 0, y: 0, w: 1, h: 1 };
+    const x = n(c.x), y = n(c.y), w = Math.max(0.02, Math.min(1 - x, n(c.w) || 1)), h = Math.max(0.02, Math.min(1 - y, n(c.h) || 1));
+    return { x, y, w, h };
+  }
+  /** Proporción (ancho/alto) de lo recortado de una imagen de w×h. */
+  const cropRatio = (width, height, crop) => { const c = cropOf(crop); return (Math.max(1, width) * c.w) / (Math.max(1, height) * c.h); };
+  /** Cuadrada entre 4:5 y 5:4; más ancha, horizontal; más alta, vertical. */
+  const familyOf = ratio => ratio < 0.8 ? 'vertical' : ratio > 1.25 ? 'horizontal' : 'cuadrada';
+  const familyOfLayout = layout => Object.keys(FAMILIES).find(k => FAMILIES[k].includes(layout)) || null;
+  /** Caja de proporción `ratio` lo más grande posible dentro de un área, centrada. */
+  function fitBox(area, ratio, radius = 26) {
+    let w = area.w, h = w / ratio;
+    if (h > area.h) { h = area.h; w = h * ratio; }
+    const pos = n => Math.max(0, Math.round(n / 2) * 2);
+    return { x: pos(area.x + (area.w - w) / 2), y: pos(area.y + (area.h - h) / 2), w: Math.min(area.w, even(w)), h: Math.min(area.h, even(h)), radius };
+  }
   const BACKGROUND_NAMES = {
     estadio: 'Estadio iluminado', tunel: 'Túnel de jugadores', cesped: 'Césped deportivo',
     luces: 'Luces cinematográficas', grafico: 'Gráficos deportivos modernos', movimiento: 'Fondo de fútbol en movimiento'
@@ -25,12 +52,15 @@
   function effective(segment, hasImage) {
     const layout = segment?.layout || 'A';
     if (hasImage) return layout;
+    if (familyOfLayout(layout)) return 'A';
     return layout === 'D' ? 'A' : (layout === 'B' || layout === 'C') ? 'E' : layout;
   }
 
   /** Cajas de la composición en un lienzo de 1920 × 1080. */
-  function boxes(segment, hasImage) {
+  function boxes(segment, hasImage, ratio = null) {
     const layout = effective(segment, hasImage);
+    const fam = familyOfLayout(layout);
+    if (fam) return familyBoxes(layout, ratio || { cuadrada: 1, horizontal: 16 / 9, vertical: 9 / 16 }[fam], segment);
     const scale = Math.min(1.25, Math.max(0.3, Number(segment?.scale) || 1));
     const dx = (Number(segment?.offsetX) || 0) * W, dy = (Number(segment?.offsetY) || 0) * H;
     const side = segment?.side === 'right' ? 'right' : 'left';
@@ -65,7 +95,28 @@
       presenter = place(side === 'left' ? 150 : W - 150 - size, H - size - 40, size);
       lowerThird = true;
     }
+    if (presenter) Object.assign(presenter, { w: presenter.size, h: presenter.size });
     return { layout, presenter, image, lowerThird, radius, side };
+  }
+
+  /** Las 9 composiciones por forma: la foto conserva exactamente su recorte (nunca se deforma). */
+  function familyBoxes(layout, ratio, segment) {
+    const corner = ['tl', 'tr', 'bl', 'br'].includes(segment?.corner) ? segment.corner : 'br';
+    const sq = (x, y, s) => ({ x: even(x), y: even(y), size: even(s), w: even(s), h: even(s) });
+    const small = s => { const m = 56; return sq(corner.endsWith('l') ? m : W - m - s, corner.startsWith('t') ? m : H - m - s, s); };
+    let presenter = null, image = null, radius = 30, blurBack = false;
+    if (layout === 'S1') { presenter = sq(100, (H - 800) / 2, 800); image = fitBox({ x: 1000, y: 100, w: 820, h: 880 }, ratio); }
+    else if (layout === 'S2') { image = fitBox({ x: 360, y: 60, w: 960, h: 960 }, ratio); presenter = small(340); radius = 24; }
+    else if (layout === 'S3') image = fitBox({ x: 400, y: 50, w: 1120, h: 980 }, ratio);
+    else if (layout === 'H1') { image = fitBox({ x: 0, y: 0, w: W, h: H }, ratio, 0); presenter = small(360); radius = 22; }
+    else if (layout === 'H2') image = fitBox({ x: 0, y: 0, w: W, h: H }, ratio, 0);
+    else if (layout === 'H3') { image = fitBox({ x: 60, y: 90, w: 1240, h: 900 }, ratio); presenter = sq(1340, (H - 520) / 2, 520); }
+    else if (layout === 'V1') { presenter = sq(80, (H - 860) / 2, 860); image = fitBox({ x: 1010, y: 40, w: 830, h: 1000 }, ratio); }
+    else if (layout === 'V2') {
+      image = fitBox({ x: 980, y: 40, w: 600, h: 1000 }, ratio);
+      presenter = { x: even(960 - 20 - image.w), y: image.y, w: image.w, h: image.h, size: Math.min(image.w, image.h) };
+    } else if (layout === 'V3') { image = fitBox({ x: 460, y: 40, w: 1000, h: 1000 }, ratio); presenter = small(320); radius = 24; blurBack = true; }
+    return { layout, presenter, image, lowerThird: false, radius, side: 'left', blurBack, family: familyOfLayout(layout) };
   }
 
   /** Recorte «cover» de una imagen de w×h dentro de una caja. */
@@ -286,5 +337,5 @@
     return (h ? h + ':' + String(m).padStart(2, '0') : String(m).padStart(2, '0')) + ':' + String(r).padStart(2, '0');
   }
 
-  return { W, H, FPS, NAMES, BACKGROUND_NAMES, effective, boxes, cover, fill, frames, at, normalize, tokens, similar, align, stamp, marks, stripMarks, subsections, SUBHEADER, kept, keptDuration, mapTime, skip, pieces, ctaBox };
+  return { FAMILIES, FAMILY_NAMES, IMAGE_LAYOUTS, usesImage, cropOf, cropRatio, familyOf, familyOfLayout, fitBox, W, H, FPS, NAMES, BACKGROUND_NAMES, effective, boxes, cover, fill, frames, at, normalize, tokens, similar, align, stamp, marks, stripMarks, subsections, SUBHEADER, kept, keptDuration, mapTime, skip, pieces, ctaBox };
 });

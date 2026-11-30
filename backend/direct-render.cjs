@@ -156,14 +156,31 @@ function imageFile(root, project, imageId) {
  * los trozos de un mismo tramo: p0→p1 es el avance dentro del tramo completo.
  * Se amplía al doble antes de zoompan para evitar temblores.
  */
-function cameraMove(effect, w, h, p0, p1, frames, index = 0) {
+const AMPLITUDE = { suave: 0.08, normal: 0.16, fuerte: 0.3 };
+function cameraMove(effect, w, h, p0, p1, frames, index = 0, intensity = 'normal') {
   const kind = ['in', 'out', 'pan', 'pan-r'].includes(effect) ? effect : (index % 2 ? 'pan' : 'in');
   const n = Math.max(1, frames);
+  const a = AMPLITUDE[intensity] || AMPLITUDE.normal;
   const p = '(' + p0.toFixed(5) + '+' + (p1 - p0).toFixed(5) + '*on/' + n + ')';
-  const zoom = kind === 'in' ? '1+0.16*' + p : kind === 'out' ? '1.16-0.16*' + p : '1.14';
+  const zoom = kind === 'in' ? '1+' + a + '*' + p : kind === 'out' ? (1 + a).toFixed(3) + '-' + a + '*' + p : (1 + a * 0.875).toFixed(3);
   const x = kind === 'pan' ? '(iw-iw/zoom)*' + p : kind === 'pan-r' ? '(iw-iw/zoom)*(1-' + p + ')' : 'iw/2-(iw/zoom/2)';
   return 'scale=' + 2 * w + ':' + 2 * h + ':force_original_aspect_ratio=increase,crop=' + 2 * w + ':' + 2 * h + ',setsar=1,' +
     "zoompan=z='" + zoom + "':x='" + x + "':y='ih/2-(ih/zoom/2)':d=" + (n + 2) + ':s=' + w + 'x' + h + ':fps=' + FPS;
+}
+
+/**
+ * Lo que se ve de una foto o clip en un tramo: el recorte manual (del tramo o
+ * el de la imagen), su proporción y, si es un clip, el video sin sonido.
+ */
+async function visualFor(root, project, layout) {
+  const image = layout?.imageId ? project.images.find(i => i.id === layout.imageId) : null;
+  const file = image ? directStore.resolveFile(root, project.id, image.file) : null;
+  if (!file || !fs.existsSync(file)) return null;
+  const crop = layout.crop || image.crop || null;
+  const c = Layout.cropOf(crop);
+  const ratio = Layout.cropRatio(image.width, image.height, crop);
+  const clip = image.kind === 'video' && image.clip ? directStore.resolveFile(root, project.id, image.clip) : null;
+  return { image, still: await graphics.cropped(root, file, crop), crop: c, ratio, clip: clip && fs.existsSync(clip) ? clip : null, duration: image.duration || 0 };
 }
 
 async function backgroundFor(root, project, segment) {
@@ -174,9 +191,10 @@ async function backgroundFor(root, project, segment) {
 
 async function renderSegment(ctx, section, segment, index, output, outStart = null, ctas = [], fun = []) {
   const { root, project, media, signal, quality, temp } = ctx;
-  const image = segment.imageId ? imageFile(root, project, segment.imageId) : null;
-  const hasImage = Boolean(image && fs.existsSync(image));
-  const box = Layout.boxes(segment, hasImage);
+  const visual = Layout.usesImage(segment.layout) ? await visualFor(root, project, segment) : null;
+  const image = visual?.still || null;
+  const hasImage = Boolean(image);
+  const box = Layout.boxes(segment, hasImage, visual?.ratio);
   const master = directStore.resolveFile(root, project.id, section.take.master);
   const start = segment.srcStart ?? segment.startFrame / FPS, length = segment.frames / FPS;
   const phase = outStart ?? start;
@@ -188,17 +206,27 @@ async function renderSegment(ctx, section, segment, index, output, outStart = nu
   // Paneo lento y continuo del fondo (la fase depende del tiempo de la sección).
   graph.push(still(bg, 'scale=2016:1134') + ',crop=1920:1080:x=\'48+44*sin((t+' + phase.toFixed(3) + ')*0.21)\':y=\'27+24*cos((t+' + phase.toFixed(3) + ')*0.17)\'[base]');
   let last = 'base';
+  if (box.blurBack && hasImage) {
+    graph.push(still(await graphics.blurFill(root, image)) + '[blurb]', '[' + last + '][blurb]overlay=0:0[blurred]');
+    last = 'blurred';
+  }
   if (box.image && hasImage) {
     const w = box.image.w, h = box.image.h;
     // Ninguna imagen queda quieta: clip animado (lápiz, pintura, profundidad…) o movimiento de cámara.
     const span = Math.max(0.1, (segment.end ?? start + length) - (segment.start ?? start));
     const p0 = Math.min(1, Math.max(0, (start - (segment.start ?? start)) / span)), p1 = Math.min(1, p0 + length / span);
-    const clip = motion.cached(root, image, segment.effect, span);
+    const clip = visual.clip ? null : motion.cached(root, image, segment.effect, span);
     let source;
-    if (clip) {
+    if (visual.clip) {
+      // Clip de video: siempre sin sonido (solo se toma su imagen) y sin deformar.
+      const c = visual.crop, into = (p0 * span) % Math.max(0.3, visual.duration || 4);
+      source = '[' + add(['-stream_loop', '-1', '-ss', into.toFixed(3), '-t', (length + 0.5).toFixed(3), '-i', visual.clip]) + ':v]fps=' + FPS +
+        ',crop=iw*' + c.w.toFixed(4) + ':ih*' + c.h.toFixed(4) + ':iw*' + c.x.toFixed(4) + ':ih*' + c.y.toFixed(4) +
+        ',scale=' + w + ':' + h + ':force_original_aspect_ratio=increase,crop=' + w + ':' + h + ',setsar=1';
+    } else if (clip) {
       const offset = Math.max(0, Math.min(p0 * span, (await media.probe(clip)).duration - length - 0.05));
       source = '[' + add(['-ss', offset.toFixed(3), '-t', (length + 0.5).toFixed(3), '-i', clip]) + ':v]fps=' + FPS + ',scale=' + w + ':' + h + ':force_original_aspect_ratio=increase,crop=' + w + ':' + h + ',setsar=1';
-    } else source = '[' + add(['-i', image]) + ':v]' + cameraMove(segment.effect, w, h, p0, p1, segment.frames ?? Math.round(length * FPS), index);
+    } else source = '[' + add(['-i', image]) + ':v]' + cameraMove(segment.effect, w, h, p0, p1, segment.frames ?? Math.round(length * FPS), index, segment.intensity);
     graph.push(source + (box.image.radius ? ',format=yuva420p[imgc];' + still(await graphics.mask(root, w, h, box.image.radius), 'format=gray,scale=' + w + ':' + h) + '[imgm];[imgc][imgm]alphamerge[img]' : '[img]'));
     graph.push('[' + last + '][img]overlay=' + box.image.x + ':' + box.image.y + ':shortest=0[withimg]');
     last = 'withimg';
@@ -206,17 +234,18 @@ async function renderSegment(ctx, section, segment, index, output, outStart = nu
   if (box.presenter) {
     const p = box.presenter;
     const take = add(['-ss', start.toFixed(3), '-t', (length + 0.5).toFixed(3), '-i', master]);
-    const maskFile = await graphics.mask(root, p.size, p.size, box.radius);
+    const pw = p.w || p.size, ph = p.h || p.size;
+    const maskFile = await graphics.mask(root, pw, ph, box.radius);
     // Zoom a la cara: recorte centrado algo arriba (donde está el rostro).
     const punch = Math.min(1.5, Math.max(1, Number(segment.punch) || 1));
     const zoomFace = punch > 1.001 ? 'crop=iw/' + punch.toFixed(3) + ':ih/' + punch.toFixed(3) + ':(iw-iw/' + punch.toFixed(3) + ')/2:(ih-ih/' + punch.toFixed(3) + ')*0.3,' : '';
-    graph.push('[' + take + ':v]fps=' + FPS + ',' + zoomFace + 'scale=' + p.size + ':' + p.size + ',setsar=1,format=yuva420p[pv]',
-      still(maskFile, 'format=gray,scale=' + p.size + ':' + p.size) + '[pm]', '[pv][pm]alphamerge[pres]',
+    graph.push('[' + take + ':v]fps=' + FPS + ',' + zoomFace + (pw === ph ? 'scale=' + pw + ':' + ph : 'scale=' + pw + ':' + ph + ':force_original_aspect_ratio=increase,crop=' + pw + ':' + ph) + ',setsar=1,format=yuva420p[pv]',
+      still(maskFile, 'format=gray,scale=' + pw + ':' + ph) + '[pm]', '[pv][pm]alphamerge[pres]',
       '[' + last + '][pres]overlay=' + p.x + ':' + p.y + ':eof_action=repeat[withp]');
     last = 'withp';
   }
   const caption = segment.caption || '';
-  const fg = await graphics.foreground(root, segment, hasImage, { sectionLabel: sectionLabel(section), sectionTitle: section.title, caption });
+  const fg = await graphics.foreground(root, segment, hasImage, { sectionLabel: sectionLabel(section), sectionTitle: section.title, caption, ratio: visual?.ratio });
   graph.push(still(fg) + '[fgl]', '[' + last + '][fgl]overlay=0:0[comp]');
   last = 'comp';
   const subs = ctx.subtitles(section);
@@ -241,7 +270,7 @@ async function renderSegment(ctx, section, segment, index, output, outStart = nu
     }
   }
   // Diversión: textos de cómic que saltan y memes de tu carpeta, del lado contrario al presentador.
-  const memeX = box.presenter && box.presenter.x + box.presenter.size / 2 > 960 ? '80' : 'W-w-80';
+  const memeX = box.presenter && box.presenter.x + (box.presenter.w || box.presenter.size) / 2 > 960 ? '80' : 'W-w-80';
   for (const [n, r] of fun.entries()) {
     const a = r.localStart, b = r.localEnd;
     const fades = ',fade=t=in:st=' + Math.max(0, a).toFixed(3) + ':d=0.12:alpha=1,fade=t=out:st=' + Math.max(0, b - 0.25).toFixed(3) + ':d=0.25:alpha=1';
@@ -457,7 +486,7 @@ async function exportProject(root, id, { quality = 'final', signal = new AbortCo
   const narration = await narrator.prepare(root, id, { signal, send }, media);
   if (narration.warning) send({ stage: 'prepare', percent: 5, message: narration.warning, warning: narration.warning });
   project = directStore.read(root, id);
-  if (animation) await motion.prepareProject(root, project, imageId => imageFile(root, project, imageId), animation, { signal, send, media });
+  if (animation) await motion.prepareProject(root, project, async (imageId, layout) => (await visualFor(root, project, layout || { imageId }))?.clip ? null : (await visualFor(root, project, layout || { imageId }))?.still, animation, { signal, send, media });
   clipsLib.usable(root, project);
   const fresh = plan(project).pieces.filter(inGroup);
   const temp = media.temporary(root);

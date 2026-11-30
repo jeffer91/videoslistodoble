@@ -250,7 +250,9 @@
     const index = Math.max(0, segs.findIndex(g => t >= g.start && t < g.end));
     const seg = segs[index] || segs[0];
     if (!seg) return;
-    const box = L.boxes(seg, hasImage(seg));
+    const rec0 = hasImage(seg) ? project().images.find(i => i.id === seg.imageId) : null;
+    const crop = rec0 ? L.cropOf(seg.crop || rec0.crop) : null;
+    const box = L.boxes(seg, hasImage(seg), rec0 ? L.cropRatio(rec0.width, rec0.height, seg.crop || rec0.crop) : null);
     const lay = layers(seg);
     ctx.save();
     ctx.scale(k, k);
@@ -264,24 +266,27 @@
       if (img) {
         const zoom = seg.zoom === false ? 1 : 1.08;
         const bw = box.image.w * zoom, bh = box.image.h * zoom;
-        const c = L.cover(img.naturalWidth, img.naturalHeight, bw, bh);
+        // Solo la zona recortada a mano (misma proporción que la caja: no se deforma).
+        const sx = crop.x * img.naturalWidth, sy = crop.y * img.naturalHeight, sw = crop.w * img.naturalWidth, sh = crop.h * img.naturalHeight;
+        const c = L.cover(sw, sh, bw, bh);
         const local = (t - seg.start) / Math.max(0.01, seg.end - seg.start);
         const progress = index % 2 ? 1 - local : local;
         const ox = (bw - box.image.w) * progress, oy = (bh - box.image.h) / 2;
         ctx.save();
         rounded(ctx, box.image.x, box.image.y, box.image.w, box.image.h, box.image.radius || 0.01);
         ctx.clip();
-        ctx.drawImage(img, box.image.x + c.x - ox, box.image.y + c.y - oy, c.w, c.h);
+        ctx.drawImage(img, sx, sy, sw, sh, box.image.x + c.x - ox, box.image.y + c.y - oy, c.w, c.h);
         ctx.restore();
       }
     }
     if (box.presenter && E.video?.readyState >= 2) {
       const p = box.presenter, v = E.video;
-      const side = Math.min(v.videoWidth, v.videoHeight);
+      const pw = p.w || p.size, ph = p.h || p.size;
+      const fit = Math.min(v.videoWidth / pw, v.videoHeight / ph), cw = pw * fit, ch = ph * fit;
       ctx.save();
-      rounded(ctx, p.x, p.y, p.size, p.size, box.radius);
+      rounded(ctx, p.x, p.y, pw, ph, box.radius);
       ctx.clip();
-      ctx.drawImage(v, (v.videoWidth - side) / 2, (v.videoHeight - side) / 2, side, side, p.x, p.y, p.size, p.size);
+      ctx.drawImage(v, (v.videoWidth - cw) / 2, (v.videoHeight - ch) / 2, cw, ch, p.x, p.y, pw, ph);
       ctx.restore();
     }
     const fg = lay && image(lay.foreground);

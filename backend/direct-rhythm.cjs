@@ -15,7 +15,7 @@ const auto = require('./direct-auto.cjs');
 
 const SIMPLE = ['in', 'pan', 'out', 'pan-r'];
 const ANIMATED = new Set(['lapiz', 'pintura', 'profundidad', 'destacado', 'impacto']);
-const IMAGE_LAYOUTS = new Set(['B', 'C', 'D']);
+const IMAGE_LAYOUTS = new Set(require('../renderer/direct-layout.js').IMAGE_LAYOUTS);
 const PUNCH = 1.28;
 
 /** Tiempo del video (sin cortes) → tiempo de la toma. */

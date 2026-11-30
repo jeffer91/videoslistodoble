@@ -1,4 +1,5 @@
 'use strict';
+const Layout = require('../renderer/direct-layout.js');
 /**
  * Videos largos directos · imágenes animadas.
  *
@@ -81,8 +82,8 @@ async function prepareProject(root, project, imageFile, runtime, { signal, send 
   const jobs = [];
   for (const section of project.sections.filter(s => s.take)) {
     for (const l of section.layouts) {
-      if (!l.imageId || !ANIMATED.has(l.effect) || !['B', 'C', 'D'].includes(l.layout)) continue;
-      const file = imageFile(l.imageId);
+      if (!l.imageId || !ANIMATED.has(l.effect) || !Layout.usesImage(l.layout)) continue;
+      const file = await imageFile(l.imageId, l);
       if (file && !cached(root, file, l.effect, l.end - l.start)) jobs.push({ file, effect: l.effect, seconds: l.end - l.start });
     }
   }

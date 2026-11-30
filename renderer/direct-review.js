@@ -149,7 +149,7 @@
           'Sin cortes automáticos. Pulsa «✨ Editar automáticamente».');
     }
     if (R.step === 'imagenes') {
-      const images = recorded().flatMap(s => s.layouts.filter(l => l.imageId && ['B', 'C', 'D'].includes(l.layout)).map(l => ({ s, l })));
+      const images = recorded().flatMap(s => s.layouts.filter(l => l.imageId && DirectLayout.usesImage(l.layout)).map(l => ({ s, l })));
       const transitions = p.sections.filter(s => !s.intro && !(s.part?.index > 0) && s.take);
       return '<h2>Imágenes y transiciones</h2><p class="rv-big"><strong>' + new Set(images.map(x => x.l.imageId)).size + '</strong> imágenes distintas, todas en movimiento</p>' +
         list(images.map(({ s, l }) => { const img = imageOf(l.imageId); return row({ at: outAt(s, l.start), thumb: img ? D().fileUrl(img.file) : '', text: img?.name || 'Imagen', sub: (EFFECT_NAMES[l.effect] || 'Movimiento') + ' · ' + nameOf(s),
@@ -237,7 +237,7 @@
       '<div class="rv-main"><section class="rv-player">' + playerHtml() + '</section><div class="rv-panel" id="rv-panel">' + sectionPanel(c) + '</div></div></div>';
   }
 
-  const usedImages = parts => new Set(parts.flatMap(x => x.layouts.filter(l => l.imageId && ['B', 'C', 'D'].includes(l.layout)).map(l => l.imageId)));
+  const usedImages = parts => new Set(parts.flatMap(x => x.layouts.filter(l => l.imageId && DirectLayout.usesImage(l.layout)).map(l => l.imageId)));
   const effectSelect = (attrs, value) => '<select class="rv-effect" ' + attrs + '>' + EFFECT_ORDER.map(e => '<option value="' + e + '"' + (e === value ? ' selected' : '') + '>' + EFFECT_NAMES[e] + '</option>').join('') + '</select>';
 
   // ── Contador del tiempo del video ──────────────────────────────────────────
@@ -315,7 +315,7 @@
     }
     if (R.tab === 'imagenes') {
       const ids = c.imageIds || [];
-      const used = new Set((c.layouts || []).filter(l => l.imageId && ['B', 'C', 'D'].includes(l.layout)).map(l => l.imageId));
+      const used = new Set((c.layouts || []).filter(l => l.imageId && DirectLayout.usesImage(l.layout)).map(l => l.imageId));
       const cards = ids.map(imageOf).filter(Boolean).map(img => '<div class="rv-img' + (used.has(img.id) ? ' used' : '') + '"><img src="' + D().fileUrl(img.file) + '" alt=""><small>' + esc(img.name || 'Imagen') + '</small><span>' + (used.has(img.id) ? '<em>En uso</em>' : '<em>En la bandeja</em>') +
         btn('rv-img-drop', '✗', 'secondary', 'data-image="' + esc(img.id) + '" title="Quitar de esta parte"') + '</span></div>').join('');
       const search = R.search ? '<div class="rv-results">' + (R.search.results || []).map(r => '<button class="rv-result" data-dl="rv-search-pick" data-title="' + esc(r.title) + '">' + (r.thumb ? '<img src="' + r.thumb + '" alt="">' : '') + '<small>' + esc(r.license || '') + '</small></button>').join('') + '</div>' : '';
@@ -351,7 +351,7 @@
     const l = list.find(x => x.id === layoutId);
     if (!l) return null;
     l.layout = to; l.source = 'manual';
-    if (['B', 'C', 'D'].includes(to) && !l.imageId) {
+    if (DirectLayout.usesImage(to) && !l.imageId) {
       const image = freshImage(s) || (s.imageIds[0] ? imageOf(s.imageIds[0]) : null);
       if (!image) { api.toast('Esta sección no tiene imágenes: añade alguna en «Imágenes»', true); return null; }
       l.imageId = image.id; l.effect = l.effect || 'in';
