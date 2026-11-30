@@ -306,7 +306,14 @@ async function run() {
     // Composición en vivo: en un bloque «Solo imagen» se ve la foto a pantalla completa.
     await page.waitForFunction(() => document.querySelector('#rv-live').readyState >= 1, null, { timeout: 30000 });
     await page.evaluate(t => { document.querySelector('#rv-live').currentTime = t; }, picked + 0.1);
-    await page.waitForFunction(() => /Solo foto/.test(document.querySelector('#rv-st-badge').textContent) && document.querySelector('#rv-st-img').style.display !== 'none' && document.querySelector('#rv-st-img').style.width === '100%').catch(async e => {
+    // «Solo foto» ocupa todo lo que permite la forma de la foto (16:9 = pantalla completa; 4:3 = 75 % del ancho).
+    await page.waitForFunction(() => {
+      const L = window.DirectLayout, D = window.DirectLong.state.project, s = D.sections[1], t = document.querySelector('#rv-live').currentTime;
+      const seg = L.fill(s.layouts, s.take.duration).find(x => t >= x.start && t < x.end), img = D.images.find(i => i.id === seg?.imageId);
+      if (!img) return false;
+      const want = 100 * L.boxes(seg, true, L.cropRatio(img.width, img.height, img.crop)).image.w / L.W;
+      return /Solo foto/.test(document.querySelector('#rv-st-badge').textContent) && document.querySelector('#rv-st-img').style.display !== 'none' && Math.abs(parseFloat(document.querySelector('#rv-st-img').style.width) - want) < 0.2 && want >= 74;
+    }).catch(async e => {
       throw new Error('Solo foto en vivo: ' + JSON.stringify(await page.evaluate(t => {
         const s = window.DirectLong.state.project.sections[1], v = document.querySelector('#rv-live'), im = document.querySelector('#rv-st-img');
         return { want: t, now: v.currentTime, ready: v.readyState, badge: document.querySelector('#rv-st-badge').textContent, display: im.style.display, width: im.style.width,
@@ -392,7 +399,7 @@ async function run() {
       await page.locator('#dc-modal').getByRole('button', { name: 'Pantalla dividida' }).click();
       await page.screenshot({ path: path.join(os.tmpdir(), 'rv-recorte.png') });
       await page.locator('#dc-ok').click();
-      await page.waitForFunction(t => window.DirectLong.state.project.sections[1].layouts.some(l => Math.abs(l.start - t) < 0.02 && l.layout === 'V2' && l.crop && l.crop.x > 0 && Math.abs(l.crop.w * 320 / (l.crop.h * 180) - 9 / 16) < 0.03), target.start);
+      await page.waitForFunction(t => window.DirectLong.state.project.sections[1].layouts.some(l => Math.abs(l.start - t) < 0.02 && l.layout === 'V2' && l.crop && l.crop.x > 0 && (img => Math.abs(l.crop.w * img.width / (l.crop.h * img.height) - 9 / 16) < 0.03)(window.DirectLong.state.project.images.find(i => i.id === l.imageId))), target.start);
       // La composición en vivo pone al presentador y la foto en mitades iguales.
       await page.evaluate(t => { document.querySelector('#rv-live').currentTime = t; }, target.start + 0.1);
       await page.waitForFunction(() => /Pantalla dividida/.test(document.querySelector('#rv-st-badge').textContent) && document.querySelector('#rv-st-pres').style.width === document.querySelector('#rv-st-img').style.width);
