@@ -46,7 +46,13 @@ async function fakeYouTube({ dir, ffmpeg }) {
   return {
     base: 'http://127.0.0.1:' + server.address().port, calls, state, rtmpPort, relisten: listen,
     waitRtmp: () => new Promise(r => { if (rtmp.exitCode !== null) return r(); rtmp.once('close', r); }),
-    close: async () => { server.close(); rtmp?.kill('SIGCONT'); rtmp?.kill('SIGKILL'); },
+    // En Windows no existe SIGCONT (lanzaría ENOSYS y el FFmpeg de escucha dejaría la prueba colgada).
+    close: async () => {
+      server.close(); server.closeAllConnections?.();
+      if (!rtmp || rtmp.exitCode !== null || rtmp.signalCode) return;
+      if (process.platform !== 'win32') try { rtmp.kill('SIGCONT'); } catch {}
+      try { rtmp.kill('SIGKILL'); } catch {}
+    },
     /** Congela el servidor RTMP sin cortar la conexión (internet colgado). Solo Linux/macOS. */
     freeze: () => rtmp.kill('SIGSTOP'),
   };
