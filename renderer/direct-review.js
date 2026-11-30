@@ -309,7 +309,8 @@
         const now = S.project.sections.find(x => x.id === c.id);
         const on = (now?.cuts || []).filter(x => x.auto && x.enabled !== false).length, sug = (now?.cuts || []).filter(x => x.auto && x.suggested && x.enabled === false).length;
         if (on || sug) api.toast('🧠 Cortes aplicados: ' + on + (sug ? ' · ' + sug + ' sugerencias en amarillo' : '') + '. Corrige lo que esté mal.');
-        api.render();
+        // Sin redibujar todo: el video en vivo no vuelve al inicio mientras editas.
+        if (cur()?.id === c.id) { refreshPanel(); window.DirectWave?.refresh(); }
       } catch (error) { api.toast(error.message, true); }
     }, 50);
     return '<p class="muted mini" role="status">🧠 Detectando cortes…</p>';
@@ -609,7 +610,8 @@
       R.summary = null;
       const n = cur().cuts.filter(x => x.auto && x.enabled !== false).length, sug = cur().cuts.filter(x => x.auto && x.suggested && x.enabled === false).length;
       api.toast(n || sug ? '🧠 ' + n + ' cortes en rojo' + (sug ? ' y ' + sug + ' sugerencias en amarillo' : '') + '. Corrige lo que esté mal.' : 'No encontré nada que cortar.');
-      return api.render();
+      refreshPanel(); window.DirectWave?.refresh();
+      return;
     }
     if (action === 'rv-brain') {
       target.disabled = true;
