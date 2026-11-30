@@ -301,9 +301,14 @@ async function run() {
       const tr = await page.locator('#rv-wave [data-track="img"]').boundingBox(), ct = await page.locator('#rv-wave-content').boundingBox(), vw = await page.locator('#rv-wave-scroll').boundingBox();
       await page.mouse.move(t0.x + t0.width / 2, t0.y + t0.height / 2);
       await page.mouse.down();
-      await page.mouse.move(Math.min(ct.x + ct.width * 0.35, vw.x + vw.width - 30), tr.y + tr.height / 2, { steps: 10 });
+      const drop = [Math.min(ct.x + ct.width * 0.35, vw.x + vw.width - 30), tr.y + tr.height / 2];
+      await page.mouse.move(drop[0], drop[1], { steps: 10 });
       await page.mouse.up();
-      await page.waitForFunction(() => window.DirectLong.state.project.sections[1].layouts.some(l => l.layout === 'H1' && l.imageId));
+      await page.waitForFunction(() => window.DirectLong.state.project.sections[1].layouts.some(l => l.layout === 'H1' && l.imageId)).catch(async e => {
+        throw new Error('Arrastrar a la pista: ' + JSON.stringify({ t0, tr, drop, view: await page.evaluate(() => [innerWidth, innerHeight]),
+          at: await page.evaluate(([x, y]) => { const el = document.elementFromPoint(x, y); return el ? el.tagName + '.' + el.className : null; }, drop),
+          layouts: await layOf(), images: await page.evaluate(() => window.DirectLong.state.project.images.map(i => [i.width, i.height])) }) + ' · ' + e.message);
+      });
     }
     await page.locator('#rv-wave .rv-blkbar').waitFor();
     const picked = await page.evaluate(() => window.DirectWave.state.blk[window.DirectLong.state.project.sections[1].id]);
