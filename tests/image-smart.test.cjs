@@ -287,3 +287,29 @@ test('sugerencias de Extras, tono del narrador, mejora de voz y foto de la panta
     assert.match(require('../backend/editing.cjs').ENHANCE, /deesser/);
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
+
+// ── Tema de la sección: el partido del que hablas, no fotos sueltas ni otros jugadores ─
+test('tema de la sección: Enner Valencia y sus 3 goles; fuera Messi y las fotos sin el protagonista', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'tema-'));
+  fs.mkdirSync(path.join(root, 'Recursos', 'Directos'), { recursive: true });
+  try {
+    const enner = { id: 'Q1', name: 'Enner Valencia', birth: 1989, aliases: [], teams: [{ name: 'selección de fútbol de Ecuador', national: true, from: 2012 }, { name: 'West Ham United', from: 2014, to: 2017 }] };
+    const messi = { id: 'Q2', name: 'Lionel Messi', birth: 1987, aliases: [], teams: [] };
+    const wiki = async () => ({ json: async () => ({ query: { pages: { 1: { extract: 'En la Copa Mundial de 2014 marcó dos goles a Honduras. El 15 de octubre de 2021 anotó tres goles en 23 minutos ante Paraguay en las Eliminatorias.' } } } }) });
+    const text = 'Enner Valencia hizo historia esa noche. Marcó tres goles en apenas 23 minutos. Argentina ya estaba clasificada.';
+    const topic = await ctx.topicOf(root, { title: 'Tres goles en 23 minutos', text, people: { a: enner, b: messi }, fetcher: wiki });
+    assert.deepEqual([topic.name, topic.opponent, topic.year, topic.team, topic.source], ['Enner Valencia', 'Paraguay', 2021, 'Ecuador', 'wikipedia'], 'El rival sale de Wikipedia, no de «Argentina» dicha de pasada');
+    const list = ctx.moments({ title: 'x', text }, { people: { 'enner valencia': enner }, topic, timeAt: ctx.timeline(text, 30, {}), duration: 30 });
+    assert.ok(list.length >= 2 && list.every(m => m.who === 'Enner Valencia'), 'Una selección nunca es el protagonista: ' + list.map(m => m.who));
+    assert.match(list[1].query, /Enner Valencia Ecuador vs Paraguay hat-trick 2021/);
+    const m = { ...list[1], team: topic.team };
+    const R = c => smart.relevance(c, m, [enner, messi]);
+    assert.equal(R({ title: 'Messi celebra con Argentina', url: 'https://a.com/messi.jpg' }).ok, false, 'Messi fuera');
+    assert.equal(R({ title: 'Valencia CF entrena en Paterna', url: 'https://a.com/valencia-cf.jpg' }).ok, false, '«Valencia» solo no basta (es un club)');
+    const strong = R({ title: 'Enner Valencia hat-trick vs Paraguay 2021', url: 'https://a.com/e.jpg' });
+    assert.deepEqual([strong.ok, strong.confidence], [true, 'alta']);
+    assert.match(strong.why, /Paraguay/);
+    const weak = R({ title: 'Enner Valencia con Ecuador', url: 'https://a.com/e2.jpg' });
+    assert.deepEqual([weak.ok, weak.confidence], [true, 'media'], 'Foto suelta del jugador: se puede, pero queda «a revisar»');
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});

@@ -724,7 +724,8 @@
       try {
         const r = await api.call('images.smart', { id: p.id, sectionId: c.id });
         S.project = r.project;
-        api.toast('🔎 ' + r.placed.length + ' fotos puestas' + (r.notes.length ? ' · ' + r.notes.slice(0, 2).join(' · ') : '') + (r.placed.length ? '. Revisa y cambia con 🔄 las que no te gusten.' : ''), !r.placed.length);
+        const tema = r.topic?.name ? ' · Tema: ' + [r.topic.name, r.topic.opponent && 'vs ' + r.topic.opponent, r.topic.year].filter(Boolean).join(' ') + (r.topic.source === 'wikipedia' ? ' (de Wikipedia)' : '') : '';
+        api.toast('🔎 ' + r.placed.length + ' fotos puestas' + tema + (r.notes.length ? ' · ' + r.notes.slice(0, 2).join(' · ') : '') + (r.placed.length ? '. Revisa y cambia con 🔄 las que no te gusten.' : ''), !r.placed.length);
         if (r.captcha && confirm('El buscador ' + r.captcha.engine + ' pidió verificar que eres una persona. ¿Abrir la ventana para resolverlo (una sola vez) y volver a buscar después?')) await api.call('images.captcha', { url: r.captcha.url });
       } catch (error) { api.toast(error.message, true); }
       finally { R.busy = false; api.render(); }

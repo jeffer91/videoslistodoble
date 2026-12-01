@@ -239,6 +239,7 @@
       (b.effect === 'duotono' ? '<label class="rv-duo" title="Colores del club">🎨 <input type="color" id="wv-duo1" value="' + esc(b.duo1 || '#0a1c5a') + '"><input type="color" id="wv-duo2" value="' + esc(b.duo2 || '#f5c83c') + '"></label>' : '') +
       ((DRAWN.includes(b.effect) && len < 4) ? '<span class="warn" title="El dibujo se ve mejor con 4 s o más">✏️ alárgala a 4 s</span>' : '') +
       btn('wv-crop', '✂ Recortar', 'secondary', 'title="Recorta a mano"') +
+      (b.autoId ? (() => { const it = (part()?.autoImages || []).find(x => x.id === b.autoId); return it?.confidence === 'media' ? '<span class="wv-conf warn" title="' + esc(it.why || '') + '">⚠ Revisar: ' + esc(it.why || '') + '</span>' : it?.confidence === 'alta' ? '<span class="wv-conf" title="' + esc(it.why || '') + '">✔ ' + esc(it.why || '') + '</span>' : ''; })() : '') +
       (b.autoId ? btn('wv-other', '🔄 Otra', 'secondary', 'title="Cambia por la siguiente mejor foto de este momento (mismo tiempo)"') : '') + btn('wv-more', W.more ? '⋯ Menos' : '⋯', 'secondary', 'title="Intensidad, tiempos exactos y partir"') +
       btn('wv-del', '🗑', 'secondary', 'title="Quitar esta foto (Supr)" aria-label="Quitar esta foto"') +
       (len > 5 ? '<span class="warn" id="wv-long" title="Más de 5 s con la misma imagen puede cansar">⚠ ' + s1(len) + ' s</span>' : '') +

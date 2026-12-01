@@ -570,3 +570,6 @@ details.dl-panel video,.dl-export video{width:100%;border-radius:12px;background
 .rv-smart{display:flex;align-items:center;gap:8px;margin-bottom:6px;min-width:0}
 .rv-smart button{padding:5px 10px;white-space:nowrap}
 .rv-smart small{color:#9fc4ae;font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+
+.wv-conf{font-size:11px;color:#9fe0b4;max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wv-conf.warn{color:#ffcf6a}

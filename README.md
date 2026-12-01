@@ -142,6 +142,7 @@ Este apartado sirve para documentales, historias y análisis de varios minutos g
      - **Variado**: composición según la forma de la foto, lado al azar y efecto que rota.
      - **🔄 Otra** en cada foto puesta sola: cambia la foto sin mover su tiempo. Las fotos que pusiste tú se respetan.
      - El teleprompter guarda qué palabra leías en cada momento de la grabación.
+   - **Búsqueda con tema (v0.34.1)**: la sección define de quién y de qué partido hablas. Si el guion no dice el rival o el año, se buscan en la Wikipedia del jugador (p. ej. «3 goles en 23 minutos» → Ecuador vs Paraguay 2021). Cada foto tiene que nombrar al protagonista (con apellidos ambiguos como «Valencia», además el nombre o su equipo); una selección o un club nunca es el protagonista. Las fotos del partido salen con ✔ y el porqué; las sueltas del jugador, con ⚠ Revisar. Si no hay foto fiable, va una tarjeta, nunca otro jugador.
    - **⚽ Partidos · chat, música y miniatura (v0.34)**: chat del live siempre en pantalla (filtro de links y palabras, 🙈 ocultar, ⭐ destacar), Super Chats y nuevos miembros con banner y sonido, votación «!mvp» con barra en vivo, lectura del chat de un live hecho con OBS, música gratis en la cuenta atrás y el descanso mezclada con tu micrófono, y miniatura con tu cámara.
    - **Extras más completos (v0.33)**
      - **🎵 Música sugerida** por sección según el guion (épica, emotiva, tensión o ambiental), con el porqué; se cambia con un clic.

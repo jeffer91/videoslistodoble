@@ -145,6 +145,43 @@ function score(c, m, people = []) {
   return s + (c.agree || 0);
 }
 
+// Apellidos que también son ciudades, clubes o muy comunes: con ellos solos no basta.
+const AMBIGUOUS = new Set(['valencia', 'sevilla', 'granada', 'paris', 'milan', 'roma', 'santos', 'junior', 'silva', 'rodriguez', 'gonzalez', 'martinez', 'fernandez', 'lopez', 'garcia',
+  'perez', 'sanchez', 'gomez', 'diaz', 'torres', 'ramos', 'castro', 'reyes', 'cruz', 'herrera', 'mendez', 'vargas', 'romero', 'alvarez', 'ruiz', 'hernandez', 'jimenez', 'moreno',
+  'munoz', 'alonso', 'costa', 'pereira', 'souza', 'oliveira', 'quintero', 'ramirez', 'flores', 'rojas', 'navarro', 'molina', 'ortiz', 'leon', 'campos', 'cabrera', 'medina']);
+const EN_TEAM = { qatar: ['qatar', 'catar'], catar: ['qatar', 'catar'], alemania: ['germany', 'alemania'], brasil: ['brazil', 'brasil'], 'paises bajos': ['netherlands', 'holanda', 'dutch'],
+  holanda: ['netherlands', 'holanda', 'dutch'], inglaterra: ['england', 'inglaterra'], francia: ['france', 'francia'], espana: ['spain', 'espana'], italia: ['italy', 'italia'],
+  japon: ['japan', 'japon'], 'estados unidos': ['usa', 'united states', 'estados unidos'], peru: ['peru'], mexico: ['mexico'], belgica: ['belgium', 'belgica'], suiza: ['switzerland', 'suiza'] };
+const variants = name => { const k = words(name).join(' '); return EN_TEAM[k] || (k ? [k] : []); };
+
+/**
+ * ¿La foto es de lo que hablas? Obligatorio: su texto (título, página o enlace) nombra
+ * al protagonista; con apellidos ambiguos («Valencia») además el nombre, un alias o su equipo/rival.
+ * Devuelve { ok, confidence: 'alta'|'media', why }.
+ */
+function relevance(c, m, people = []) {
+  const text = words([c.title, c.url, c.page].join(' ')).join(' ');
+  const has = w => { const k = words(w).join(' '); return k.length > 2 && (' ' + text + ' ').includes(' ' + k + ' '); };
+  const tokens = words(m.who);
+  const surname = tokens.at(-1), first = tokens.length > 1 ? tokens[0] : null;
+  const person = people.find(p => p.name === m.who);
+  const aliases = [...(m.aliases || []), ...(person?.aliases || [])].map(a => words(a)).filter(a => a.length).map(a => a.join(' '));
+  const team = m.team || m.club;
+  const opp = m.opponent;
+  const teamHit = team && variants(team).some(has), oppHit = opp && variants(opp).some(has);
+  const yearHit = m.year && text.includes(String(m.year));
+  const eventHit = /hat ?trick|triplete|tres goles|three goals|doblete|brace|poker/.test(text);
+  const nameHit = surname && has(surname) && (!AMBIGUOUS.has(surname) || (first && has(first)) || aliases.some(has) || teamHit || oppHit);
+  if (!nameHit && !aliases.some(a => a.split(' ').length > 1 && has(a))) return { ok: false, confidence: null, why: 'no nombra a ' + (m.who || 'el protagonista') };
+  const why = ['nombra a ' + (surname ? surname[0].toUpperCase() + surname.slice(1) : m.who)];
+  if (oppHit) why.push('al rival (' + opp + ')');
+  if (yearHit) why.push('el año ' + m.year);
+  if (eventHit) why.push('el hat-trick');
+  // Foto del partido del que hablas: tiene que coincidir rival, año o el hecho; si no, queda «a revisar».
+  const strong = m.onTopic ? Boolean(oppHit || yearHit || eventHit) : Boolean(yearHit || teamHit || !m.year);
+  return { ok: true, confidence: strong ? 'alta' : 'media', why: why.join(', ') };
+}
+
 /** Huella perceptual (dHash 64 bits) para no repetir la misma foto aunque cambie de tamaño. */
 async function dhash(buffer) {
   const sharp = require('sharp');
@@ -217,11 +254,15 @@ async function fillSection(deps, { id, groupKey, sectionId }) {
   const people = {};
   for (const [k, name] of [...names].slice(0, 12)) { const r = await ctx.resolve(root, name, { fetcher }); if (r) people[k] = r; }
   const base = Object.values(people).find(p => p.birth && (project.title || '').toLowerCase().includes(p.name.split(' ').at(-1).toLowerCase())) || Object.values(people).find(p => p.birth) || null;
+  // Tema de toda la sección: protagonista y partido (rival, año, torneo), del guion o de su Wikipedia.
+  const topic = await ctx.topicOf(root, { title: parts.map(p => p.title).filter(Boolean).join('. '), text: parts.map(p => p.text).join(' '), people, base, fetcher }).catch(() => null);
+  if (topic?.who) send({ stage: 'Tema: ' + [topic.name, topic.opponent && 'vs ' + topic.opponent, topic.year].filter(Boolean).join(' · '), percent: 2 });
   const known = new Set(project.images.map(i => i.source?.hash).filter(Boolean));
   const usedUrls = new Set(project.images.map(i => i.source?.url).filter(Boolean));
   const notes = [], placed = [];
   let effects = [];
-  const info = m => ({ start: m.start, end: m.end, query: m.query, sentence: m.sentence, who: m.who, year: m.year, club: m.club, clubId: m.clubId, events: m.events, places: m.places, personId: m.personId });
+  const info = m => ({ start: m.start, end: m.end, query: m.query, sentence: m.sentence, who: m.who, year: m.year, club: m.club, clubId: m.clubId, events: m.events, places: m.places, personId: m.personId,
+    opponent: m.opponent, team: m.team, onTopic: m.onTopic });
   const addToPart = (partId, imageId) => {
     const pr = directStore.read(root, id);
     const sec = pr.sections.find(x => x.id === partId);
@@ -238,7 +279,7 @@ async function fillSection(deps, { id, groupKey, sectionId }) {
     } catch {}
     const duration = part.take.duration;
     const timeAt = ctx.timeline(part.text, duration, { prompter: part.take.prompter, pauses });
-    const list = ctx.moments(part, { people, base, timeAt, duration });
+    const list = ctx.moments(part, { people, base: topic?.who || base, timeAt, duration, topic }).map(m => ({ ...m, team: m.onTopic ? topic.team : null }));
     const manual = (part.layouts || []).filter(l => l.imageId && Layout.usesImage(l.layout) && !l.autoId);
     const kept = Layout.kept(part.cuts, duration);
     const chosen = ctx.place(list, { duration, kept, busy: manual.map(l => ({ start: l.start, end: l.end })) });
@@ -247,15 +288,19 @@ async function fillSection(deps, { id, groupKey, sectionId }) {
     const layouts = (part.layouts || []).filter(l => !l.autoId); // lo de una búsqueda anterior se reemplaza
     effects = layouts.filter(l => l.imageId).map(l => l.effect);
     for (const m of chosen) {
-      const queries = [m.query, [m.who, m.year].filter(Boolean).join(' '), m.who].filter((q, i, a) => q && a.indexOf(q) === i);
+      const queries = (m.onTopic
+        ? [m.query, [m.who, m.opponent, m.year].filter(Boolean).join(' '), [m.who, m.team, topic.goals ? 'goles' : '', m.year].filter(Boolean).join(' '), [m.who, m.team, m.year].filter(Boolean).join(' ')]
+        : [m.query, [m.who, m.year].filter(Boolean).join(' '), m.who]).filter((q, i, a) => q && a.indexOf(q) === i);
       const lists = [];
       for (const q of queries) {
         const r = await searchFn(q, { want: 24 });
         lists.push(r.results);
         for (const p of r.problems || []) if (p.captcha) notes.push('captcha:' + p.engine + ':' + p.url);
-        if (r.results.length >= 18) break;
+        if (lists.flat().filter(c => relevance(c, m, Object.values(people)).confidence === 'alta').length >= 6) break;
       }
-      const cands = merge(lists).filter(c => !usedUrls.has(c.url)).map(c => ({ ...c, score: score(c, m, Object.values(people)) })).sort((a, b) => b.score - a.score).slice(0, 14);
+      // Solo fotos que nombran al protagonista; primero las que además coinciden con el partido.
+      const cands = merge(lists).filter(c => !usedUrls.has(c.url)).map(c => ({ ...c, ...relevance(c, m, Object.values(people)) })).filter(c => c.ok)
+        .map(c => ({ ...c, score: score(c, m, Object.values(people)) + (c.confidence === 'alta' ? 4 : 0) })).sort((a, b) => b.score - a.score).slice(0, 14);
       let got = null, tried = 0;
       for (const c of cands) {
         if (tried >= 6) break;
@@ -299,11 +344,11 @@ async function fillSection(deps, { id, groupKey, sectionId }) {
       const mood = cards.overlayOf(m.sentence), feel = cards.emotionOf(m.sentence);
       const lastFx = effects.at(-1);
       let effect = nextEffect(effects), emotion = null;
-      if (mood && lastFx !== mood && Math.random() < 0.6) effect = mood;
+      if (mood && lastFx !== mood && got.c.confidence === 'alta' && Math.random() < 0.6) effect = mood;
       else if (feel && lastFx !== 'anime' && Math.random() < 0.35) { effect = 'anime'; emotion = feel; }
       effects.push(effect);
       layouts.push({ start: m.start, end: m.end, layout, side: Math.random() < 0.5 ? 'left' : 'right', corner: 'br', scale: 1, imageId: image.id, effect, ...(emotion ? { emotion } : {}), intensity: 'normal', source: 'auto', reason: m.sentence.slice(0, 150), autoId });
-      autoList.push({ id: autoId, ...info(m), imageId: image.id, candidates: cands.filter(c => c.url !== got.c.url).slice(0, 10) });
+      autoList.push({ id: autoId, ...info(m), imageId: image.id, confidence: got.c.confidence, why: got.c.why, candidates: cands.filter(c => c.url !== got.c.url).slice(0, 10) });
       placed.push({ part: part.id, query: m.query, start: m.start, engine: got.c.engine, size: got.d.width + '×' + got.d.height });
       addToPart(part.id, image.id);
     }
@@ -311,7 +356,8 @@ async function fillSection(deps, { id, groupKey, sectionId }) {
     directStore.setAutoImages(root, { id, sectionId: part.id, list: autoList });
   }
   send({ stage: 'Fotos listas', percent: 100 });
-  return { project: directStore.read(root, id), placed, notes: [...new Set(notes)], people: Object.values(people).map(p => ({ name: p.name, birth: p.birth })) };
+  return { project: directStore.read(root, id), placed, notes: [...new Set(notes)], people: Object.values(people).map(p => ({ name: p.name, birth: p.birth })),
+    topic: topic ? { name: topic.name, opponent: topic.opponent, year: topic.year, competition: topic.competition, source: topic.source } : null };
 }
 
 /** «🔄 Otra»: cambia la foto de un momento por el siguiente mejor candidato (mismo tiempo). */
@@ -345,6 +391,8 @@ async function another(deps, { id, sectionId, autoId }) {
   }
   while (item.candidates.length) {
     const c = item.candidates.shift();
+    const rel = relevance(c, item, Object.values(people));
+    if (!rel.ok) continue; // candidatos de búsquedas viejas que no nombran al protagonista
     try {
       const d = await download(c, { fetcher });
       if ([...known].some(h => distance(h, d.hash) <= 6)) continue;
@@ -359,9 +407,9 @@ async function another(deps, { id, sectionId, autoId }) {
       const fam = Layout.familyOf(Layout.cropRatio(saved.image.width, saved.image.height, crop));
       const layouts = sec.layouts.map(l => l.autoId === autoId ? { ...l, imageId: saved.image.id, crop: null, layout: Layout.familyOfLayout(l.layout) === fam ? l.layout : Layout.FAMILIES[fam][0] } : l);
       directStore.updateSection(root, { id, sectionId, patch: { layouts } });
-      item.imageId = saved.image.id;
+      item.imageId = saved.image.id; item.confidence = rel.confidence; item.why = rel.why;
       directStore.setAutoImages(root, { id, sectionId, list: directStore.read(root, id).sections.find(s => s.id === sectionId).autoImages.map(a => a.id === autoId ? item : a) });
-      return { project: directStore.read(root, id), image: saved.image };
+      return { project: directStore.read(root, id), image: saved.image, confidence: rel.confidence, why: rel.why };
     } catch {}
   }
   // Sin más fotos: tarjetas propias y el jugador con gracia.
@@ -372,4 +420,4 @@ async function another(deps, { id, sectionId, autoId }) {
   throw Error('No quedan más fotos para este momento: busca a mano o vuelve a buscar la sección');
 }
 
-module.exports = { fillSection, another, makeAlternative, rivalIn, score, merge, dhash, distance, smartCrop, download, nextEffect };
+module.exports = { relevance, fillSection, another, makeAlternative, rivalIn, score, merge, dhash, distance, smartCrop, download, nextEffect };

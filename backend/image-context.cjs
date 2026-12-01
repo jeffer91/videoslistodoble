@@ -152,6 +152,95 @@ const EVENTS = [
 ];
 const eventsIn = s => EVENTS.filter(([re]) => re.test(s)).map(([, term]) => term).slice(0, 2);
 
+// ── Tema de la sección: de quién y de qué partido habla ──────────────────────
+const COUNTRIES = ['Alemania', 'Arabia Saudita', 'Argelia', 'Argentina', 'Australia', 'Austria', 'Bélgica', 'Bolivia', 'Brasil', 'Camerún', 'Canadá', 'Catar', 'Qatar', 'Chile', 'Colombia',
+  'Corea del Sur', 'Costa Rica', 'Croacia', 'Dinamarca', 'Ecuador', 'Egipto', 'Escocia', 'España', 'Estados Unidos', 'Francia', 'Gales', 'Ghana', 'Grecia', 'Honduras', 'Holanda',
+  'Países Bajos', 'Hungría', 'Inglaterra', 'Irán', 'Irlanda', 'Islandia', 'Italia', 'Jamaica', 'Japón', 'Marruecos', 'México', 'Nigeria', 'Noruega', 'Nueva Zelanda', 'Panamá',
+  'Paraguay', 'Perú', 'Polonia', 'Portugal', 'Rusia', 'Senegal', 'Serbia', 'Suecia', 'Suiza', 'Túnez', 'Turquía', 'Ucrania', 'Uruguay', 'Venezuela', 'Haití', 'Guatemala', 'El Salvador'];
+const EN_COUNTRY = { Qatar: 'Qatar', Catar: 'Qatar', Alemania: 'Germany', Brasil: 'Brazil', 'Países Bajos': 'Netherlands', Holanda: 'Netherlands', Inglaterra: 'England', Francia: 'France',
+  España: 'Spain', Italia: 'Italy', Japón: 'Japan', 'Estados Unidos': 'USA', Perú: 'Peru', México: 'Mexico', Bélgica: 'Belgium', Suiza: 'Switzerland', Honduras: 'Honduras', Senegal: 'Senegal' };
+const GOALS = /\b(tres|3)\s+goles\b|hat[- ]?trick|triplete|\b(dos|2)\s+goles\b|doblete|\b(cuatro|4)\s+goles\b|p[oó]ker/i;
+const plain = s => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+/** Equipos (selecciones y clubes) nombrados en un texto. */
+function teamsIn(text) {
+  const t = String(text || '');
+  const out = COUNTRIES.filter(c => new RegExp('\\b' + c + '\\b', 'i').test(t));
+  for (const e of intel.entities(t)) if (e.type === 'club' && !out.includes(e.name)) out.push(e.name);
+  return out;
+}
+/** ¿El equipo es del propio jugador? (su selección o un club por el que pasó). */
+const ownTeam = (person, team) => (person?.teams || []).some(x => plain(x.name).includes(plain(team)) || plain(team).includes(plain(x.name).replace(/^(fc|cf|club)\s+/, '')));
+/** Rival nombrado en la frase («contra Qatar», «ante el Barcelona», «vs Perú»). */
+function opponentIn(text, person, { strict = false } = {}) {
+  const t = String(text || '');
+  const after = /\b(?:contra|ante|frente a|vs\.?|versus|enfrent[oó] a|le marc[oó] a|le hizo \w+ goles a)\s+(?:el\s+|la\s+|los\s+)?([A-ZÁÉÍÓÚÑ][\wáéíóúñ]+(?:\s+(?:del?\s+)?[A-ZÁÉÍÓÚÑ][\wáéíóúñ]+){0,2})/.exec(t);
+  if (after && !ownTeam(person, after[1])) return after[1];
+  return strict ? null : teamsIn(t).find(x => !ownTeam(person, x)) || null;
+}
+
+/** Texto del artículo de Wikipedia del jugador (en caché), para saber de qué partido se habla. */
+async function wikiText(root, person, { fetcher = fetch } = {}) {
+  if (!person?.name) return '';
+  const key = 'wiki:' + (person.id || Layout.normalize(person.name));
+  const cache = readCache(root);
+  if (key in cache) return cache[key] || '';
+  let text = '';
+  try {
+    const url = 'https://es.wikipedia.org/w/api.php?action=query&format=json&origin=*&prop=extracts&explaintext=1&redirects=1&titles=' + encodeURIComponent(person.name);
+    const pages = (await (await fetcher(url)).json()).query?.pages || {};
+    text = String(Object.values(pages)[0]?.extract || '').slice(0, 80000);
+  } catch { return ''; }
+  cache[key] = text;
+  writeCache(root, cache);
+  return text;
+}
+
+/**
+ * Tema de la sección: el protagonista (persona más nombrada, preferida la del título),
+ * el hecho (3 goles, final, debut…), el rival y el año. Si el guion no los dice, se
+ * buscan en el artículo de Wikipedia del jugador la frase que encaja con el hecho.
+ */
+async function topicOf(root, { title = '', text = '', people = {}, base = null, fetcher = fetch } = {}) {
+  const all = title + '. ' + text;
+  const persons = Object.values(people).filter(p => p.birth);
+  const count = p => {
+    const names = [p.name.split(' ').at(-1), ...(p.aliases || []).map(a => a.split(' ').at(-1))].filter(x => x && x.length > 2);
+    return names.reduce((n, w) => n + (plain(all).match(new RegExp('\\b' + plain(w) + '\\b', 'g')) || []).length, 0) + (names.some(w => plain(title).includes(plain(w))) ? 5 : 0);
+  };
+  const who = persons.map(p => ({ p, n: count(p) })).sort((a, b) => b.n - a.n)[0]?.p || base || null;
+  const goals = GOALS.exec(all)?.[0] || null;
+  const minutes = /\b(\d{1,3})\s+minutos\b/i.exec(all)?.[1] || null;
+  let year = yearIn(title, who) || yearIn(text, who) || null;
+  let opponent = opponentIn(all, who, { strict: true });   // en el guion, solo si lo dices («contra X», «ante X»)
+  const events = eventsIn(all);
+  let competition = /\bmundial|copa del mundo/i.test(all) ? 'Mundial' : /copa am[eé]rica/i.test(all) ? 'Copa América' : /eliminatoria/i.test(all) ? 'Eliminatorias' : /champions/i.test(all) ? 'Champions League' : /premier/i.test(all) ? 'Premier League' : null;
+  let source = 'guion';
+  if (who && (goals || minutes || events.length) && (!year || !opponent)) {
+    const wiki = await wikiText(root, who, { fetcher });
+    const best = sentencesOf(wiki).map(x => {
+      const t = x.text;
+      let sc = 0;
+      if (goals && GOALS.test(t)) sc += 3;
+      if (minutes && new RegExp('\\b' + minutes + '\\s+minutos').test(t)) sc += 3;
+      if (year && t.includes(String(year))) sc += 2;
+      if (opponent && plain(t).includes(plain(opponent))) sc += 2;
+      if (competition && plain(t).includes(plain(competition).split(' ')[0])) sc += 1;
+      return { t, sc };
+    }).filter(x => x.sc >= 3).sort((a, b) => b.sc - a.sc)[0];
+    if (best) {
+      year ||= yearIn(best.t, who);
+      opponent ||= opponentIn(best.t, who, { strict: true }) || opponentIn(best.t, who);
+      competition ||= /\bmundial|copa (mundial|del mundo)/i.test(best.t) ? 'Mundial' : /copa am[eé]rica/i.test(best.t) ? 'Copa América' : /eliminatoria/i.test(best.t) ? 'Eliminatorias' : null;
+      source = 'wikipedia';
+    }
+  }
+  const short = n => String(n || '').replace(/^selecci[oó]n (de f[uú]tbol |absoluta )?(de |del )?/i, '').replace(/\s+sub-\d+.*$/i, '').trim();
+  const nat = who ? (who.teams || []).filter(t => t.national && !/sub-?\d/i.test(t.name) && (!year || ((t.from || 0) <= year && (!t.to || t.to >= year)))).map(t => short(t.name))[0] : null;
+  const team = nat || (who && year ? clubAt(who, year) : null);
+  return { who, name: who?.name || '', surname: who ? who.name.split(' ').at(-1) : '', goals, minutes, year, opponent, competition, events, team, source,
+    match: Boolean(goals || minutes || opponent || competition) };
+}
+
 // ── Frases con tiempo ───────────────────────────────────────────────────────
 function sentencesOf(text) {
   const clean = Layout.stripMarks(String(text || ''));
@@ -205,14 +294,15 @@ function timeline(text, duration, { prompter = null, pauses = [] } = {}) {
  * Momentos de una parte que piden foto, con su búsqueda e importancia.
  * `people` es un mapa nombre → ficha de Wikidata (ya resuelta).
  */
-function moments(part, { people = {}, base = null, timeAt, duration }) {
+function moments(part, { people = {}, base = null, timeAt, duration, topic = null }) {
   const out = [];
   let carryYear = yearIn(part.title || '', base) || null;
   let carryPerson = base;
   for (const s of sentencesOf(part.text)) {
     const ents = intel.entities(s.text);
-    const named = ents.map(e => ({ e, p: people[Layout.normalize(e.name)] })).filter(x => x.p || x.e.type === 'jugador' || x.e.type === 'entrenador' || x.e.type === 'nombre' || x.e.type === 'club');
-    const lead = named.find(x => x.p?.birth) || named[0] || null;
+    // Solo personas pueden ser el protagonista de la foto (nunca un club o una selección: así no sale Messi por «Argentina»).
+    const named = ents.map(e => ({ e, p: people[Layout.normalize(e.name)] })).filter(x => x.p?.birth || (!topic?.who && (x.e.type === 'jugador' || x.e.type === 'entrenador' || x.e.type === 'nombre')));
+    const lead = named.find(x => x.p?.birth) || (topic?.who ? { e: { name: topic.surname }, p: topic.who } : named[0]) || null;
     const person = lead?.p || (lead ? null : carryPerson);
     const year = yearIn(s.text, person || carryPerson) || carryYear;
     if (yearIn(s.text, person || carryPerson)) carryYear = year;
@@ -228,10 +318,16 @@ function moments(part, { people = {}, base = null, timeAt, duration }) {
     const mentionChar = lead ? s.index + Math.max(0, s.text.indexOf(lead.e.name)) : s.index;
     const at = timeAt(mentionChar);
     const end = timeAt(s.index + s.text.length);
-    const query = [who, club && !who.includes(club) ? club : '', ...ev, year || ''].filter(Boolean).join(' ');
+    // Si la frase sigue con el tema de la sección (mismo jugador, sin otro año), la foto es la de ese partido.
+    const onTopic = topic?.match && topic.who && (lead?.p || person) === topic.who && (!yearIn(s.text, person || carryPerson) || yearIn(s.text, person || carryPerson) === topic.year);
+    const opp = onTopic ? topic.opponent : opponentIn(s.text, lead?.p || person);
+    const query = onTopic
+      ? [who, topic.team || club, opp ? 'vs ' + (EN_COUNTRY[opp] || opp) : '', topic.goals && /tres|3|hat|triplete/i.test(topic.goals) ? 'hat-trick' : '', topic.competition && !opp ? topic.competition : '', topic.year || year || ''].filter(Boolean).join(' ')
+      : [who, club && !who.includes(club) ? club : '', opp ? 'vs ' + opp : '', ...ev, year || ''].filter(Boolean).join(' ');
     const teamId = (lead?.p || person)?.teams?.find(t => t.name === club)?.id || null;
     out.push({ at: Math.min(duration, at), sentenceEnd: Math.min(duration, Math.max(at + 1, end)), query, who, year, club, clubId: teamId, events: ev, importance, opinion,
-      sentence: s.text.slice(0, 160), personId: (lead?.p || person)?.id || null, places: placesIn(s.text), stat });
+      sentence: s.text.slice(0, 160), personId: (lead?.p || person)?.id || null, places: placesIn(s.text), stat,
+      opponent: opp || null, onTopic: Boolean(onTopic), aliases: (lead?.p || person)?.aliases || [] });
   }
   return out;
 }
@@ -272,4 +368,4 @@ function place(list, { duration, kept = null, length = 6, gap = 2.5, min = 3, bu
   return chosen.sort((a, b) => a.start - b.start);
 }
 
-module.exports = { entityImage, placeOf, placesIn, resolve, clubAt, yearIn, eventsIn, sentencesOf, timeline, moments, place, speechRanges, SPORT };
+module.exports = { topicOf, teamsIn, opponentIn, wikiText, COUNTRIES, entityImage, placeOf, placesIn, resolve, clubAt, yearIn, eventsIn, sentencesOf, timeline, moments, place, speechRanges, SPORT };
