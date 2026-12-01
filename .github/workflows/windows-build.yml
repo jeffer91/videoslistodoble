@@ -30,6 +30,10 @@ jobs:
         run: python -m unittest discover -s tests -p "test_group_parser.py"
       - name: Ejecutar pruebas automatizadas
         run: npm test
+      - name: Comprobar las fuentes de imágenes en internet (informativo)
+        continue-on-error: true
+        timeout-minutes: 4
+        run: node scripts/check-image-sources.cjs
       - name: Preparar Chromium para la grabadora móvil
         run: npx playwright install chromium
       - name: Crear instalador Windows

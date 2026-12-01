@@ -319,7 +319,7 @@ function normalizeLayouts(list, duration) {
     imageId: store.safeId(item.imageId) ? item.imageId : null, background: pick(item.background, ['', ...BACKGROUNDS], ''),
     zoom: item.zoom === false ? false : true, source: item.source === 'auto' ? 'auto' : 'manual', reason: text(item.reason, 160),
     effect: pick(item.effect, EFFECTS, 'in'), punch: clamp(item.punch, 1, 1.5, 1),
-    crop: cleanCrop(item.crop), intensity: pick(item.intensity, INTENSITIES, 'normal'),
+    crop: cleanCrop(item.crop), intensity: pick(item.intensity, INTENSITIES, 'normal'), ...(store.safeId(item.autoId) ? { autoId: item.autoId } : {}),
     ...(HEX(item.duo1) ? { duo1: HEX(item.duo1) } : {}), ...(HEX(item.duo2) ? { duo2: HEX(item.duo2) } : {}), ...(item.mute === true ? { mute: true } : {})
   })).filter(item => item.end - item.start >= FRAME * 15).sort((a, b) => a.start - b.start);
   for (let i = 1; i < items.length; i++) if (items[i].start < items[i - 1].end) items[i].start = items[i - 1].end;
@@ -596,7 +596,7 @@ function removeTakeFiles(root, id, take) {
  * 1) verifica la toma nueva, 2) la copia a su carpeta definitiva y comprueba el tamaño,
  * 3) actualiza el proyecto de forma atómica y 4) solo entonces borra la toma anterior.
  */
-async function commitTake(root, { id, takeId }, media = require('./media.cjs')) {
+async function commitTake(root, { id, takeId, prompter = null }, media = require('./media.cjs')) {
   const draft = draftOf(root, id, takeId);
   const info = await inspectTake(root, { id, takeId }, media);
   if (!info.ok) throw Error('La toma no tiene suficiente imagen y sonido. Vuelve a grabarla');
@@ -616,7 +616,9 @@ async function commitTake(root, { id, takeId }, media = require('./media.cjs')) 
   target.approved = null;
   target.steps = { limpiar: null, imagenes: null, extras: null };
   target.take = { id: takeId, original: relative, master: null, duration: frame(info.duration), width: info.width, height: info.height,
-    size: copied, recordedAt: draft.at, mic: draft.mic || '' };
+    size: copied, recordedAt: draft.at, mic: draft.mic || '',
+    // Registro del teleprompter [segundo, palabra]: ubica las fotos del guion sin transcribir.
+    ...(Array.isArray(prompter) && prompter.length > 2 ? { prompter: prompter.slice(0, 8000).filter(p => Array.isArray(p) && p.length === 2).map(([t, w]) => [Math.round(Math.max(0, Number(t) || 0) * 10) / 10, Math.max(0, Math.round(Number(w) || 0))]) } : {}) };
   if (target.transcript?.takeId !== takeId) target.transcript = null;
   target.cuts = [];
   target.ctaOff = [];
@@ -844,6 +846,15 @@ async function saveImage(root, id, input, { name, source } = {}) {
 async function importImageFile(root, id, file) {
   if (!IMAGE_EXT.has(path.extname(file).toLowerCase())) throw Error('Selecciona una imagen');
   return saveImage(root, id, file, { name: path.basename(file) });
+}
+
+/** Momentos de la búsqueda inteligente de una parte (con los candidatos para «🔄 Otra»). */
+function setAutoImages(root, { id, sectionId, list }) {
+  const project = read(root, id);
+  const s = section(project, sectionId);
+  s.autoImages = Array.isArray(list) ? list.slice(0, 80) : [];
+  write(root, project);
+  return project;
 }
 
 /** Propuesta del corte inteligente de una parte (para aprender al aprobarla). */
@@ -1087,7 +1098,7 @@ module.exports = {
   approveSection, groupOf,
   EFFECTS, FUN_SOUNDS, normalizeReactions, importMemes, deleteMeme, memeFiles,
   splitParts, sameGroup,
-  STEPS, setCutProposal, CUT_KINDS, setImageCrop, duplicateImage, importVideoSource, makeClip, VIDEO_EXT, CLIP_MAX, INTENSITIES, cleanCrop,
+  setAutoImages, STEPS, setCutProposal, CUT_KINDS, setImageCrop, duplicateImage, importVideoSource, makeClip, VIDEO_EXT, CLIP_MAX, INTENSITIES, cleanCrop,
   DIR, LAYOUTS, BACKGROUNDS, MOODS, SOUNDS, SUB_STYLES, FRAME, frame,
   projectDir, resolveFile, listProjects, createProject, getProject, renameProject, deleteProject, write, read,
   importScript, updateSection, addSection, removeSection, moveSection, saveSettings, normalizeLayouts, normalizeWords, progress, summary,

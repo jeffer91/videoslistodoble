@@ -367,7 +367,10 @@
     }
     if (R.tab === 'imagenes') {
       const search = R.search ? '<div class="rv-results">' + (R.search.results || []).map(r => '<button class="rv-result" data-dl="rv-search-pick" data-title="' + esc(r.title) + '">' + (r.thumb ? '<img src="' + r.thumb + '" alt="">' : '') + '<small>' + esc(r.license || '') + '</small></button>').join('') + '</div>' : '';
-      return '<div class="rv-choice">' + btn('rv-img-paste', '📋 Pegar', '', 'title="Pega una imagen copiada (también con Ctrl+V)"') + btn('rv-img-upload', '📁 Examinar…', 'secondary', 'title="Elige fotos de tu PC (varias a la vez)"') +
+      const autoN = (c.autoImages || []).filter(a => a.imageId).length;
+      return '<div class="rv-smart">' + btn('rv-smart', '🔎 Búsqueda inteligente', 'rv-auto', R.busy ? 'disabled' : 'title="Busca fotos grandes para toda la sección según el guion (quién, club, año) y las pone en la pista"') +
+          '<small>' + (autoN ? autoN + ' puestas · 🔄 para cambiar' : 'Llena la sección; tú corriges') + '</small></div>' +
+        '<div class="rv-choice">' + btn('rv-img-paste', '📋 Pegar', '', 'title="Pega una imagen copiada (también con Ctrl+V)"') + btn('rv-img-upload', '📁 Examinar…', 'secondary', 'title="Elige fotos de tu PC (varias a la vez)"') +
           btn('wv-video', '🎞 Clip', 'secondary', 'title="Saca tramos de hasta 4 s de un video (sin sonido)"') + '</div>' +
         '<div class="rv-search"><input id="rv-search-q" placeholder="Buscar en internet (licencia libre)" value="' + esc(R.search?.query || '') + '">' + btn('rv-search', '🔎', 'secondary') + '</div>' + search +
         (window.DirectWave ? window.DirectWave.trayHtml(c, S) : '');
@@ -637,6 +640,18 @@
       refreshPanel(); window.DirectWave?.refresh();
       return;
     }
+    if (action === 'rv-smart') {
+      R.busy = true; R.status = 'Buscando fotos de la sección…'; R.percent = 3;
+      api.render();
+      try {
+        const r = await api.call('images.smart', { id: p.id, sectionId: c.id });
+        S.project = r.project;
+        api.toast('🔎 ' + r.placed.length + ' fotos puestas' + (r.notes.length ? ' · ' + r.notes.slice(0, 2).join(' · ') : '') + (r.placed.length ? '. Revisa y cambia con 🔄 las que no te gusten.' : ''), !r.placed.length);
+        if (r.captcha && confirm('El buscador ' + r.captcha.engine + ' pidió verificar que eres una persona. ¿Abrir la ventana para resolverlo (una sola vez) y volver a buscar después?')) await api.call('images.captcha', { url: r.captcha.url });
+      } catch (error) { api.toast(error.message, true); }
+      finally { R.busy = false; api.render(); }
+      return;
+    }
     if (action === 'rv-brain') {
       target.disabled = true;
       try { brainModal(await api.call('learn.status', { mic: c?.take?.mic || '', mode: p.settings.silence?.mode || 'normal' })); }
@@ -851,7 +866,7 @@
   function progress(detail) {
     if (!R.busy) return false;
     R.status = detail.message || R.status;
-    if (detail.kind === 'edit') R.percent = detail.percent ?? R.percent;
+    if (detail.kind === 'edit' || detail.kind === 'images') R.percent = detail.percent ?? R.percent;
     else if (detail.kind === 'preview') R.percent = 75 + Math.round((detail.percent || 0) / 4);
     const el = document.getElementById('rv-status');
     if (el) el.innerHTML = statusHtml();

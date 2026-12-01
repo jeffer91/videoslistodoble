@@ -134,6 +134,14 @@ Este apartado sirve para documentales, historias y análisis de varios minutos g
      - **Moverte**: ◀ ▶ recorren las partes. En la lista (☰), cada parte muestra sus marcas ✂ 🖼 ⭐ en verde (aprobado) o gris (pendiente).
      - **Si cambias algo de un paso aprobado**, se le quita el ✅ para que lo revises otra vez. «✏️ Editar de nuevo» lo desaprueba a mano.
      - **Lo aprobado antes** de esta versión cuenta como Limpiar aprobado.
+   - **🔎 Búsqueda inteligente (v0.31)**: un botón en Imágenes llena toda la sección (con sus partes) de fotos.
+     - **Contexto**: lee el guion y consulta Wikidata (quién es, nacimiento, clubes y años), así «Messi» no trae un mesero. Entiende años, temporadas («2008-09») y «a los 21 años».
+     - **Fuentes sin claves**: Bing, DuckDuckGo, Yandex, Google, medios deportivos/X/Reddit/Pinterest vía Bing y Wikimedia Commons, desde la sesión del navegador de la app. Si un buscador pide captcha, la app ofrece abrir su ventana una vez.
+     - **Fotos grandes**: prefiere ≥1600 px, descarta las menores de 1000 px, bancos con marca de agua, logos y duplicadas (huella dHash). Las muy panorámicas o muy altas se recortan solas hacia lo importante.
+     - **Tiempo**: sin transcribir; reparte el guion sobre la voz (o usa el registro del teleprompter, casi exacto). Cada foto entra ~1,2 s antes de nombrarla y dura ~6 s; en opiniones sigues tú en cámara. Al menos 3 por sección.
+     - **Variado**: composición según la forma de la foto, lado al azar y efecto que rota.
+     - **🔄 Otra** en cada foto puesta sola: cambia la foto sin mover su tiempo. Las fotos que pusiste tú se respetan.
+     - El teleprompter guarda qué palabra leías en cada momento de la grabación.
    - **Imágenes y Extras sin cortes a la vista (v0.30.2)**: los cortes de Limpiar ya no se dibujan ahí. La onda, la pista de fotos y el reloj muestran solo lo que queda en el video, sin huecos.
    - **Efectos de foto (v0.30)**
      - **Lápiz dibujando**: un lápiz de grafito grande y realista (madera, virola, goma y sombra) traza el contorno, sombrea y al final aparece el color.

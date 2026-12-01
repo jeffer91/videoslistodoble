@@ -229,7 +229,8 @@
       '<select id="wv-effect" title="Efecto">' + EFFECT_GROUPS.map(([g, list]) => '<optgroup label="' + g + '">' + list.map(([k, t]) => '<option value="' + k + '"' + (b.effect === k ? ' selected' : '') + '>' + t + '</option>').join('') + '</optgroup>').join('') + '</select>' +
       (b.effect === 'duotono' ? '<label class="rv-duo" title="Colores del club">🎨 <input type="color" id="wv-duo1" value="' + esc(b.duo1 || '#0a1c5a') + '"><input type="color" id="wv-duo2" value="' + esc(b.duo2 || '#f5c83c') + '"></label>' : '') +
       ((DRAWN.includes(b.effect) && len < 4) ? '<span class="warn" title="El dibujo se ve mejor con 4 s o más">✏️ alárgala a 4 s</span>' : '') +
-      btn('wv-crop', '✂ Recortar', 'secondary', 'title="Recorta a mano"') + btn('wv-more', W.more ? '⋯ Menos' : '⋯', 'secondary', 'title="Intensidad, tiempos exactos y partir"') +
+      btn('wv-crop', '✂ Recortar', 'secondary', 'title="Recorta a mano"') +
+      (b.autoId ? btn('wv-other', '🔄 Otra', 'secondary', 'title="Cambia por la siguiente mejor foto de este momento (mismo tiempo)"') : '') + btn('wv-more', W.more ? '⋯ Menos' : '⋯', 'secondary', 'title="Intensidad, tiempos exactos y partir"') +
       btn('wv-del', '🗑', 'secondary', 'title="Quitar esta foto (Supr)" aria-label="Quitar esta foto"') +
       (len > 5 ? '<span class="warn" id="wv-long" title="Más de 5 s con la misma imagen puede cansar">⚠ ' + s1(len) + ' s</span>' : '') +
       (isClip(image) && len > image.duration + 0.05 ? '<span class="warn">El clip dura ' + s1(image.duration) + ' s: se repetirá</span>' : '') + more + '</div>';
@@ -671,7 +672,7 @@
       return;
     }
     if (action === 'wv-more') { W.more = !W.more; return refresh(); }
-    if (['wv-lay', 'wv-noimg', 'wv-split', 'wv-del', 'wv-blk-close', 'wv-crop', 'wv-nudge', 'wv-b-here', 'wv-mute'].includes(action)) return blockAction(p, action, target);
+    if (['wv-lay', 'wv-noimg', 'wv-split', 'wv-del', 'wv-blk-close', 'wv-crop', 'wv-nudge', 'wv-b-here', 'wv-mute', 'wv-other'].includes(action)) return blockAction(p, action, target);
     if (action === 'wv-crop-img') return cropImage(target.dataset.image);
     if (action === 'wv-video') return videoClips(p);
     if (action === 'wv-play-v') { if (v) { W.playSel = false; W.stopAt = null; v.play().catch(() => {}); } return tick(); }
@@ -724,7 +725,7 @@
     }
   }
 
-  function blockAction(p, action, target) {
+  async function blockAction(p, action, target) {
     const b = pickedBlock(p);
     if (action === 'wv-blk-close' || !b) { delete W.blk[p.id]; return refresh(); }
     const list = segments(p).map(x => ({ ...x }));
@@ -744,6 +745,14 @@
     if (action === 'wv-nudge') { const d = Number(target.dataset.d) || 0; return setBlockTime(p, b, target.dataset.edge === 'start' ? { start: b.start + d } : { end: b.end + d }); }
     if (action === 'wv-b-here') { const t = live()?.currentTime ?? 0; return setBlockTime(p, b, target.dataset.edge === 'start' ? { start: t } : { end: t }); }
     if (action === 'wv-crop') return cropBlock(p, b);
+    if (action === 'wv-other') {
+      target.disabled = true; target.textContent = '🔄 Buscando…';
+      try {
+        const r = await api.call('images.other', { id: S.project.id, sectionId: p.id, autoId: b.autoId });
+        S.project = r.project; W.seg = null; onChange(); refresh();
+        return api.toast('🔄 Foto cambiada');
+      } catch (error) { target.disabled = false; target.textContent = '🔄 Otra'; return api.toast(error.message, true); }
+    }
     if (action === 'wv-mute') return saveLayouts(p, (p.layouts || []).map(l => Math.abs(l.start - b.start) < 0.01 ? { ...l, mute: !b.mute } : l), b.mute ? '🔊 Efecto con sonido' : '🔇 Efecto sin sonido');
     if (action === 'wv-noimg') { Object.assign(seg, { imageId: null, layout: 'A', source: 'manual' }); return saveLayouts(p, list, 'Imagen quitada: se ve solo al presentador'); }
     if (action === 'wv-split') {

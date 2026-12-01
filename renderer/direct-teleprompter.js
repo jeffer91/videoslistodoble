@@ -279,5 +279,20 @@
     } finally { v.pending = false; }
   }
 
-  window.DirectPrompter = { mount, unmount, start, stop, toggle, jump, reset, seek, locate, pickable, atEnd, setSize, setSpeed, setOpacity, setMode, state: () => ({ mode: state.mode, running: state.running, speed: state.speed, size: state.size, opacity: state.opacity, cursor: state.cursor, words: state.tokens.length }), wav };
+  /** Palabra que se está leyendo ahora (la de la línea de lectura, o la que sigue la voz). */
+  function readingIndex() {
+    if (state.mode === 'voice') return state.cursor;
+    const text = el('.dl-prompter-text');
+    if (!text) return 0;
+    const line = state.scroll + text.parentElement.clientHeight * 0.3;
+    let best = 0, bestD = Infinity;
+    for (const w of text.querySelectorAll('.dl-w')) {
+      const d = Math.abs(w.offsetTop + w.offsetHeight / 2 - line);
+      if (d < bestD) { bestD = d; best = Number(w.dataset.i) || 0; }
+      else if (w.offsetTop > line + 200) break;
+    }
+    return best;
+  }
+
+  window.DirectPrompter = { readingIndex, mount, unmount, start, stop, toggle, jump, reset, seek, locate, pickable, atEnd, setSize, setSpeed, setOpacity, setMode, state: () => ({ mode: state.mode, running: state.running, speed: state.speed, size: state.size, opacity: state.opacity, cursor: state.cursor, words: state.tokens.length }), wav };
 })();

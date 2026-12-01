@@ -566,3 +566,7 @@ details.dl-panel video,.dl-export video{width:100%;border-radius:12px;background
 .rv-topbar .rv-drawer-btn{max-width:260px}
 #rv-wave .rv-blkbar #wv-effect{max-width:200px}
 @media (max-width:1500px){.rv-topbar .rv-clock>span:nth-child(2){display:none}.rv-topbar .rv-drawer-btn{max-width:190px}.rv-topbar .rv-steps3 button{padding:6px 9px}}
+/* Búsqueda inteligente (v0.31) */
+.rv-smart{display:flex;align-items:center;gap:8px;margin-bottom:6px;min-width:0}
+.rv-smart button{padding:5px 10px;white-space:nowrap}
+.rv-smart small{color:#9fc4ae;font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}

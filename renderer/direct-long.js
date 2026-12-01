@@ -489,7 +489,7 @@
   // ── Grabación ─────────────────────────────────────────────────────────────
   const Recorder = (function () {
     let stream = null, recorder = null, draw = 0, meter = 0, audioCtx = null, take = null, writes = Promise.resolve(), sequence = 0, writeError = null, started = 0, inspecting = false;
-    let lastVoice = 0, watcher = 0, countdown = 0;
+    let lastVoice = 0, watcher = 0, countdown = 0, promptLog = [], promptTimer = 0;
     // Continuación: { source, sectionId, cut, snapped, heard, index, drafts } mientras se graba «desde aquí».
     let splice = null;
     const PREROLL = 3;
@@ -714,6 +714,10 @@
       paint();
       draw = setInterval(paint, 1000 / 30);
       recorder.start(1000);
+      // El teleprompter anota por qué palabra vas (cada medio segundo): así las fotos se ubican casi exacto.
+      promptLog = [];
+      clearInterval(promptTimer);
+      promptTimer = setInterval(() => { if (recorder?.state === 'recording') promptLog.push([Math.round((Date.now() - started) / 100) / 10, DirectPrompter.readingIndex()]); }, 500);
       q('#dl-rec-badge').hidden = false;
       q('[data-dl="rec-start"]').disabled = true;
       q('[data-dl="rec-stop"]').disabled = false;
@@ -816,7 +820,8 @@
       S.saving = 'Verificando y guardando la toma…';
       const el = q('[data-dl="rec-keep"]');
       if (el) el.disabled = true;
-      const result = await call('take.commit', { id: S.project.id, takeId: current.id });
+      clearInterval(promptTimer);
+      const result = await call('take.commit', { id: S.project.id, takeId: current.id, prompter: splice ? null : promptLog });
       take = null;
       if (splice) {
         // Ya está guardada la toma unida: los borradores intermedios sobran.
@@ -1247,7 +1252,8 @@
     }
     if (detail.id && S.project && detail.id !== S.project.id) return;
     // Durante «Editar automáticamente» todo el avance va a la barra de la edición sencilla.
-    if ((detail.kind === 'edit' || detail.kind === 'preview' || detail.kind === 'auto') && window.DirectReview?.progress(detail)) return;
+    if ((detail.kind === 'edit' || detail.kind === 'preview' || detail.kind === 'auto' || detail.kind === 'images') && window.DirectReview?.progress(detail)) return;
+    if (detail.kind === 'images') return;
     // El avance de la edición y de las vistas previas solo se muestra en la propia edición (nunca como aviso flotante).
     if (detail.kind === 'edit' || detail.kind === 'preview' || detail.kind === 'memes') { view().querySelector('.dl-progress-float')?.remove(); S.progress = null; return; }
     if (detail.kind === 'auto') {

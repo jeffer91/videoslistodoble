@@ -32,9 +32,10 @@ async function run() {
   const switches = ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', '--disable-gpu'];
   if (process.platform === 'linux' && !process.env.DISPLAY) switches.push('--headless', '--ozone-platform=headless', '--no-sandbox');
   const executablePath = process.env.RECORDS_DESKTOP_EXECUTABLE;
-  let app, page;
+  let app, page, fakeWeb;
   try {
-    app = await electron.launch({ executablePath, args: [...(executablePath ? [] : [path.resolve(__dirname, '..')]), ...switches], env: { ...process.env, RECORDS_TEST_ROOT: root }, timeout: 30000 });
+    fakeWeb = await require('./fake-image-web.cjs').start();
+    app = await electron.launch({ executablePath, args: [...(executablePath ? [] : [path.resolve(__dirname, '..')]), ...switches], env: { ...process.env, RECORDS_TEST_ROOT: root, RECORDS_IMAGE_FAKE: fakeWeb.base }, timeout: 30000 });
     page = await app.firstWindow();
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
@@ -296,7 +297,7 @@ async function run() {
       await page.waitForFunction(k => window.DirectLong.state.project.sections[1].imageIds.length === k + 1, n, { timeout: 30000 });
     }
     assert.equal(await page.locator('#rv-panel .rv-tray-img').count() >= 3, true, 'Las fotos están en la bandeja');
-    const layOf = () => page.evaluate(() => window.DirectLong.state.project.sections[1].layouts.map(l => ({ start: l.start, end: l.end, layout: l.layout, imageId: l.imageId })));
+    const layOf = () => page.evaluate(() => window.DirectLong.state.project.sections[1].layouts.map(l => ({ start: l.start, end: l.end, layout: l.layout, imageId: l.imageId, autoId: l.autoId })));
     // Arrastrar la primera foto (horizontal) a la pista crea un bloque «Completa + yo pequeño» y queda elegido.
     {
       // La pista al final de la ventana (la bandeja queda arriba a la derecha, a la vista).
@@ -434,6 +435,21 @@ async function run() {
       await page.locator('#wv-intensity').selectOption('fuerte');
       await page.waitForFunction(t => window.DirectLong.state.project.sections[1].layouts.some(l => Math.abs(l.start - t) < 0.02 && l.intensity === 'fuerte'), target.start);
       assert.ok(before);
+    }
+    // 🔎 Búsqueda inteligente: llena la sección sola (internet falso local) y cada foto trae «🔄 Otra».
+    {
+      const manual = (await layOf()).filter(l => l.imageId && !l.autoId).length;
+      await page.locator('[data-dl="rv-smart"]').click();
+      await page.waitForTimeout(300);
+      await page.waitForFunction(() => !document.querySelector('[data-dl="rv-smart"][disabled]'), null, { timeout: 90000 });
+      const got = await page.evaluate(() => ({ n: (window.DirectLong.state.project.sections[1].layouts || []).filter(l => l.autoId).length, toast: [...document.querySelectorAll('.toast, [role=status], .dl-toast')].map(e => e.textContent).join(' | '), lay: window.DirectLong.state.project.sections[1].layouts.map(l => [l.start, l.end, l.layout, !!l.imageId]), dur: window.DirectLong.state.project.sections[1].take?.duration }));
+      assert.ok(got.n >= 1, 'La búsqueda inteligente puso fotos: ' + JSON.stringify(got));
+      const autos = (await layOf()).filter(l => l.autoId);
+      assert.equal((await layOf()).filter(l => l.imageId && !l.autoId).length, manual, 'Las fotos que pusiste tú se respetan');
+      await page.evaluate(start => { const W = window.DirectWave; W.state.blk[window.DirectLong.state.project.sections[1].id] = start; W.refresh(); }, autos[0].start);
+      const old = autos[0].imageId;
+      await page.locator('#rv-wave .rv-blkbar [data-dl="wv-other"]').click();
+      await page.waitForFunction(([id, img]) => window.DirectLong.state.project.sections[1].layouts.some(l => l.autoId === id && l.imageId !== img), [autos[0].autoId, old], { timeout: 60000 });
     }
     // Extras: una reacción donde está el video.
     await page.getByRole('button', { name: '3 · ⭐ Extras' }).click();
@@ -574,6 +590,7 @@ async function run() {
     }
     throw error;
   } finally {
+    fakeWeb?.close();
     await app?.close().catch(() => {});
     fs.rmSync(root, { recursive: true, force: true });
   }

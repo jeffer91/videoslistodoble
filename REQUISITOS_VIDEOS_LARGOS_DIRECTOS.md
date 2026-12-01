@@ -252,3 +252,15 @@ Ejecución local:
 npm test               # incluye tests/direct-long.test.cjs
 npm run test:direct    # Electron con cámara y micrófono simulados (incluye subsecciones)
 ```
+
+## Búsqueda inteligente de imágenes (v0.31)
+
+- Botón «🔎 Búsqueda inteligente» por sección (incluye sus partes); reemplaza solo lo puesto automáticamente.
+- Contexto por Wikidata (persona deportiva, nacimiento, clubes con años) con caché en `Recursos/Directos/wikidata.json`.
+- Fuentes sin claves desde la sesión `persist:busqueda-imagenes`: Bing, DuckDuckGo, Yandex, Google, sitios deportivos/X/Reddit/Pinterest (vía Bing), Wikimedia Commons. Captcha → ventana del buscador.
+- Fotos ≥1600 px preferidas, mínimo 1000 px y 15 KB; sin bancos con marca de agua, logos ni duplicadas (dHash ≤ 6).
+- Ubicación por guion: inicio = mención − 1,2 s, duración ~6 s, sin pisar fotos manuales, opiniones sin foto, mínimo 3 por sección.
+- Recorte automático (atención) solo si la proporción es > 2 o < 0,5.
+- «🔄 Otra»: siguiente candidata guardada, mismo tiempo.
+- El teleprompter registra `[segundo, palabra]` cada 0,5 s en la toma (`take.prompter`).
+- `scripts/check-image-sources.cjs` comprueba los buscadores reales en CI (informativo).

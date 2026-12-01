@@ -20,6 +20,17 @@ const { createYouTube } = require('./direct-youtube.cjs');
 const auto = require('./direct-auto.cjs');
 const Layout = require('../renderer/direct-layout.js');
 const learner = require('./direct-learn.cjs');
+const smart = require('./image-smart.cjs');
+const imageSources = require('./image-sources.cjs');
+// En las pruebas, RECORDS_IMAGE_FAKE apunta a un servidor local que hace de buscador.
+const smartFetcher = () => process.env.RECORDS_IMAGE_FAKE ? fakeImageFetcher(process.env.RECORDS_IMAGE_FAKE) : imageSources.browserFetch();
+function fakeImageFetcher(base) {
+  return (url, opts) => {
+    const u = new URL(url);
+    if (/wikidata|bing|duckduckgo|google|yandex|wikimedia/.test(u.hostname)) return fetch(base.replace(/\/$/, '') + '/' + u.hostname + u.pathname + u.search, opts);
+    return fetch(url, opts);
+  };
+}
 const motion = require('./direct-motion.cjs');
 const library = require('./direct-library.cjs');
 const rhythm = require('./direct-rhythm.cjs');
@@ -496,6 +507,14 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
     },
     'image.remove': data => directStore.removeImage(root, data),
     'image.crop': data => directStore.setImageCrop(root, data),
+    // 🔎 Búsqueda inteligente: llena la sección con fotos ubicadas según el guion.
+    'images.smart': async ({ id, sectionId }) => {
+      const r = await smart.fillSection({ root, directStore, media, send: d => send({ kind: 'images', id, message: d.stage, percent: d.percent }), fetcher: smartFetcher() }, { id, sectionId });
+      const captcha = r.notes.find(n => n.startsWith('captcha:'));
+      return { ...r, captcha: captcha ? { engine: captcha.split(':')[1], url: captcha.split(':').slice(2).join(':') } : null, notes: r.notes.filter(n => !n.startsWith('captcha:')) };
+    },
+    'images.other': ({ id, sectionId, autoId }) => smart.another({ root, directStore, media, fetcher: smartFetcher() }, { id, sectionId, autoId }),
+    'images.captcha': async ({ url }) => { if (!/^https:\/\/(www\.)?(bing|google|duckduckgo|yandex)\.com\//.test(String(url))) throw Error('Dirección no válida'); await imageSources.openCaptcha(url); return true; },
     /**
      * El efecto real de una foto para verlo en el editor en vivo (lápiz dibujando, pegatina…).
      * Se prepara una vez y queda en caché: lo usan también la vista previa y la exportación.
