@@ -14,7 +14,7 @@
   // Sin transcripción (por defecto) no hay pestaña de subtítulos.
   const tabs = () => TABS.filter(([id]) => id !== 'subtitulos' || S.project?.settings?.autopilot?.transcribe || S.tab === 'subtitulos')
     .map(([id, text], i) => [id, (i + 1) + ' · ' + text.replace(/^\d+ · /, '')]);
-  const TABS = [['guion', '1 · Guion'], ['grabacion', '2 · Grabación'], ['edicion', '3 · Edición'], ['audio', '4 · Música y efectos'], ['subtitulos', '5 · Subtítulos'], ['exportar', '6 · Exportar y publicar']];
+  const TABS = [['guion', '1 · Guion'], ['grabacion', '2 · Grabación'], ['edicion', '3 · Edición'], ['audio', '4 · Música y efectos'], ['subtitulos', '5 · Subtítulos'], ['exportar', '6 · Exportar y publicar'], ['ia', '🧠 IA del editor']];
   const MOODS = { auto: 'Automática según el contenido', epica: 'Épica', emotiva: 'Emotiva', tension: 'Tensión', ambiental: 'Ambiental deportiva', ninguna: 'Sin música' };
   const SOUND_NAMES = { ninguno: 'Sin sonido', impacto: 'Impacto', whoosh: 'Transición (whoosh)', estadio: 'Sonido de estadio', multitud: 'Multitud que celebra', cinematico: 'Efecto cinematográfico', musica: 'Música deportiva breve' };
 
@@ -228,7 +228,7 @@
   function projectPage() {
     // Edición sencilla (revisión en 5 pasos) o, si se pide, el editor detallado («Ajuste fino»).
     const editing = () => S.fine ? '<div class="dl-row"><button class="rv-link" data-dl="rv-back">← Volver a la edición sencilla</button></div>' + (window.DirectEditor ? window.DirectEditor.html(S) : '') : (window.DirectReview ? window.DirectReview.html(S) : '');
-    const body = { guion: scriptTab, grabacion: recordTab, edicion: editing, audio: audioTab, subtitulos: subtitlesTab, exportar: exportTab }[S.tab]();
+    const body = { guion: scriptTab, grabacion: recordTab, edicion: editing, audio: audioTab, subtitulos: subtitlesTab, exportar: exportTab, ia: aiTab }[S.tab]();
     return '<div class="dl-shell">' + projectHeader() + body + progressPanel() + '</div>';
   }
 
@@ -383,6 +383,36 @@
       '<p class="dl-note">Modo B: se detiene cuando dejas de hablar. Con Whisper instalado (Configuración) reconoce tu voz en el equipo cada 2 s y recoloca el texto, incluso si repites una frase.</p></div></div>';
   }
 
+  /** 🧠 IA del editor: transcripción, IA gratis (Gemini/Groq), IA local y lo que aprendió el cerebro. */
+  function aiTab() {
+    const a = S.ai;
+    if (!a) return '<section class="dl-panel"><p class="dl-note">Cargando…</p></section>';
+    const chip = (ok, yes, no) => '<span class="dl-chip ' + (ok ? 'ok' : '') + '">' + (ok ? yes : no) + '</span>';
+    const key = (p, name, help) => '<div class="dl-ai-row"><b>' + name + '</b> ' + chip(a[p].connected, '✔ conectada' + (a[p].model ? ' · ' + esc(a[p].model) : ''), 'sin clave') +
+      '<input id="dl-ai-key-' + p + '" type="password" placeholder="Pega tu clave gratuita" autocomplete="off">' + btn('ai-save', 'Guardar', 'secondary', 'data-p="' + p + '"') +
+      (a[p].connected ? btn('ai-test', 'Probar', 'secondary', 'data-p="' + p + '"') + btn('ai-forget', 'Quitar', 'secondary', 'data-p="' + p + '"') : '') +
+      btn('ai-open', '🔑 Crear clave gratis', 'secondary', 'data-p="' + p + '"') + '<small class="dl-note">' + help + '</small></div>';
+    const b = a.brain || {};
+    return '<div class="dl-grid2"><section class="dl-panel"><h3>👂 Escuchar (transcripción en tu PC)</h3>' +
+      '<p>Whisper ' + chip(a.whisper.ready, '✔ ' + esc(a.whisper.model || 'instalado'), 'no instalado') + '</p>' +
+      '<p class="dl-note">Da el segundo exacto de cada palabra: las fotos entran justo cuando nombras a alguien y lo que improvisas también cuenta.</p>' +
+      (/small/.test(a.whisper.model || '') ? '' : btn('whisper-small', a.whisper.ready ? '⬆ Mejorar a «small» (466 MB, entiende mejor los nombres)' : '⬇ Instalar Whisper «small» (466 MB)', '')) +
+      '<h3>🤖 IA directa (gratis)</h3><p class="dl-note">Lee tu sección y decide qué poner, dónde y cuándo; mira las fotos antes de ponerlas. Si una llega a su límite del día, se usa la otra; sin ninguna, la app sigue con sus reglas.</p>' +
+      key('gemini', 'Gemini (principal)', 'Google AI Studio → «Create API key». Gratis con límite diario; en el plan gratis Google puede usar los datos para mejorar sus productos.') +
+      key('groq', 'Groq (respaldo)', 'console.groq.com → API Keys. Gratis y sin tarjeta, con límites por minuto y por día.') +
+      '<label class="dl-check"><input type="checkbox" id="dl-ai-on"' + (a.enabled ? ' checked' : '') + '> Usar la IA al buscar fotos</label>' +
+      '<h3>💻 IA local (opcional, sin internet)</h3><p class="dl-note">Gratis con Ollama. Ocupa 3–5 GB: solo si quieres que funcione sin internet.</p>' +
+      '<p>' + chip(Boolean(a.ollama.model), '✔ ' + esc(a.ollama.model || ''), 'sin modelo') + '</p>' +
+      btn('ai-open', '1 · Instalar Ollama', 'secondary', 'data-p="ollama"') + btn('ai-pull', '2 · Bajar modelo de visión (qwen2.5vl:3b)', 'secondary') + '</section>' +
+      '<section class="dl-panel"><h3>🧠 Lo que aprendió de ti</h3>' +
+      '<ul class="dl-note"><li>' + (b.events || 0) + ' correcciones tuyas aprendidas</li><li>Algo nuevo cada <b>' + String(b.rhythm || 5).replace('.', ',') + ' s</b></li>' +
+      '<li>Fotos de unos <b>' + String(b.photoLength || 6).replace('.', ',') + ' s</b></li><li>Banco: <b>' + (b.bank || 0) + '</b> fotos verificadas de <b>' + (b.people || 0) + '</b> jugadores</li>' +
+      '<li>Videos de los que aprendió la retención: ' + (b.videosLearned || 0) + '</li>' +
+      (b.favorites?.length ? '<li>Fuentes que más eliges: ' + b.favorites.map(f => esc(f.domain)).join(', ') + '</li>' : '') + '</ul>' +
+      '<p class="dl-note">Aprende cuando eliges otra foto, cambias un efecto o apruebas «🖼 Imágenes» (las fotos aprobadas pasan a tu banco para los próximos videos).</p>' +
+      btn('brain-retention', '📈 Aprender de la retención de este video en YouTube', 'secondary') + btn('brain-reset', 'Olvidar lo aprendido (el banco se queda)', 'secondary') + '</section></div>';
+  }
+
   function audioTab() {
     const p = S.project, m = p.settings.music;
     const cat = S.catalog || { music: [], sounds: [] };
@@ -443,6 +473,19 @@
       '<div class="dl-row">' + btn('transcribe', 'Transcribir todas las secciones', 'secondary', 'data-scope="all"') + '</div></section></div>';
   }
 
+  /** Revisión final, enganche de 5 s y miniaturas sugeridas. */
+  function finishHtml() {
+    const r = S.review, h = S.hook, th = S.thumbs;
+    return '<div class="dl-finish"><h3>🔍 Revisión final</h3>' + (r ? (r.items.length ? '<ul class="dl-review">' + r.items.map(x => '<li class="' + x.level + '">' + (x.level === 'warn' ? '⚠ ' : 'ℹ ') + esc(x.text) +
+        (x.sectionId ? ' ' + btn('review-go', 'Ir', 'secondary', 'data-section="' + esc(x.sectionId) + '"') : '') + '</li>').join('') + '</ul>' : '<p class="dl-note">✔ Todo en orden.</p>') : '') +
+      btn('review-check', r ? '↻ Revisar otra vez' : 'Revisar antes de exportar', 'secondary') +
+      '<h3>✨ Enganche de los primeros 5 s</h3>' + (h ? '<p><b>' + esc(h.text) + '</b><br><small class="dl-note">' + esc(h.line || '') + '</small></p>' + btn('hook-apply', 'Ponerlo al inicio (rótulo + foto fuerte)', '') : '') +
+      btn('hook-suggest', h ? '↻ Otra idea' : 'Sugerir enganche', 'secondary') +
+      '<h3>🖼 Miniatura</h3>' + (th ? '<div class="dl-thumbs">' + th.map(n => '<button class="dl-thumb' + (S.thumbPick === n ? ' on' : '') + '" data-dl="thumb-pick" data-name="' + esc(n) + '"><img src="records://direct/thumb/' + esc(n) + '" alt="Miniatura"></button>').join('') + '</div>' +
+        (S.thumbPick ? '<p class="dl-note">Se subirá con «Publicar en YouTube».</p>' : '<p class="dl-note">Elige una para subirla al publicar.</p>') : '') +
+      btn('thumbs-make', th ? '↻ Otras miniaturas' : 'Crear 3 miniaturas (foto fuerte + tu cara + texto)', 'secondary') + '</div>';
+  }
+
   function exportTab() {
     const p = S.project;
     const missing = p.sections.filter(s => !s.take);
@@ -454,6 +497,7 @@
       '<ul class="dl-specs"><li>16:9 · 1920 × 1080 · 30 FPS</li><li>MP4 H.264 + AAC 48 kHz</li><li>Secciones, composiciones, imágenes, títulos y transiciones</li><li>Música con ducking, efectos y subtítulos ' + (p.settings.subtitles.burn ? 'integrados' : 'en .srt') + '</li></ul>' +
       (missing.length ? '<p class="dl-warn">Sin grabar: ' + missing.map(s => esc(fullName(s))).join(', ') + '. Se exportarán solo las secciones grabadas.</p>' : '') +
       '<div class="dl-row wrap">' + btn('export', 'Vista previa rápida (960 × 540)', 'secondary', 'data-quality="draft"') + btn('export', 'Exportar MP4 final', '', 'data-quality="final"') + '</div>' +
+      finishHtml() +
       (last ? '<div class="dl-export"><h3>' + (last.quality === 'final' ? 'Último MP4 final' : 'Última vista previa') + ' · ' + clock(last.duration) + ' · ' + last.width + '×' + last.height + '</h3>' +
         '<video controls preload="metadata" src="' + fileUrl(last.file) + '"></video><div class="dl-row wrap">' + btn('export-show', 'Mostrar en la carpeta', 'secondary', 'data-file="' + esc(last.file) + '"') +
         (last.srt ? btn('export-show', 'Archivo .srt', 'secondary', 'data-file="' + esc(last.srt) + '"') : '') + '</div></div>' : '') +
@@ -885,6 +929,25 @@
     if (action === 'delete') return modalDelete(id);
     if (action === 'backup') { const r = await call('backup.export', { id }); if (r) toast('Copia guardada: ' + r.file); return; }
     if (action === 'restore') { const r = await call('backup.import'); if (r) { toast('Proyecto restaurado: ' + r.title); await loadHome(); render(); } return; }
+    if (action === 'ai-save' || action === 'ai-forget') {
+      const p = target.dataset.p, key = action === 'ai-forget' ? '' : (document.getElementById('dl-ai-key-' + p)?.value || '').trim();
+      if (action === 'ai-save' && !key) throw Error('Pega primero la clave');
+      await call('ai.key', { provider: p, key });
+      if (key) { toast('Probando…'); try { const t = await call('ai.test', { provider: p }); toast(t.ok ? '✔ ' + p + ' funciona' + (t.model ? ' (' + t.model + ')' : '') : 'La IA respondió algo raro', !t.ok); } catch (e) { toast(e.message, true); } }
+      S.ai = await call('ai.status'); return render();
+    }
+    if (action === 'review-check') { S.review = await call('review.check', { id: S.project.id }); return render(); }
+    if (action === 'review-go') { S.sectionId = target.dataset.section; S.tab = 'edicion'; return render(); }
+    if (action === 'hook-suggest') { target.disabled = true; S.hook = await call('hook.suggest', { id: S.project.id }); return render(); }
+    if (action === 'hook-apply') { S.project = await call('hook.apply', { id: S.project.id, hook: S.hook }); render(); return toast('✨ Enganche puesto al inicio'); }
+    if (action === 'thumbs-make') { target.disabled = true; toast('Creando miniaturas…'); S.thumbs = await call('thumbs.make', { id: S.project.id, text: S.hook?.text || '' }); S.thumbPick = S.thumbs[0]; return render(); }
+    if (action === 'thumb-pick') { S.thumbPick = target.dataset.name; return render(); }
+    if (action === 'ai-test') { const t = await call('ai.test', { provider: target.dataset.p }); S.ai = await call('ai.status'); render(); return toast(t.ok ? '✔ Funciona' + (t.model ? ' (' + t.model + ')' : '') : 'No respondió bien', !t.ok); }
+    if (action === 'ai-open') return call('ai.open', { provider: target.dataset.p });
+    if (action === 'ai-pull') { toast('Bajando el modelo en Ollama (puede tardar)…'); await call('ai.ollama.pull', {}); S.ai = await call('ai.status'); render(); return toast('✔ IA local lista'); }
+    if (action === 'whisper-small') { target.disabled = true; toast('Descargando Whisper «small» (una sola vez)…'); await call('whisper.install', { model: 'small' }); S.ai = await call('ai.status'); render(); return toast('✔ Whisper listo'); }
+    if (action === 'brain-reset') { if (!confirm('¿Olvidar lo aprendido? Tu banco de fotos se conserva.')) return; await call('brain.reset'); S.ai = await call('ai.status'); return render(); }
+    if (action === 'brain-retention') { const r = await call('brain.retention', { id: S.project.id }); S.ai = await call('ai.status'); render(); return toast('📈 Aprendido: algo nuevo cada ' + r.rhythm + ' s'); }
     if (action === 'tab') {
       if (Recorder.busy()) throw Error('Detén la grabación antes de cambiar de pestaña');
       if (S.tab === 'grabacion') Recorder.close();
@@ -892,6 +955,7 @@
       S.tab = target.dataset.tab;
       if (S.tab === 'audio' && !S.catalog) S.catalog = await call('audio.catalog');
       if (S.tab === 'grabacion') S.pending = await call('take.pending', { id: S.project.id }).catch(() => []);
+      if (S.tab === 'ia') { S.ai = null; call('ai.status').then(a => { S.ai = a; if (S.tab === 'ia') render(); }).catch(e => toast(e.message, true)); }
       if (S.tab === 'exportar') { S.youtube = null; call('youtube.status').then(y => { S.youtube = y; if (S.tab === 'exportar') render(); }).catch(() => {}); }
       return render();
     }
@@ -1017,7 +1081,7 @@
       S.progress = { kind: 'youtube', percent: 0, message: 'Conectando con YouTube' };
       render();
       try {
-        const result = await call('youtube.upload', { id: S.project.id, withThumbnail: action === 'yt-upload-thumb' });
+        const result = await call('youtube.upload', { id: S.project.id, withThumbnail: action === 'yt-upload-thumb', thumbFile: S.thumbPick || null });
         if (result) toast('Publicado en YouTube: ' + result.url);
         await refresh();
       } finally { S.uploadBusy = false; S.progress = null; render(); }
@@ -1220,6 +1284,7 @@
     if (t.id === 'dl-photofx-volume') return run(settingsPatch(['photoFx', 'volume'], Number(t.value)));
     if (t.id === 'dl-music-default') return run(settingsPatch(['music', 'defaultMood'], t.value));
     if (t.id === 'dl-voice') return run(settingsPatch(['voice', 'gain'], Number(t.value)));
+    if (t.id === 'dl-ai-on') { call('ai.options', { enabled: t.checked }).then(a => { S.ai = { ...S.ai, ...a }; }).catch(e => toast(e.message, true)); return; }
     if (t.id === 'dl-voice-enhance') return run(settingsPatch(['voice', 'enhance'], t.checked));
     if (t.id === 'dl-narrator-tone') return run(settingsPatch(['transitions', 'tone'], t.value));
     if (t.id === 'dl-sub-on') return run(settingsPatch(['subtitles', 'enabled'], t.checked));
@@ -1260,6 +1325,7 @@
     if (detail.id && S.project && detail.id !== S.project.id) return;
     // Durante «Editar automáticamente» todo el avance va a la barra de la edición sencilla.
     if ((detail.kind === 'edit' || detail.kind === 'preview' || detail.kind === 'auto' || detail.kind === 'images') && window.DirectReview?.progress(detail)) return;
+    if (detail.kind === 'images-bg' || detail.kind === 'whisper') return;
     if (detail.kind === 'images') {
       // Foto elegida desde la ventana de Google: se actualiza el editor al momento.
       if (detail.project && S.project?.id === detail.project.id) { S.project = detail.project; window.DirectWave?.refresh?.(); render(); }

@@ -231,7 +231,17 @@ function createYouTube(root, publishing, { fetcher = fetch, open = () => {}, oau
     return latest.youtube.lastUpload;
   }
 
-  return { status, connect, upload, check, description: (project, entry) => description(project, entry) };
+  /** Retención (YouTube Analytics, gratis): [[parte del video 0-1, proporción que sigue viendo]]. */
+  async function retention(videoId) {
+    const today = new Date().toISOString().slice(0, 10);
+    const url = 'https://youtubeanalytics.googleapis.com/v2/reports?ids=channel%3D%3DMINE&startDate=2015-01-01&endDate=' + today +
+      '&metrics=audienceWatchRatio&dimensions=elapsedVideoTimeRatio&filters=video%3D%3D' + encodeURIComponent(videoId);
+    const r = await call(url, { headers: {} });
+    if (!r.ok) throw Error('YouTube Analytics: ' + r.status + ' ' + (await r.text()).slice(0, 160));
+    return ((await r.json()).rows || []).map(x => [Number(x[0]), Number(x[1])]).filter(x => x.every(Number.isFinite));
+  }
+
+  return { status, connect, upload, check, retention, description: (project, entry) => description(project, entry) };
 }
 
 module.exports = { createYouTube, description, CHUNK, SCOPES };

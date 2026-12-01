@@ -18,7 +18,7 @@
   const EFFECT_NAMES = { in: 'Acercar', out: 'Alejar', pan: 'Paneo →', 'pan-r': 'Paneo ←', lapiz: 'Lápiz', pintura: 'Pintura', profundidad: 'Profundidad 2.5D', destacado: 'Jugador destacado', impacto: 'Impacto' };
   const EFFECT_ORDER = ['in', 'out', 'pan', 'pan-r', 'pintura', 'lapiz', 'profundidad', 'destacado', 'impacto'];
   const SOUND_NAMES = { ding: 'Ding', boing: 'Boing', rasguno: 'Rasguño de disco', trombon: 'Trombón triste', pop: 'Pop', tambor: 'Ba-dum-tss', impacto: 'Impacto', whoosh: 'Whoosh' };
-  const SOUND_ORDER = ['ding', 'boing', 'tambor', 'rasguno', 'trombon', 'pop', 'impacto', 'whoosh', 'ninguno'];
+  const SOUND_ORDER = ['ding', 'boing', 'tambor', 'rasguno', 'trombon', 'pop', 'impacto', 'whoosh', 'dato', 'redoble', 'ninguno'];
   const MOODS = [['epica', 'Épica'], ['emotiva', 'Emotiva'], ['tension', 'Tensión'], ['ambiental', 'Ambiental'], ['ninguna', 'Sin música']];
   const R = { step: 'limpiar', busy: false, status: '', percent: 0, summary: null, mode: 'secciones', sec: null, tab: 'limpiar', search: null, timeline: null, clips: null, library: false, libPreview: null, busySection: null, view: 'editar', part: null, autoTried: {}, brain: null };
   const KIND = { pausa: 'Pausa', respiracion: 'Respiración', muletilla: 'Muletilla', click: 'Clic/ruido', repeticion: 'Frase repetida', inicio: 'Inicio de la toma', final: 'Final de la toma' };
@@ -725,7 +725,8 @@
         const r = await api.call('images.smart', { id: p.id, sectionId: c.id });
         S.project = r.project;
         const tema = r.topic?.name ? ' · Tema: ' + [r.topic.name, r.topic.opponent && 'vs ' + r.topic.opponent, r.topic.year].filter(Boolean).join(' ') + (r.topic.source === 'wikipedia' ? ' (de Wikipedia)' : '') : '';
-        api.toast('🔎 ' + r.placed.length + ' fotos puestas' + tema + (r.notes.length ? ' · ' + r.notes.slice(0, 2).join(' · ') : '') + (r.placed.length ? '. Revisa y cambia con 🔄 las que no te gusten.' : ''), !r.placed.length);
+        const how = (r.timing === 'transcripción' ? ' · tiempos exactos por transcripción' : ' · tiempos aproximados (instala Whisper en 🧠 IA para exactos)') + (r.ai ? ' · plan de la IA (' + r.ai + ')' : '');
+        api.toast('🔎 ' + r.placed.length + ' fotos puestas' + tema + how + (r.notes.length ? ' · ' + r.notes.slice(0, 2).join(' · ') : '') + (r.placed.length ? '. Revisa y cambia con 🔄 las que no te gusten.' : ''), !r.placed.length);
         if (r.captcha && confirm('El buscador ' + r.captcha.engine + ' pidió verificar que eres una persona. ¿Abrir la ventana para resolverlo (una sola vez) y volver a buscar después?')) await api.call('images.captcha', { url: r.captcha.url });
       } catch (error) { api.toast(error.message, true); }
       finally { R.busy = false; api.render(); }

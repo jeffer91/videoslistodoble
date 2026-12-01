@@ -280,3 +280,12 @@ npm run test:direct    # Electron con cámara y micrófono simulados (incluye su
 - `settings.transitions.tone`: grave (defecto) | documental | trailer; la caché del narrador incluye el tono.
 - `settings.cta.endscreenImage`: auto | estadio | id de foto. Auto = la foto más grande usada en las últimas (sin tarjetas).
 - `settings.voice.enhance` (defecto sí): `deesser` + compresión suave + presencia en la cadena de voz al exportar.
+
+## Editor inteligente (v0.36)
+
+- `backend/editor-ai.cjs`: Gemini (`generativelanguage.googleapis.com`, modelo flash elegido de la lista) → Groq (OpenAI compatible, visión qwen) → Ollama local. 429 = límite: se salta 1 h. Claves cifradas (safeStorage) en `Recursos/Directos/ia.json`. `plan()` (director) y `judge()` (ojo).
+- Transcripción: `whisper.install {model:'small'}` (SHA-1 publicado). `fillSection` transcribe si falta y usa `ctx.timelineFromWords` (alineación tipo diff) y `linesFromWords`.
+- `backend/editor-brain.cjs`: `cerebro.json` (dominios, efectos, duraciones, ritmo, retención) y `Banco/` (fotos aprobadas por persona/club/año/rol).
+- Ritmo: reacciones automáticas `dato` (sonido «dato») y `tension` (sonido «redoble»); layouts `A` con `rhythm: true` y zoom alterno en huecos > ritmo + 1,5 s.
+- `backend/editor-extras.cjs`: revisión final, enganche (IA o regla), miniaturas 1280×720 (sharp).
+- Retención: YouTube Analytics `audienceWatchRatio` por `elapsedVideoTimeRatio`.

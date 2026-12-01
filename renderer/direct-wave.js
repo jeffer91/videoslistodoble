@@ -206,7 +206,11 @@
       return '<div class="rv-blk ' + (image ? 'rv-blk-img' : 'rv-blk-plain') + (on ? ' rv-blk-on' : '') + (image && x.end - x.start > 5 ? ' rv-blk-long' : '') + '" data-blk="' + i + '" style="left:' + (100 * left) + '%;width:' + (100 * wid) + '%" title="' + esc((image?.name || LAY_NAME[x.layout] || '') + ' · ' + dec(x.start) + '–' + dec(x.end)) + '">' + inner +
         '<span class="rv-blk-edge" data-edge="start"></span><span class="rv-blk-edge" data-edge="end"></span>' + (on ? '<button class="rv-blk-x" data-dl="wv-del" title="Quitar (Supr)" aria-label="Quitar imagen">✕</button>' : '') + '</div>';
     }).join('');
-    return '<div class="rv-track rv-track-img" data-track="img">' + (blocks || '<span class="rv-track-empty">Arrastra aquí una foto de la bandeja · donde no hay fotos sales tú</span>') + '</div>';
+    // Mapa de aburrimiento: tramos de más de 6 s (en el video final) sin ningún cambio en pantalla.
+    const marks = [0, 1, ...segments(p).flatMap(x => [x.start, x.end]).map(t => v.X(t)), ...(p.reactions || []).filter(r => r.enabled !== false).map(r => v.X(r.start))].filter(x => x >= 0 && x <= 1).sort((a, b) => a - b);
+    let bored = '';
+    for (let i = 1; i < marks.length; i++) if ((marks[i] - marks[i - 1]) * v.out > 6) bored += '<span class="wv-bored" style="left:' + (100 * marks[i - 1]) + '%;width:' + (100 * (marks[i] - marks[i - 1])) + '%" title="' + s1((marks[i] - marks[i - 1]) * v.out) + ' s sin cambios: pon algo aquí o usa «🔎 Búsqueda inteligente»"></span>';
+    return '<div class="rv-track rv-track-img" data-track="img">' + (blocks || '<span class="rv-track-empty">Arrastra aquí una foto de la bandeja · donde no hay fotos sales tú</span>') + bored + '</div>';
   }
 
   /** Dibujo pequeño de una composición (con la forma real de la foto). */
@@ -649,6 +653,7 @@
     const p = part(), b = pickedBlock(p);
     if (!b) return;
     const key = { 'wv-effect': 'effect', 'wv-intensity': 'intensity', 'wv-duo1': 'duo1', 'wv-duo2': 'duo2', 'wv-emotion': 'emotion' }[e.target.id];
+    if (key === 'effect') { const cur = (part()?.layouts || []).find(l => Math.abs(l.start - (W.blk[part()?.id] ?? -1)) < 0.02); if (cur?.source === 'auto') api.call('brain.record', { type: 'effect', from: cur.effect, to: e.target.value }).catch(() => {}); }
     saveLayouts(p, (p.layouts || []).map(l => Math.abs(l.start - b.start) < 0.01 ? { ...l, [key]: e.target.value, source: 'manual' } : l), key === 'effect' ? 'Efecto: ' + (EFFECTS.find(([k]) => k === e.target.value)?.[1] || e.target.value) : key === 'intensity' ? 'Intensidad: ' + e.target.value : 'Colores del duotono');
   });
   document.addEventListener('change', e => {

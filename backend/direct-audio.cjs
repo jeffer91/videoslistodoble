@@ -36,6 +36,8 @@ const SOUNDS = {
   trombon: { label: 'Trombón triste', seconds: 2.6, fun: true },
   pop: { label: 'Pop', seconds: 0.35, fun: true },
   tambor: { label: 'Ba-dum-tss', seconds: 1.6, fun: true },
+  dato: { label: 'Dato (clic suave)', seconds: 0.8, fun: true },
+  redoble: { label: 'Redoble de tensión', seconds: 1.8, fun: true },
   // Sonidos de los efectos de las fotos (se ponen solos al aplicar el efecto).
   'fx-lapiz': { label: 'Lápiz rayando', seconds: 8, fx: true },
   'fx-colores': { label: 'Lápices de colores', seconds: 8, fx: true },
@@ -119,6 +121,10 @@ function soundGraph(name, seconds) {
   if (name === 'estadio') return { expr: '(random(1)*2-1)*(0.55+0.25*sin(2*PI*0.37*t)+0.2*sin(2*PI*1.3*t))*min(1,t/0.8)*min(1,(' + d + '-t)/1.2)', filter: 'lowpass=f=1600,highpass=f=120,equalizer=f=700:t=q:w=1:g=5,aecho=0.8:0.7:90|160:0.3|0.25' };
   if (name === 'multitud') return { expr: '((random(1)*2-1)*0.6+if(lt(random(2),0.025),(random(3)*2-1)*2,0))*min(1,t/0.4)*min(1,(' + d + '-t)/1.4)*(0.7+0.3*sin(2*PI*0.5*t))', filter: 'bandpass=f=1500:width_type=o:w=2.4,aecho=0.8:0.7:60|130:0.35|0.25' };
   if (name === 'cinematico') return { expr: 'if(lt(t,2.2),sin(2*PI*(110+380*pow(t/2.2,2))*t)*pow(t/2.2,2)*0.35+(random(1)*2-1)*pow(t/2.2,3)*0.25,0.95*sin(2*PI*(36+120*exp(-9*(t-2.2)))*(t-2.2))*exp(-2.4*(t-2.2)))', filter: 'lowpass=f=7000,aecho=0.8:0.6:80|170:0.35|0.2' };
+  // Dato: dos clics suaves y brillantes (acompaña un rótulo con una cifra).
+  if (name === 'dato') return { expr: '(sin(2*PI*1320*t)*exp(-30*t)+sin(2*PI*1760*max(0,t-0.09))*exp(-30*max(0,t-0.09))*gt(t,0.09))*0.4', filter: 'aecho=0.6:0.4:40:0.2' };
+  // Redoble: caja que crece y corta (antes de una revelación).
+  if (name === 'redoble') return { expr: '(random(1)*2-1)*(0.5+0.5*sin(2*PI*(18+10*t)*t))*(t/1.6)*lt(t,1.6)*0.6+if(gt(t,1.6),sin(2*PI*90*(t-1.6))*exp(-12*(t-1.6))*0.8,0)', filter: 'bandpass=f=1800:w=1600,acompressor' };
   if (name === 'ding') return { expr: '(sin(2*PI*1568*t)+0.5*sin(2*PI*3170*t)+0.22*sin(2*PI*4720*t))*exp(-3.2*t)*0.55*min(1,t/0.004)', filter: 'aecho=0.7:0.5:60:0.2' };
   if (name === 'boing') return { expr: 'sin(2*PI*(210*t+22*sin(2*PI*9*t)*exp(-2.2*t)/(2*PI*9)*9+60*t*t))*exp(-2.8*t)*0.8', filter: 'lowpass=f=3000' };
   if (name === 'rasguno') return { expr: '((random(1)*2-1)*0.5+sin(2*PI*(260+1100*abs(sin(2*PI*2.6*t)))*t)*0.5)*exp(-3*t)*min(1,t/0.01)', filter: 'bandpass=f=1400:width_type=o:w=2.2' };

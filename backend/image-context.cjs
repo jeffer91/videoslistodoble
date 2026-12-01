@@ -419,6 +419,49 @@ function moments(part, { people = {}, base = null, timeAt, duration, topic = nul
   return out;
 }
 
+// ── Tiempos exactos con la transcripción ─────────────────────────────────────
+const tok = text => { const out = []; for (const m of String(text || '').matchAll(/[\p{L}\p{N}]+/gu)) out.push({ w: plain(m[0]), at: m.index }); return out; };
+/**
+ * Guion → segundos usando la transcripción (palabras con tiempo): se alinean las palabras del guion
+ * con las dichas (lo improvisado no estorba, lo saltado no recibe tiempo) e interpola entre anclas.
+ */
+function timelineFromWords(text, words) {
+  const a = tok(text), b = (words || []).map(w => ({ w: plain(w.text).replace(/[^a-z0-9ñ ]/g, ''), start: w.start, end: w.end })).filter(x => x.w);
+  if (!a.length || b.length < 3) return null;
+  // Alineación por programación dinámica (como «diff»), acotada para tomas largas.
+  const n = Math.min(a.length, 1500), m = Math.min(b.length, 1500);
+  const near = (x, y) => x === y || (x.length > 4 && y.length > 4 && (x.startsWith(y.slice(0, 4)) && Math.abs(x.length - y.length) <= 2));
+  const D = Array.from({ length: n + 1 }, () => new Int32Array(m + 1));
+  for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) D[i][j] = near(a[i].w, b[j].w) ? D[i + 1][j + 1] + 1 : Math.max(D[i + 1][j], D[i][j + 1]);
+  const anchors = [];
+  for (let i = 0, j = 0; i < n && j < m;) {
+    if (near(a[i].w, b[j].w)) { anchors.push([a[i].at, b[j].start]); i++; j++; }
+    else if (D[i + 1][j] >= D[i][j + 1]) i++; else j++;
+  }
+  if (anchors.length < 3) return null;
+  return char => {
+    if (char <= anchors[0][0]) return anchors[0][1];
+    for (let k = 1; k < anchors.length; k++) if (char <= anchors[k][0]) {
+      const [c0, t0] = anchors[k - 1], [c1, t1] = anchors[k];
+      return t0 + (t1 - t0) * (char - c0) / Math.max(1, c1 - c0);
+    }
+    return anchors.at(-1)[1];
+  };
+}
+/** Frases de lo que dijiste (con su tiempo) a partir de las palabras transcritas. */
+function linesFromWords(words) {
+  const out = [];
+  let cur = null;
+  for (const w of words || []) {
+    if (cur && (w.start - cur.end > 0.7 || cur.n >= 18)) { out.push(cur); cur = null; }
+    cur ||= { start: w.start, end: w.end, text: '', n: 0 };
+    cur.text += (cur.text ? ' ' : '') + String(w.text).trim(); cur.end = w.end; cur.n++;
+    if (/[.!?…]$/.test(String(w.text).trim())) { out.push(cur); cur = null; }
+  }
+  if (cur) out.push(cur);
+  return out.map(({ n, ...x }) => x);
+}
+
 /**
  * Elige y ubica las fotos de una parte: ~6 s cada una, entra `lead` s antes de la
  * mención (3 s en los dibujos), al menos `min` por sección y siempre con aire entre fotos.
@@ -455,4 +498,4 @@ function place(list, { duration, kept = null, length = 6, gap = 2.5, min = 3, bu
   return chosen.sort((a, b) => a.start - b.start);
 }
 
-module.exports = { CLUBS, namesIn, roleIn, stintOf, topicOf, teamsIn, opponentIn, wikiText, COUNTRIES, entityImage, placeOf, placesIn, resolve, clubAt, yearIn, eventsIn, sentencesOf, timeline, moments, place, speechRanges, SPORT };
+module.exports = { timelineFromWords, linesFromWords, CLUBS, namesIn, roleIn, stintOf, topicOf, teamsIn, opponentIn, wikiText, COUNTRIES, entityImage, placeOf, placesIn, resolve, clubAt, yearIn, eventsIn, sentencesOf, timeline, moments, place, speechRanges, SPORT };

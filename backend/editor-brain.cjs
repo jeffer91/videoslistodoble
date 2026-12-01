@@ -1,0 +1,127 @@
+'use strict';
+/**
+ * Cerebro del editor: aprende de tus correcciones y de la retención de tus videos (en tu PC).
+ *
+ *  - Fuentes: qué sitios eliges y cuáles cambias («🔄 Otra», «🖼 Elegir», borrar).
+ *  - Efectos: cuáles dejas y cuáles cambias.
+ *  - Duración de las fotos y ritmo (cada cuántos segundos algo nuevo).
+ *  - Retención de YouTube: en qué tipo de momento se va la gente → ajusta el ritmo.
+ *  - Banco de fotos verificadas por jugador y época: lo que apruebas sirve para tus próximos videos.
+ */
+const fs = require('node:fs');
+const path = require('node:path');
+const { createHash } = require('node:crypto');
+
+const plain = s => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim();
+const domainOf = url => { try { return new URL(url).hostname.replace(/^www\./, '').split('.').slice(-2).join('.'); } catch { return ''; } };
+
+function create(root) {
+  const dir = path.join(root, 'Recursos', 'Directos');
+  const file = path.join(dir, 'cerebro.json');
+  const bankDir = path.join(dir, 'Banco');
+  const blank = () => ({ version: 1, domains: {}, effects: {}, lengths: [], rhythm: 5, events: 0, retention: { checked: {}, drops: { foto: 0, camara: 0, opinion: 0, quieto: 0 } }, bank: [] });
+  const read = () => { try { return { ...blank(), ...JSON.parse(fs.readFileSync(file, 'utf8')) }; } catch { return blank(); } };
+  const write = b => { fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(file, JSON.stringify(b)); };
+
+  /** Un evento de edición: {type: 'pick'|'reject'|'keep'|'effect'|'length', url?, effect?, from?, to?, length?} */
+  function record(e) {
+    const b = read();
+    const d = e.url ? domainOf(e.url) : null;
+    const dom = k => (b.domains[k] ||= { chosen: 0, rejected: 0 });
+    if (d && (e.type === 'pick' || e.type === 'keep')) dom(d).chosen += e.type === 'pick' ? 2 : 1;
+    if (d && e.type === 'reject') dom(d).rejected += 1;
+    const fx = k => (b.effects[k] ||= { kept: 0, changed: 0 });
+    if (e.type === 'effect' && e.from) { fx(e.from).changed += 1; if (e.to) fx(e.to).kept += 1; }
+    if (e.type === 'keep' && e.effect) fx(e.effect).kept += 1;
+    if (e.type === 'length' && e.length > 0.5 && e.length < 30) { b.lengths.push(+e.length.toFixed(2)); if (b.lengths.length > 300) b.lengths.splice(0, b.lengths.length - 300); }
+    b.events += 1;
+    write(b);
+    return b;
+  }
+
+  /** Puntos extra de una foto según lo que has elegido antes de ese sitio (−3 … +3). */
+  function sourceBonus(url) {
+    const s = read().domains[domainOf(url)];
+    if (!s) return 0;
+    return Math.max(-3, Math.min(3, Math.round((s.chosen - 1.5 * s.rejected) / 2)));
+  }
+  /** Peso de un efecto (los que siempre cambias salen menos). */
+  function effectWeight(effect) {
+    const s = read().effects[effect];
+    if (!s) return 1;
+    return Math.max(0.15, Math.min(2, (1 + s.kept) / (1 + s.changed * 1.5)));
+  }
+  /** Duración que prefieres para cada foto (mediana de lo que dejas), entre 3,5 y 8 s. */
+  function photoLength() {
+    const l = [...read().lengths].sort((a, b) => a - b);
+    return l.length >= 6 ? Math.max(3.5, Math.min(8, l[Math.floor(l.length / 2)])) : 6;
+  }
+  /** Cada cuántos segundos algo nuevo (aprende de la retención). */
+  const rhythm = () => read().rhythm || 5;
+
+  /**
+   * Retención de un video publicado: `curve` = [[ratio 0-1, audienceWatchRatio]], `timeline` = tramos
+   * del video con su tipo ({start,end,type}). Donde la curva cae fuerte, suma al tipo que había.
+   */
+  function learnRetention(videoId, curve, timeline, duration) {
+    const b = read();
+    if (!curve?.length || b.retention.checked[videoId]) return b;
+    for (let i = 1; i < curve.length; i++) {
+      const drop = curve[i - 1][1] - curve[i][1];
+      if (drop < 0.03) continue;
+      const t = curve[i][0] * duration;
+      const seg = timeline.find(x => t >= x.start && t < x.end);
+      const type = seg?.type || 'quieto';
+      b.retention.drops[type] = (b.retention.drops[type] || 0) + drop;
+    }
+    b.retention.checked[videoId] = new Date().toISOString();
+    const d = b.retention.drops, total = Object.values(d).reduce((a, x) => a + x, 0) || 1;
+    // Si la gente se va en tramos quietos o largos en cámara, más cambios; si no, se relaja un poco.
+    const bored = ((d.quieto || 0) + (d.camara || 0) + (d.opinion || 0)) / total;
+    b.rhythm = Math.max(3.5, Math.min(7, +(bored > 0.55 ? b.rhythm - 0.5 : bored < 0.3 ? b.rhythm + 0.25 : b.rhythm).toFixed(2)));
+    write(b);
+    return b;
+  }
+
+  // ── Banco de fotos verificadas ─────────────────────────────────────────
+  /** Guarda una foto aprobada para esa persona/época (copia del archivo). */
+  function bankAdd({ who, club, year, role, buffer, source = {} }) {
+    if (!who || !buffer?.length) return null;
+    const b = read();
+    const hash = createHash('sha1').update(buffer).digest('hex').slice(0, 20);
+    if (b.bank.some(x => x.hash === hash)) return null;
+    fs.mkdirSync(bankDir, { recursive: true });
+    const name = hash + '.jpg';
+    fs.writeFileSync(path.join(bankDir, name), buffer);
+    b.bank.push({ who: plain(who), whoName: who, club: club || null, year: year || null, role: role || null, file: name, hash, url: source.url || '', title: source.title || '', added: new Date().toISOString() });
+    if (b.bank.length > 3000) b.bank.splice(0, b.bank.length - 3000);
+    write(b);
+    return name;
+  }
+  /** Fotos del banco para un momento (misma persona; mejor si coincide club, año ±2 y rol). */
+  function bankFind({ who, club, year, role, from, to }) {
+    const w = plain(who), sur = w.split(' ').at(-1);
+    if (!sur) return [];
+    return read().bank.filter(x => x.who === w || (sur.length > 3 && x.who.split(' ').at(-1) === sur && x.who.split(' ')[0] === w.split(' ')[0]))
+      .map(x => {
+        let s = 0;
+        if (club && x.club && plain(x.club).includes(plain(club).split(' ')[0])) s += 3;
+        const y = year || (from && to ? (from + to) / 2 : from);
+        if (y && x.year) s += Math.abs(x.year - y) <= 2 ? 3 : (from && to && x.year >= from - 1 && x.year <= to + 1) ? 3 : -4;
+        if (role && x.role && role !== x.role) s -= 4;
+        return { ...x, score: s, path: path.join(bankDir, x.file) };
+      }).filter(x => x.score >= 0 && fs.existsSync(x.path)).sort((a, b) => b.score - a.score);
+  }
+
+  function summary() {
+    const b = read();
+    const fav = Object.entries(b.domains).sort((x, y) => (y[1].chosen - y[1].rejected) - (x[1].chosen - x[1].rejected)).slice(0, 5).map(([d, s]) => ({ domain: d, ...s }));
+    const people = new Set(b.bank.map(x => x.whoName));
+    return { events: b.events, rhythm: b.rhythm, photoLength: photoLength(), favorites: fav, bank: b.bank.length, people: people.size, videosLearned: Object.keys(b.retention.checked).length };
+  }
+  function reset() { const b = read(); write({ ...blank(), bank: b.bank }); return summary(); }
+
+  return { record, sourceBonus, effectWeight, photoLength, rhythm, learnRetention, bankAdd, bankFind, summary, reset, domainOf };
+}
+
+module.exports = { create, domainOf };

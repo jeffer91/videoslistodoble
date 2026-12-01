@@ -477,7 +477,7 @@ async function run() {
     const funN = await page.evaluate(() => window.DirectLong.state.project.sections[1].reactions.length);
     await page.getByRole('button', { name: '＋ Reacción aquí' }).click();
     await page.waitForFunction(n => window.DirectLong.state.project.sections[1].reactions.length === n + 1, funN);
-    assert.ok(Math.abs(await page.evaluate(() => window.DirectLong.state.project.sections[1].reactions.at(-1).start) - 1.5) < 0.3);
+    assert.ok(await page.evaluate(() => window.DirectLong.state.project.sections[1].reactions.some(r => r.source === 'manual' && Math.abs(r.start - 1.5) < 0.3)));
     // Extras: música sugerida para la sección y un llamado a la acción puesto a mano.
     await page.locator('#rv-part-mood').waitFor();
     await page.locator('#rv-part-mood').selectOption('emotiva');
@@ -598,12 +598,25 @@ async function run() {
 
     // Exportación rápida y verificación del MP4.
     await page.getByRole('button', { name: '5 · Exportar y publicar' }).click();
+    // Cierre: revisión final, enganche y 3 miniaturas.
+    await page.getByRole('button', { name: 'Revisar antes de exportar' }).click();
+    await page.locator('.dl-review li, .dl-finish .dl-note').first().waitFor();
+    await page.getByRole('button', { name: 'Sugerir enganche' }).click();
+    await page.getByRole('button', { name: /Ponerlo al inicio/ }).click();
+    await page.waitForFunction(() => window.DirectLong.state.project.sections.some(s => (s.reactions || []).some(r => r.trigger === 'enganche')));
+    await page.getByRole('button', { name: /Crear 3 miniaturas/ }).click();
+    await page.locator('.dl-thumb img').nth(2).waitFor({ timeout: 60000 });
     await page.getByRole('button', { name: 'Vista previa rápida (960 × 540)' }).click();
     await page.getByText(/Vista previa lista/).waitFor({ timeout: 240000 });
     const exported = JSON.parse(fs.readFileSync(path.join(root, 'Directos', projectId, 'proyecto.json'), 'utf8')).exports.at(-1);
     const info = await media.probe(path.join(root, 'Directos', projectId, ...exported.file.split('/')));
     assert.equal(info.width, 960);
     assert.ok(info.hasAudio && info.duration > 8, 'MP4 con audio y las tres secciones');
+    // 🧠 IA del editor: estado de Whisper, claves gratis y lo aprendido.
+    await page.getByRole('button', { name: '🧠 IA del editor' }).click();
+    await page.getByText('🤖 IA directa (gratis)').waitFor();
+    await page.getByText(/correcciones tuyas aprendidas/).waitFor();
+    await page.getByRole('button', { name: '5 · Exportar y publicar' }).click();
     assert.equal(exported.chapters.length, 3);
 
     // Los apartados existentes siguen funcionando.

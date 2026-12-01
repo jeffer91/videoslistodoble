@@ -290,8 +290,8 @@ async function fillSection(deps, { id, groupKey, sectionId }) {
   if (topic?.who) send({ stage: 'Tema: ' + [topic.name, topic.opponent && 'vs ' + topic.opponent, topic.year].filter(Boolean).join(' · '), percent: 2 });
   const known = new Set(project.images.map(i => i.source?.hash).filter(Boolean));
   const usedUrls = new Set(project.images.map(i => i.source?.url).filter(Boolean));
-  const notes = [], placed = [];
-  let effects = [];
+  const notes = [], placed = [], planned = [];
+  let effects = [], timing = 'guion', aiUsed = null;
   const info = m => ({ start: m.start, end: m.end, query: m.query, sentence: m.sentence, who: m.who, year: m.year, club: m.club, clubId: m.clubId, events: m.events, places: m.places, personId: m.personId,
     opponent: m.opponent, team: m.team, onTopic: m.onTopic, era: m.era, aliases: m.aliases });
   const addToPart = (partId, imageId) => {
@@ -309,21 +309,42 @@ async function fillSection(deps, { id, groupKey, sectionId }) {
       pauses = auto.voiceCuts(levels, 100, part.take.duration, { mode: 'normal' });
     } catch {}
     const duration = part.take.duration;
-    const timeAt = ctx.timeline(part.text, duration, { prompter: part.take.prompter, pauses });
-    const list = ctx.moments(part, { people, base: topic?.who || base, timeAt, duration, topic }).map(m => ({ ...m, team: m.onTopic ? topic.team : null }));
+    // 1) Escuchar: transcripción de la toma (Whisper en tu PC) → tiempos exactos de cada palabra.
+    let words = part.transcript?.takeId === part.take.id ? part.transcript.words : null;
+    if (!words?.length && deps.transcribe) {
+      send({ stage: 'Escuchando lo que dijiste · ' + (part.title || 'parte ' + (pi + 1)), percent: Math.round(100 * pi / parts.length) });
+      words = await deps.transcribe(part).catch(error => { notes.push('Sin transcripción: ' + error.message); return null; });
+    }
+    const exact = words?.length ? ctx.timelineFromWords(part.text, words) : null;
+    const timeAt = exact || ctx.timeline(part.text, duration, { prompter: part.take.prompter, pauses });
+    if (exact) timing = 'transcripción';
     const manual = (part.layouts || []).filter(l => l.imageId && Layout.usesImage(l.layout) && !l.autoId);
     const kept = Layout.kept(part.cuts, duration);
-    const chosen = ctx.place(list, { duration, kept, busy: manual.map(l => ({ start: l.start, end: l.end })) });
+    const busy = manual.map(l => ({ start: l.start, end: l.end }));
+    // 2) Entender: plan del director con IA (si hay); si no, las reglas.
+    let plan = null;
+    if (deps.ai?.available()) {
+      send({ stage: 'La IA está leyendo la sección · ' + (part.title || 'parte ' + (pi + 1)), percent: Math.round(100 * pi / parts.length) });
+      const lines = words?.length ? ctx.linesFromWords(words) : ctx.sentencesOf(part.text).map(x => ({ start: timeAt(x.index), end: timeAt(x.index + x.text.length), text: x.text }));
+      const group = project.sections.find(x => x.part?.group === part.part?.group && !(x.part?.index > 0));
+      plan = await deps.ai.plan({ project, section: { ...part, groupTitle: group?.title }, lines, rhythm: deps.brain?.rhythm() || 5 }).catch(error => { notes.push(error.message); return null; });
+      if (plan) aiUsed = plan.provider;
+    }
+    const rules = ctx.moments(part, { people, base: topic?.who || base, timeAt, duration, topic }).map(m => ({ ...m, team: m.onTopic ? topic.team : null }));
+    const length = deps.brain?.photoLength() || 6;
+    const fromPlan = plan ? await planMoments(plan.moments.filter(x => x.kind === 'foto' || x.kind === 'tarjeta'), { root, fetcher, people, rules, busy, duration, length }) : null;
+    const chosen = fromPlan?.length ? fromPlan : ctx.place(rules, { duration, kept, busy, length });
+    if (plan) planned.push({ part: part.id, moments: plan.moments });
     if (!chosen.length) { notes.push('Sin momentos con foto en «' + (part.title || '') + '»'); continue; }
     const autoList = [];
-    const layouts = (part.layouts || []).filter(l => !l.autoId); // lo de una búsqueda anterior se reemplaza
+    const layouts = (part.layouts || []).filter(l => !l.autoId && !l.rhythm); // lo de una búsqueda anterior se reemplaza
     effects = layouts.filter(l => l.imageId).map(l => l.effect);
     for (const m of chosen) {
       const queries = (m.onTopic
         ? [m.query, [m.who, m.opponent, m.year].filter(Boolean).join(' '), [m.who, m.team, topic.goals ? 'goles' : '', m.year].filter(Boolean).join(' '), [m.who, m.team, m.year].filter(Boolean).join(' ')]
         : [m.query, [m.who, m.club].filter(Boolean).join(' '), [m.who, m.club, m.era?.past && m.era.from ? m.era.from : m.year].filter(Boolean).join(' '), m.era?.role === 'entrenador' ? m.who + ' entrenador' : m.who]).filter((q, i, a) => q && a.indexOf(q) === i);
       const lists = [];
-      for (const q of queries) {
+      for (const q of m.kind === 'tarjeta' ? [] : queries) {
         const r = await searchFn(q, { want: 24 });
         lists.push(r.results);
         for (const p of r.problems || []) if (p.captcha) notes.push('captcha:' + p.engine + ':' + p.url);
@@ -332,13 +353,34 @@ async function fillSection(deps, { id, groupKey, sectionId }) {
       // Solo fotos que nombran al protagonista; primero las que además coinciden con el partido.
       const cands = merge(lists).filter(c => !usedUrls.has(c.url)).map(c => ({ ...c, ...relevance(c, m, Object.values(people)) })).filter(c => c.ok)
         .map(c => ({ ...c, score: score(c, m, Object.values(people)) + (c.confidence === 'alta' ? 4 : 0) })).sort((a, b) => b.score - a.score).slice(0, 14);
+      // Banco: fotos que ya aprobaste de esa persona y época van primero.
+      const banked = (deps.brain?.bankFind({ who: m.who, club: m.club || m.team, year: m.year, role: m.era?.role, from: m.era?.from, to: m.era?.to }) || [])
+        .filter(x => !usedUrls.has('banco:' + x.hash) && ![...known].some(h => h === x.hash)).slice(0, 2)
+        .map(x => ({ url: 'banco:' + x.hash, file: x.path, title: x.title || x.whoName, page: x.url, engine: 'banco', ok: true, confidence: 'alta', why: 'de tu banco de fotos aprobadas', score: 99 }));
+      for (const c of cands) c.score += deps.brain?.sourceBonus(c.page || c.url) || 0;
+      cands.sort((a, b) => b.score - a.score);
+      // Ojo de la IA: mira las mejores miniaturas y elige la que encaja (o ninguna).
+      if (!banked.length && deps.ai?.available() && cands.length > 1) {
+        const top = cands.slice(0, 6);
+        const thumbs = [];
+        for (const c of top) thumbs.push(await thumbOf(c, fetcher).catch(() => null));
+        const ok = top.filter((_, i) => thumbs[i]);
+        if (ok.length > 1) {
+          const verdict = await deps.ai.judge({ moment: m, thumbs: thumbs.filter(Boolean) }).catch(() => null);
+          if (verdict && verdict.index >= 0) { const pickC = ok[verdict.index]; pickC.score += 50; pickC.why = (pickC.why ? pickC.why + ' · ' : '') + 'IA: ' + verdict.why; pickC.confidence = 'alta'; }
+          else if (verdict && verdict.index === -1) ok.forEach(c => { c.score -= 6; c.confidence = 'media'; });
+          cands.sort((a, b) => b.score - a.score);
+        }
+      }
+      cands.unshift(...banked);
       let got = null, tried = 0;
       for (const c of cands) {
         if (tried >= 6) break;
         tried++;
         try {
-          const d = await download(c, { fetcher });
+          const d = c.file ? await localImage(c.file) : await download(c, { fetcher });
           if ([...known].some(h => distance(h, d.hash) <= 6)) continue;
+          if (c.file) { got = { c, d }; break; }
           if (!got || (got.d.big < 1600 && d.big > got.d.big)) got = { c, d };
           if (d.big >= 1600) break;
         } catch {}
@@ -383,12 +425,90 @@ async function fillSection(deps, { id, groupKey, sectionId }) {
       placed.push({ part: part.id, query: m.query, start: m.start, engine: got.c.engine, size: got.d.width + '×' + got.d.height });
       addToPart(part.id, image.id);
     }
-    directStore.updateSection(root, { id, sectionId: part.id, patch: { layouts } });
+    // 3) Ritmo: datos dichos en rótulo, redoble antes de revelaciones y zooms a tu cara en los huecos largos.
+    const extra = rhythmExtras({ part, words, timeAt, plan: plan?.moments || [], layouts, duration, kept, every: deps.brain?.rhythm() || 5 });
+    directStore.updateSection(root, { id, sectionId: part.id, patch: { layouts: [...layouts, ...extra.layouts].sort((a, b) => a.start - b.start),
+      reactions: [...(directStore.read(root, id).sections.find(x => x.id === part.id).reactions || []).filter(r => !(r.source === 'auto' && /^(dato|tension)/.test(r.trigger || ''))), ...extra.reactions] } });
     directStore.setAutoImages(root, { id, sectionId: part.id, list: autoList });
   }
   send({ stage: 'Fotos listas', percent: 100 });
   return { project: directStore.read(root, id), placed, notes: [...new Set(notes)], people: Object.values(people).map(p => ({ name: p.name, birth: p.birth })),
-    topic: topic ? { name: topic.name, opponent: topic.opponent, year: topic.year, competition: topic.competition, source: topic.source } : null };
+    topic: topic ? { name: topic.name, opponent: topic.opponent, year: topic.year, competition: topic.competition, source: topic.source } : null, timing, ai: aiUsed, plan: planned };
+}
+
+/**
+ * Ritmo cada ~`every` s: rótulos de dato (cifras que dices), redoble antes de una revelación y,
+ * donde no hay nada en pantalla por mucho rato, cambios de plano y zooms a tu cara.
+ */
+function rhythmExtras({ part, words, timeAt, plan, layouts, duration, kept, every = 5 }) {
+  const lines = words?.length ? ctx.linesFromWords(words) : ctx.sentencesOf(part.text).map(x => ({ start: timeAt(x.index), end: timeAt(x.index + x.text.length), text: x.text }));
+  const reactions = [];
+  const free = (t, gap, trigger = 'dato') => !reactions.some(r => r.trigger === trigger && Math.abs(r.start - t) < gap);
+  for (const m of plan.filter(x => x.kind === 'dato' && x.text)) if (free(m.start, 8) && reactions.length < 4) reactions.push({ kind: 'texto', text: m.text.toUpperCase().slice(0, 40), sound: 'dato', start: m.start, length: 2.4, source: 'auto', trigger: 'dato' });
+  for (const l of lines) {
+    const nums = cards.numbersIn(l.text);
+    if (nums.length && free(l.start, 8) && reactions.filter(r => r.trigger === 'dato').length < 3) {
+      const n = nums[0];
+      const minutes = /\ben (apenas |solo )?(\d+) minutos/i.exec(l.text);
+      reactions.push({ kind: 'texto', text: (n.n + ' ' + n.label + (minutes ? ' EN ' + minutes[2] + "'" : '')).toUpperCase().slice(0, 40), sound: 'dato', start: Math.max(0, l.start + 0.6), length: 2.4, source: 'auto', trigger: 'dato' });
+    }
+    if (/\b(y entonces|pero ojo|atenci[oó]n|lo incre[ií]ble|el r[eé]cord (era|lo ten[ií]a)|nadie (lo )?esperaba|adivin[ae]|y lo que pas[oó]|hasta que)\b/i.test(l.text) && free(l.start, 6, 'tension'))
+      reactions.push({ kind: 'sonido', text: '', sound: 'redoble', start: Math.max(0, l.start - 0.2), length: 1.8, source: 'auto', trigger: 'tension' });
+  }
+  // Huecos largos sin cambios (en lo que queda tras los cortes): plano / zoom alternados.
+  const out = [];
+  const taken = [...layouts.filter(l => l.imageId || l.layout !== 'A')].sort((a, b) => a.start - b.start);
+  let cursor = 0;
+  const gaps = [];
+  for (const l of [...taken, { start: duration, end: duration }]) { if (l.start - cursor > every + 1.5) gaps.push([cursor, l.start]); cursor = Math.max(cursor, l.end); }
+  let k = 0;
+  for (const [a, b] of gaps) {
+    for (let t = a + every; t < b - 1.5; t += every) {
+      const r = kept.find(x => t >= x.start && t < x.end);
+      if (!r) continue;
+      const end = Math.min(b, t + every);
+      out.push({ start: t, end, layout: 'A', imageId: null, punch: k++ % 2 ? 1 : 1.25, zoom: true, source: 'auto', rhythm: true, effect: 'in', reason: 'Ritmo · zoom a la cara' });
+    }
+  }
+  return { layouts: out, reactions: reactions.filter(r => r.start < duration - 0.5) };
+}
+
+/** Miniatura pequeña (para que la IA mire varias a la vez). */
+async function thumbOf(c, fetcher) {
+  const res = await fetcher(c.url, { headers: { Referer: c.page || new URL(c.url).origin + '/', Accept: 'image/*' } });
+  if (!res.ok) throw Error('HTTP ' + res.status);
+  return require('sharp')(Buffer.from(await res.arrayBuffer())).resize(384, 384, { fit: 'inside' }).jpeg({ quality: 70 }).toBuffer();
+}
+/** Foto del banco (archivo local) con el mismo formato que una descarga. */
+async function localImage(file) {
+  const buffer = require('node:fs').readFileSync(file);
+  const meta = await require('sharp')(buffer).metadata();
+  return { buffer, width: meta.width, height: meta.height, big: Math.max(meta.width, meta.height), hash: await dhash(buffer) };
+}
+/**
+ * Momentos del plan de la IA → momentos de búsqueda: resuelve a la persona (Wikidata) para su época,
+ * respeta tus fotos puestas a mano y evita que se pisen.
+ */
+async function planMoments(list, { root, fetcher, people, rules, busy, duration, length }) {
+  const out = [];
+  for (const p of list) {
+    let start = Math.max(0, p.start), end = Math.min(duration, Math.max(p.end, start + Math.min(length, 3.5)));
+    if (end - start > length + 1.5) end = start + length;
+    if ([...busy, ...out].some(x => start < x.end - 0.2 && end > x.start + 0.2)) continue;
+    const key = Layout.normalize(p.who || '');
+    let person = people[key] || Object.values(people).find(x => p.who && Layout.normalize(x.name).endsWith(key.split(' ').at(-1) || '#')) || null;
+    if (!person && p.who) { person = await ctx.resolve(root, p.who, { fetcher }).catch(() => null); if (person) people[Layout.normalize(person.name)] = person; }
+    const years = [...String(p.years).matchAll(/\b(19[5-9]\d|20[0-4]\d)\b/g)].map(x => Number(x[1]));
+    const stint = ctx.stintOf(person, p.club);
+    const from = years[0] || stint?.from || null, to = years[1] || (years[0] ? years[0] : stint?.to ?? null);
+    const year = years.length === 1 ? years[0] : null;
+    const near = rules.find(r => Math.abs(r.at - (start + 1.2)) < 3);
+    out.push({ at: start + 1.2, start, end, sentenceEnd: end, query: p.query || [p.who, p.club, p.opponent, year].filter(Boolean).join(' '), who: person?.name || p.who, year,
+      club: p.club || null, team: p.club || null, opponent: p.opponent || null, events: p.event ? [p.event] : [], importance: 5, opinion: false, onTopic: Boolean(p.opponent || /partido|hat|gol|remont/i.test(p.event)),
+      sentence: near?.sentence || p.why || p.query, personId: person?.id || null, places: [], aliases: person?.aliases || [], kind: p.kind, sound: p.sound, why: p.why,
+      era: { role: p.role || null, club: p.club || null, from, to, past: Boolean((to || from) && (to || from) < new Date().getFullYear() - 2) } });
+  }
+  return out;
 }
 
 /** Pone una foto ya bajada en el momento `autoId` (mismo tiempo): guarda, recorta si hace falta y cambia el bloque. */

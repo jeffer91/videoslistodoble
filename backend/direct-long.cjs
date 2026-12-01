@@ -68,6 +68,54 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
   // Misma bóveda cifrada que Estadísticas → Conexiones: un canal conectado sirve en ambos sitios.
   const publishing = createPublishing(root, safeStorage, clients);
   const youtube = createYouTube(root, publishing, { open: url => shell.openExternal(url), oauth: clients.googleOAuth });
+  // 🧠 IA del editor (Gemini/Groq gratis + IA local opcional) y cerebro que aprende de ti.
+  const editorAI = require('./editor-ai.cjs').create(root, safeStorage, process.env.RECORDS_IMAGE_FAKE ? { fetcher: fakeImageFetcher(process.env.RECORDS_IMAGE_FAKE) } : {});
+  const brain = require('./editor-brain.cjs').create(root);
+  const searching = new Set();
+  function queueSearch(id, sectionId) {
+    if (searching.has(sectionId)) return;
+    searching.add(sectionId);
+    setTimeout(() => smart.fillSection({ root, directStore, media, fetcher: smartFetcher(), ai: editorAI, brain, transcribe: transcriberFor(id), send: d => send({ kind: 'images-bg', id, message: d.stage, percent: d.percent }) }, { id, sectionId })
+      .then(r => send({ kind: 'images', id, project: r.project, message: '🔎 Fotos listas para «' + (r.project.sections.find(s => s.id === sectionId)?.title || '') + '» (' + r.placed.length + ')' }))
+      .catch(() => {}).finally(() => searching.delete(sectionId)), 4000);
+  }
+  /** El momento automático que cambias: su foto anterior cuenta como «no me gustó» de ese sitio. */
+  function rejectAuto(id, sectionId, autoId) {
+    try {
+      const p = directStore.read(root, id), sec = p.sections.find(s => s.id === sectionId);
+      const l = sec?.layouts.find(x => x.autoId === autoId), img = l && p.images.find(i => i.id === l.imageId);
+      if (img?.source?.url || img?.source?.pageUrl) brain.record({ type: 'reject', url: img.source.pageUrl || img.source.url });
+    } catch {}
+  }
+  async function learnImages(id, sectionId) {
+    const p = directStore.read(root, id);
+    const group = p.sections.find(s => s.id === sectionId)?.part?.group;
+    for (const sec of p.sections.filter(s => s.id === sectionId || (group && s.part?.group === group))) {
+      for (const l of (sec.layouts || []).filter(x => x.imageId && Layout.usesImage(x.layout))) {
+        const img = p.images.find(i => i.id === l.imageId);
+        if (!img || img.source?.provider === 'tarjeta') continue;
+        brain.record({ type: 'keep', url: img.source?.pageUrl || img.source?.url, effect: l.effect });
+        brain.record({ type: 'length', length: l.end - l.start });
+        const item = (sec.autoImages || []).find(a => a.id === l.autoId);
+        if (item?.who) {
+          const f = directStore.resolveFile(root, id, img.file);
+          if (fs.existsSync(f)) brain.bankAdd({ who: item.who, club: item.era?.club || item.club || item.team, year: item.year || item.era?.from || null, role: item.era?.role, buffer: fs.readFileSync(f), source: img.source || {} });
+        }
+      }
+    }
+  }
+  /** Transcribe una parte con Whisper (si está instalado) y la guarda; devuelve sus palabras. */
+  const transcriberFor = id => async part => {
+    if (!intel.whisperConfig(root).ready) return null;
+    const file = directStore.resolveFile(root, id, part.take.master || part.take.original);
+    const words = await intel.transcribeFile(root, file, new AbortController().signal, media);
+    const latest = directStore.read(root, id);
+    const current = latest.sections.find(s => s.id === part.id);
+    if (current?.take?.id !== part.take.id) return words;
+    current.transcript = { takeId: part.take.id, words: directStore.normalizeWords(words, part.take.duration + 1), edited: false, engine: 'whisper.cpp' };
+    directStore.write(root, latest);
+    return current.transcript.words;
+  };
   let exportJob = null;
   let transcribeJob = null;
   const masters = { queue: [], running: false };
@@ -482,6 +530,8 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
       const result = await directStore.commitTake(root, data, media);
       if (result.project.settings.autopilot.enabled) queuePilot(data.id, result.sectionId);
       else queueMaster(data.id, result.sectionId);
+      // Buscar fotos mientras grabas: al terminar una parte, la búsqueda inteligente empieza sola en segundo plano.
+      if (!process.env.RECORDS_TEST_ROOT && editorAI.status().searchWhileRecording !== false) queueSearch(data.id, result.sectionId);
       return result;
     },
     'master.prepare': ({ id, sectionId }) => { queueMaster(id, sectionId); return true; },
@@ -511,13 +561,70 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
     'image.crop': data => directStore.setImageCrop(root, data),
     // 🔎 Búsqueda inteligente: llena la sección con fotos ubicadas según el guion.
     'images.smart': async ({ id, sectionId }) => {
-      const r = await smart.fillSection({ root, directStore, media, send: d => send({ kind: 'images', id, message: d.stage, percent: d.percent }), fetcher: smartFetcher() }, { id, sectionId });
+      const r = await smart.fillSection({ root, directStore, media, send: d => send({ kind: 'images', id, message: d.stage, percent: d.percent }), fetcher: smartFetcher(),
+        ai: editorAI, brain, transcribe: transcriberFor(id) }, { id, sectionId });
       const captcha = r.notes.find(n => n.startsWith('captcha:'));
       return { ...r, captcha: captcha ? { engine: captcha.split(':')[1], url: captcha.split(':').slice(2).join(':') } : null, notes: r.notes.filter(n => !n.startsWith('captcha:')) };
     },
-    'images.other': ({ id, sectionId, autoId }) => smart.another({ root, directStore, media, fetcher: smartFetcher() }, { id, sectionId, autoId }),
+    'images.other': async ({ id, sectionId, autoId }) => {
+      rejectAuto(id, sectionId, autoId);
+      return smart.another({ root, directStore, media, fetcher: smartFetcher() }, { id, sectionId, autoId });
+    },
     // Elegir de la tira de candidatas (las que encontró la búsqueda para ese momento).
-    'images.pick': ({ id, sectionId, autoId, index }) => smart.pick({ root, directStore, fetcher: smartFetcher() }, { id, sectionId, autoId, index: Number(index) }),
+    'images.pick': async ({ id, sectionId, autoId, index }) => {
+      rejectAuto(id, sectionId, autoId);
+      const c = directStore.read(root, id).sections.find(s => s.id === sectionId)?.autoImages?.find(a => a.id === autoId)?.candidates?.[Number(index)];
+      if (c) brain.record({ type: 'pick', url: c.page || c.url });
+      return smart.pick({ root, directStore, fetcher: smartFetcher() }, { id, sectionId, autoId, index: Number(index) });
+    },
+    // ── 🧠 IA del editor ──
+    'ai.status': () => ({ ...editorAI.status(), whisper: (() => { const w = intel.whisperConfig(root); return { ready: w.ready, model: w.model ? path.basename(w.model) : null }; })(), brain: brain.summary() }),
+    'ai.key': ({ provider, key }) => editorAI.setKey(provider, key),
+    'ai.options': x => editorAI.setOptions(x),
+    'ai.test': ({ provider }) => editorAI.test(provider),
+    'ai.open': ({ provider }) => shell.openExternal({ gemini: 'https://aistudio.google.com/apikey', groq: 'https://console.groq.com/keys', ollama: 'https://ollama.com/download' }[provider] || 'https://aistudio.google.com/apikey'),
+    /** IA local: pide a Ollama (ya instalado) que baje el modelo de visión gratuito. */
+    'ai.ollama.pull': async ({ model = 'qwen2.5vl:3b' } = {}) => {
+      const url = (editorAI.status().ollama.url || 'http://127.0.0.1:11434') + '/api/pull';
+      const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: model, stream: false }) }).catch(() => null);
+      if (!res?.ok) throw Error('Abre Ollama primero (instálalo desde ollama.com, es gratis) y vuelve a pulsar');
+      return editorAI.setOptions({ ollamaModel: model });
+    },
+    'whisper.install': async ({ model = 'small' } = {}) => require('./whisper-install.cjs').installModel(root, model, new AbortController().signal, d => send({ kind: 'whisper', message: d.message, percent: d.percent })),
+    // ── Cierre: revisión final, enganche y miniaturas ──
+    'review.check': ({ id }) => { const p = directStore.read(root, id); return require('./editor-extras.cjs').review(p, { photoFxVolume: p.settings.photoFx?.volume ?? null }); },
+    'hook.suggest': ({ id }) => require('./editor-extras.cjs').hook(directStore.read(root, id), editorAI),
+    'hook.apply': ({ id, hook }) => {
+      const x = require('./editor-extras.cjs').applyHook(directStore.read(root, id), hook || {});
+      return directStore.updateSection(root, { id, sectionId: x.sectionId, patch: x.patch });
+    },
+    'thumbs.make': async ({ id, text }) => {
+      const p = directStore.read(root, id);
+      return require('./editor-extras.cjs').thumbnails(root, p, { media, text, resolve: f => directStore.resolveFile(root, id, f) });
+    },
+    'brain.summary': () => brain.summary(),
+    'brain.reset': () => brain.reset(),
+    'brain.record': e => { brain.record(e || {}); return true; },
+    /** Aprende de la retención de tus videos publicados (YouTube Analytics, gratis). */
+    'brain.retention': async ({ id }) => {
+      const project = directStore.read(root, id);
+      const videoId = project.youtube?.lastUpload?.id;
+      if (!videoId) throw Error('Publica este video primero: la retención llega 1–2 días después');
+      const curve = await youtube.retention(videoId);
+      if (!curve.length) throw Error('YouTube aún no tiene datos de retención de este video');
+      const timeline = [];
+      let acc = 0;
+      for (const s of project.sections.filter(x => x.take)) {
+        const kept = require('../renderer/direct-layout.js').kept(s.cuts, s.take.duration);
+        for (const r of kept) {
+          const len = r.end - r.start;
+          const l = (s.layouts || []).find(x => x.start <= r.start + 0.1 && x.end > r.start);
+          timeline.push({ start: acc, end: acc + len, type: l?.imageId ? 'foto' : /opini|creo/i.test(s.text) ? 'opinion' : len > 8 ? 'quieto' : 'camara' });
+          acc += len;
+        }
+      }
+      return brain.learnRetention(videoId, curve, timeline, acc) && brain.summary();
+    },
     /**
      * «🌐 Google»: abre Google Imágenes dentro de la app con la búsqueda del momento. Clic derecho
      * sobre una foto → «Usar en este momento» y se pone en ese tiempo (mejor con la foto grande abierta).
@@ -830,6 +937,8 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
     },
     'section.approve': async data => {
       const project = directStore.approveSection(root, data);
+      // Al aprobar las imágenes, el cerebro aprende lo que dejaste y guarda las fotos en tu banco.
+      if (data.approved !== false && data.step === 'imagenes') learnImages(data.id, data.sectionId).catch(() => {});
       // El corte inteligente aprende al aprobar la limpieza.
       if (data.approved !== false && (!data.step || data.step === 'limpiar')) {
         const summary = await learnFromApproval(data.id, data.sectionId).catch(() => null);
@@ -1035,9 +1144,9 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
     'youtube.status': () => youtube.status(),
     'youtube.connect': data => youtube.connect(data),
     'youtube.save': ({ id, youtube: values }) => directStore.saveSettings(root, { id, youtube: values }),
-    'youtube.upload': async ({ id, file, withThumbnail }) => {
-      let thumbnail = null;
-      if (withThumbnail) {
+    'youtube.upload': async ({ id, file, withThumbnail, thumbFile }) => {
+      let thumbnail = /^[a-f0-9]{24}\.jpg$/.test(String(thumbFile || '')) ? path.join(root, 'Recursos', 'Directos', 'Miniaturas', thumbFile) : null;
+      if (withThumbnail && !thumbnail) {
         [thumbnail] = await pick({ title: 'Elegir tu miniatura (JPG o PNG, máx. 2 MB)', properties: ['openFile'], filters: [{ name: 'Miniatura', extensions: ['jpg', 'jpeg', 'png'] }] });
         if (!thumbnail) return null;
       }

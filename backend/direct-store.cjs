@@ -87,7 +87,7 @@ function newSection(input = {}, index = 0) {
 // ── Reacciones (diversión) ─────────────────────────────────────────────────
 // En tiempo de la toma: texto que salta (+ sonido), solo sonido o un meme de tu carpeta.
 const REACTION_KINDS = ['texto', 'sonido', 'meme'];
-const FUN_SOUNDS = ['ding', 'boing', 'rasguno', 'trombon', 'pop', 'tambor', 'impacto', 'whoosh', 'ninguno'];
+const FUN_SOUNDS = ['ding', 'boing', 'rasguno', 'trombon', 'pop', 'tambor', 'impacto', 'whoosh', 'dato', 'redoble', 'ninguno'];
 function normalizeReactions(list, duration = Infinity, project = null) {
   if (!Array.isArray(list)) throw Error('Reacciones inválidas');
   const memes = new Set((project?.memes || []).map(m => m.id));
@@ -322,7 +322,7 @@ function normalizeLayouts(list, duration) {
     zoom: item.zoom === false ? false : true, source: item.source === 'auto' ? 'auto' : 'manual', reason: text(item.reason, 160),
     effect: pick(item.effect, EFFECTS, 'in'), punch: clamp(item.punch, 1, 1.5, 1),
     crop: cleanCrop(item.crop), intensity: pick(item.intensity, INTENSITIES, 'normal'), ...(store.safeId(item.autoId) ? { autoId: item.autoId } : {}),
-    ...(HEX(item.duo1) ? { duo1: HEX(item.duo1) } : {}), ...(HEX(item.duo2) ? { duo2: HEX(item.duo2) } : {}), ...(item.mute === true ? { mute: true } : {}),
+    ...(HEX(item.duo1) ? { duo1: HEX(item.duo1) } : {}), ...(HEX(item.duo2) ? { duo2: HEX(item.duo2) } : {}), ...(item.mute === true ? { mute: true } : {}), ...(item.rhythm === true ? { rhythm: true } : {}),
     ...(EMOTIONS.includes(item.emotion) ? { emotion: item.emotion } : {}), ...(/^[0-9]{1,1500}$/.test(String(item.voice || '')) ? { voice: String(item.voice) } : {})
   })).filter(item => item.end - item.start >= FRAME * 15).sort((a, b) => a.start - b.start);
   for (let i = 1; i < items.length; i++) if (items[i].start < items[i - 1].end) items[i].start = items[i - 1].end;
