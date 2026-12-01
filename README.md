@@ -142,6 +142,7 @@ Este apartado sirve para documentales, historias y análisis de varios minutos g
      - **Variado**: composición según la forma de la foto, lado al azar y efecto que rota.
      - **🔄 Otra** en cada foto puesta sola: cambia la foto sin mover su tiempo. Las fotos que pusiste tú se respetan.
      - El teleprompter guarda qué palabra leías en cada momento de la grabación.
+   - **⚽ Partidos · chat, música y miniatura (v0.34)**: chat del live siempre en pantalla (filtro de links y palabras, 🙈 ocultar, ⭐ destacar), Super Chats y nuevos miembros con banner y sonido, votación «!mvp» con barra en vivo, lectura del chat de un live hecho con OBS, música gratis en la cuenta atrás y el descanso mezclada con tu micrófono, y miniatura con tu cámara.
    - **Extras más completos (v0.33)**
      - **🎵 Música sugerida** por sección según el guion (épica, emotiva, tensión o ambiental), con el porqué; se cambia con un clic.
      - **📣 Pista de llamados a la acción**: ves los de tu voz, del guion y los automáticos; pones los tuyos donde está el video (Suscríbete, Like o Comenta con tu pregunta) y quitas o recuperas los que no quieras.

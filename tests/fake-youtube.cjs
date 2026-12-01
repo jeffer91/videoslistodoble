@@ -39,6 +39,12 @@ async function fakeYouTube({ dir, ffmpeg }) {
       if (p === '/youtube/v3/liveBroadcasts/bind') return json(200, { id: url.searchParams.get('id') });
       if (p === '/youtube/v3/liveBroadcasts/transition') { if (state.status !== 'live') return json(403, { error: { errors: [{ reason: 'invalidTransition' }] } }); state.status = 'complete'; return json(200, { id: url.searchParams.get('id'), status: { lifeCycleStatus: 'complete' } }); }
       if (p === '/upload/youtube/v3/thumbnails/set') return json(200, { items: [{}] });
+      // Chat del live: devuelve los mensajes desde el pageToken (posición) y pide volver en 1 s.
+      if (p === '/youtube/v3/liveChat/messages') {
+        const from = Number(url.searchParams.get('pageToken') || 0), list = state.chat || [];
+        return json(200, { items: list.slice(from), nextPageToken: String(list.length), pollingIntervalMillis: 1000 });
+      }
+      if (p === '/youtube/v3/videos') return json(200, { items: url.searchParams.get('id') === 'abcdefghijk' ? [{ id: 'abcdefghijk', snippet: { title: 'Live de OBS' }, liveStreamingDetails: { activeLiveChatId: 'chat-obs' } }] : [] });
       json(404, { error: { message: 'no' } });
     });
   });

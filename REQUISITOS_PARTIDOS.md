@@ -30,12 +30,22 @@ Sección aparte del menú, con sus propios proyectos (`<raíz>/Partidos/<id>/par
    - empezar y terminar (`transition` con la señal activa), salud de la señal y reconexión;
    - reutiliza el OAuth de escritorio que ya guarda la app;
    - guía para pasar el proyecto de Google Cloud a «En producción», porque en «Prueba» el permiso caduca a los 7 días.
-5. **Chat:**
+5. **Chat (v0.34, hecho):**
    - siempre en pantalla, leído con el intervalo que pide YouTube;
    - filtro de palabras y links, 🙈 para ocultar y destacar un comentario;
    - Super Chats con sonido;
    - votación «!mvp 10» con conteo en vivo.
-6. **Música y miniatura:** música gratis (generada) para la cuenta atrás y el descanso, y miniatura automática con escudos, resultado y foto.
+6. **Música y miniatura (v0.34, hecho):** música gratis (generada) para la cuenta atrás y el descanso, y miniatura automática con escudos, resultado y foto.
+
+## Fases 5 y 6 · cómo funciona
+- **Chat (`yt.chat`):** `liveChat/messages` con el `pageToken` y esperando lo que marca `pollingIntervalMillis` (mínimo 2 s). Normaliza autor, mensaje, dueño/moderador/miembro, Super Chat y Super Sticker (importe y nivel) y nuevos miembros.
+  - Si transmites con OBS u otro programa: «🔗 Leer chat» con el enlace del live (`videos.list` → `activeLiveChatId`).
+  - En pantalla: los últimos 5 mensajes permitidos (fuera las escenas de pizarra, estadísticas y notas). Filtro de links y de palabras; los del canal y moderadores pasan siempre. 🙈 oculta, ⭐ destaca 12 s en grande.
+  - Super Chats y miembros: banner de 8 s con el color de su nivel y sonido de donación (normal, grande o miembro).
+  - «!mvp 9» o «!mvp apellido»: un voto por persona (cuenta el último), de los que jugaron; los dos equipos o uno. Barra en pantalla con el top 3.
+- **Audio del live:** el micrófono pasa por una mezcla (Web Audio) con la música y los sonidos; eso es lo que se graba y se transmite. Silenciar baja solo el micrófono.
+  - Música creada por la app: épica en «Empezamos en…» y ambiental en «Descanso», con fundido al cambiar de escena; volumen y «escucharla yo».
+- **Miniatura:** escudos, resultado, título y, si hay cámara, tu foto recortada en diagonal. «🖼 Guardar miniatura» la deja junto a las grabaciones (y se sube al preparar el live).
 
 ## Fase 4 · cómo funciona
 - **`backend/match-youtube.cjs` (`createLive`):**

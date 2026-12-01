@@ -12,11 +12,16 @@
   const SCENES = [['inicio', 'Empezamos en…'], ['previa', 'Previa'], ['yo', 'Solo yo'], ['tactica', 'Pizarra'], ['jugador', 'Yo + jugador'], ['estadisticas', 'Estadísticas'], ['notas', 'Notas'], ['descanso', 'Descanso'], ['final', 'Final']];
   const L = {
     on: false, data: null, brand: null, img: {}, images: {}, preview: 'inicio', program: 'inicio', block: 0,
-    toggles: { score: true, logo: true, handle: true, overlay: true, sponsor: false },
+    toggles: { score: true, logo: true, handle: true, overlay: true, sponsor: false, chat: true, mvp: false },
     card: null, subscribe: 0, countdownEnd: 0, camera: null, mic: null, devices: { video: [], audio: [] }, muted: false,
     analyser: null, level: 0, timer: null, frame: 0, rec: null, markers: [], recordings: [], since: 0, canvas: {},
     yt: { account: null, form: null, live: null, status: null, sending: false, recorder: null, queue: Promise.resolve(), reconnecting: false, busy: false, warnings: [] },
     board: null, tool: 'mover', panel: 'pizarra', featured: null, photos: {}, hasPhoto: {}, labels: { defaults: [], custom: [] }, rateSide: 'home',
+    // Fase 5 · chat: mensajes, ocultos, destacado, filtro, Super Chats y votación !mvp.
+    chat: { messages: [], seen: new Set(), hidden: new Set(), featured: null, featuredUntil: 0, words: '', links: true, onScreen: true, next: '', timer: 0, ready: false, error: '', attached: '',
+      mvp: { open: false, votes: new Map(), side: 'ambos' }, supers: [], superShow: null },
+    // Fase 6 · audio: mezcla del micrófono con la música (cuenta atrás y descanso) y los sonidos de donación.
+    mix: null, music: { on: true, volume: 0.35, monitor: false, playing: null, buffers: {} },
   };
   /** Los lienzos son siempre los mismos (la grabación sigue aunque la pantalla se redibuje). */
   function attach() {
@@ -64,7 +69,9 @@
         '<label>Patrocinador (texto)<input id="ml-sponsor-text" value="' + esc(b.sponsorText || '') + '" placeholder="Con el apoyo de…" maxlength="60"></label>' +
         '<label>Cuenta atrás (minutos)<input id="ml-countdown" type="number" min="1" max="30" value="' + (b.countdown || 5) + '"></label>' +
         brandImg('logo', 'Logo') + brandImg('overlay', 'Overlay PNG 1920 × 1080') + brandImg('sponsor', 'Banner patrocinador') + '</section>' +
+      chatPanel() +
       '<section class="ml-marks"><h3>⭐ Momentos marcados</h3>' + (L.markers.length ? '<ol>' + L.markers.map(m => '<li>' + clock(m.at) + ' · ' + esc(SCENES.find(s => s[0] === m.scene)?.[1] || m.scene) + '</li>').join('') + '</ol>' : '<p class="mt-note">Mientras grabas, pulsa K para apuntar un momento y luego sacar Shorts.</p>') +
+        btn('thumb-save', '🖼 Guardar miniatura', 'secondary', 'title="Miniatura 1280 × 720 con escudos, resultado y tu cámara"') +
         '<h3>💾 Grabaciones</h3>' + (L.recordings.length ? '<ul>' + L.recordings.map(r => '<li>' + esc(r.file) + ' · ' + clock(r.duration) + ' · ' + r.markers.length + ' ⭐</li>').join('') + '</ul>' : '<p class="mt-note">Aún no hay grabaciones.</p>') + btn('rec-open', '📂 Abrir carpeta', 'secondary') + '</section></div></div>';
   }
 
@@ -110,11 +117,21 @@
     ctx.setTransform(2 / 3, 0, 0, 2 / 3, 0, 0);
     const a = L.data.analysis;
     background(ctx);
-    crestOr(ctx, 'home', 250, 260, 360); crestOr(ctx, 'away', W - 610, 260, 360);
-    text(ctx, a.score.home + ' - ' + a.score.away, W / 2, 440, { size: 230, align: 'center', weight: 900 });
+    const cam = L.camera && L.camera.readyState >= 2 && L.camera.videoWidth;
+    if (cam) {
+      // Tu cámara a la derecha, recortada en diagonal; escudos y resultado a la izquierda.
+      ctx.save(); ctx.beginPath(); ctx.moveTo(W * 0.56, 0); ctx.lineTo(W, 0); ctx.lineTo(W, H); ctx.lineTo(W * 0.46, H); ctx.closePath(); ctx.clip();
+      camera(ctx, W * 0.42, 0, W * 0.58, H); ctx.restore();
+      ctx.strokeStyle = '#ffd76a'; ctx.lineWidth = 14; ctx.beginPath(); ctx.moveTo(W * 0.56, 0); ctx.lineTo(W * 0.46, H); ctx.stroke();
+      crestOr(ctx, 'home', 90, 300, 300); crestOr(ctx, 'away', 560, 300, 300);
+      text(ctx, a.score.home + ' - ' + a.score.away, 500, 720, { size: 200, align: 'center', weight: 900 });
+    } else {
+      crestOr(ctx, 'home', 250, 260, 360); crestOr(ctx, 'away', W - 610, 260, 360);
+      text(ctx, a.score.home + ' - ' + a.score.away, W / 2, 440, { size: 230, align: 'center', weight: 900 });
+    }
     ctx.fillStyle = '#e5281f'; rr(ctx, W / 2 - 330, 90, 660, 120, 60); ctx.fill(); text(ctx, '🔴 ANÁLISIS EN VIVO', W / 2, 152, { size: 64, align: 'center', weight: 900 });
-    text(ctx, (team('home').name + ' vs ' + team('away').name).toUpperCase(), W / 2, 760, { size: 64, align: 'center', max: 1700 });
-    if (L.brand?.handle) text(ctx, L.brand.handle, W / 2, 900, { size: 50, align: 'center', color: '#ffd76a' });
+    text(ctx, (team('home').name + ' vs ' + team('away').name).toUpperCase(), cam ? 500 : W / 2, cam ? 900 : 760, { size: cam ? 54 : 64, align: 'center', max: cam ? 880 : 1700 });
+    if (L.brand?.handle) text(ctx, L.brand.handle, cam ? 500 : W / 2, cam ? 990 : 900, { size: 50, align: 'center', color: '#ffd76a' });
     return c.toDataURL('image/jpeg', 0.9).split(',')[1];
   }
   async function ytRefresh() {
@@ -127,7 +144,7 @@
   function ytRecorder() {
     attach();
     const stream = L.canvas['ml-program'].captureStream(30);
-    if (L.mic) L.mic.getAudioTracks().forEach(t => stream.addTrack(t));
+    audioTracks().forEach(t => stream.addTrack(t));
     const mime = ['video/webm;codecs=h264,opus', 'video/webm;codecs=vp8,opus', 'video/webm'].find(m => MediaRecorder.isTypeSupported(m));
     const recorder = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 12_000_000, audioBitsPerSecond: 192_000 });
     recorder.ondataavailable = event => {
@@ -162,6 +179,148 @@
     L.yt.sending = false; L.rerender();
   }
   window.studio.onMatchProgress?.(detail => { if (detail.kind === 'stream' && detail.state === 'reconnecting') ytReconnect(detail); });
+
+  // ── Fase 5 · chat ───────────────────────────────────────────────────────────
+  const LINK = /(https?:\/\/|www\.|\b[\w-]+\.(com|net|org|io|gg|ly|tv|me|es|co|xyz|link)\b)/i;
+  /** ¿Se puede enseñar en pantalla? (filtro de palabras y links; los del canal y moderadores pasan siempre). */
+  function allowed(m) {
+    if (m.owner || m.mod) return true;
+    if (L.chat.links && LINK.test(m.text)) return false;
+    const words = L.chat.words.split(',').map(w => w.trim().toLowerCase()).filter(Boolean);
+    const low = m.text.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+    return !words.some(w => low.includes(w.normalize('NFD').replace(/[\u0300-\u036f]/g, '')));
+  }
+  /** «!mvp 10» o «!mvp lewandowski»: un voto por persona (cuenta el último). */
+  function mvpVote(m) {
+    const v = /^\s*!mvp\s+(.+)$/i.exec(m.text);
+    if (!v || !L.chat.mvp.open) return;
+    const a = L.data.analysis, arg = v[1].trim().toLowerCase();
+    const sides = L.chat.mvp.side === 'ambos' ? ['home', 'away'] : [L.chat.mvp.side];
+    let found = null;
+    for (const side of sides) {
+      const t = team(side), list = played(a, t);
+      found = /^\d{1,2}$/.test(arg) ? list.find(p => String(p.number) === arg) : list.find(p => (p.name || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').includes(arg.normalize('NFD').replace(/[\u0300-\u036f]/g, '')));
+      if (found) { found = { ...found, side }; break; }
+    }
+    if (found) L.chat.mvp.votes.set(m.author, keyOf(found.side, found.number));
+  }
+  function mvpTally() {
+    const count = new Map();
+    for (const k of L.chat.mvp.votes.values()) count.set(k, (count.get(k) || 0) + 1);
+    const a = L.data.analysis, total = L.chat.mvp.votes.size || 1;
+    return [...count].sort((x, y) => y[1] - x[1]).slice(0, 5).map(([k, n]) => {
+      const [side, num] = k.split(':'), p = allPlayers(a).find(x => x.side === side && String(x.number) === num);
+      return { key: k, side, number: num, name: p?.short || p?.name || '#' + num, votes: n, pct: Math.round(100 * n / total) };
+    });
+  }
+  function onMessages(list) {
+    for (const m of list) {
+      if (L.chat.seen.has(m.id)) continue;
+      L.chat.seen.add(m.id);
+      m.ok = allowed(m);
+      L.chat.messages.push(m);
+      mvpVote(m);
+      if (m.amount || m.newMember) {
+        L.chat.supers.push(m);
+        sound(m.newMember && !m.amount ? 'miembro' : m.tier >= 4 || m.micros >= 20e6 ? 'donacion-grande' : 'donacion');
+      }
+    }
+    if (L.chat.messages.length > 400) L.chat.messages.splice(0, L.chat.messages.length - 400);
+  }
+  async function chatLoop() {
+    clearTimeout(L.chat.timer);
+    if (!L.on) return;
+    let wait = 5000;
+    if (L.yt.live || L.chat.attached) {
+      try {
+        const r = await call('yt.chat', { pageToken: L.chat.next });
+        L.chat.ready = r.ready; L.chat.error = '';
+        if (r.ready) { onMessages(r.messages); L.chat.next = r.next; }
+        wait = r.wait || 5000;
+        if (r.messages?.length) refreshChat();
+      } catch (error) { L.chat.error = error.message; wait = 15000; refreshChat(); }
+    }
+    L.chat.timer = setTimeout(chatLoop, wait);
+  }
+  function chatPanel() {
+    const c = L.chat;
+    const list = c.messages.slice(-40).reverse();
+    const status = c.error ? '<span class="ml-chip bad">' + esc(c.error) + '</span>' : c.ready ? '<span class="ml-chip ok">Chat conectado</span>' : (L.yt.live || c.attached) ? '<span class="ml-chip">Esperando el chat…</span>' : '<span class="ml-chip">Sin live: prepara uno o pega el enlace</span>';
+    const tally = mvpTally();
+    return '<section class="ml-chat"><h3>💬 Chat ' + status + '</h3>' +
+      '<div class="ml-row"><label class="ml-toggle"><input type="checkbox" data-mlt="chat"' + (L.toggles.chat ? ' checked' : '') + '>En pantalla</label>' +
+      '<label class="ml-toggle"><input type="checkbox" id="ml-chat-links"' + (c.links ? ' checked' : '') + '>Ocultar links</label>' +
+      '<input id="ml-chat-words" placeholder="Palabras a ocultar (separadas por comas)" value="' + esc(c.words) + '"></div>' +
+      (!L.yt.live ? '<div class="ml-row"><input id="ml-chat-url" placeholder="¿Transmites con OBS? Pega el enlace del live para leer su chat" value="' + esc(c.attached) + '">' + btn('chat-attach', c.attached ? '↻' : '🔗 Leer chat', 'ml-mini') + '</div>' : '') +
+      '<ol class="ml-chat-list">' + (list.length ? list.map(m => '<li class="' + (m.ok ? '' : 'off ') + (c.hidden.has(m.id) ? 'hid ' : '') + (m.amount ? 'super ' : '') + (c.featured?.id === m.id ? 'feat' : '') + '">' +
+        '<b>' + esc(m.author) + (m.owner ? ' 👑' : m.mod ? ' 🔧' : m.member ? ' ⭐' : '') + '</b>' + (m.amount ? ' <span class="ml-amount">' + esc(m.amount) + '</span>' : '') + ' ' + esc(m.text) +
+        '<span class="ml-chat-act">' + btn('chat-feature', '⭐', 'ml-mini', 'data-id="' + esc(m.id) + '" title="Destacar en pantalla"') + btn('chat-hide', c.hidden.has(m.id) ? '👁' : '🙈', 'ml-mini', 'data-id="' + esc(m.id) + '" title="' + (c.hidden.has(m.id) ? 'Volver a mostrar' : 'Ocultar') + '"') + '</span></li>').join('') : '<li class="ml-empty">Aún no hay mensajes.</li>') + '</ol>' +
+      '<h3>🗳 Votación «!mvp» ' + (c.mvp.open ? '<span class="ml-chip live">ABIERTA</span>' : '') + '</h3><div class="ml-row">' +
+      btn('mvp-toggle', c.mvp.open ? '⏸ Cerrar votación' : '▶ Abrir votación', c.mvp.open ? 'ml-rec-on' : 'secondary') + btn('mvp-reset', '↺ Reiniciar', 'ml-mini') +
+      '<label class="ml-toggle"><input type="checkbox" data-mlt="mvp"' + (L.toggles.mvp ? ' checked' : '') + '>En pantalla</label>' +
+      '<select id="ml-mvp-side"><option value="ambos"' + (c.mvp.side === 'ambos' ? ' selected' : '') + '>Los dos equipos</option><option value="home"' + (c.mvp.side === 'home' ? ' selected' : '') + '>' + esc(team('home').name) + '</option><option value="away"' + (c.mvp.side === 'away' ? ' selected' : '') + '>' + esc(team('away').name) + '</option></select></div>' +
+      (tally.length ? '<ol class="ml-mvp">' + tally.map(x => '<li><b>' + esc(x.name) + '</b> · ' + x.votes + ' voto' + (x.votes > 1 ? 's' : '') + ' (' + x.pct + '%)</li>').join('') + '</ol>' : '<p class="mt-note">El chat vota escribiendo «!mvp 10» (dorsal) o «!mvp apellido». Un voto por persona.</p>') +
+      '<h3>🎵 Música y sonidos</h3><div class="ml-row"><label class="ml-toggle"><input type="checkbox" id="ml-music-on"' + (L.music.on ? ' checked' : '') + '>Música en la cuenta atrás y el descanso</label>' +
+      '<label class="ml-toggle"><input type="checkbox" id="ml-music-monitor"' + (L.music.monitor ? ' checked' : '') + '>Escucharla yo</label>' +
+      '<label>Volumen <input type="range" id="ml-music-volume" min="0" max="1" step="0.05" value="' + L.music.volume + '"></label>' + btn('sound-test', '🔊 Probar donación', 'ml-mini') + '</div>' +
+      '<p class="mt-note">Música y sonidos creados por la app: sin derechos de terceros. Los Super Chats suenan solos.</p></section>';
+  }
+  function refreshChat() {
+    const box = document.querySelector('.ml-chat');
+    if (!box || box.contains(document.activeElement) && document.activeElement.tagName === 'INPUT') return;
+    const d = document.createElement('div'); d.innerHTML = chatPanel(); box.replaceWith(d.firstElementChild);
+  }
+  /** Chat en pantalla: los últimos mensajes permitidos, el destacado grande y los Super Chats con su importe. */
+  function chatOverlay(ctx, id, now) {
+    const c = L.chat;
+    if (L.toggles.chat && !['tactica', 'estadisticas', 'notas'].includes(id)) {
+      const show = c.messages.filter(m => m.ok && !c.hidden.has(m.id) && !/^\s*!mvp/i.test(m.text) && c.featured?.id !== m.id).slice(-5);
+      if (show.length) {
+        const x = W - 560, w = 520;
+        let y = id === 'yo' ? 230 : 200;
+        ctx.fillStyle = 'rgba(6,14,10,.72)'; rr(ctx, x - 16, y - 46, w + 32, 52 + show.length * 74, 20); ctx.fill();
+        text(ctx, '💬 CHAT', x + 4, y - 18, { size: 26, color: '#ffd76a' });
+        for (const m of show) {
+          y += 74;
+          text(ctx, m.author, x + 4, y - 44, { size: 24, color: m.member ? '#7ee8a6' : '#9fc8ff', max: w - 10 });
+          text(ctx, m.text, x + 4, y - 14, { size: 28, max: w - 10 });
+        }
+      }
+    }
+    if (c.featured && now < c.featuredUntil) {
+      const m = c.featured, k = Math.min(1, (now - c.featuredAt) / 300), y = H - 300 + (1 - k) * 340;
+      ctx.fillStyle = 'rgba(255,255,255,.95)'; rr(ctx, 380, y, 1160, 170, 28); ctx.fill();
+      ctx.fillStyle = '#ffd76a'; rr(ctx, 380, y, 18, 170, 9); ctx.fill();
+      text(ctx, m.author + (m.amount ? '  ·  ' + m.amount : ''), 430, y + 46, { size: 34, color: '#0b6b34', shadow: false, max: 1080 });
+      text(ctx, m.text, 430, y + 112, { size: 46, color: '#111', shadow: false, weight: 800, max: 1080 });
+    }
+    if (!c.superShow && c.supers.length) c.superShow = { m: c.supers.shift(), until: now + 8000, at: now };
+    if (c.superShow) {
+      const { m, until, at } = c.superShow;
+      if (now > until) c.superShow = null;
+      else {
+        const k = Math.min(1, (now - at) / 350, (until - now) / 350), y = 150 - (1 - k) * 260;
+        const color = m.newMember && !m.amount ? '#0f9d58' : m.tier >= 6 ? '#e62117' : m.tier >= 4 ? '#f57c00' : '#1565c0';
+        ctx.fillStyle = color; rr(ctx, W / 2 - 520, y, 1040, 150, 30); ctx.fill();
+        text(ctx, (m.newMember && !m.amount ? '⭐ NUEVO MIEMBRO · ' : '💰 ' + m.amount + ' · ') + m.author, W / 2, y + 48, { size: 40, align: 'center', weight: 900, max: 980 });
+        if (m.text) text(ctx, m.text, W / 2, y + 108, { size: 34, align: 'center', max: 980 });
+      }
+    }
+    if (L.toggles.mvp) {
+      const tally = mvpTally().slice(0, 3);
+      const x = 40, y0 = id === 'yo' ? 170 : 160;
+      ctx.fillStyle = 'rgba(6,14,10,.86)'; rr(ctx, x, y0, 520, 90 + Math.max(1, tally.length) * 70, 20); ctx.fill();
+      text(ctx, '🗳 MVP DEL CHAT' + (c.mvp.open ? '  ·  escribe !mvp + dorsal' : ''), x + 24, y0 + 44, { size: 28, color: '#ffd76a', max: 480 });
+      if (!tally.length) text(ctx, 'Aún sin votos', x + 24, y0 + 110, { size: 30, color: '#c9d6cf' });
+      tally.forEach((t, i) => {
+        const yy = y0 + 92 + i * 70, col = team(t.side)?.colors[0] || '#3a6';
+        ctx.fillStyle = 'rgba(255,255,255,.08)'; rr(ctx, x + 24, yy, 472, 52, 12); ctx.fill();
+        ctx.fillStyle = col; rr(ctx, x + 24, yy, Math.max(20, 472 * t.pct / 100), 52, 12); ctx.fill();
+        text(ctx, '#' + t.number + ' ' + t.name, x + 40, yy + 27, { size: 28, max: 330 });
+        text(ctx, t.pct + '%', x + 482, yy + 27, { size: 30, align: 'right', weight: 900 });
+      });
+    }
+  }
 
   // ── Herramientas: pizarra, yo + jugador, notas ─────────────────────────────
   const keyOf = (side, number) => side + ':' + number;
@@ -240,7 +399,53 @@
     L.audio ||= new AudioContext();
     L.analyser = L.audio.createAnalyser();
     L.analyser.fftSize = 1024;
-    L.audio.createMediaStreamSource(L.mic).connect(L.analyser);
+    const source = L.audio.createMediaStreamSource(L.mic);
+    source.connect(L.analyser);
+    // Mezcla que se graba y se transmite: micrófono + música + sonidos (cada uno con su volumen).
+    if (!L.mix) {
+      const dest = L.audio.createMediaStreamDestination();
+      const gain = () => { const g = L.audio.createGain(); g.connect(dest); return g; };
+      L.mix = { dest, mic: gain(), music: gain(), sfx: gain(), monitor: L.audio.createGain() };
+      L.mix.monitor.gain.value = 0; L.mix.monitor.connect(L.audio.destination);
+      L.mix.music.connect(L.mix.monitor);
+      const hear = L.audio.createGain(); hear.gain.value = 0.6; L.mix.sfx.connect(hear); hear.connect(L.audio.destination); // los sonidos de donación también los oyes tú
+    }
+    L.mix.micSource?.disconnect();
+    L.mix.micSource = source; source.connect(L.mix.mic);
+    L.mix.mic.gain.value = L.muted ? 0 : 1;
+  }
+  /** Pistas de audio para grabar o transmitir (la mezcla; sin mezcla, el micrófono tal cual). */
+  function audioTracks() { return L.mix ? L.mix.dest.stream.getAudioTracks() : (L.mic?.getAudioTracks() || []); }
+  async function buffer(kind, name) {
+    const key = kind + ':' + name;
+    if (!L.music.buffers[key]) L.music.buffers[key] = call('audio.data', { kind, name }).then(r => {
+      const bin = atob(r.data), bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      return L.audio.decodeAudioData(bytes.buffer);
+    }).catch(error => { delete L.music.buffers[key]; throw error; });
+    return L.music.buffers[key];
+  }
+  /** Música gratis creada por la app: épica en la cuenta atrás, ambiental en el descanso (con fundido). */
+  async function musicFor(sceneId) {
+    if (!L.mix || !L.audio) return;
+    const want = !L.music.on ? null : sceneId === 'inicio' ? 'epica' : sceneId === 'descanso' ? 'ambiental' : null;
+    if ((L.music.playing?.name || null) === want) return;
+    const now = L.audio.currentTime, old = L.music.playing;
+    if (old) { old.gain.gain.setTargetAtTime(0, now, 0.4); setTimeout(() => { try { old.src.stop(); } catch {} }, 2500); }
+    L.music.playing = null;
+    if (!want) return;
+    try {
+      const buf = await buffer('music', want);
+      if (!L.on || (L.music.on ? (L.program === 'inicio' ? 'epica' : L.program === 'descanso' ? 'ambiental' : null) : null) !== want) return;
+      const src = L.audio.createBufferSource(); src.buffer = buf; src.loop = true;
+      const gain = L.audio.createGain(); gain.gain.value = 0; gain.gain.setTargetAtTime(L.music.volume, L.audio.currentTime, 0.5);
+      src.connect(gain); gain.connect(L.mix.music); src.start();
+      L.music.playing = { name: want, src, gain };
+    } catch (error) { toast('No se pudo preparar la música: ' + error.message, true); }
+  }
+  async function sound(name) {
+    if (!L.mix || !L.audio) return;
+    try { const src = L.audio.createBufferSource(); src.buffer = await buffer('sfx', name); src.connect(L.mix.sfx); src.start(); } catch {}
   }
 
   async function mount(data, rerender) {
@@ -268,6 +473,8 @@
       L.countdownEnd = Date.now() + (L.brand.countdown || 5) * 60000;
       clearInterval(L.timer);
       L.timer = setInterval(tick, 1000 / 30);
+      chatLoop();
+      musicFor(L.program);
       rerender();
       return;
     }
@@ -290,6 +497,9 @@
     L.camera?.srcObject?.getTracks().forEach(t => t.stop());
     L.mic?.getTracks().forEach(t => t.stop());
     L.camera = null; L.mic = null; L.analyser = null;
+    clearTimeout(L.chat.timer); L.chat.timer = 0;
+    try { L.music.playing?.src.stop(); } catch {}
+    L.music.playing = null; L.mix?.micSource?.disconnect();
   }
 
   // ── Dibujo ───────────────────────────────────────────────────────────────
@@ -475,6 +685,7 @@
       ctx.fillStyle = '#e5281f'; rr(ctx, W / 2 - 300, y, 600, 110, 55); ctx.fill();
       text(ctx, '🔔 SUSCRÍBETE', W / 2, y + 56, { size: 56, align: 'center', weight: 900 });
     }
+    chatOverlay(ctx, id, now);
     if (L.toggles.overlay) imageIn(ctx, L.img.overlay, 0, 0, W, H);
   }
   function draw(canvas, id, scale) {
@@ -502,7 +713,7 @@
   async function recStart() {
     attach();
     const stream = L.canvas['ml-program'].captureStream(30);
-    if (L.mic) L.mic.getAudioTracks().forEach(t => stream.addTrack(t));
+    audioTracks().forEach(t => stream.addTrack(t));
     const mime = ['video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm'].find(m => MediaRecorder.isTypeSupported(m));
     const { rec } = await call('rec.begin', { id: L.data.project.id });
     const recorder = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 8_000_000, audioBitsPerSecond: 192_000 });
@@ -535,7 +746,7 @@
   }
 
   // ── Acciones ─────────────────────────────────────────────────────────────
-  function setMuted(v) { L.muted = v; L.mic?.getAudioTracks().forEach(t => { t.enabled = !v; }); L.rerender(); }
+  function setMuted(v) { L.muted = v; L.mic?.getAudioTracks().forEach(t => { t.enabled = !v; }); if (L.mix) L.mix.mic.gain.value = v ? 0 : 1; L.rerender(); }
   function marker() {
     if (!L.rec) return toast('Empieza a grabar para marcar momentos', true);
     L.markers.push({ at: (Date.now() - L.rec.started) / 1000, scene: L.program });
@@ -544,7 +755,7 @@
   }
   function take() {
     if (L.program !== L.preview && L.preview === 'inicio') L.countdownEnd = Date.now() + (L.brand?.countdown || 5) * 60000;
-    L.program = L.preview; L.rerender();
+    L.program = L.preview; musicFor(L.program); L.rerender();
   }
   async function click(t) {
     const a = t.dataset.ml;
@@ -608,6 +819,24 @@
     if (a === 'rec-start') return recStart();
     if (a === 'rec-stop') return recStop();
     if (a === 'rec-open') return call('rec.open', { id: L.data.project.id });
+    if (a === 'chat-feature') {
+      const m = L.chat.messages.find(x => x.id === t.dataset.id);
+      if (!m) return;
+      if (L.chat.featured?.id === m.id && Date.now() < L.chat.featuredUntil) { L.chat.featured = null; return refreshChat(); }
+      L.chat.featured = m; L.chat.featuredAt = Date.now(); L.chat.featuredUntil = Date.now() + 12000;
+      return refreshChat();
+    }
+    if (a === 'chat-hide') { const h = L.chat.hidden; h.has(t.dataset.id) ? h.delete(t.dataset.id) : h.add(t.dataset.id); if (L.chat.featured?.id === t.dataset.id) L.chat.featured = null; return refreshChat(); }
+    if (a === 'chat-attach') {
+      const url = document.getElementById('ml-chat-url')?.value || '';
+      const r = await call('yt.chat.attach', { url });
+      L.chat.attached = url; L.chat.next = ''; toast('💬 Leyendo el chat de «' + (r.title || 'tu live') + '»');
+      chatLoop(); return refreshChat();
+    }
+    if (a === 'mvp-toggle') { L.chat.mvp.open = !L.chat.mvp.open; if (L.chat.mvp.open) L.toggles.mvp = true; toast(L.chat.mvp.open ? '🗳 Votación abierta: !mvp + dorsal' : '🗳 Votación cerrada'); return L.rerender(); }
+    if (a === 'mvp-reset') { L.chat.mvp.votes.clear(); return refreshChat(); }
+    if (a === 'sound-test') return sound('donacion');
+    if (a === 'thumb-save') { const r = await call('thumb.save', { id: L.data.project.id, data: thumbnail() }); return toast('🖼 Miniatura guardada: ' + r.file); }
     if (a === 'brand-paste' || a === 'brand-pick' || a === 'brand-remove') {
       const r = await call(a === 'brand-paste' ? 'brand.paste' : a === 'brand-pick' ? 'brand.pick' : 'brand.remove', { kind: t.dataset.kind });
       if (r) { L.brand = r; await images(); L.rerender(); }
@@ -615,6 +844,12 @@
   }
   async function change(t) {
     if (t.dataset.mlt) { L.toggles[t.dataset.mlt] = t.checked; return; }
+    if (t.id === 'ml-chat-links') { L.chat.links = t.checked; L.chat.messages.forEach(m => { m.ok = allowed(m); }); return refreshChat(); }
+    if (t.id === 'ml-chat-words') { L.chat.words = t.value; L.chat.messages.forEach(m => { m.ok = allowed(m); }); return refreshChat(); }
+    if (t.id === 'ml-mvp-side') { L.chat.mvp.side = t.value; return; }
+    if (t.id === 'ml-music-on') { L.music.on = t.checked; return musicFor(L.program); }
+    if (t.id === 'ml-music-monitor') { L.music.monitor = t.checked; if (L.mix) L.mix.monitor.gain.value = t.checked ? 0.6 : 0; return; }
+    if (t.id === 'ml-music-volume') { L.music.volume = Number(t.value); L.music.playing?.gain.gain.setTargetAtTime(L.music.volume, L.audio.currentTime, 0.2); return; }
     if (t.id === 'ml-cam') { const d = L.devices.video.find(x => x.deviceId === t.value); await startCamera(t.value); L.brand = await call('brand.save', { camera: { id: t.value, label: d?.label } }); return; }
     if (t.id === 'ml-mic') { const d = L.devices.audio.find(x => x.deviceId === t.value); await startMic(t.value); L.brand = await call('brand.save', { mic: { id: t.value, label: d?.label } }); return; }
     if (/^yt-(title|desc|privacy|latency|quality)$/.test(t.id)) { const k = { 'yt-title': 'title', 'yt-desc': 'description', 'yt-privacy': 'privacy', 'yt-latency': 'latency', 'yt-quality': 'quality' }[t.id]; L.yt.form[k] = t.value; return; }
@@ -642,5 +877,5 @@
     return false;
   }
 
-  window.MatchLive = { state: L, attach, html, mount, stop, click, change, key, busy: () => Boolean(L.rec) || L.yt.sending, recStop, thumbnail };
+  window.MatchLive = { state: L, attach, html, mount, stop, click, change, key, busy: () => Boolean(L.rec) || L.yt.sending, recStop, thumbnail, onMessages, mvpTally, allowed, chatLoop };
 })();

@@ -287,3 +287,36 @@ test('transmisión: si la conexión se congela, el vigilante reinicia la señal'
     assert.match(ev.message, /no avanza/);
   } finally { delete process.env.RECORDS_LIVE_STALL_MS; await yt.close(); fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('chat del live: mensajes, Super Chats y miembros normalizados; leer el chat de otro live por enlace', { timeout: 60000 }, async () => {
+  const media = require('../backend/media.cjs');
+  const { createLive } = require('../backend/match-youtube.cjs');
+  const { fakeYouTube } = require('./fake-youtube.cjs');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'yt-chat-'));
+  const yt = await fakeYouTube({ dir, ffmpeg: media.toolPath('ffmpeg') });
+  try {
+    const live = createLive({ root: dir, ffmpeg: media.toolPath('ffmpeg'), base: yt.base, token: async () => 'token-ok' });
+    assert.deepEqual((await live.chat()).ready, false, 'Sin live no hay chat');
+    await assert.rejects(live.attachChat('no es un enlace'), /Pega el enlace/);
+    const obs = await live.attachChat('https://www.youtube.com/watch?v=abcdefghijk');
+    assert.equal(obs.liveChatId, 'chat-obs');
+    live.detachChat();
+    await live.prepare({ title: 'Chat' });
+    yt.state.chat = [
+      { id: 'm1', snippet: { type: 'textMessageEvent', displayMessage: 'Vamos Barça', publishedAt: 'x' }, authorDetails: { displayName: 'Ana', isChatSponsor: true } },
+      { id: 'm2', snippet: { type: 'superChatEvent', displayMessage: 'Gran análisis', superChatDetails: { amountDisplayString: '$5.00', amountMicros: '5000000', tier: 2, userComment: 'Gran análisis' } }, authorDetails: { displayName: 'Luis' } },
+      { id: 'm3', snippet: { type: 'newSponsorEvent', displayMessage: '' }, authorDetails: { displayName: 'Eva' } }
+    ];
+    const r = await live.chat();
+    assert.equal(r.ready, true);
+    assert.equal(r.wait, 2000, 'Respeta el intervalo (mínimo 2 s)');
+    assert.deepEqual(r.messages.map(m => m.author), ['Ana', 'Luis', 'Eva']);
+    assert.equal(r.messages[0].member, true);
+    assert.equal(r.messages[1].amount, '$5.00');
+    assert.equal(r.messages[1].micros, 5000000);
+    assert.equal(r.messages[2].newMember, true);
+    yt.state.chat.push({ id: 'm4', snippet: { displayMessage: '!mvp 9' }, authorDetails: { displayName: 'Ana' } });
+    const again = await live.chat({ pageToken: r.next });
+    assert.deepEqual(again.messages.map(m => m.id), ['m4'], 'Solo lo nuevo');
+  } finally { await yt.close(); fs.rmSync(dir, { recursive: true, force: true }); }
+});

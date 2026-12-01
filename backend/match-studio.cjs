@@ -206,6 +206,24 @@ function install({ root, register, clipboard, dialog, shell, window, safeStorage
     'yt.status': () => liveYT.status(),
     'yt.state': () => liveYT.state(),
     'yt.end': () => liveYT.end(),
+    // Fase 5 · chat (leído con el intervalo que pide YouTube) y fase 6 · música y sonidos gratis.
+    'yt.chat': x => liveYT.chat(x),
+    'yt.chat.attach': ({ url }) => liveYT.attachChat(url),
+    'yt.chat.detach': () => liveYT.detachChat(),
+    /** Audio creado por la app (música para la cuenta atrás y el descanso, sonidos de donación) en base64 para mezclarlo en el live. */
+    'audio.data': async ({ kind, name }) => {
+      const audio = require('./direct-audio.cjs');
+      const k = kind === 'music' ? 'music' : 'sfx';
+      await audio.ensure(root, k, name, media);
+      return { mime: 'audio/mp4', data: fs.readFileSync(audio.fileFor(root, k, name)).toString('base64') };
+    },
+    /** Guarda la miniatura (JPEG) junto a las grabaciones del partido. */
+    'thumb.save': ({ id, data }) => {
+      const dir = livesDir(root, id); fs.mkdirSync(dir, { recursive: true });
+      const file = path.join(dir, 'miniatura-' + new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-') + '.jpg');
+      fs.writeFileSync(file, Buffer.from(String(data || ''), 'base64'));
+      return { file: path.basename(file) };
+    },
     /** Abre en el navegador solo enlaces de YouTube (el live y YouTube Studio). */
     'yt.open': ({ url }) => {
       const u = new URL(String(url));

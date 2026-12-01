@@ -225,6 +225,32 @@ async function run() {
     const insert = yt.calls.find(c => c.path === '/youtube/v3/liveBroadcasts' && c.method === 'POST');
     assert.equal(insert.body.snippet.title, '🔴 Análisis de prueba');
     assert.ok(yt.calls.some(c => c.path === '/upload/youtube/v3/thumbnails/set' && c.body > 5000), 'Miniatura automática subida');
+    // ── Fase 5: 💬 chat en pantalla, filtro, 🙈, ⭐ destacar, Super Chat y votación !mvp ──
+    yt.state.chat = [
+      { id: 'c1', snippet: { displayMessage: 'Qué partidazo' }, authorDetails: { displayName: 'Ana' } },
+      { id: 'c2', snippet: { displayMessage: 'mira mi canal www.spam.com' }, authorDetails: { displayName: 'Spam' } },
+      { id: 'c3', snippet: { type: 'superChatEvent', displayMessage: 'Grande', superChatDetails: { amountDisplayString: '$10.00', amountMicros: '10000000', tier: 3 } }, authorDetails: { displayName: 'Luis' } },
+      { id: 'c4', snippet: { displayMessage: '!mvp 9' }, authorDetails: { displayName: 'Ana' } },
+      { id: 'c5', snippet: { displayMessage: '!mvp 9' }, authorDetails: { displayName: 'Eva' } }
+    ];
+    await page.locator('[data-ml="mvp-toggle"]').click();
+    await page.waitForFunction(() => window.MatchLive.state.chat.messages.length >= 5, null, { timeout: 30000 });
+    const chatState = await page.evaluate(() => { const c = window.MatchLive.state.chat; return { spam: c.messages.find(m => m.id === 'c2').ok, ana: c.messages.find(m => m.id === 'c1').ok, supers: c.supers.length + (c.superShow ? 1 : 0), tally: window.MatchLive.mvpTally() }; });
+    assert.equal(chatState.spam, false, 'Los links no salen en pantalla');
+    assert.equal(chatState.ana, true);
+    assert.equal(chatState.supers, 1, 'El Super Chat sale con su importe');
+    assert.equal(chatState.tally[0]?.votes, 2, 'Votos !mvp contados: ' + JSON.stringify(chatState.tally));
+    await page.locator('.ml-chat-list li', { hasText: 'Qué partidazo' }).locator('[data-ml="chat-hide"]').click();
+    await page.waitForFunction(() => window.MatchLive.state.chat.hidden.has('c1'));
+    await page.locator('.ml-chat-list li', { hasText: 'Grande' }).locator('[data-ml="chat-feature"]').click();
+    await page.waitForFunction(() => window.MatchLive.state.chat.featured?.id === 'c3');
+    await page.locator('#ml-chat-words').fill('partidazo');
+    await page.locator('#ml-chat-words').press('Tab');
+    await page.waitForFunction(() => window.MatchLive.state.chat.messages.find(m => m.id === 'c1').ok === false);
+    // ── Fase 6: la mezcla de audio (micrófono + música + sonidos) es lo que se transmite ──
+    assert.ok(await page.evaluate(() => Boolean(window.MatchLive.state.mix?.dest.stream.getAudioTracks().length)), 'Hay mezcla de audio');
+    await page.locator('[data-ml="thumb-save"]').click();
+    await page.getByText(/🖼 Miniatura guardada/).waitFor();
     await page.getByRole('button', { name: '🔴 Empezar transmisión' }).click();
     await page.getByRole('button', { name: '⏹ Terminar live' }).waitFor();
     assert.equal(await page.evaluate(() => window.MatchLive.busy()), true, 'Mientras transmite no deja salir');

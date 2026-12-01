@@ -56,7 +56,11 @@ const SOUNDS = {
   'fx-comic': { label: '¡Pow! de cómic', seconds: 1.2, fx: true },
   'fx-confeti': { label: 'Lanzaconfeti', seconds: 2.2, fx: true },
   'fx-fuego': { label: 'Fuego que crepita', seconds: 4, fx: true },
-  'fx-rayo': { label: 'Rayos y trueno', seconds: 3, fx: true }
+  'fx-rayo': { label: 'Rayos y trueno', seconds: 3, fx: true },
+  // Partidos: sonidos de donación (Super Chat) para el live.
+  donacion: { label: 'Donación (monedas)', seconds: 1.6, fx: true },
+  'donacion-grande': { label: 'Donación grande (fanfarria)', seconds: 3, fx: true },
+  miembro: { label: 'Nuevo miembro', seconds: 1.8, fx: true }
 };
 
 const f = x => x.toFixed(3);
@@ -168,6 +172,12 @@ function soundGraph(name, seconds) {
   if (name === 'fx-fuego') return { expr: '((random(1)*2-1)*0.25+(random(2)*2-1)*gt(random(3),0.995)*0.8)*min(1,t/0.4)*min(1,(4-t)/0.6)', filter: 'lowpass=f=1800,highpass=f=60' };
   // Rayos: chasquidos eléctricos y trueno que retumba.
   if (name === 'fx-rayo') return { expr: '(random(1)*2-1)*(exp(-25*mod(t,0.6))*0.7+exp(-1.5*t)*0.35)', filter: 'lowpass=f=2500,aecho=0.8:0.7:120|260:0.4|0.3' };
+  // Donación: monedas que caen y campanita.
+  if (name === 'donacion') return { expr: 'st(0,mod(t,0.11));(sin(2*PI*(2600+400*floor(t/0.11))*ld(0))*exp(-40*ld(0))*0.5)*lt(t,0.9)+if(gt(t,0.85),(sin(2*PI*1568*(t-0.85))+sin(2*PI*2349*(t-0.85))*0.6)*exp(-4*(t-0.85))*0.4,0)', filter: 'highpass=f=400,aecho=0.6:0.4:40:0.25' };
+  // Donación grande: fanfarria corta de metales.
+  if (name === 'donacion-grande') return { expr: '(' + [N.C4, N.E4, N.G4].map((n, i) => '(' + tone(note(n), [1, 0.6, 0.4, 0.25]) + ')*gt(t,' + (i * 0.18).toFixed(2) + ')').join('+') + '+(' + tone(note(3), [1, 0.5, 0.3]) + ')*gt(t,0.6))*exp(-1.1*max(0,t-0.6))*0.1*min(1,t/0.02)', filter: 'lowpass=f=7000,aecho=0.8:0.6:70|140:0.3|0.2' };
+  // Nuevo miembro: arpegio ascendente brillante.
+  if (name === 'miembro') return { expr: '(' + [0, 0.12, 0.24, 0.36].map((d, i) => 'sin(2*PI*' + [880, 1109, 1319, 1760][i] + '*max(0,t-' + d + '))*exp(-6*max(0,t-' + d + '))*gt(t,' + d + ')').join('+') + ')*0.3', filter: 'aecho=0.7:0.5:50|100:0.3|0.2' };
   if (name === 'clic') return { expr: '(sin(2*PI*1800*t)*0.6+sin(2*PI*2600*t)*0.3)*exp(-38*t)+(random(1)*2-1)*exp(-120*t)*0.4', filter: 'highpass=f=300,aecho=0.6:0.4:30:0.2' };
   // Música deportiva breve: golpe de metales con timbal.
   const stab = [N.D3, N.A3, N.D4, N.F4].map(n => '(' + tone(note(n), [1, 0.6, 0.4, 0.25, 0.15]) + ')').join('+');

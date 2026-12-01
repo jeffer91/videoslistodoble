@@ -105,7 +105,7 @@ body.match-active .nav[data-action="partidos"]{background:#193722;color:#fff}
 .ml-scenes kbd{display:inline-block;margin-right:6px;padding:0 6px;border-radius:4px;background:#26332c;font-size:12px}
 .ml-toggles{display:flex;flex-wrap:wrap;gap:14px;font-size:14px;color:#c9d6cf}
 .ml-toggle{display:flex;align-items:center;gap:6px}
-.ml-bottom{display:grid;grid-template-columns:1.3fr 1fr 1fr;gap:12px;align-items:start}
+.ml-bottom{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:12px;align-items:start}
 @media (max-width:1100px){.ml-bottom{grid-template-columns:1fr}}
 .ml-bottom section{padding:12px;border-radius:12px;background:#0f1d15;border:1px solid rgba(255,255,255,.08)}
 .ml-bottom h3{margin:0 0 8px;font-size:15px}
@@ -164,3 +164,19 @@ body.match-active .nav[data-action="partidos"]{background:#193722;color:#fff}
 .ml-guide{font-size:13px;color:#c9d6cf}
 .ml-guide summary{cursor:pointer;color:#ffd76a}
 .ml-guide ol{margin:6px 0;padding-left:20px;display:grid;gap:3px}
+
+/* Fase 5 · chat, votación y música */
+.ml-chat{display:grid;gap:8px}
+.ml-chat h3{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.ml-chat input[type=text],.ml-chat input:not([type]),.ml-chat select{padding:6px;border-radius:6px;background:#0b1510;color:#e6f2ea;border:1px solid rgba(255,255,255,.16);font:inherit;min-width:0;flex:1}
+.ml-chat-list{list-style:none;margin:0;padding:0;max-height:260px;overflow:auto;display:grid;gap:4px;font-size:13px}
+.ml-chat-list li{position:relative;padding:6px 64px 6px 8px;border-radius:8px;background:rgba(255,255,255,.04);color:#dfe9e3;word-break:break-word}
+.ml-chat-list li b{color:#9fc8ff}
+.ml-chat-list li.off{opacity:.45;text-decoration:line-through}
+.ml-chat-list li.hid{opacity:.35}
+.ml-chat-list li.super{background:rgba(245,124,0,.18);border:1px solid rgba(245,124,0,.5)}
+.ml-chat-list li.feat{outline:2px solid #ffd76a}
+.ml-chat-list .ml-empty{padding-right:8px;color:#8aa596}
+.ml-chat-act{position:absolute;right:4px;top:4px;display:flex;gap:2px}
+.ml-amount{font-weight:800;color:#ffb74d}
+.ml-mvp{margin:0;padding-left:20px;font-size:13px;color:#dfe9e3}

@@ -183,6 +183,36 @@ function createLive({ root, token, fetcher = fetch, base = process.env.RECORDS_Y
     return { live: publicState(), stream: st.streamStatus || 'desconocido', health: st.healthStatus?.status || 'noData', issues: (st.healthStatus?.configurationIssues || []).map(i => i.description || i.reason).slice(0, 3), lifeCycle: bs.status?.lifeCycleStatus || 'desconocido', error: s.error || b.error || null };
   }
 
+  // ── Chat del live (fase 5) ─────────────────────────────────────────────────
+  let chatTarget = null; // liveChatId de otro live (pegado por enlace) cuando no se transmite desde la app
+  const ytId = s => { const m = /(?:youtu\.be\/|v=|\/live\/|\/shorts\/|^)([\w-]{11})(?:[?&#/]|$)/.exec(String(s || '').trim()); return m ? m[1] : null; };
+  /** Lee el chat de cualquier live tuyo o público pegando su enlace (si transmites con OBS u otro programa). */
+  async function attachChat(url) {
+    const id = ytId(url);
+    if (!id) throw Error('Pega el enlace del live (youtube.com/watch?v=… o youtu.be/…)');
+    const data = await api('GET', '/youtube/v3/videos?part=liveStreamingDetails,snippet&id=' + encodeURIComponent(id));
+    const chat = data.items?.[0]?.liveStreamingDetails?.activeLiveChatId;
+    if (!chat) throw Error('Ese video no tiene un chat en vivo activo');
+    chatTarget = chat;
+    return { liveChatId: chat, title: data.items[0].snippet?.title || '' };
+  }
+  const chatMessage = m => {
+    const s = m.snippet || {}, a = m.authorDetails || {};
+    const money = s.superChatDetails || s.superStickerDetails || null;
+    return { id: m.id, at: s.publishedAt || null, type: s.type || 'textMessageEvent', text: String(s.displayMessage || s.textMessageDetails?.messageText || money?.userComment || '').slice(0, 300),
+      author: String(a.displayName || 'Anónimo').slice(0, 60), avatar: a.profileImageUrl || '', owner: !!a.isChatOwner, mod: !!a.isChatModerator, member: !!a.isChatSponsor, verified: !!a.isVerified,
+      amount: money?.amountDisplayString || null, micros: Number(money?.amountMicros) || 0, tier: Number(money?.tier) || 0,
+      ...(s.newSponsorDetails || s.type === 'newSponsorEvent' ? { member: true, newMember: true } : {}) };
+  };
+  /** Mensajes nuevos del chat. Devuelve también cuánto esperar antes de volver a pedir (lo marca YouTube). */
+  async function chat({ pageToken = '' } = {}) {
+    let id = live?.liveChatId || chatTarget;
+    if (!id && live) { try { await status(); } catch {} id = live?.liveChatId; }
+    if (!id) return { ready: false, messages: [], wait: 5000, next: '' };
+    const data = await api('GET', '/youtube/v3/liveChat/messages?part=id,snippet,authorDetails&maxResults=200&liveChatId=' + encodeURIComponent(id) + (pageToken ? '&pageToken=' + encodeURIComponent(pageToken) : ''));
+    return { ready: true, messages: (data.items || []).map(chatMessage), next: data.nextPageToken || '', wait: Math.max(2000, Math.min(20000, Number(data.pollingIntervalMillis) || 5000)), ended: !!data.offlineAt };
+  }
+
   /** Corta la señal y cierra el live en YouTube. */
   async function end() {
     if (!live) return { ended: false };
@@ -195,7 +225,7 @@ function createLive({ root, token, fetcher = fetch, base = process.env.RECORDS_Y
     return done;
   }
 
-  return { prepare, start, write, stopSending, status, end, state: publicState, ensureStream };
+  return { prepare, start, write, stopSending, status, end, state: publicState, ensureStream, chat, attachChat, chatMessage, detachChat: () => { chatTarget = null; return true; } };
 }
 
 module.exports = { createLive, pickEncoder, ENCODERS, QUALITY };
