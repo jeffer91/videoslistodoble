@@ -101,8 +101,9 @@ async function thumbnails(root, project, { media, text, resolve }) {
     const temp = path.join(dir, 'cara-' + Date.now() + '.jpg');
     try {
       await media.command(media.toolPath('ffmpeg'), ['-hide_banner', '-loglevel', 'error', '-y', '-ss', String(Math.max(0.5, take.duration * 0.35)), '-i', resolve(take.master || take.original), '-frames:v', '1', '-q:v', '3', temp]);
-      face = await sharp(temp).resize(560, 720, { fit: 'cover', position: 'attention' }).modulate({ brightness: 1.08, saturation: 1.15 }).toBuffer();
-    } catch {} finally { fs.rmSync(temp, { force: true }); }
+      // Se lee a memoria: en Windows sharp deja el archivo abierto y no se podría borrar.
+      face = await sharp(fs.readFileSync(temp)).resize(560, 720, { fit: 'cover', position: 'attention' }).modulate({ brightness: 1.08, saturation: 1.15 }).toBuffer();
+    } catch {} finally { try { fs.rmSync(temp, { force: true }); } catch {} }
   }
   const words = String(text || project.title).toUpperCase().split(/\s+/).filter(Boolean).slice(0, 5);
   const lines = words.length > 2 ? [words.slice(0, Math.ceil(words.length / 2)).join(' '), words.slice(Math.ceil(words.length / 2)).join(' ')] : [words.join(' ')];
@@ -110,7 +111,7 @@ async function thumbnails(root, project, { media, text, resolve }) {
   const out = [];
   for (const [i, [fill, stroke]] of styles.entries()) {
     const base = photoFile && fs.existsSync(photoFile)
-      ? await sharp(photoFile).resize(W, H, { fit: 'cover', position: 'attention' }).modulate({ brightness: 0.9, saturation: 1.25 }).toBuffer()
+      ? await sharp(fs.readFileSync(photoFile)).resize(W, H, { fit: 'cover', position: 'attention' }).modulate({ brightness: 0.9, saturation: 1.25 }).toBuffer()
       : await sharp({ create: { width: W, height: H, channels: 3, background: '#0b1d12' } }).png().toBuffer();
     const size = lines[0].length > 12 ? 92 : 118;
     const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="' + W + '" height="' + H + '"><defs><linearGradient id="g" x1="0" x2="1"><stop offset="0" stop-color="#000" stop-opacity=".78"/><stop offset=".6" stop-color="#000" stop-opacity=".25"/><stop offset="1" stop-color="#000" stop-opacity="0"/></linearGradient></defs>' +

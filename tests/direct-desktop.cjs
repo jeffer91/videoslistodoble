@@ -605,7 +605,8 @@ async function run() {
     await page.getByRole('button', { name: /Ponerlo al inicio/ }).click();
     await page.waitForFunction(() => window.DirectLong.state.project.sections.some(s => (s.reactions || []).some(r => r.trigger === 'enganche')));
     await page.getByRole('button', { name: /Crear 3 miniaturas/ }).click();
-    await page.locator('.dl-thumb img').nth(2).waitFor({ timeout: 60000 });
+    await page.waitForFunction(() => document.querySelectorAll('.dl-thumb img').length === 3 || /miniatura/i.test(document.querySelector('.notice, .toast, [role=alert]')?.textContent || ''), null, { timeout: 90000 });
+    assert.equal(await page.locator('.dl-thumb img').count(), 3, 'Tres miniaturas: ' + await page.locator('.notice, .toast, [role=alert]').allInnerTexts().catch(() => ''));
     await page.getByRole('button', { name: 'Vista previa rápida (960 × 540)' }).click();
     await page.getByText(/Vista previa lista/).waitFor({ timeout: 240000 });
     const exported = JSON.parse(fs.readFileSync(path.join(root, 'Directos', projectId, 'proyecto.json'), 'utf8')).exports.at(-1);
