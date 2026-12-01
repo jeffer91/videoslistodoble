@@ -132,7 +132,10 @@ test('búsqueda con transcripción + plan de la IA: fotos donde dice la IA, rót
     assert.ok(photo && Math.abs(photo.start - 1) < 0.01, 'La foto va donde dijo la IA');
     const img = r.project.images.find(i => i.id === photo.imageId);
     assert.match(img.source.title, /Boca Juniors 1983/, 'El ojo de la IA y la época eligen a Gareca jugador');
-    assert.ok(sec.reactions.some(x => x.trigger === 'dato' && /3 GOLES/.test(x.text) && x.sound === 'dato'), 'Rótulo del dato con su sonido');
+    const datoCard = sec.layouts.find(l => l.rhythm && l.imageId && r.project.images.find(i => i.id === l.imageId)?.source?.kind === 'dato');
+    assert.ok(datoCard && datoCard.layout === 'S1', 'El dato recompone la pantalla (tú a un lado, la tarjeta en el hueco), no tapa tu cara');
+    assert.ok(!sec.layouts.some(l => l !== datoCard && l.imageId && l.start < datoCard.end - 0.15 && l.end > datoCard.start + 0.15), 'No pisa otra foto');
+    assert.ok(sec.reactions.some(x => x.trigger === 'orquesta-dato' && x.sound === 'dato'), 'Con su sonido');
     assert.ok(sec.reactions.some(x => x.trigger === 'tension' && x.sound === 'redoble'), 'Redoble antes de «Y entonces»');
     assert.ok(sec.layouts.some(l => l.rhythm && l.layout === 'A'), 'Zoom a la cara en los huecos largos');
     // Revisión, enganche y miniaturas.
@@ -147,4 +150,41 @@ test('búsqueda con transcripción + plan de la IA: fotos donde dice la IA, rót
     const meta = await sharp(path.join(root, 'Recursos', 'Directos', 'Miniaturas', thumbs[0])).metadata();
     assert.deepEqual([meta.width, meta.height], [1280, 720]);
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('catálogo de memes automático (GIPHY falso): se llena solo, elige por la frase, no repite y anota lo que falta', async () => {
+  const root = tmp('memes-');
+  try {
+    const gif = Buffer.concat([Buffer.from('GIF89a'), Buffer.alloc(5000, 1)]);
+    let calls = 0;
+    const fetcher = async url => {
+      calls++;
+      if (/api\.giphy\.com/.test(url)) {
+        const q = new URL(url).searchParams.get('q');
+        if (/var disallowed/.test(q)) return json({ data: [] });
+        return json({ data: [1, 2].map(i => ({ id: q.replace(/\W/g, '') + i + (/stickers/.test(url) ? 's' : 'g'), title: q + ' ' + i, url: 'https://giphy.com/x', images: { original: { url: 'https://media.giphy.com/' + i + '.gif' } } })) });
+      }
+      if (/media\.giphy\.com/.test(url)) return { ok: true, arrayBuffer: async () => gif };
+      return json({}, 404);
+    };
+    const catalog = require('../backend/meme-catalog.cjs');
+    const m = catalog.create(root, { keyOf: k => k === 'giphy' ? 'k' : '', fetcher });
+    const r = await m.fill({ batch: 3 });
+    assert.ok(r.added >= 3 && m.summary().items >= 3, 'Se llenó solo: ' + JSON.stringify(r));
+    assert.equal(m.situationFor('Falló un penal en el último minuto').name, 'falla un penal');
+    const a = await m.pick({ sentence: 'Falló un gol increíble, qué papelón' });
+    const b = await m.pick({ sentence: 'Falló un gol increíble otra vez' });
+    assert.ok(a && b && a.id !== b.id, 'No repite el mismo meme seguido');
+    assert.ok(fs.existsSync(a.path));
+    const none = await m.pick({ sentence: 'El VAR anula el gol' });
+    assert.equal(none, null);
+    assert.ok(m.summary().wishes.includes('el VAR anula'), 'Anota el meme que falta');
+    assert.ok(calls > 0);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('foto del partido: vale sin el jugador si nombra a los dos equipos', () => {
+  const m = { kind: 'partido', team: 'Boca Juniors', opponent: 'Racing Club', competition: 'Copa Argentina', year: 2026 };
+  assert.equal(smart.relevance({ title: 'Boca vs Racing: la remontada en la Copa Argentina 2026', url: 'https://x.com/a.jpg' }, m).confidence, 'alta');
+  assert.equal(smart.relevance({ title: 'Boca entrena en Ezeiza', url: 'https://x.com/b.jpg' }, m).ok, false);
 });

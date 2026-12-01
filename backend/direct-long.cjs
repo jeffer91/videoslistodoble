@@ -21,6 +21,7 @@ const auto = require('./direct-auto.cjs');
 const Layout = require('../renderer/direct-layout.js');
 const learner = require('./direct-learn.cjs');
 const smart = require('./image-smart.cjs');
+const ctx = require('./image-context.cjs');
 const imageSources = require('./image-sources.cjs');
 // En las pruebas, RECORDS_IMAGE_FAKE apunta a un servidor local que hace de buscador.
 const smartFetcher = () => process.env.RECORDS_IMAGE_FAKE ? fakeImageFetcher(process.env.RECORDS_IMAGE_FAKE) : imageSources.browserFetch();
@@ -71,11 +72,23 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
   // 🧠 IA del editor (Gemini/Groq gratis + IA local opcional) y cerebro que aprende de ti.
   const editorAI = require('./editor-ai.cjs').create(root, safeStorage, process.env.RECORDS_IMAGE_FAKE ? { fetcher: fakeImageFetcher(process.env.RECORDS_IMAGE_FAKE) } : {});
   const brain = require('./editor-brain.cjs').create(root);
+  // Catálogo de memes automático (GIPHY o Klipy con tu clave gratis): se llena solo en segundo plano.
+  const memes = require('./meme-catalog.cjs').create(root, { keyOf: name => editorAI.keyOf(name), ...(process.env.RECORDS_IMAGE_FAKE ? { fetcher: fakeImageFetcher(process.env.RECORDS_IMAGE_FAKE) } : {}) });
+  let memeTimer = null;
+  const fillMemes = () => { clearTimeout(memeTimer); memes.fill({ batch: 12 }).then(r => { if (r.cursor < require('./meme-catalog.cjs').SITUATIONS.length && r.reason !== 'sin conexión') memeTimer = setTimeout(fillMemes, 40 * 60000); }).catch(() => {}); };
+  // Transcripción lista sin que hagas nada: si Whisper falta, se instala solo («small») al abrir la app.
+  if (!process.env.RECORDS_TEST_ROOT && !process.env.CI) setTimeout(() => {
+    try {
+      const w = intel.whisperConfig(root);
+      if (!w.ready || !/small/.test(w.model || '')) require('./whisper-install.cjs').installModel(root, 'small', new AbortController().signal, d => send({ kind: 'whisper', message: d.message, percent: d.percent })).catch(() => {});
+    } catch {}
+    if (memes.summary().provider) fillMemes();
+  }, 15000);
   const searching = new Set();
   function queueSearch(id, sectionId) {
     if (searching.has(sectionId)) return;
     searching.add(sectionId);
-    setTimeout(() => smart.fillSection({ root, directStore, media, fetcher: smartFetcher(), ai: editorAI, brain, transcribe: transcriberFor(id), send: d => send({ kind: 'images-bg', id, message: d.stage, percent: d.percent }) }, { id, sectionId })
+    setTimeout(() => smart.fillSection({ root, directStore, media, fetcher: smartFetcher(), ai: editorAI, brain, memes, transcribe: transcriberFor(id), send: d => send({ kind: 'images-bg', id, message: d.stage, percent: d.percent }) }, { id, sectionId })
       .then(r => send({ kind: 'images', id, project: r.project, message: '🔎 Fotos listas para «' + (r.project.sections.find(s => s.id === sectionId)?.title || '') + '» (' + r.placed.length + ')' }))
       .catch(() => {}).finally(() => searching.delete(sectionId)), 4000);
   }
@@ -91,6 +104,13 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
     const p = directStore.read(root, id);
     const group = p.sections.find(s => s.id === sectionId)?.part?.group;
     for (const sec of p.sections.filter(s => s.id === sectionId || (group && s.part?.group === group))) {
+      // Ejemplo de tu estilo para el orquestador: lo que quedó en cada momento.
+      try {
+        const lines = sec.transcript?.words?.length ? ctx.linesFromWords(sec.transcript.words) : ctx.sentencesOf(sec.text).map((x, i) => ({ start: i * 4, end: i * 4 + 4, text: x.text }));
+        const kindOf = l => { const img = p.images.find(i => i.id === l.imageId); return img?.source?.provider === 'tarjeta' ? img.source.kind || 'tarjeta' : l.imageId ? 'foto' : 'camara'; };
+        brain.addExample({ title: sec.title, lines, items: [...(sec.layouts || []).filter(l => l.imageId).map(l => ({ start: l.start, kind: kindOf(l), what: (p.images.find(i => i.id === l.imageId)?.name || '').slice(0, 40) })),
+          ...(sec.reactions || []).filter(r => r.kind === 'meme').map(r => ({ start: r.start, kind: 'meme' }))].sort((a, b) => a.start - b.start) });
+      } catch {}
       for (const l of (sec.layouts || []).filter(x => x.imageId && Layout.usesImage(x.layout))) {
         const img = p.images.find(i => i.id === l.imageId);
         if (!img || img.source?.provider === 'tarjeta') continue;
@@ -562,7 +582,7 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
     // 🔎 Búsqueda inteligente: llena la sección con fotos ubicadas según el guion.
     'images.smart': async ({ id, sectionId }) => {
       const r = await smart.fillSection({ root, directStore, media, send: d => send({ kind: 'images', id, message: d.stage, percent: d.percent }), fetcher: smartFetcher(),
-        ai: editorAI, brain, transcribe: transcriberFor(id) }, { id, sectionId });
+        ai: editorAI, brain, memes, transcribe: transcriberFor(id) }, { id, sectionId });
       const captcha = r.notes.find(n => n.startsWith('captcha:'));
       return { ...r, captcha: captcha ? { engine: captcha.split(':')[1], url: captcha.split(':').slice(2).join(':') } : null, notes: r.notes.filter(n => !n.startsWith('captcha:')) };
     },
@@ -578,11 +598,27 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
       return smart.pick({ root, directStore, fetcher: smartFetcher() }, { id, sectionId, autoId, index: Number(index) });
     },
     // ── 🧠 IA del editor ──
-    'ai.status': () => ({ ...editorAI.status(), whisper: (() => { const w = intel.whisperConfig(root); return { ready: w.ready, model: w.model ? path.basename(w.model) : null }; })(), brain: brain.summary() }),
-    'ai.key': ({ provider, key }) => editorAI.setKey(provider, key),
+    'ai.status': () => ({ ...editorAI.status(), memes: memes.summary(), whisper: (() => { const w = intel.whisperConfig(root); return { ready: w.ready, model: w.model ? path.basename(w.model) : null }; })(), brain: brain.summary() }),
+    'ai.key': ({ provider, key }) => { const r = editorAI.setKey(provider, key); if ((provider === 'giphy' || provider === 'klipy') && key) fillMemes(); return r; },
+    /** Conectar sin escribir: lee la clave que copiaste (Gemini «AIza…», Groq «gsk_…», GIPHY/Klipy) y la guarda. */
+    'ai.clipboard': async ({ expect } = {}) => {
+      const text = require('electron').clipboard.readText();
+      const found = require('./editor-ai.cjs').detectKey(text);
+      if (!found) return { found: false };
+      const provider = expect && ['giphy', 'klipy'].includes(expect) && ['giphy', 'klipy'].includes(found.provider) ? expect : found.provider;
+      if (expect && provider !== expect) return { found: false, other: provider };
+      editorAI.setKey(provider, found.key);
+      let test = { ok: true };
+      if (['gemini', 'groq'].includes(provider)) test = await editorAI.test(provider).catch(error => ({ ok: false, error: error.message }));
+      if (['giphy', 'klipy'].includes(provider)) fillMemes();
+      return { found: true, provider, ...test, status: editorAI.status() };
+    },
+    'memes.summary': () => memes.summary(),
+    'memes.fill': () => memes.fill({ batch: 12 }),
+    'memes.block': ({ memeId }) => memes.block(memeId),
     'ai.options': x => editorAI.setOptions(x),
     'ai.test': ({ provider }) => editorAI.test(provider),
-    'ai.open': ({ provider }) => shell.openExternal({ gemini: 'https://aistudio.google.com/apikey', groq: 'https://console.groq.com/keys', ollama: 'https://ollama.com/download' }[provider] || 'https://aistudio.google.com/apikey'),
+    'ai.open': ({ provider }) => shell.openExternal({ gemini: 'https://aistudio.google.com/apikey', groq: 'https://console.groq.com/keys', ollama: 'https://ollama.com/download', giphy: 'https://developers.giphy.com/dashboard/', klipy: 'https://klipy.com/developers' }[provider] || 'https://aistudio.google.com/apikey'),
     /** IA local: pide a Ollama (ya instalado) que baje el modelo de visión gratuito. */
     'ai.ollama.pull': async ({ model = 'qwen2.5vl:3b' } = {}) => {
       const url = (editorAI.status().ollama.url || 'http://127.0.0.1:11434') + '/api/pull';

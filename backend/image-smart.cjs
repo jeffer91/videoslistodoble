@@ -175,6 +175,13 @@ const COACH = /\b(entrenador|tecnico|\bdt\b|coach|manager|seleccionador|head coa
 function relevance(c, m, people = []) {
   const text = words([c.title, c.url, c.page].join(' ')).join(' ');
   const has = w => { const k = words(w).join(' '); return k.length > 2 && (' ' + text + ' ').includes(' ' + k + ' '); };
+  // Foto del partido: no hace falta el jugador, pero sí los dos equipos (o el equipo y el torneo).
+  if (m.kind === 'partido') {
+    const a = m.team && variants(m.team).some(has), b = m.opponent && variants(m.opponent).some(has), comp = m.competition && words(m.competition).some(w => w.length > 4 && text.includes(w));
+    if (!a || !(b || comp)) return { ok: false, confidence: null, why: 'no es de ese partido' };
+    const yearHit = m.year && text.includes(String(m.year));
+    return { ok: true, confidence: b && (yearHit || comp) ? 'alta' : 'media', why: 'del partido ' + m.team + (b ? ' vs ' + m.opponent : '') + (yearHit ? ' ' + m.year : '') };
+  }
   const tokens = words(m.who);
   const surname = tokens.at(-1), first = tokens.length > 1 ? tokens[0] : null;
   const person = people.find(p => p.name === m.who);
@@ -327,12 +334,19 @@ async function fillSection(deps, { id, groupKey, sectionId }) {
       send({ stage: 'La IA está leyendo la sección · ' + (part.title || 'parte ' + (pi + 1)), percent: Math.round(100 * pi / parts.length) });
       const lines = words?.length ? ctx.linesFromWords(words) : ctx.sentencesOf(part.text).map(x => ({ start: timeAt(x.index), end: timeAt(x.index + x.text.length), text: x.text }));
       const group = project.sections.find(x => x.part?.group === part.part?.group && !(x.part?.index > 0));
-      plan = await deps.ai.plan({ project, section: { ...part, groupTitle: group?.title }, lines, rhythm: deps.brain?.rhythm() || 5 }).catch(error => { notes.push(error.message); return null; });
+      const facts = topic?.who ? [topic.name, topic.team && 'equipo ' + topic.team, topic.opponent && 'rival ' + topic.opponent, topic.competition, topic.year, topic.score && 'resultado ' + topic.score].filter(Boolean).join(', ') : '';
+      plan = await deps.ai.plan({ project, section: { ...part, groupTitle: group?.title }, lines, rhythm: deps.brain?.rhythm() || 5, examples: deps.brain?.examplesFor(part.text) || [], prefs: deps.brain?.prefs() || '', facts }).catch(error => { notes.push(error.message); return null; });
       if (plan) aiUsed = plan.provider;
     }
     const rules = ctx.moments(part, { people, base: topic?.who || base, timeAt, duration, topic }).map(m => ({ ...m, team: m.onTopic ? topic.team : null }));
     const length = deps.brain?.photoLength() || 6;
-    const fromPlan = plan ? await planMoments(plan.moments.filter(x => x.kind === 'foto' || x.kind === 'tarjeta'), { root, fetcher, people, rules, busy, duration, length }) : null;
+    // Fotos del partido (sin persona): una o dos por sección cuando se habla de un partido concreto.
+    if (topic?.match && topic.team && topic.opponent) {
+      const mid = rules.filter(r => r.onTopic).map(r => r.at);
+      for (const at of [mid[1] ?? duration * 0.45, mid[3] ?? duration * 0.8].slice(0, pi === 0 ? 2 : 1)) rules.push({ at, sentenceEnd: at + 4, kind: 'partido', who: '', team: topic.team, opponent: topic.opponent, competition: topic.competition, year: topic.year,
+        query: [topic.team, 'vs', topic.opponent, topic.competition || '', topic.year || ''].filter(Boolean).join(' '), importance: 4, events: [], sentence: 'Partido ' + topic.team + ' vs ' + topic.opponent, onTopic: true, aliases: [], places: [] });
+    }
+    const fromPlan = plan ? await planMoments(plan.moments.filter(x => ['foto', 'tarjeta', 'partido'].includes(x.kind)), { root, fetcher, people, rules, busy, duration, length }) : null;
     const chosen = fromPlan?.length ? fromPlan : ctx.place(rules, { duration, kept, busy, length });
     if (plan) planned.push({ part: part.id, moments: plan.moments });
     if (!chosen.length) { notes.push('Sin momentos con foto en «' + (part.title || '') + '»'); continue; }
@@ -340,7 +354,7 @@ async function fillSection(deps, { id, groupKey, sectionId }) {
     const layouts = (part.layouts || []).filter(l => !l.autoId && !l.rhythm); // lo de una búsqueda anterior se reemplaza
     effects = layouts.filter(l => l.imageId).map(l => l.effect);
     for (const m of chosen) {
-      const queries = (m.onTopic
+      const queries = m.kind === 'partido' ? [m.query, [m.team, m.opponent, m.year].filter(Boolean).join(' '), [m.team, m.opponent].join(' ')].filter((q, i, a) => q && a.indexOf(q) === i) : (m.onTopic
         ? [m.query, [m.who, m.opponent, m.year].filter(Boolean).join(' '), [m.who, m.team, topic.goals ? 'goles' : '', m.year].filter(Boolean).join(' '), [m.who, m.team, m.year].filter(Boolean).join(' ')]
         : [m.query, [m.who, m.club].filter(Boolean).join(' '), [m.who, m.club, m.era?.past && m.era.from ? m.era.from : m.year].filter(Boolean).join(' '), m.era?.role === 'entrenador' ? m.who + ' entrenador' : m.who]).filter((q, i, a) => q && a.indexOf(q) === i);
       const lists = [];
@@ -386,6 +400,7 @@ async function fillSection(deps, { id, groupKey, sectionId }) {
         } catch {}
       }
       const autoId = 'ai' + Math.random().toString(36).slice(2, 10);
+      if (!got && m.kind === 'partido') { notes.push('Sin foto del partido: ' + m.query); continue; }
       if (!got) {
         // Sin foto buena: tarjeta propia o el jugador con gracia, en orden según la frase.
         const hasPerson = canPerson({ ...deps, id }, m, people);
@@ -426,9 +441,9 @@ async function fillSection(deps, { id, groupKey, sectionId }) {
       addToPart(part.id, image.id);
     }
     // 3) Ritmo: datos dichos en rótulo, redoble antes de revelaciones y zooms a tu cara en los huecos largos.
-    const extra = rhythmExtras({ part, words, timeAt, plan: plan?.moments || [], layouts, duration, kept, every: deps.brain?.rhythm() || 5 });
+    const extra = await orchestrate({ ...deps, fetcher }, { id, part, words, timeAt, plan: plan?.moments || [], layouts, duration, kept, every: deps.brain?.rhythm() || 5, topic, first: pi === 0 });
     directStore.updateSection(root, { id, sectionId: part.id, patch: { layouts: [...layouts, ...extra.layouts].sort((a, b) => a.start - b.start),
-      reactions: [...(directStore.read(root, id).sections.find(x => x.id === part.id).reactions || []).filter(r => !(r.source === 'auto' && /^(dato|tension)/.test(r.trigger || ''))), ...extra.reactions] } });
+      reactions: [...(directStore.read(root, id).sections.find(x => x.id === part.id).reactions || []).filter(r => !(r.source === 'auto' && /^(dato|tension|orquesta|meme)/.test(r.trigger || ''))), ...extra.reactions] } });
     directStore.setAutoImages(root, { id, sectionId: part.id, list: autoList });
   }
   send({ stage: 'Fotos listas', percent: 100 });
@@ -437,40 +452,90 @@ async function fillSection(deps, { id, groupKey, sectionId }) {
 }
 
 /**
- * Ritmo cada ~`every` s: rótulos de dato (cifras que dices), redoble antes de una revelación y,
- * donde no hay nada en pantalla por mucho rato, cambios de plano y zooms a tu cara.
+ * Orquestador de lo que no es foto: dato, emoji, pegatina, escudo, marcador y meme.
+ * Cada cosa recompone la pantalla (tú a un lado, la tarjeta en el hueco: nunca sobre tu cara) y lleva su
+ * sonido; redoble antes de las revelaciones; zooms a tu cara en los huecos largos. Reglas duras:
+ * nada encima de otra foto, mismo tipo separado (emoji 8 s, meme 25 s), algo nuevo cada ~`every` s.
  */
-function rhythmExtras({ part, words, timeAt, plan, layouts, duration, kept, every = 5 }) {
+async function orchestrate(deps, { id, part, words, timeAt, plan, layouts, duration, kept, every = 5, topic = null, first = false }) {
+  const { root, directStore, fetcher, memes } = deps;
   const lines = words?.length ? ctx.linesFromWords(words) : ctx.sentencesOf(part.text).map(x => ({ start: timeAt(x.index), end: timeAt(x.index + x.text.length), text: x.text }));
-  const reactions = [];
-  const free = (t, gap, trigger = 'dato') => !reactions.some(r => r.trigger === trigger && Math.abs(r.start - t) < gap);
-  for (const m of plan.filter(x => x.kind === 'dato' && x.text)) if (free(m.start, 8) && reactions.length < 4) reactions.push({ kind: 'texto', text: m.text.toUpperCase().slice(0, 40), sound: 'dato', start: m.start, length: 2.4, source: 'auto', trigger: 'dato' });
+  const wants = [];
+  // 1) Lo que pide el plan de la IA.
+  for (const m of plan.filter(x => ['dato', 'emoji', 'pegatina', 'escudo', 'marcador', 'meme'].includes(x.kind))) wants.push({ at: m.start, kind: m.kind, text: m.text, team: m.club || m.opponent, why: m.why || 'plan de la IA', prio: 3 });
+  // 2) Reglas sobre lo que dijiste.
+  const seenTeams = new Set();
   for (const l of lines) {
     const nums = cards.numbersIn(l.text);
-    if (nums.length && free(l.start, 8) && reactions.filter(r => r.trigger === 'dato').length < 3) {
-      const n = nums[0];
-      const minutes = /\ben (apenas |solo )?(\d+) minutos/i.exec(l.text);
-      reactions.push({ kind: 'texto', text: (n.n + ' ' + n.label + (minutes ? ' EN ' + minutes[2] + "'" : '')).toUpperCase().slice(0, 40), sound: 'dato', start: Math.max(0, l.start + 0.6), length: 2.4, source: 'auto', trigger: 'dato' });
-    }
-    if (/\b(y entonces|pero ojo|atenci[oó]n|lo incre[ií]ble|el r[eé]cord (era|lo ten[ií]a)|nadie (lo )?esperaba|adivin[ae]|y lo que pas[oó]|hasta que)\b/i.test(l.text) && free(l.start, 6, 'tension'))
-      reactions.push({ kind: 'sonido', text: '', sound: 'redoble', start: Math.max(0, l.start - 0.2), length: 1.8, source: 'auto', trigger: 'tension' });
+    if (nums.length) { const mins = /\ben (apenas |solo )?(\d+) minutos/i.exec(l.text); wants.push({ at: l.start + 0.5, kind: 'dato', number: nums[0].n, label: nums[0].label, extra: mins ? 'en ' + mins[2] + "'" : '', why: 'dijiste una cifra', prio: 2 }); }
+    const st = cards.stickerFor(l.text);
+    if (st) wants.push({ at: l.start + 0.3, kind: 'pegatina', text: st, why: 'momento fuerte', prio: 2 });
+    const em = cards.emojiFor(l.text);
+    if (em) wants.push({ at: l.end - 1.2, kind: 'emoji', text: em, why: 'emoción de la frase', prio: 1 });
+    for (const team of ctx.teamsIn(l.text).filter(x => !ctx.COUNTRIES.includes(x) || /selecci[oó]n/i.test(l.text))) if (!seenTeams.has(team)) { seenTeams.add(team); wants.push({ at: l.start + 0.4, kind: 'escudo', team, why: 'nombraste a ' + team, prio: 1 }); }
+    if (memes && (/\bjaja|rid[ií]cul|se cay[oó]|fall[oó]|verg[uü]enza|pap[eé]l[oó]n|no puede ser|nadie lo esperaba|imag[ií]nate|incre[ií]ble|lloraron|se burl/i.test(l.text) || cards.emotionOf(l.text) === 'sorpresa')) wants.push({ at: l.end, kind: 'meme', sentence: l.text, why: 'momento para meme', prio: 1 });
   }
-  // Huecos largos sin cambios (en lo que queda tras los cortes): plano / zoom alternados.
-  const out = [];
-  const taken = [...layouts.filter(l => l.imageId || l.layout !== 'A')].sort((a, b) => a.start - b.start);
-  let cursor = 0;
+  if (first && topic?.match && topic.opponent && topic.team) wants.push({ at: Math.max(0.5, (lines.find(l => /\d\s*[-–a]\s*\d|gan[oó]|remont|venci/i.test(l.text)) || lines[0] || { start: 1 }).start), kind: 'marcador', why: 'el partido de la sección', prio: 4 });
+  const LEN = { dato: 3, emoji: 2.4, pegatina: 2.4, escudo: 2.8, marcador: 4.5, meme: 3.5 };
+  const GAP = { dato: 8, emoji: 8, pegatina: 10, escudo: 6, marcador: 30, meme: 25 };
+  const SOUND = { dato: 'dato', emoji: 'pop', pegatina: 'impacto', escudo: 'whoosh', marcador: 'impacto' };
+  const outL = [], outR = [];
+  const busy = () => [...layouts.filter(l => l.imageId), ...outL];
+  const fits = (a, b) => !busy().some(x => a < x.end - 0.15 && b > x.start + 0.15) && kept.some(r => a >= r.start - 0.05 && a < r.end);
+  const spaced = (kind, a) => ![...outL, ...outR].some(x => (x.kind === kind && Math.abs(x.start - a) < GAP[kind]) || Math.abs(x.start - a) < 2.5);
+  for (const w of wants.sort((a, b) => b.prio - a.prio || a.at - b.at)) {
+    const len = LEN[w.kind];
+    let at = null;
+    for (const d of [0, 0.6, -0.6, 1.2, -1.2, 2, -2]) { const a = Math.max(0, w.at + d); if (a + len <= duration && fits(a, a + len) && spaced(w.kind, a)) { at = a; break; } }
+    if (at == null) continue;
+    try {
+      if (w.kind === 'meme') {
+        const meme = await memes.pick({ sentence: w.sentence || w.text || '', emotion: cards.emotionOf(w.sentence || w.text || '') });
+        if (!meme) continue;
+        const r = await directStore.importMemes(root, { id, files: [meme.path] }, deps.media);
+        const origin = require('node:path').resolve(meme.path) + '|' + require('node:fs').statSync(meme.path).size;
+        const pm = r.project.memes.find(x => x.origin === origin);
+        if (!pm) continue;
+        outR.push({ kind: 'meme', memeId: pm.id, start: at, length: Math.min(4, Math.max(1.5, pm.duration || 3)), sound: 'ninguno', source: 'auto', trigger: 'meme', why: meme.situationName });
+        continue;
+      }
+      let buffer, layout = 'S1';
+      if (w.kind === 'marcador') {
+        const crest = async name => { const r = await ctx.resolve(root, name, { fetcher }).catch(() => null); return r ? ctx.entityImage(root, r.id, ['P154'], { fetcher }).catch(() => null) : null; };
+        buffer = await cards.render('marcador', { who: topic.name, club: topic.team, rival: topic.opponent, year: topic.year, events: [topic.competition || ''], sentence: topic.score ? topic.score.replace('-', '-') : '',
+          crestFile: await crest(topic.team), rivalFile: await crest(topic.opponent) });
+        layout = 'H2';
+      } else if (w.kind === 'escudo') {
+        const r = await ctx.resolve(root, w.team, { fetcher }).catch(() => null);
+        const crestFile = r ? await ctx.entityImage(root, r.id, ['P154'], { fetcher }).catch(() => null) : null;
+        buffer = await cards.side('escudo', { name: w.team, crestFile });
+      } else if (w.kind === 'dato') {
+        const n = w.number ?? (/\d+/.exec(w.text || '') || [''])[0];
+        const label = w.label || String(w.text || '').replace(/\d+/, '').trim();
+        buffer = await cards.side('dato', { number: n, label, extra: w.extra });
+      } else buffer = await cards.side(w.kind, { name: w.text, text: w.text });
+      const saved = await directStore.saveImage(root, id, buffer, { name: ({ dato: 'Dato', emoji: 'Emoji', pegatina: 'Pegatina', escudo: 'Escudo', marcador: 'Marcador' })[w.kind] + ' · ' + String(w.text || w.team || w.number || topic?.opponent || '').slice(0, 40),
+        source: { provider: 'tarjeta', kind: w.kind, license: 'Diseño propio · emojis Twemoji CC-BY 4.0', attribution: '' } });
+      const pr = directStore.read(root, id), sec = pr.sections.find(x => x.id === part.id);
+      if (!sec.imageIds.includes(saved.image.id)) { sec.imageIds.push(saved.image.id); directStore.write(root, pr); }
+      outL.push({ kind: w.kind, start: at, end: at + len, layout, side: Math.random() < 0.5 ? 'left' : 'right', corner: 'br', scale: 1, imageId: saved.image.id, effect: w.kind === 'pegatina' || w.kind === 'marcador' ? 'impacto' : 'in',
+        intensity: 'normal', mute: true, source: 'auto', rhythm: true, reason: (w.why || w.kind) });
+      if (SOUND[w.kind]) outR.push({ kind: 'sonido', text: '', sound: SOUND[w.kind], start: at + 0.05, length: 1.2, source: 'auto', trigger: 'orquesta-' + w.kind });
+    } catch {}
+  }
+  // Redoble antes de una revelación.
+  for (const l of lines) if (/\b(y entonces|pero ojo|atenci[oó]n|lo incre[ií]ble|el r[eé]cord (era|lo ten[ií]a)|nadie (lo )?esperaba|adivin[ae]|y lo que pas[oó]|hasta que)\b/i.test(l.text) && !outR.some(r => r.trigger === 'tension' && Math.abs(r.start - l.start) < 6))
+    outR.push({ kind: 'sonido', text: '', sound: 'redoble', start: Math.max(0, l.start - 0.2), length: 1.8, source: 'auto', trigger: 'tension' });
+  // Huecos largos sin cambios: plano / zoom alternados.
+  const all = [...layouts.filter(l => l.imageId || l.layout !== 'A'), ...outL].sort((a, b) => a.start - b.start);
+  let cursor = 0, k = 0;
   const gaps = [];
-  for (const l of [...taken, { start: duration, end: duration }]) { if (l.start - cursor > every + 1.5) gaps.push([cursor, l.start]); cursor = Math.max(cursor, l.end); }
-  let k = 0;
-  for (const [a, b] of gaps) {
-    for (let t = a + every; t < b - 1.5; t += every) {
-      const r = kept.find(x => t >= x.start && t < x.end);
-      if (!r) continue;
-      const end = Math.min(b, t + every);
-      out.push({ start: t, end, layout: 'A', imageId: null, punch: k++ % 2 ? 1 : 1.25, zoom: true, source: 'auto', rhythm: true, effect: 'in', reason: 'Ritmo · zoom a la cara' });
-    }
+  for (const l of [...all, { start: duration, end: duration }]) { if (l.start - cursor > every + 1.5) gaps.push([cursor, l.start]); cursor = Math.max(cursor, l.end); }
+  for (const [a, b] of gaps) for (let t0 = a + every; t0 < b - 1.5; t0 += every) {
+    if (!kept.some(x => t0 >= x.start && t0 < x.end)) continue;
+    outL.push({ start: t0, end: Math.min(b, t0 + every), layout: 'A', imageId: null, punch: k++ % 2 ? 1 : 1.25, zoom: true, source: 'auto', rhythm: true, effect: 'in', reason: 'Ritmo · zoom a la cara' });
   }
-  return { layouts: out, reactions: reactions.filter(r => r.start < duration - 0.5) };
+  return { layouts: outL.map(({ kind, ...l }) => l), reactions: outR.filter(r => r.start < duration - 0.5).map(({ why, ...r }) => r) };
 }
 
 /** Miniatura pequeña (para que la IA mire varias a la vez). */
@@ -497,7 +562,7 @@ async function planMoments(list, { root, fetcher, people, rules, busy, duration,
     if ([...busy, ...out].some(x => start < x.end - 0.2 && end > x.start + 0.2)) continue;
     const key = Layout.normalize(p.who || '');
     let person = people[key] || Object.values(people).find(x => p.who && Layout.normalize(x.name).endsWith(key.split(' ').at(-1) || '#')) || null;
-    if (!person && p.who) { person = await ctx.resolve(root, p.who, { fetcher }).catch(() => null); if (person) people[Layout.normalize(person.name)] = person; }
+    if (!person && p.who && p.kind !== 'partido') { person = await ctx.resolve(root, p.who, { fetcher }).catch(() => null); if (person) people[Layout.normalize(person.name)] = person; }
     const years = [...String(p.years).matchAll(/\b(19[5-9]\d|20[0-4]\d)\b/g)].map(x => Number(x[1]));
     const stint = ctx.stintOf(person, p.club);
     const from = years[0] || stint?.from || null, to = years[1] || (years[0] ? years[0] : stint?.to ?? null);
@@ -506,6 +571,7 @@ async function planMoments(list, { root, fetcher, people, rules, busy, duration,
     out.push({ at: start + 1.2, start, end, sentenceEnd: end, query: p.query || [p.who, p.club, p.opponent, year].filter(Boolean).join(' '), who: person?.name || p.who, year,
       club: p.club || null, team: p.club || null, opponent: p.opponent || null, events: p.event ? [p.event] : [], importance: 5, opinion: false, onTopic: Boolean(p.opponent || /partido|hat|gol|remont/i.test(p.event)),
       sentence: near?.sentence || p.why || p.query, personId: person?.id || null, places: [], aliases: person?.aliases || [], kind: p.kind, sound: p.sound, why: p.why,
+      competition: null, ...(p.kind === 'partido' ? { kind: 'partido', who: '', team: p.club || null } : {}),
       era: { role: p.role || null, club: p.club || null, from, to, past: Boolean((to || from) && (to || from) < new Date().getFullYear() - 2) } });
   }
   return out;

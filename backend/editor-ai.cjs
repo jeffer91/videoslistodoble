@@ -12,6 +12,16 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const PROVIDERS = ['gemini', 'groq', 'ollama'];
+const KINDS = ['foto', 'partido', 'marcador', 'escudo', 'dato', 'emoji', 'pegatina', 'meme', 'tarjeta', 'camara'];
+/** Reconoce qué clave hay en el portapapeles (Gemini «AIza…», Groq «gsk_…», GIPHY/Klipy 32+ caracteres). */
+function detectKey(text) {
+  const t = String(text || '').trim();
+  if (/^AIza[0-9A-Za-z_-]{30,}$/.test(t)) return { provider: 'gemini', key: t };
+  if (/^gsk_[0-9A-Za-z]{30,}$/.test(t)) return { provider: 'groq', key: t };
+  if (/^[0-9A-Za-z]{32}$/.test(t)) return { provider: 'giphy', key: t };
+  if (/^[0-9A-Za-z_-]{30,80}$/.test(t)) return { provider: 'klipy', key: t };
+  return null;
+}
 const GEMINI = 'https://generativelanguage.googleapis.com/v1beta';
 const GROQ = 'https://api.groq.com/openai/v1';
 const OLLAMA = 'http://127.0.0.1:11434';
@@ -31,11 +41,12 @@ function create(root, vault = null, { fetcher = (...a) => fetch(...a) } = {}) {
       gemini: { connected: Boolean(keyOf('gemini')), model: c.models?.gemini || null },
       groq: { connected: Boolean(keyOf('groq')), model: c.models?.groq || null, vision: c.models?.groqVision || null },
       ollama: { model: c.models?.ollama || null, url: c.ollamaUrl || OLLAMA },
+      giphy: { connected: Boolean(keyOf('giphy')) }, klipy: { connected: Boolean(keyOf('klipy')) },
       enabled: c.enabled !== false, searchWhileRecording: c.searchWhileRecording !== false
     };
   }
   function setKey(name, key) {
-    if (!['gemini', 'groq'].includes(name)) throw Error('Proveedor desconocido');
+    if (!['gemini', 'groq', 'giphy', 'klipy'].includes(name)) throw Error('Proveedor desconocido');
     const c = read();
     c.keys ||= {};
     if (key) c.keys[name] = seal(String(key).trim()); else delete c.keys[name];
@@ -149,7 +160,7 @@ function create(root, vault = null, { fetcher = (...a) => fetch(...a) } = {}) {
    * Director: plan de momentos para una parte. `lines` = frases con su tiempo real [{start,end,text}].
    * Devuelve [{start,end,kind,who,club,years,opponent,event,query,sound,why}] o null.
    */
-  async function plan({ project, section, lines, rhythm = 5 }) {
+  async function plan({ project, section, lines, rhythm = 5, examples = [], prefs = '', facts = '' }) {
     if (!available()) return null;
     const prompt = [
       'Eres el editor de un canal de YouTube de fútbol en español. Decide qué se ve en pantalla en cada momento.',
@@ -158,16 +169,27 @@ function create(root, vault = null, { fetcher = (...a) => fetch(...a) } = {}) {
       ...lines.map(l => '[' + l.start.toFixed(1) + '-' + l.end.toFixed(1) + '] ' + l.text),
       'Reglas: algo nuevo cada ~' + rhythm + ' s; la imagen entra ~1 s antes de que se nombre; ~5-6 s cada imagen; en opiniones, preguntas al público o llamados a suscribirse va el presentador en cámara (kind "camara").',
       'Para cada persona indica la ÉPOCA exacta de la que se habla (club y años de esa etapa, si era jugador o entrenador) y si es un partido concreto, el rival y el año.',
-      'kind: "foto" (foto real), "dato" (rótulo con una cifra dicha), "tarjeta" (si es difícil que exista foto), "camara".',
+      'kind: "foto" (foto real de la persona), "partido" (foto del partido/equipo, sin persona concreta), "marcador" (resultado con escudos), "escudo" (escudo de un equipo nombrado), "dato" (cifra dicha, en "text"), "emoji" (uno: 😱🔥😭🐐👑⚽🤯😂😡🤔😍🥳🏆👀💯💀😢🙌👏😮🤬🧤🚨⭐💥😎🤣😳💪, en "text"), "pegatina" (palabra corta: GOLAZO, HISTÓRICO, REMONTADA…, en "text"), "meme" (situación graciosa o emotiva, describe la situación en "text"), "tarjeta" (si no existe foto), "camara".',
+      'Mezcla variada: foto, partido/marcador/escudo, dato, emoji o pegatina; meme como mucho cada 25 s; emoji cada 8 s como mucho. Nada repetido seguido.',
+      facts ? 'Datos verificados: ' + facts : '',
+      prefs ? 'Preferencias del editor (aprendidas): ' + prefs : '',
+      ...(examples.length ? ['Ejemplos de cómo edita este canal (imítalo):', ...examples] : []),
       'query: lo que escribirías en Google Imágenes para encontrar ESA foto (nombre completo + club + rival/año). sound: "whoosh", "impacto", "dato", "redoble" o "ninguno".',
       'Responde SOLO JSON: {"momentos":[{"start":0,"end":5,"kind":"foto","who":"","role":"jugador|entrenador|","club":"","years":"","opponent":"","event":"","query":"","text":"","sound":"","why":""}]}'
-    ].join('\n');
-    const r = await ask(prompt);
+    ].filter(Boolean).join('\n');
+    let r = await ask(prompt);
+    // Segunda pasada: un revisor corrige repeticiones, huecos, épocas y saturación.
+    if (r?.data?.momentos?.length) {
+      const review = await ask('Eres el revisor de edición de un video de fútbol. Corrige este plan: quita repeticiones seguidas del mismo tipo, rellena huecos de más de ' + (rhythm + 1) +
+        ' s con algo nuevo, revisa que cada persona sea de la época correcta, no más de un meme cada 25 s ni un emoji cada 8 s, nada encima de opiniones (camara). Devuelve el plan corregido con el mismo formato JSON.\n' +
+        'Frases: ' + lines.map(l => '[' + l.start.toFixed(1) + '] ' + l.text).join(' | ').slice(0, 5000) + '\nPlan: ' + JSON.stringify(r.data).slice(0, 8000)).catch(() => null);
+      if (Array.isArray(review?.data?.momentos) && review.data.momentos.length >= Math.ceil(r.data.momentos.length / 2)) r = { ...r, data: review.data, reviewed: true };
+    }
     const list = Array.isArray(r?.data?.momentos) ? r.data.momentos : Array.isArray(r?.data) ? r.data : null;
     if (!list) return null;
     const dur = section.take?.duration || 1e9;
     return { provider: r.provider, moments: list.map(m => ({
-      start: clamp(Number(m.start), 0, dur), end: clamp(Number(m.end), 0, dur), kind: ['foto', 'dato', 'tarjeta', 'camara'].includes(m.kind) ? m.kind : 'foto',
+      start: clamp(Number(m.start), 0, dur), end: clamp(Number(m.end), 0, dur), kind: KINDS.includes(m.kind) ? m.kind : 'foto',
       who: str(m.who), role: ['jugador', 'entrenador'].includes(m.role) ? m.role : null, club: str(m.club), years: str(m.years), opponent: str(m.opponent), event: str(m.event),
       query: str(m.query, 160), text: str(m.text, 60), sound: ['whoosh', 'impacto', 'dato', 'redoble', 'ninguno'].includes(m.sound) ? m.sound : 'whoosh', why: str(m.why, 160)
     })).filter(m => m.end - m.start >= 1).sort((a, b) => a.start - b.start) };
@@ -203,4 +225,4 @@ function parseJson(raw) {
 const clamp = (v, a, b) => Math.max(a, Math.min(b, Number.isFinite(v) ? v : a));
 const str = (v, n = 80) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, n);
 
-module.exports = { create, parseJson, PROVIDERS };
+module.exports = { create, parseJson, detectKey, PROVIDERS, KINDS };

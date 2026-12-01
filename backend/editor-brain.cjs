@@ -113,15 +113,36 @@ function create(root) {
       }).filter(x => x.score >= 0 && fs.existsSync(x.path)).sort((a, b) => b.score - a.score);
   }
 
+  // ── Ejemplos de tu estilo: secciones aprobadas (qué pusiste en cada frase) para que el orquestador imite ──
+  function addExample({ title, lines, items }) {
+    const b = read();
+    b.examples ||= [];
+    const text = lines.map(l => '[' + l.start.toFixed(1) + '] ' + l.text).join(' ').slice(0, 900);
+    b.examples = b.examples.filter(e => e.title !== title).concat([{ title, text, items: items.slice(0, 14), added: new Date().toISOString() }]).slice(-30);
+    write(b);
+  }
+  function examplesFor(text, n = 2) {
+    const w = new Set(plain(text).split(' ').filter(x => x.length > 4));
+    return (read().examples || []).map(e => ({ e, s: plain(e.text).split(' ').filter(x => w.has(x)).length })).sort((a, b) => b.s - a.s).slice(0, n)
+      .map(({ e }) => '«' + e.title + '»: ' + e.text.slice(0, 400) + ' → ' + e.items.map(i => '[' + i.start.toFixed(1) + '] ' + i.kind + (i.what ? ' ' + i.what : '')).join(', '));
+  }
+  /** Preferencias aprendidas en una línea (para el orquestador). */
+  function prefs() {
+    const b = read();
+    const fx = Object.entries(b.effects).filter(([, x]) => x.changed > x.kept + 1).map(([k]) => k);
+    const fav = Object.entries(b.domains).filter(([, x]) => x.chosen >= 3).map(([k]) => k).slice(0, 5);
+    return ['algo nuevo cada ' + b.rhythm + ' s', 'fotos de ~' + photoLength() + ' s', fx.length ? 'evita los efectos ' + fx.join(', ') : '', fav.length ? 'fuentes preferidas: ' + fav.join(', ') : ''].filter(Boolean).join('; ');
+  }
+
   function summary() {
     const b = read();
     const fav = Object.entries(b.domains).sort((x, y) => (y[1].chosen - y[1].rejected) - (x[1].chosen - x[1].rejected)).slice(0, 5).map(([d, s]) => ({ domain: d, ...s }));
     const people = new Set(b.bank.map(x => x.whoName));
-    return { events: b.events, rhythm: b.rhythm, photoLength: photoLength(), favorites: fav, bank: b.bank.length, people: people.size, videosLearned: Object.keys(b.retention.checked).length };
+    return { examples: (b.examples || []).length, events: b.events, rhythm: b.rhythm, photoLength: photoLength(), favorites: fav, bank: b.bank.length, people: people.size, videosLearned: Object.keys(b.retention.checked).length };
   }
   function reset() { const b = read(); write({ ...blank(), bank: b.bank }); return summary(); }
 
-  return { record, sourceBonus, effectWeight, photoLength, rhythm, learnRetention, bankAdd, bankFind, summary, reset, domainOf };
+  return { addExample, examplesFor, prefs, record, sourceBonus, effectWeight, photoLength, rhythm, learnRetention, bankAdd, bankFind, summary, reset, domainOf };
 }
 
 module.exports = { create, domainOf };

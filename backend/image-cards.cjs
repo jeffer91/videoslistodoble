@@ -308,4 +308,63 @@ async function render(kind, data) {
   return sharp(Buffer.from(svg(build(d)))).png({ compressionLevel: 6 }).toBuffer();
 }
 
-module.exports = { KINDS, LABELS, render, alternatives, numbersIn, scoreIn, quoteIn, trophiesIn, emotionOf, overlayOf, colorsOf, W, H };
+// ── Tarjetas «al lado» (1080 × 1080): van en el hueco libre mientras tú pasas a un lado ──
+const EMOJI_DIR = path.join(__dirname, '..', 'assets', 'emoji');
+const EMOJI_OF = { sorpresa: '1f631', fuego: '1f525', triste: '1f62d', goat: '1f410', rey: '1f451', gol: '26bd', explota: '1f92f', risa: '1f602', enojado: '1f621', duda: '1f914',
+  amor: '1f60d', fiesta: '1f973', trofeo: '1f3c6', ojos: '1f440', cien: '1f4af', muerto: '1f480', pena: '1f622', aplauso: '1f44f', wow: '1f62e', furia: '1f92c', arquero: '1f9e4',
+  alerta: '1f6a8', estrella: '2b50', boom: '1f4a5', crack: '1f60e', carcajada: '1f923', verguenza: '1f633', fuerza: '1f4aa', manos: '1f64c' };
+const EMOJI_CHAR = { '😱': 'sorpresa', '🔥': 'fuego', '😭': 'triste', '🐐': 'goat', '👑': 'rey', '⚽': 'gol', '🤯': 'explota', '😂': 'risa', '😡': 'enojado', '🤔': 'duda', '😍': 'amor',
+  '🥳': 'fiesta', '🏆': 'trofeo', '👀': 'ojos', '💯': 'cien', '💀': 'muerto', '😢': 'pena', '👏': 'aplauso', '😮': 'wow', '🤬': 'furia', '🧤': 'arquero', '🚨': 'alerta', '⭐': 'estrella',
+  '💥': 'boom', '😎': 'crack', '🤣': 'carcajada', '😳': 'verguenza', '💪': 'fuerza', '🙌': 'manos' };
+/** Emoji para una frase (por su emoción o palabras). */
+function emojiFor(sentence) {
+  const t = String(sentence).toLowerCase();
+  if (/golazo|\bgol\b|goles/.test(t)) return 'gol';
+  if (/r[eé]cord|hist[oó]ric|incre[ií]ble|nunca antes/.test(t)) return 'explota';
+  if (/racha|imparable|en llamas|on fire/.test(t)) return 'fuego';
+  if (/el mejor|leyenda|goat|m[aá]s grande/.test(t)) return 'goat';
+  if (/campe[oó]n|t[ií]tulo|copa|trofeo/.test(t)) return 'trofeo';
+  if (/arquero|portero|atajad/.test(t)) return 'arquero';
+  if (/var|pol[eé]mic|alerta|ojo con/.test(t)) return 'alerta';
+  return { sorpresa: 'sorpresa', triste: 'triste', enojado: 'enojado', duda: 'duda', amor: 'amor', feliz: 'fiesta' }[emotionOf(t)] || null;
+}
+/** Pegatina (palabra grande) si la frase la pide. */
+function stickerFor(sentence) {
+  const t = String(sentence).toLowerCase();
+  if (/golazo/.test(t)) return '¡GOLAZO!';
+  if (/remont/.test(t)) return '¡REMONTADA!';
+  if (/hist[oó]ric|r[eé]cord/.test(t)) return '¡HISTÓRICO!';
+  if (/hat.?trick|triplete|tres goles/.test(t)) return '¡HAT-TRICK!';
+  if (/pol[eé]mic|var\b/.test(t)) return '¡POLÉMICA!';
+  if (/campe[oó]n/.test(t)) return '¡CAMPEONES!';
+  return null;
+}
+async function side(kind, d = {}) {
+  const sharp = require('sharp');
+  const S = 1080;
+  const bg = '<defs><radialGradient id="r" cx=".5" cy=".45" r=".7"><stop offset="0" stop-color="#1b3a2e"/><stop offset="1" stop-color="#050b08"/></radialGradient></defs><rect width="' + S + '" height="' + S + '" fill="url(#r)"/>';
+  let body = '';
+  if (kind === 'dato') {
+    const n = String(d.number ?? '').slice(0, 6), label = String(d.label || '').toUpperCase().slice(0, 22), extra = String(d.extra || '').toUpperCase().slice(0, 26);
+    body = t(S / 2, 560, fitSize(n, 420, 900, 0.62), n, { anchor: 'middle', fill: 'url(#gold)' }) + t(S / 2, 690, fitSize(label, 96, 940), label, { anchor: 'middle' }) +
+      (extra ? t(S / 2, 800, 58, extra, { anchor: 'middle', font: FONT_TEXT, weight: 800, fill: GREEN }) : '');
+  } else if (kind === 'pegatina') {
+    const pts = Array.from({ length: 32 }, (_, i) => { const r = i % 2 ? 330 : 500, a = Math.PI * 2 * i / 32; return (S / 2 + r * Math.cos(a)).toFixed(0) + ',' + (S / 2 + r * 0.8 * Math.sin(a)).toFixed(0); }).join(' ');
+    const w = String(d.text || '¡WOW!').toUpperCase().slice(0, 14);
+    body = '<g transform="rotate(-8 540 540)"><polygon points="' + pts + '" fill="#e4002b" stroke="#fff" stroke-width="14"/>' + t(S / 2, 590, fitSize(w, 170, 820, 0.66), w, { anchor: 'middle', fill: '#ffd400' }) + '</g>';
+  } else if (kind === 'escudo' || kind === 'emoji') {
+    const file = kind === 'emoji' ? path.join(EMOJI_DIR, (EMOJI_OF[d.name] || EMOJI_OF[EMOJI_CHAR[d.name]] || EMOJI_OF.sorpresa) + '.svg') : d.crestFile;
+    const icon = file && fs.existsSync(file) ? await sharp(fs.readFileSync(file), { density: 300 }).resize(kind === 'emoji' ? 720 : 620, kind === 'emoji' ? 720 : 620, { fit: 'contain', background: { r: 0, g: 0, b: 0, alpha: 0 } }).png().toBuffer() : null;
+    const glow = '<circle cx="540" cy="' + (kind === 'emoji' ? 540 : 470) + '" r="400" fill="' + (kind === 'emoji' ? '#ffd76a' : GREEN) + '" opacity=".16"/>';
+    const name = kind === 'escudo' ? t(S / 2, 960, fitSize(String(d.name || '').toUpperCase(), 92, 980), String(d.name || '').toUpperCase(), { anchor: 'middle' }) : '';
+    const base = await sharp(Buffer.from(svg2(S, backdropDefs() + bg + glow + name))).png().toBuffer();
+    if (!icon) return kind === 'escudo' ? side('pegatina', { text: d.name }) : base;
+    const size = kind === 'emoji' ? 720 : 620;
+    return sharp(base).composite([{ input: icon, left: (S - size) / 2, top: kind === 'emoji' ? 180 : 160 }]).png().toBuffer();
+  }
+  return sharp(Buffer.from(svg2(S, backdropDefs() + bg + body))).png().toBuffer();
+}
+const backdropDefs = () => '<defs><linearGradient id="gold" x1="0" x2="1"><stop offset="0" stop-color="' + GOLD + '"/><stop offset="1" stop-color="' + GOLD_LIGHT + '"/></linearGradient></defs>';
+const svg2 = (S, body) => '<svg xmlns="http://www.w3.org/2000/svg" width="' + S + '" height="' + S + '" viewBox="0 0 ' + S + ' ' + S + '">' + body + '</svg>';
+
+module.exports = { side, emojiFor, stickerFor, EMOJI_OF, EMOJI_CHAR, KINDS, LABELS, render, alternatives, numbersIn, scoreIn, quoteIn, trophiesIn, emotionOf, overlayOf, colorsOf, W, H };

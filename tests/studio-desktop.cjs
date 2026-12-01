@@ -80,6 +80,8 @@ async function run() {
       result.data.some(item => item.stage === 'planificado')));
     await page.getByRole('button', { name: 'Configuración' }).click();
     await page.getByRole('heading', { name: 'Respaldo de la biblioteca' }).waitFor();
+    await page.getByRole('heading', { name: '🔌 Conexiones de IA y memes' }).waitFor();
+    await page.getByText('🤖 Gemini (IA principal)').waitFor();
     await page.getByRole('button', { name: 'Publicación', exact: true }).click();
     await page.getByRole('heading', { name: 'Cola' }).waitFor();
     await page.getByRole('button', { name: 'Estadísticas', exact: true }).click();

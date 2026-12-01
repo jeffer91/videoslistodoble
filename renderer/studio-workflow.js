@@ -11,6 +11,7 @@
   };
   const statsBrands = {...brands,facebook:"Facebook"};
   let ideas = [], jobs = [], accountData = {};
+  let aiConn = null, aiWaiting = null;
   let backup, editConfig, updateConfig, delivery, creator, loading, sheetData, sheetTab = "youtube";
   let projectLinks = [], linksProjectId, logTarget;
   let currentNetwork = 'youtube', currentScene = 'hook', month = '', activeTask = '', audioSample = null;
@@ -215,8 +216,34 @@
       '</small></div><div class="row wrap">' + action('account-open', accountData[network] ? 'Gestionar' : 'Conectar', network) + '</div></div>').join(''));
   }
 
+  /** Llama a las funciones del editor de videos directos (IA, memes, Whisper). */
+  async function direct(action, data = {}) {
+    const r = await window.studio.call('direct:call', { action, data });
+    if (!r?.ok) throw Error(r?.error || 'No se pudo');
+    return r.data;
+  }
+
+  /** 🔌 Conexiones tipo Metricool: un botón por servicio; las claves se leen solas del portapapeles. */
+  function connectionsPanel() {
+    const a = aiConn;
+    if (!a) return panel('🔌 Conexiones de IA y memes', '<p class="muted mini">Cargando…</p>');
+    const card = (key, name, ok, info, help) => '<div class="asset"><div><strong>' + name + '</strong><small>' + (ok ? '✔ ' + esc(info || 'conectado') : 'Sin conectar') + '</small>' +
+      (aiWaiting === key ? '<small class="warning">Copia la clave en la página que se abrió y vuelve aquí: se conecta sola.</small>' : '<small class="muted mini">' + help + '</small>') + '</div><div class="row wrap">' +
+      (ok ? action('aiconn-forget', 'Quitar', key) : action('aiconn-connect', 'Conectar', key, '')) + '</div></div>';
+    return panel('🔌 Conexiones de IA y memes',
+      '<p class="muted mini">Todo gratis. Pulsa «Conectar», crea la clave en la página que se abre y cópiala: la app la detecta sola al volver.</p>' +
+      card('whisper', '👂 Transcripción (Whisper «small»)', a.whisper?.ready && /small/.test(a.whisper.model || ''), a.whisper?.model, 'Se instala sola al abrir la app (466 MB, una vez).') +
+      card('gemini', '🤖 Gemini (IA principal)', a.gemini?.connected, a.gemini?.model, 'Plan del orquestador y revisión de fotos. Gratis con límite diario.') +
+      card('groq', '⚡ Groq (IA de respaldo)', a.groq?.connected, a.groq?.model, 'Entra sola si Gemini llega a su límite. Gratis, sin tarjeta.') +
+      card('giphy', '😂 GIPHY (memes y stickers)', a.giphy?.connected, (a.memes?.items || 0) + ' memes en tu catálogo', 'Llena tu catálogo de memes solo. Clave beta gratis.') +
+      card('klipy', '🎞️ Klipy (memes, alternativa)', a.klipy?.connected, '', 'Alternativa gratuita a GIPHY.') +
+      card('ollama', '💻 IA local (opcional)', Boolean(a.ollama?.model), a.ollama?.model, 'Sin internet. Instala Ollama y pulsa otra vez (3–5 GB).') +
+      (a.memes?.wishes?.length ? '<p class="muted mini">Memes que faltan: ' + a.memes.wishes.map(esc).join(', ') + '</p>' : '') +
+      '<p class="muted mini">Redes sociales (YouTube, TikTok, Instagram, Facebook): en «Cuentas conectadas».</p>');
+  }
+
   function settingsExtension() {
-    return '<div class="workflow-columns">' + panel('Transcripción local',
+    return '<div class="workflow-columns">' + connectionsPanel() + panel('Transcripción local',
       '<p class="muted mini">Whisper usa el micrófono de las tomas guardadas. Descarga una vez el motor y el modelo multilingüe (142 MiB).</p>' +
       '<p class="mini">' + esc(editConfig?.whisper || 'Motor pendiente') + '<br>' + esc(editConfig?.model || 'Modelo pendiente') + '</p>' +
       '<div class="row wrap">' + btn('whisper-install', 'Instalar Whisper') + action('whisper-choose', 'Elegir motor', 'whisper') +
@@ -403,6 +430,7 @@
         [backup, editConfig, updateConfig, accountData] = await Promise.all([
           flow('backup.status'), flow('edit.settings'), flow('updates.status'), flow('accounts.list')
         ]);
+        aiConn = await direct('ai.status').catch(() => null);
       }
     } finally {
       loading = '';
@@ -503,6 +531,15 @@
       }
       return;
     }
+    if (name === 'aiconn-connect') {
+      const key = element.dataset.value || id;
+      if (key === 'whisper') { notice('Instalando Whisper «small» (466 MB)…'); await direct('whisper.install', { model: 'small' }); aiConn = await direct('ai.status'); render(); return notice('✔ Transcripción lista'); }
+      if (key === 'ollama' && aiConn?.ollama) { try { await direct('ai.ollama.pull', {}); aiConn = await direct('ai.status'); render(); return notice('✔ IA local lista'); } catch { await direct('ai.open', { provider: 'ollama' }); return notice('Instala Ollama (gratis) y vuelve a pulsar «Conectar»'); } }
+      aiWaiting = key; render();
+      await direct('ai.open', { provider: key });
+      return;
+    }
+    if (name === 'aiconn-forget') { await direct('ai.key', { provider: element.dataset.value || id, key: '' }); aiConn = await direct('ai.status'); return render(); }
     if (name === 'whisper-choose' || name === 'whisper-install') {
       editConfig = name === 'whisper-choose' ? await flow('edit.choose', { type: id }) :
         await run('Instalando Whisper', () => flow('edit.install'));
@@ -662,7 +699,19 @@
 
   const recognized = new Set(['dashboard', 'ideas', 'publication', 'statistics', 'settings', 'idea-add', 'idea-import', 'idea-approve',
     'idea-discard', 'idea-reactivate', 'project-square', 'system-open-data', 'whisper-choose', 'whisper-install']);
-  const prefixes = ['backup-', 'account-', 'updates-', 'studio-', 'plan-', 'transcript-', 'delivery-', 'publish-'];
+  // Al volver a la app con la clave copiada: se conecta sola.
+  window.addEventListener('focus', async () => {
+    if (!aiWaiting) return;
+    try {
+      const r = await direct('ai.clipboard', { expect: aiWaiting });
+      if (!r.found) return;
+      aiWaiting = null;
+      aiConn = await direct('ai.status');
+      render();
+      notice(r.ok === false ? 'Clave guardada, pero la prueba falló: ' + (r.error || '') : '✔ ' + r.provider + ' conectado');
+    } catch (error) { notice(error.message, true); }
+  });
+  const prefixes = ['aiconn-', 'backup-', 'account-', 'updates-', 'studio-', 'plan-', 'transcript-', 'delivery-', 'publish-'];
   document.addEventListener('click', event => {
     const element = event.target.closest('[data-action]');
     const name = element?.dataset.action;

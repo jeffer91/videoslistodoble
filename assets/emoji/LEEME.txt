@@ -1,0 +1,3 @@
+Emojis Twemoji (https://github.com/jdecked/twemoji), gráficos bajo licencia CC-BY 4.0.
+Copyright 2019 Twitter, Inc and other contributors / 2024 jdecked and contributors.
+La app los usa como pegatinas animadas en los videos; atribución en la descripción si se desea.

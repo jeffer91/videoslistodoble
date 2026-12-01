@@ -66,7 +66,7 @@ async function installModel(root, name, signal, send = () => {}) {
   return editing.editSettings(root, { whisper: config.whisper, model: file });
 }
 
-async function install(root, signal, send = () => {}, { model: modelName = 'base' } = {}) {
+async function install(root, signal, send = () => {}, { model: modelName = 'small' } = {}) {
   const MODEL = MODELS[modelName]?.url || MODELS.base.url, MODEL_HASH = MODELS[modelName]?.sha1 || MODELS.base.sha1, MIB = MODELS[modelName]?.mib || 142;
   const MODEL_FILE = 'ggml-' + (MODELS[modelName] ? modelName : 'base') + '.bin';
   if (process.platform !== 'win32' || process.arch !== 'x64') {
