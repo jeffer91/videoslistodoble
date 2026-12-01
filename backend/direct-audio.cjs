@@ -49,7 +49,14 @@ const SOUNDS = {
   'fx-salida': { label: 'Salto 3D', seconds: 1.3, fx: true },
   'fx-proyector': { label: 'Proyector antiguo', seconds: 6, fx: true },
   'fx-gotas': { label: 'Gotas de tinta', seconds: 1.8, fx: true },
-  'fx-fichas': { label: 'Fichas que encajan', seconds: 2, fx: true }
+  'fx-fichas': { label: 'Fichas que encajan', seconds: 2, fx: true },
+  'fx-cabezon': { label: 'Cabeza que crece y rebota', seconds: 1.6, fx: true },
+  'fx-anime': { label: 'Destello de anime', seconds: 1.4, fx: true },
+  'fx-misterio': { label: 'Misterio y revelación', seconds: 3.2, fx: true },
+  'fx-comic': { label: '¡Pow! de cómic', seconds: 1.2, fx: true },
+  'fx-confeti': { label: 'Lanzaconfeti', seconds: 2.2, fx: true },
+  'fx-fuego': { label: 'Fuego que crepita', seconds: 4, fx: true },
+  'fx-rayo': { label: 'Rayos y trueno', seconds: 3, fx: true }
 };
 
 const f = x => x.toFixed(3);
@@ -147,6 +154,20 @@ function soundGraph(name, seconds) {
   if (name === 'fx-gotas') return { expr: 'st(0,mod(t,0.42));sin(2*PI*(500+1800*ld(0))*ld(0))*exp(-30*ld(0))*0.7', filter: 'aecho=0.7:0.6:40|90:0.3|0.2' };
   // Fichas: muchos golpecitos de madera que se van juntando.
   if (name === 'fx-fichas') return { expr: 'st(0,mod(t,0.07+0.05*exp(-2*t)));(sin(2*PI*(700+300*random(1))*ld(0))*0.6+(random(2)*2-1)*0.3)*exp(-70*ld(0))*min(1,(2-t)/0.4)', filter: 'highpass=f=300,lowpass=f=6000' };
+  // Cabezón: la cabeza crece (tono que sube) y rebota como muelle.
+  if (name === 'fx-cabezon') return { expr: 'sin(2*PI*(160*t+260*t*t)*t)*exp(-6*t)*0.5*lt(t,0.35)+if(gt(t,0.3),sin(2*PI*(230*(t-0.3)+18*sin(2*PI*8*(t-0.3))/8))*exp(-3*(t-0.3))*0.7,0)', filter: 'lowpass=f=3500' };
+  // Anime: destello con campanitas brillantes.
+  if (name === 'fx-anime') return { expr: '(sin(2*PI*2093*t)*exp(-9*t)+sin(2*PI*2637*max(0,t-0.08))*exp(-9*max(0,t-0.08))*gt(t,0.08)+sin(2*PI*3136*max(0,t-0.16))*exp(-9*max(0,t-0.16))*gt(t,0.16))*0.35', filter: 'aecho=0.7:0.5:60|120:0.3|0.2' };
+  // Misterio: zumbido grave que sube y golpe brillante al revelar.
+  if (name === 'fx-misterio') return { expr: '(sin(2*PI*55*t)*0.4+sin(2*PI*(110+60*t)*t)*0.25)*min(1,t/0.6)*lt(t,1.9)+if(gt(t,1.9),(sin(2*PI*880*(t-1.9))+sin(2*PI*1320*(t-1.9))*0.6)*exp(-3*(t-1.9))*0.35+(random(1)*2-1)*exp(-14*(t-1.9))*0.4,0)', filter: 'lowpass=f=7000' };
+  // Cómic: golpe seco con chasquido.
+  if (name === 'fx-comic') return { expr: 'sin(2*PI*(70+200*exp(-25*t))*t)*exp(-7*t)*0.9+(random(1)*2-1)*exp(-40*t)*0.6', filter: 'lowpass=f=5000' };
+  // Lanzaconfeti: estallido y papelitos que caen.
+  if (name === 'fx-confeti') return { expr: '(random(1)*2-1)*exp(-30*t)*0.9+(random(2)*2-1)*0.12*gt(random(3),0.97)*exp(-1.2*t)', filter: 'highpass=f=400,aecho=0.6:0.4:30:0.2' };
+  // Fuego: soplido grave con chasquidos.
+  if (name === 'fx-fuego') return { expr: '((random(1)*2-1)*0.25+(random(2)*2-1)*gt(random(3),0.995)*0.8)*min(1,t/0.4)*min(1,(4-t)/0.6)', filter: 'lowpass=f=1800,highpass=f=60' };
+  // Rayos: chasquidos eléctricos y trueno que retumba.
+  if (name === 'fx-rayo') return { expr: '(random(1)*2-1)*(exp(-25*mod(t,0.6))*0.7+exp(-1.5*t)*0.35)', filter: 'lowpass=f=2500,aecho=0.8:0.7:120|260:0.4|0.3' };
   if (name === 'clic') return { expr: '(sin(2*PI*1800*t)*0.6+sin(2*PI*2600*t)*0.3)*exp(-38*t)+(random(1)*2-1)*exp(-120*t)*0.4', filter: 'highpass=f=300,aecho=0.6:0.4:30:0.2' };
   // Música deportiva breve: golpe de metales con timbal.
   const stab = [N.D3, N.A3, N.D4, N.F4].map(n => '(' + tone(note(n), [1, 0.6, 0.4, 0.25, 0.15]) + ')').join('+');
@@ -234,6 +255,8 @@ function catalog() {
 
 /** Sonido de cada efecto de foto y cuánto dura (los de dibujo acompañan todo el trazo). */
 const EFFECT_SOUNDS = { lapiz: 'fx-lapiz', pintura: 'fx-colores', pegatina: 'fx-tijera', foco: 'fx-foco', marcador: 'fx-plumon', periodico: 'fx-papel',
-  polaroid: 'fx-camara', cromo: 'fx-carta', var: 'fx-tv', sale: 'fx-salida', duotono: 'whoosh', pelicula: 'fx-proyector', tinta: 'fx-gotas', mosaico: 'fx-fichas', impacto: 'impacto' };
+  polaroid: 'fx-camara', cromo: 'fx-carta', var: 'fx-tv', sale: 'fx-salida', duotono: 'whoosh', pelicula: 'fx-proyector', tinta: 'fx-gotas', mosaico: 'fx-fichas', impacto: 'impacto',
+  cabezon: 'fx-cabezon', anime: 'fx-anime', misterio: 'fx-misterio', comic: 'fx-comic', popart: 'fx-fichas', acuarela: 'fx-gotas', boceto: 'fx-lapiz',
+  confeti: 'fx-confeti', fuego: 'fx-fuego', rayos: 'fx-rayo' };
 
 module.exports = { EFFECT_SOUNDS, ensure, fileFor, sting, stingFile, stingExpression, catalog, musicExpression, soundGraph, MUSIC, SOUNDS, libraryDir };

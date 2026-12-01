@@ -42,7 +42,15 @@
     ['Llamativos', [['pegatina', '✂️ Pegatina recortada'], ['foco', '🔦 Foco de estadio'], ['marcador', '⭕ Marcador de análisis'], ['periodico', '📰 Recorte de periódico'],
       ['polaroid', '📸 Polaroid que se revela'], ['cromo', '🃏 Cromo de álbum'], ['var', '📺 Repetición VAR'], ['sale', '🧍 Sale del marco (3D)'],
       ['duotono', '🎨 Duotono del club'], ['pelicula', '🎞️ Película antigua'], ['tinta', '🖋️ Tinta que se expande'], ['mosaico', '🧩 Mosaico que se arma'],
-      ['profundidad', 'Profundidad 2.5D'], ['destacado', 'Jugador destacado'], ['impacto', '💥 Impacto']]]];
+      ['profundidad', 'Profundidad 2.5D'], ['destacado', 'Jugador destacado'], ['impacto', '💥 Impacto']]],
+    ['Divertidos', [['cabezon', '🎈 Cabezón'], ['habla', '🗣️ Cabeza que habla'], ['anime', '✨ Anime (emoción)'], ['misterio', '❓ Silueta misteriosa']]],
+    ['Estilos', [['comic', '💬 Cómic'], ['popart', '🟨 Pop art'], ['acuarela', '🎨 Acuarela'], ['boceto', '✏️ Boceto']]],
+    ['Animados', [['confeti', '🎉 Confeti'], ['fuego', '🔥 Fuego'], ['rayos', '⚡ Rayos']]]];
+  // Alternativas cuando no hay la foto exacta (lo que devuelve «🔄 Otra»).
+  const KIND_LABELS = { datos: '📊 Dato', versus: '⚔️ Versus', fecha: '📅 Fecha y lugar', mapa: '🗺️ Mapa', pizarra: '📋 Pizarra táctica', cita: '💬 Cita', marcador: '📺 Marcador',
+    trayectoria: '🛤️ Trayectoria', comparativa: '📈 Comparativa', vitrina: '🏆 Vitrina', carta: '🃏 Carta del jugador', camiseta: '👕 Camiseta', misterio: '❓ Silueta misteriosa',
+    'foto:cabezon': '🎈 Cabezón', 'foto:anime': '✨ Anime', 'foto:habla': '🗣️ Cabeza que habla' };
+  const EMOTIONS = [['sorpresa', '😮 Sorpresa'], ['feliz', '😄 Feliz'], ['triste', '😢 Triste'], ['enojado', '😠 Enojado'], ['duda', '🤔 Duda'], ['amor', '😍 Amor']];
   const EFFECTS = EFFECT_GROUPS.flatMap(([, list]) => list);
   const SOFT = ['in', 'out', 'pan', 'pan-r'], DRAWN = ['lapiz', 'pintura'];
   const FANCY = EFFECTS.map(([k]) => k).filter(k => !SOFT.includes(k));
@@ -227,6 +235,7 @@
       btn('wv-mute', b.mute ? '🔇 Sin sonido' : '🔊 Con sonido', 'secondary', 'title="Sonido del efecto (lápiz rayando, tijera, cámara…)"') + '</div>' : '';
     return '<div class="rv-blkbar"><span class="rv-pgs">' + thumbs + '</span>' +
       '<select id="wv-effect" title="Efecto">' + EFFECT_GROUPS.map(([g, list]) => '<optgroup label="' + g + '">' + list.map(([k, t]) => '<option value="' + k + '"' + (b.effect === k ? ' selected' : '') + '>' + t + '</option>').join('') + '</optgroup>').join('') + '</select>' +
+      (b.effect === 'anime' ? '<select id="wv-emotion" title="Emoción">' + EMOTIONS.map(([k, t]) => '<option value="' + k + '"' + ((b.emotion || 'sorpresa') === k ? ' selected' : '') + '>' + t + '</option>').join('') + '</select>' : '') +
       (b.effect === 'duotono' ? '<label class="rv-duo" title="Colores del club">🎨 <input type="color" id="wv-duo1" value="' + esc(b.duo1 || '#0a1c5a') + '"><input type="color" id="wv-duo2" value="' + esc(b.duo2 || '#f5c83c') + '"></label>' : '') +
       ((DRAWN.includes(b.effect) && len < 4) ? '<span class="warn" title="El dibujo se ve mejor con 4 s o más">✏️ alárgala a 4 s</span>' : '') +
       btn('wv-crop', '✂ Recortar', 'secondary', 'title="Recorta a mano"') +
@@ -275,7 +284,20 @@
     return saveLayouts(p, list, '🖼 Imagen puesta en ' + dec(t));
   }
 
-  function saveLayouts(p, list, label) { return save(p, { layouts: clean(list) }, label); }
+  /** Voz del tramo (0-9, 12 por segundo) para que la «cabeza que habla» mueva la boca con lo que dices. */
+  function voiceOf(p, start, end) {
+    const peaks = W.peaks[p.take?.id], d = p.take?.duration;
+    if (!peaks?.length || !d) return '';
+    let out = '';
+    for (let t = start; t < end && out.length < 1500; t += 1 / 12) {
+      const a = Math.floor(t / d * peaks.length), b = Math.max(a + 1, Math.floor((t + 1 / 12) / d * peaks.length));
+      out += Math.min(9, Math.round(Math.max(0, ...peaks.slice(a, b)) * 12));
+    }
+    return out;
+  }
+  function saveLayouts(p, list, label) {
+    return save(p, { layouts: clean(list.map(l => l.effect === 'habla' ? { ...l, voice: voiceOf(p, l.start, l.end) || l.voice } : l)) }, label);
+  }
 
   function refresh() {
     const host = document.getElementById('rv-wave');
@@ -337,7 +359,8 @@
   const EFFECT_CLASS = { in: 'fx-in', out: 'fx-out', pan: 'fx-pan', 'pan-r': 'fx-panr', lapiz: 'fx-lapiz', pintura: 'fx-pintura', profundidad: 'fx-in', destacado: 'fx-destacado', impacto: 'fx-impacto',
     tinta: 'fx-pintura', pelicula: 'fx-lapiz', duotono: 'fx-in', foco: 'fx-destacado', var: 'fx-impacto' };
   const FX_SOUND = { lapiz: 'fx-lapiz', pintura: 'fx-colores', pegatina: 'fx-tijera', foco: 'fx-foco', marcador: 'fx-plumon', periodico: 'fx-papel', polaroid: 'fx-camara',
-    cromo: 'fx-carta', var: 'fx-tv', sale: 'fx-salida', duotono: 'whoosh', pelicula: 'fx-proyector', tinta: 'fx-gotas', mosaico: 'fx-fichas', impacto: 'impacto' };
+    cromo: 'fx-carta', var: 'fx-tv', sale: 'fx-salida', duotono: 'whoosh', pelicula: 'fx-proyector', tinta: 'fx-gotas', mosaico: 'fx-fichas', impacto: 'impacto',
+    cabezon: 'fx-cabezon', anime: 'fx-anime', misterio: 'fx-misterio', comic: 'fx-comic', popart: 'fx-fichas', acuarela: 'fx-gotas', boceto: 'fx-lapiz', confeti: 'fx-confeti', fuego: 'fx-fuego', rayos: 'fx-rayo' };
   W.sfx = W.sfx || {};
   function playEffectSound(p, seg, t, v) {
     const name = FX_SOUND[seg.effect];
@@ -359,7 +382,7 @@
   }
   /** Efecto real (clip del motor) para la vista en vivo: se pide una vez por foto/efecto/duración. */
   W.anim = W.anim || {};
-  const animKey = (p, seg, image) => [p.id, seg.start.toFixed(2), seg.end.toFixed(2), seg.effect, seg.imageId, JSON.stringify(seg.crop || image.crop || null), seg.duo1 || '', seg.duo2 || ''].join('|');
+  const animKey = (p, seg, image) => [p.id, seg.start.toFixed(2), seg.end.toFixed(2), seg.effect, seg.imageId, JSON.stringify(seg.crop || image.crop || null), seg.duo1 || '', seg.duo2 || '', seg.emotion || '', seg.effect === 'habla' ? (seg.voice || '').length : ''].join('|');
   function wantAnim(p, seg, image) {
     if (!FANCY.includes(seg.effect) || isClip(image)) return null;
     const key = animKey(p, seg, image);
@@ -608,10 +631,10 @@
     if (drag.kind !== 'new' || drag.moved) refresh();
   });
   document.addEventListener('change', e => {
-    if (!['wv-effect', 'wv-intensity', 'wv-duo1', 'wv-duo2'].includes(e.target?.id) || !part()) return;
+    if (!['wv-effect', 'wv-intensity', 'wv-duo1', 'wv-duo2', 'wv-emotion'].includes(e.target?.id) || !part()) return;
     const p = part(), b = pickedBlock(p);
     if (!b) return;
-    const key = { 'wv-effect': 'effect', 'wv-intensity': 'intensity', 'wv-duo1': 'duo1', 'wv-duo2': 'duo2' }[e.target.id];
+    const key = { 'wv-effect': 'effect', 'wv-intensity': 'intensity', 'wv-duo1': 'duo1', 'wv-duo2': 'duo2', 'wv-emotion': 'emotion' }[e.target.id];
     saveLayouts(p, (p.layouts || []).map(l => Math.abs(l.start - b.start) < 0.01 ? { ...l, [key]: e.target.value, source: 'manual' } : l), key === 'effect' ? 'Efecto: ' + (EFFECTS.find(([k]) => k === e.target.value)?.[1] || e.target.value) : key === 'intensity' ? 'Intensidad: ' + e.target.value : 'Colores del duotono');
   });
   document.addEventListener('change', e => {
@@ -750,7 +773,7 @@
       try {
         const r = await api.call('images.other', { id: S.project.id, sectionId: p.id, autoId: b.autoId });
         S.project = r.project; W.seg = null; onChange(); refresh();
-        return api.toast('🔄 Foto cambiada');
+        return api.toast(r.kind ? '🔄 Ahora: ' + (KIND_LABELS[r.kind] || r.kind) : '🔄 Foto cambiada');
       } catch (error) { target.disabled = false; target.textContent = '🔄 Otra'; return api.toast(error.message, true); }
     }
     if (action === 'wv-mute') return saveLayouts(p, (p.layouts || []).map(l => Math.abs(l.start - b.start) < 0.01 ? { ...l, mute: !b.mute } : l), b.mute ? '🔊 Efecto con sonido' : '🔇 Efecto sin sonido');
@@ -843,5 +866,5 @@
     if (v.paused) { W.playSel = false; W.stopAt = null; v.play().catch(() => {}); } else v.pause();
   });
 
-  window.DirectWave = { bottom, trayHtml: (p, state) => { if (state) S = state; return trayHtml(p); }, deleteCut, tryCut, html, mount, refresh, handles, click, setBlockTime, state: W };
+  window.DirectWave = { bottom, trayHtml: (p, state) => { if (state) S = state; return trayHtml(p); }, deleteCut, tryCut, html, mount, refresh, handles, click, setBlockTime, saveLayouts, state: W };
 })();

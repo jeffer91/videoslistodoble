@@ -17,11 +17,18 @@ const sharp = require('sharp');
 // Efectos que hace el motor (los suaves —acercar, alejar, paneo— los hace FFmpeg directamente).
 const DRAWN = ['lapiz', 'pintura'];
 const FANCY = ['pegatina', 'foco', 'marcador', 'periodico', 'polaroid', 'cromo', 'var', 'sale', 'duotono', 'pelicula', 'tinta', 'mosaico'];
-const ANIMATED = new Set([...DRAWN, 'profundidad', 'destacado', 'impacto', ...FANCY]);
+// Divertidos (cuando no hay la foto exacta), estilos de dibujo y animaciones encima: todo OpenCV, 0 MB extra.
+const FUN = ['cabezon', 'habla', 'anime', 'misterio'];
+const STYLE = ['comic', 'popart', 'acuarela', 'boceto'];
+const OVERLAY = ['confeti', 'fuego', 'rayos'];
+const EMOTIONS = ['feliz', 'triste', 'enojado', 'sorpresa', 'duda', 'amor'];
+const ANIMATED = new Set([...DRAWN, 'profundidad', 'destacado', 'impacto', ...FANCY, ...FUN, ...STYLE, ...OVERLAY]);
 // Los que necesitan separar al jugador del fondo (modelo de recorte).
-const SUBJECT = new Set(['profundidad', 'destacado', 'pegatina', 'foco', 'marcador', 'var', 'sale']);
+const SUBJECT = new Set(['profundidad', 'destacado', 'pegatina', 'foco', 'marcador', 'var', 'sale', ...FUN, 'rayos']);
 /** Opciones propias de un tramo (p. ej. los colores del duotono). */
-const optionsOf = layout => layout?.effect === 'duotono' ? { duo1: layout.duo1 || '#0a1c5a', duo2: layout.duo2 || '#f5c83c' } : {};
+const optionsOf = layout => layout?.effect === 'duotono' ? { duo1: layout.duo1 || '#0a1c5a', duo2: layout.duo2 || '#f5c83c' }
+  : layout?.effect === 'anime' ? { emotion: EMOTIONS.includes(layout.emotion) ? layout.emotion : 'sorpresa' }
+  : layout?.effect === 'habla' && layout.voice ? { voice: String(layout.voice) } : {};
 const VERSION = 2; // 2: lápiz realista y lápices de colores
 const cacheDir = root => path.join(root, 'Recursos', 'Directos', 'Animadas');
 
@@ -103,4 +110,4 @@ async function prepareProject(root, project, imageFile, runtime, { signal, send 
   return { generated: jobs.length - failed, failed };
 }
 
-module.exports = { ANIMATED, FANCY, DRAWN, SUBJECT, optionsOf, animate, cached, prepareProject, clipSeconds };
+module.exports = { ANIMATED, FANCY, FUN, STYLE, OVERLAY, EMOTIONS, DRAWN, SUBJECT, optionsOf, animate, cached, prepareProject, clipSeconds };

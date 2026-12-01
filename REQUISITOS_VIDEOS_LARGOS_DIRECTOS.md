@@ -264,3 +264,11 @@ npm run test:direct    # Electron con cámara y micrófono simulados (incluye su
 - «🔄 Otra»: siguiente candidata guardada, mismo tiempo.
 - El teleprompter registra `[segundo, palabra]` cada 0,5 s en la toma (`take.prompter`).
 - `scripts/check-image-sources.cjs` comprueba los buscadores reales en CI (informativo).
+
+## Alternativas cuando no hay foto (v0.32)
+
+- `backend/image-cards.cjs`: tarjetas SVG→PNG 1920×1080 (datos, versus, fecha, mapa, pizarra, cita, marcador, trayectoria, comparativa, vitrina, carta, camiseta, misterio). Mapa con `assets/mapa-mundo.json` (Natural Earth, dominio público, 60 KB).
+- Escudo (P154), bandera (P41) y retrato (P18) de Wikidata/Commons bajo demanda, en `Recursos/Directos/Escudos`. Lugares con coordenadas (P625) y país (P299).
+- Orden automático según la frase (marcador, cifras, trofeos, rival, cita, táctica, lugar, año, trayectoria; luego cabezón/anime/habla si hay foto del jugador; carta, camiseta, silueta). «🔄 Otra» recorre la lista.
+- Efectos del motor nuevos (OpenCV, sin modelos): cabezon, habla (voz 0-9 a 12/s en `layout.voice`), anime (`layout.emotion`), misterio, comic, popart, acuarela, boceto, confeti, fuego, rayos. Cara con el detector Haar que trae OpenCV.
+- Sonidos sintetizados para cada efecto nuevo.

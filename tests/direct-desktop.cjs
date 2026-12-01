@@ -442,10 +442,20 @@ async function run() {
       await page.locator('[data-dl="rv-smart"]').click();
       await page.waitForTimeout(300);
       await page.waitForFunction(() => !document.querySelector('[data-dl="rv-smart"][disabled]'), null, { timeout: 90000 });
-      const got = await page.evaluate(() => ({ n: (window.DirectLong.state.project.sections[1].layouts || []).filter(l => l.autoId).length, toast: [...document.querySelectorAll('.toast, [role=status], .dl-toast')].map(e => e.textContent).join(' | '), lay: window.DirectLong.state.project.sections[1].layouts.map(l => [l.start, l.end, l.layout, !!l.imageId]), dur: window.DirectLong.state.project.sections[1].take?.duration }));
+      const probe = () => page.evaluate(() => ({ n: (window.DirectLong.state.project.sections[1].layouts || []).filter(l => l.autoId).length, toast: [...document.querySelectorAll('.toast, [role=status], .dl-toast')].map(e => e.textContent).join(' | '), lay: window.DirectLong.state.project.sections[1].layouts.map(l => [l.start, l.end, l.layout, !!l.imageId]), dur: window.DirectLong.state.project.sections[1].take?.duration }));
+      let got = await probe();
+      assert.equal((await layOf()).filter(l => l.imageId && !l.autoId).length, manual, 'Las fotos que pusiste tú se respetan');
+      if (!got.n) {
+        // Toma corta y llena de fotos tuyas: no queda hueco. Se quitan y se vuelve a buscar.
+        await page.evaluate(async () => { const S = window.DirectLong.state, p = S.project.sections[1]; await window.DirectWave.saveLayouts(p, []); });
+        await page.waitForFunction(() => !(window.DirectLong.state.project.sections[1].layouts || []).length);
+        await page.locator('[data-dl="rv-smart"]').click();
+        await page.waitForTimeout(300);
+        await page.waitForFunction(() => !document.querySelector('[data-dl="rv-smart"][disabled]'), null, { timeout: 90000 });
+        got = await probe();
+      }
       assert.ok(got.n >= 1, 'La búsqueda inteligente puso fotos: ' + JSON.stringify(got));
       const autos = (await layOf()).filter(l => l.autoId);
-      assert.equal((await layOf()).filter(l => l.imageId && !l.autoId).length, manual, 'Las fotos que pusiste tú se respetan');
       await page.evaluate(start => { const W = window.DirectWave; W.state.blk[window.DirectLong.state.project.sections[1].id] = start; W.refresh(); }, autos[0].start);
       const old = autos[0].imageId;
       await page.locator('#rv-wave .rv-blkbar [data-dl="wv-other"]').click();

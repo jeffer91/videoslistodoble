@@ -142,6 +142,12 @@ Este apartado sirve para documentales, historias y análisis de varios minutos g
      - **Variado**: composición según la forma de la foto, lado al azar y efecto que rota.
      - **🔄 Otra** en cada foto puesta sola: cambia la foto sin mover su tiempo. Las fotos que pusiste tú se respetan.
      - El teleprompter guarda qué palabra leías en cada momento de la grabación.
+   - **Cuando no hay la foto exacta (v0.32)**: la búsqueda inteligente pone otra cosa en vez de dejar el hueco, en un orden que sigue a la frase. Todo es ligero, sin modelos ni descargas grandes.
+     - **Tarjetas propias** (1920×1080): dato, comparativa, marcador de TV, vitrina de trofeos, versus, cita, pizarra táctica, mapa (países en 60 KB), fecha y lugar, trayectoria, carta del jugador, camiseta y silueta misteriosa.
+     - **Escudos, banderas y retratos** se bajan al momento desde Wikimedia, solo los que hacen falta, y quedan en caché.
+     - **El jugador con gracia** cuando ya hay una foto suya: 🎈 cabezón que rebota, 🗣️ cabeza que habla con tu voz, ✨ símbolos de anime según la emoción (feliz, triste, enojado, sorpresa, duda, amor) y ❓ silueta que se revela.
+     - **Estilos nuevos**: cómic, pop art, acuarela y boceto. **Animados**: confeti, fuego y rayos. La frase los pide sola: campeón → confeti, racha → fuego, polémica → rayos.
+     - **🔄 Otra** recorre las alternativas cuando ya no quedan fotos (dice cuál puso).
    - **Imágenes y Extras sin cortes a la vista (v0.30.2)**: los cortes de Limpiar ya no se dibujan ahí. La onda, la pista de fotos y el reloj muestran solo lo que queda en el video, sin huecos.
    - **Efectos de foto (v0.30)**
      - **Lápiz dibujando**: un lápiz de grafito grande y realista (madera, virola, goma y sombra) traza el contorno, sombrea y al final aparece el color.

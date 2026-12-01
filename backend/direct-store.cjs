@@ -22,7 +22,9 @@ const CORNERS = ['tl', 'tr', 'bl', 'br'];
 const SIDES = ['left', 'right'];
 // Movimiento de cada imagen (nunca quieta): simples con FFmpeg y animados con el motor de Shorts.
 const EFFECTS = ['in', 'out', 'pan', 'pan-r', 'lapiz', 'pintura', 'profundidad', 'destacado', 'impacto',
-  'pegatina', 'foco', 'marcador', 'periodico', 'polaroid', 'cromo', 'var', 'sale', 'duotono', 'pelicula', 'tinta', 'mosaico'];
+  'pegatina', 'foco', 'marcador', 'periodico', 'polaroid', 'cromo', 'var', 'sale', 'duotono', 'pelicula', 'tinta', 'mosaico',
+  'cabezon', 'habla', 'anime', 'misterio', 'comic', 'popart', 'acuarela', 'boceto', 'confeti', 'fuego', 'rayos'];
+const EMOTIONS = ['feliz', 'triste', 'enojado', 'sorpresa', 'duda', 'amor'];
 const HEX = v => /^#[0-9a-f]{6}$/i.test(String(v || '')) ? String(v).toLowerCase() : null;
 const BACKGROUNDS = ['estadio', 'tunel', 'cesped', 'luces', 'grafico', 'movimiento'];
 const TRANSITION_STYLES = ['auto', ...BACKGROUNDS];
@@ -320,7 +322,8 @@ function normalizeLayouts(list, duration) {
     zoom: item.zoom === false ? false : true, source: item.source === 'auto' ? 'auto' : 'manual', reason: text(item.reason, 160),
     effect: pick(item.effect, EFFECTS, 'in'), punch: clamp(item.punch, 1, 1.5, 1),
     crop: cleanCrop(item.crop), intensity: pick(item.intensity, INTENSITIES, 'normal'), ...(store.safeId(item.autoId) ? { autoId: item.autoId } : {}),
-    ...(HEX(item.duo1) ? { duo1: HEX(item.duo1) } : {}), ...(HEX(item.duo2) ? { duo2: HEX(item.duo2) } : {}), ...(item.mute === true ? { mute: true } : {})
+    ...(HEX(item.duo1) ? { duo1: HEX(item.duo1) } : {}), ...(HEX(item.duo2) ? { duo2: HEX(item.duo2) } : {}), ...(item.mute === true ? { mute: true } : {}),
+    ...(EMOTIONS.includes(item.emotion) ? { emotion: item.emotion } : {}), ...(/^[0-9]{1,1500}$/.test(String(item.voice || '')) ? { voice: String(item.voice) } : {})
   })).filter(item => item.end - item.start >= FRAME * 15).sort((a, b) => a.start - b.start);
   for (let i = 1; i < items.length; i++) if (items[i].start < items[i - 1].end) items[i].start = items[i - 1].end;
   return items.filter(item => item.end - item.start >= FRAME * 15);

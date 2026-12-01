@@ -217,23 +217,24 @@ const ENGINE_PY = process.env.RECORDS_PYTHON || (process.platform === 'win32' ? 
 const HAS_ENGINE = require('node:child_process').spawnSync(ENGINE_PY, ['-c', 'import cv2, numpy'], { encoding: 'utf8' }).status === 0;
 const WORKER = path.join(__dirname, '..', 'animation', 'worker.py');
 
-test('los 12 efectos nuevos y los lápices de colores crean su clip (y cambian con el tiempo)', { skip: !HAS_ENGINE && 'Sin Python + OpenCV', timeout: 600000 }, async () => {
+test('los efectos del motor (llamativos, divertidos, estilos, animados) y los lápices de colores crean su clip (y cambian con el tiempo)', { skip: !HAS_ENGINE && 'Sin Python + OpenCV', timeout: 600000 }, async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fx-'));
   try {
     const photo = path.join(dir, 'foto.png');
     await sharp({ create: { width: 640, height: 480, channels: 3, background: '#2f8a3c' } })
       .composite([{ input: Buffer.from('<svg width="640" height="480"><rect width="640" height="200" fill="#6fa8e0"/><circle cx="320" cy="150" r="60" fill="#d9a27a"/><rect x="250" y="210" width="140" height="230" fill="#d22"/></svg>') }]).png().toFile(photo);
-    const styles = ['pegatina', 'foco', 'marcador', 'periodico', 'polaroid', 'cromo', 'var', 'sale', 'duotono', 'pelicula', 'tinta', 'mosaico', 'colores'];
+    const styles = ['pegatina', 'foco', 'marcador', 'periodico', 'polaroid', 'cromo', 'var', 'sale', 'duotono', 'pelicula', 'tinta', 'mosaico', 'colores',
+      'cabezon', 'habla', 'anime', 'misterio', 'comic', 'popart', 'acuarela', 'boceto', 'confeti', 'fuego', 'rayos'];
     for (const style of styles) {
       const out = path.join(dir, style + '.mp4');
-      await media.command(ENGINE_PY, [WORKER, photo, out, style, '2', media.toolPath('ffmpeg'), JSON.stringify({ focus: [0.5, 0.4], duo1: '#112244', duo2: '#ffcc00' })]);
+      await media.command(ENGINE_PY, [WORKER, photo, out, style, '2', media.toolPath('ffmpeg'), JSON.stringify({ focus: [0.5, 0.4], duo1: '#112244', duo2: '#ffcc00', emotion: 'feliz', voice: '0369963036999630' })]);
       const info = await media.probe(out);
       assert.ok(info.duration >= 1.8, style + ' dura ' + info.duration);
       // El primer y el último fotograma son distintos: hay animación.
       const grab = async at => (await sharp(await frameAt(out, at, dir)).resize(32, 24).raw().toBuffer());
       const a = await grab(0.05), b = await grab(info.duration - 0.1);
       const diff = a.reduce((n, v, i) => n + Math.abs(v - b[i]), 0) / a.length;
-      assert.ok(diff > 4, style + ' cambia (' + diff.toFixed(1) + ')');
+      assert.ok(diff > (style === 'habla' ? 1.2 : 4), style + ' cambia (' + diff.toFixed(1) + ')');
     }
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });

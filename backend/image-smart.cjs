@@ -13,6 +13,7 @@ const intel = require('./direct-intel.cjs');
 const auto = require('./direct-auto.cjs');
 const sources = require('./image-sources.cjs');
 const ctx = require('./image-context.cjs');
+const cards = require('./image-cards.cjs');
 
 const SOFT = ['in', 'out', 'pan', 'pan-r'];
 const FANCY = ['pegatina', 'foco', 'marcador', 'periodico', 'polaroid', 'cromo', 'var', 'sale', 'duotono', 'pelicula', 'tinta', 'mosaico', 'lapiz', 'pintura', 'profundidad', 'destacado', 'impacto'];
@@ -20,6 +21,92 @@ const DRAWN = ['lapiz', 'pintura'];
 const BAD_WORDS = /\b(logo|escudo|crest|badge|vector|clipart|icon|icono|png ?transparent|silhouette|cartoon|drawing|dibujo|fifa ?\d{2}|efootball|pes ?20\d\d|wallpaper ?hd ?4k ?free)\b/i;
 const norm = s => Layout.normalize(String(s || '').replace(/[_\-./]+/g, ' ')).replace(/\s+/g, ' ');
 const words = s => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').split(/[^a-z0-9ñ]+/).filter(Boolean);
+
+// ── Cuando no hay la foto exacta ────────────────────────────────────────────
+const momentOf = item => ({ who: item.who, year: item.year, club: item.club, clubId: item.clubId, events: item.events || [], sentence: item.sentence || '', places: item.places || [], personId: item.personId, rival: item.rival });
+
+/** Rival nombrado en la frase (otro jugador o club distinto del protagonista). */
+function rivalIn(m) {
+  const own = [m.who, m.club].filter(Boolean).map(x => Layout.normalize(x));
+  return intel.entities(m.sentence || '').map(e => e.name).find(n => !own.some(o => o.includes(Layout.normalize(n)) || Layout.normalize(n).includes(o.split(' ').at(-1)))) || null;
+}
+
+/** Foto ya conseguida del jugador (para cabezón, anime o cabeza que habla) o su retrato de Wikimedia. */
+async function personPhoto(deps, m, people) {
+  const { root, directStore, id } = deps;
+  const project = directStore.read(root, id);
+  const sur = Layout.normalize(m.who || '').split(' ').at(-1);
+  const own = project.images.filter(i => i.source?.provider !== 'tarjeta' && sur && Layout.normalize([i.name, i.source?.query].join(' ')).includes(sur)).at(-1);
+  if (own) return own;
+  const person = Object.values(people || {}).find(p => p.name === m.who) || (m.personId ? { id: m.personId } : null);
+  if (!person?.id) return null;
+  const file = await ctx.entityImage(root, person.id, ['P18'], { fetcher: deps.fetcher, width: 1400 });
+  if (!file) return null;
+  const saved = await directStore.saveImage(root, id, require('node:fs').readFileSync(file), { name: (m.who + ' · retrato').slice(0, 120),
+    source: { provider: 'commons', title: m.who, pageUrl: 'https://www.wikidata.org/wiki/' + person.id, url: '', license: 'Sin verificar', attribution: '', query: m.who } });
+  return saved.image;
+}
+
+/** ¿Hay con qué hacer cabezón/anime? (foto del jugador ya bajada o retrato en Wikidata), sin descargar nada. */
+function canPerson(deps, m, people) {
+  const sur = Layout.normalize(m.who || '').split(' ').at(-1);
+  if (!sur) return false;
+  const project = deps.directStore.read(deps.root, deps.id);
+  if (project.images.some(i => i.source?.provider !== 'tarjeta' && Layout.normalize([i.name, i.source?.query].join(' ')).includes(sur))) return true;
+  return !!Object.values(people || {}).find(p => p.name === m.who)?.image;
+}
+
+/** Datos y archivos (escudo, bandera, retrato, lugar) para una tarjeta. */
+async function cardData(deps, kind, m, people) {
+  const { root, fetcher } = deps;
+  const person = Object.values(people || {}).find(p => p.name === m.who) || null;
+  const d = { ...m, birth: person?.birth, height: person?.height, teams: person?.teams || [], rival: m.rival || rivalIn(m) };
+  const need = k => ({ crest: ['carta', 'trayectoria', 'camiseta', 'marcador', 'versus'], portrait: ['carta', 'cita', 'versus'], flag: ['carta'], place: ['mapa', 'fecha'] })[k].includes(kind);
+  const clubId = m.clubId || person?.teams?.find(t => t.name === m.club)?.id;
+  if (need('crest') && clubId) d.crestFile = await ctx.entityImage(root, clubId, ['P154'], { fetcher }).catch(() => null);
+  if (need('portrait') && person?.image) d.portraitFile = await ctx.entityImage(root, person.id, ['P18'], { fetcher, width: 900 }).catch(() => null);
+  if (need('flag') && person?.country) d.flagFile = await ctx.entityImage(root, person.country, ['P41'], { fetcher, width: 300 }).catch(() => null);
+  if (need('place') && m.places?.length) d.place = await ctx.placeOf(root, m.places[0], { fetcher }).catch(() => null);
+  if (kind === 'versus' && d.rival) {
+    const r = await ctx.resolve(root, d.rival, { fetcher }).catch(() => null);
+    if (r) d.rivalFile = await ctx.entityImage(root, r.id, r.logo ? ['P154'] : ['P18', 'P154'], { fetcher, width: 600 }).catch(() => null);
+  }
+  return d;
+}
+
+/**
+ * Pone la alternativa `kind` de un momento: tarjeta dibujada o el jugador con efecto divertido.
+ * Devuelve { image, effect, emotion? } o null si no se puede (p. ej. no hay foto del jugador).
+ */
+async function makeAlternative(deps, kind, m, people) {
+  const { root, directStore, id } = deps;
+  if (kind.startsWith('foto:')) {
+    const image = await personPhoto(deps, m, people).catch(() => null);
+    if (!image) return null;
+    const effect = kind.slice(5);
+    return { image, effect, ...(effect === 'anime' ? { emotion: cards.emotionOf(m.sentence) || 'sorpresa' } : {}) };
+  }
+  const data = await cardData(deps, kind, m, people);
+  if (kind === 'mapa' && !data.place) return null;
+  if (kind === 'versus' && !data.rival) return null;
+  if (kind === 'comparativa' && cards.numbersIn(m.sentence).length < 2) return null;
+  if (kind === 'marcador' && !cards.scoreIn(m.sentence)) return null;
+  const buffer = await cards.render(kind, data);
+  const saved = await directStore.saveImage(root, id, buffer, { name: (cards.LABELS[kind] || kind).replace(/^\S+\s/, '') + ' · ' + (m.who || '').slice(0, 80),
+    source: { provider: 'tarjeta', kind, title: cards.LABELS[kind] || kind, license: 'Diseño propio', attribution: '', query: m.who || '' } });
+  const effect = { vitrina: 'confeti', versus: 'rayos', marcador: 'impacto', misterio: 'in' }[kind] || cards.overlayOf(m.sentence) || (kind === 'datos' && /r[eé]cord|hist[oó]ric/i.test(m.sentence) ? 'fuego' : Math.random() < 0.5 ? 'in' : 'out');
+  return { image: saved.image, effect };
+}
+
+/** Prueba las alternativas desde `from` hasta que una funcione. */
+async function firstAlternative(deps, list, from, m, people) {
+  for (let k = 0; k < list.length; k++) {
+    const i = (from + k) % list.length;
+    const got = await makeAlternative(deps, list[i], m, people).catch(() => null);
+    if (got) return { ...got, index: i };
+  }
+  return null;
+}
 
 /** Efecto que va variando: no repite los dos anteriores, uno llamativo cada ~3 fotos, nunca dos dibujos seguidos. */
 function nextEffect(before, rnd = Math.random) {
@@ -134,6 +221,12 @@ async function fillSection(deps, { id, groupKey, sectionId }) {
   const usedUrls = new Set(project.images.map(i => i.source?.url).filter(Boolean));
   const notes = [], placed = [];
   let effects = [];
+  const info = m => ({ start: m.start, end: m.end, query: m.query, sentence: m.sentence, who: m.who, year: m.year, club: m.club, clubId: m.clubId, events: m.events, places: m.places, personId: m.personId });
+  const addToPart = (partId, imageId) => {
+    const pr = directStore.read(root, id);
+    const sec = pr.sections.find(x => x.id === partId);
+    if (!sec.imageIds.includes(imageId)) { sec.imageIds.push(imageId); directStore.write(root, pr); }
+  };
   for (const [pi, part] of parts.entries()) {
     send({ stage: 'Buscando fotos · ' + (part.title || 'parte ' + (pi + 1)), percent: Math.round(100 * pi / parts.length) });
     // Pausas de la toma (para repartir el guion solo sobre lo hablado).
@@ -175,7 +268,23 @@ async function fillSection(deps, { id, groupKey, sectionId }) {
         } catch {}
       }
       const autoId = 'ai' + Math.random().toString(36).slice(2, 10);
-      if (!got) { notes.push('Sin foto para «' + m.query + '»'); autoList.push({ id: autoId, start: m.start, end: m.end, query: m.query, sentence: m.sentence, candidates: cands.slice(0, 10), imageId: null }); continue; }
+      if (!got) {
+        // Sin foto buena: tarjeta propia o el jugador con gracia, en orden según la frase.
+        const hasPerson = canPerson({ ...deps, id }, m, people);
+        const list = cards.alternatives({ ...m, rival: rivalIn(m) }, { hasPerson });
+        const alt = await firstAlternative({ ...deps, id, fetcher }, list, 0, m, people);
+        if (!alt) { notes.push('Sin foto para «' + m.query + '»'); autoList.push({ id: autoId, ...info(m), candidates: cands.slice(0, 10), imageId: null }); continue; }
+        const fam = Layout.familyOf(Layout.cropRatio(alt.image.width, alt.image.height, alt.image.crop));
+        const prevLayout = layouts.filter(l => l.imageId).at(-1)?.layout;
+        const layout = Layout.FAMILIES[fam].find(o => o !== prevLayout) || Layout.FAMILIES[fam][0];
+        effects.push(alt.effect);
+        layouts.push({ start: m.start, end: m.end, layout, side: Math.random() < 0.5 ? 'left' : 'right', corner: 'br', scale: 1, imageId: alt.image.id, effect: alt.effect, ...(alt.emotion ? { emotion: alt.emotion } : {}),
+          intensity: 'normal', source: 'auto', reason: m.sentence.slice(0, 150), autoId });
+        autoList.push({ id: autoId, ...info(m), imageId: alt.image.id, candidates: cands.slice(0, 10), alternatives: list, alt: alt.index });
+        placed.push({ part: part.id, query: m.query, start: m.start, engine: 'alternativa', kind: list[alt.index] });
+        addToPart(part.id, alt.image.id);
+        continue;
+      }
       known.add(got.d.hash); usedUrls.add(got.c.url);
       const saved = await directStore.saveImage(root, id, got.d.buffer, { name: (m.who + (m.year ? ' ' + m.year : '')).slice(0, 120),
         source: { provider: got.c.engine, title: got.c.title, pageUrl: got.c.page, url: got.c.url, license: 'Sin verificar', attribution: '', query: m.query, year: m.year, hash: got.d.hash } });
@@ -186,15 +295,17 @@ async function fillSection(deps, { id, groupKey, sectionId }) {
       const options = Layout.FAMILIES[fam];
       const prevLayout = layouts.filter(l => l.imageId).at(-1)?.layout;
       const layout = options.find(o => o !== prevLayout) || options[0];
-      const effect = nextEffect(effects);
+      // La frase manda a veces: fiesta → confeti, racha → fuego, polémica → rayos, emoción → anime.
+      const mood = cards.overlayOf(m.sentence), feel = cards.emotionOf(m.sentence);
+      const lastFx = effects.at(-1);
+      let effect = nextEffect(effects), emotion = null;
+      if (mood && lastFx !== mood && Math.random() < 0.6) effect = mood;
+      else if (feel && lastFx !== 'anime' && Math.random() < 0.35) { effect = 'anime'; emotion = feel; }
       effects.push(effect);
-      layouts.push({ start: m.start, end: m.end, layout, side: Math.random() < 0.5 ? 'left' : 'right', corner: 'br', scale: 1, imageId: image.id, effect, intensity: 'normal', source: 'auto', reason: m.sentence.slice(0, 150), autoId });
-      autoList.push({ id: autoId, start: m.start, end: m.end, query: m.query, sentence: m.sentence, who: m.who, year: m.year, imageId: image.id, candidates: cands.filter(c => c.url !== got.c.url).slice(0, 10) });
+      layouts.push({ start: m.start, end: m.end, layout, side: Math.random() < 0.5 ? 'left' : 'right', corner: 'br', scale: 1, imageId: image.id, effect, ...(emotion ? { emotion } : {}), intensity: 'normal', source: 'auto', reason: m.sentence.slice(0, 150), autoId });
+      autoList.push({ id: autoId, ...info(m), imageId: image.id, candidates: cands.filter(c => c.url !== got.c.url).slice(0, 10) });
       placed.push({ part: part.id, query: m.query, start: m.start, engine: got.c.engine, size: got.d.width + '×' + got.d.height });
-      project = directStore.read(root, id);
-      if (!project.sections.find(s => s.id === part.id).imageIds.includes(image.id)) {
-        const p = project.sections.find(s => s.id === part.id); p.imageIds.push(image.id); directStore.write(root, project);
-      }
+      addToPart(part.id, image.id);
     }
     directStore.updateSection(root, { id, sectionId: part.id, patch: { layouts } });
     directStore.setAutoImages(root, { id, sectionId: part.id, list: autoList });
@@ -212,6 +323,26 @@ async function another(deps, { id, sectionId, autoId }) {
   const item = (part?.autoImages || []).find(a => a.id === autoId);
   if (!item) throw Error('Esta foto no viene de la búsqueda inteligente');
   const known = new Set(project.images.map(i => i.source?.hash).filter(Boolean));
+  const swap = (imageId, effect, emotion) => {
+    const pr = directStore.read(root, id);
+    const sec = pr.sections.find(s => s.id === sectionId);
+    if (!sec.imageIds.includes(imageId)) { sec.imageIds.push(imageId); directStore.write(root, pr); }
+    const image = pr.images.find(i => i.id === imageId);
+    const fam = Layout.familyOf(Layout.cropRatio(image.width, image.height, image.crop));
+    const layouts = sec.layouts.map(l => l.autoId === autoId ? { ...l, imageId, crop: null, layout: Layout.familyOfLayout(l.layout) === fam ? l.layout : Layout.FAMILIES[fam][0],
+      ...(effect ? { effect } : {}), ...(emotion ? { emotion } : {}) } : l);
+    directStore.updateSection(root, { id, sectionId, patch: { layouts } });
+    item.imageId = imageId;
+    directStore.setAutoImages(root, { id, sectionId, list: directStore.read(root, id).sections.find(s => s.id === sectionId).autoImages.map(a => a.id === autoId ? item : a) });
+    return { project: directStore.read(root, id), image };
+  };
+  const who = item.who ? await ctx.resolve(root, item.who, { fetcher }).catch(() => null) : null;
+  const people = who ? { [Layout.normalize(who.name)]: who } : {};
+  // Ya va por alternativas (tarjetas, cabezón…): pasa a la siguiente.
+  if (Array.isArray(item.alternatives) && item.alt != null) {
+    const alt = await firstAlternative({ ...deps, id, fetcher }, item.alternatives, item.alt + 1, momentOf(item), people);
+    if (alt) { item.alt = alt.index; return { ...swap(alt.image.id, alt.effect, alt.emotion), kind: item.alternatives[alt.index] }; }
+  }
   while (item.candidates.length) {
     const c = item.candidates.shift();
     try {
@@ -233,8 +364,12 @@ async function another(deps, { id, sectionId, autoId }) {
       return { project: directStore.read(root, id), image: saved.image };
     } catch {}
   }
+  // Sin más fotos: tarjetas propias y el jugador con gracia.
+  item.alternatives = cards.alternatives({ ...momentOf(item), rival: rivalIn(momentOf(item)) }, { hasPerson: canPerson({ ...deps, id }, momentOf(item), people) });
+  const alt = await firstAlternative({ ...deps, id, fetcher }, item.alternatives, 0, momentOf(item), people);
+  if (alt) { item.alt = alt.index; return { ...swap(alt.image.id, alt.effect, alt.emotion), kind: item.alternatives[alt.index] }; }
   directStore.setAutoImages(root, { id, sectionId, list: part.autoImages.map(a => a.id === autoId ? item : a) });
   throw Error('No quedan más fotos para este momento: busca a mano o vuelve a buscar la sección');
 }
 
-module.exports = { fillSection, another, score, merge, dhash, distance, smartCrop, download, nextEffect };
+module.exports = { fillSection, another, makeAlternative, rivalIn, score, merge, dhash, distance, smartCrop, download, nextEffect };

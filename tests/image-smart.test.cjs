@@ -165,3 +165,82 @@ function window_ok(layout, img) {
   const fam = L.familyOf(L.cropRatio(img.width, img.height, img.crop));
   return L.FAMILIES[fam].includes(layout);
 }
+
+// ── Cuando no hay foto: tarjetas propias y el jugador con gracia ───────────────
+const cards = require('../backend/image-cards.cjs');
+
+test('tarjetas propias: todas se dibujan a 1920×1080 y el orden sigue a la frase', { timeout: 120000 }, async () => {
+  const base = { who: 'Lionel Messi', year: 2009, club: 'FC Barcelona', events: ['final'], birth: 1987, teams: [{ name: 'FC Barcelona', from: 2004, to: 2021 }, { name: 'Inter Miami', from: 2023 }],
+    place: { name: 'Roma', lat: 41.9, lon: 12.5, iso: '380' }, places: ['Roma'], rival: 'Manchester United', sentence: 'Messi ganó 2-0 con 672 goles y cuatro Champions' };
+  for (const k of cards.KINDS) {
+    const meta = await sharp(await cards.render(k, base)).metadata();
+    assert.deepEqual([meta.width, meta.height], [1920, 1080], k);
+  }
+  assert.deepEqual(cards.numbersIn('Marcó 672 goles en 778 partidos y ganó ocho Balones de Oro').map(x => x.n), [672, 778, 8]);
+  assert.deepEqual(cards.scoreIn('Ganaron 3-1 la final'), [3, 1]);
+  assert.equal(cards.scoreIn('La temporada 2008-2009'), null);
+  assert.equal(cards.emotionOf('Messi lloró tras perder la final'), 'triste');
+  assert.equal(cards.emotionOf('Lo expulsaron con roja directa'), 'enojado');
+  assert.equal(cards.overlayOf('Levantó la copa como campeón'), 'confeti');
+  assert.equal(cards.overlayOf('Una racha imparable'), 'fuego');
+  assert.equal(cards.alternatives({ sentence: 'Ganaron 3-1 la final', year: 2009 })[0], 'marcador');
+  assert.equal(cards.alternatives({ sentence: 'Marcó 672 goles en 778 partidos' })[0], 'comparativa');
+  assert.equal(cards.alternatives({ sentence: 'Messi lloró al perder', year: 2014 }, { hasPerson: true }).find(k => k.startsWith('foto:')), 'foto:anime', 'Con emoción, primero el anime');
+  assert.ok(cards.alternatives({ sentence: 'Un día cualquiera' }).includes('misterio'), 'Siempre hay algo que poner');
+  assert.ok(!cards.alternatives({ sentence: 'Un día cualquiera' }).some(k => k.startsWith('foto:')), 'Sin foto del jugador, no hay cabezón');
+});
+
+test('sin fotos en internet: pone tarjetas o el jugador con gracia y «🔄 Otra» recorre las alternativas', { timeout: 180000 }, async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'alt-'));
+  store.ensureRoot(root);
+  let s;
+  try {
+    s = await server([
+      [/wbsearchentities.*search=Roma/, () => ({ type: 'application/json', body: JSON.stringify({ search: [{ id: 'Q220', label: 'Roma', description: 'capital de Italia' }] }) })],
+      [/wbgetentities.*ids=Q220/, () => ({ type: 'application/json', body: JSON.stringify({ entities: { Q220: { labels: { es: { value: 'Roma' } }, claims: { P625: [{ mainsnak: { datavalue: { value: { latitude: 41.9, longitude: 12.5 } } } }], P17: [{ mainsnak: { datavalue: { value: { id: 'Q38' } } } }] } } } }) })],
+      [/wbgetentities.*ids=Q38\b/, () => ({ type: 'application/json', body: JSON.stringify({ entities: { Q38: { labels: { es: { value: 'Italia' } }, claims: { P299: [{ mainsnak: { datavalue: { value: '380' } } }] } } } }) })],
+      [/wbsearchentities/, () => ({ type: 'application/json', body: JSON.stringify({ search: [{ id: 'Q615', label: 'Lionel Messi', description: 'futbolista argentino' }] }) })],
+      [/wbgetentities.*ids=Q615/, () => ({ type: 'application/json', body: JSON.stringify({ entities: { Q615: { labels: { es: { value: 'Lionel Messi' } }, claims: {
+        P569: [{ mainsnak: { datavalue: { value: { time: '+1987-06-24T00:00:00Z' } } } }],
+        P54: [{ mainsnak: { datavalue: { value: { id: 'Q7156' } } }, qualifiers: { P580: [{ datavalue: { value: { time: '+2004-00-00T00:00:00Z' } } }], P582: [{ datavalue: { value: { time: '+2021-00-00T00:00:00Z' } } }] } }] } } } }) })],
+      [/wbgetentities.*ids=Q7156/, () => ({ type: 'application/json', body: JSON.stringify({ entities: { Q7156: { labels: { es: { value: 'FC Barcelona' } }, claims: { P154: [{ mainsnak: { datavalue: { value: 'Escudo.svg' } } }] } } } }) })],
+      [/Special:FilePath/, async () => ({ type: 'image/png', body: await sharp({ create: { width: 300, height: 300, channels: 4, background: '#a50044' } }).png().toBuffer() })],
+      [/images\/search/, () => ({ body: '<html>sin resultados</html>' })]
+    ]);
+    const fetcher = (url, opts) => { const u = new URL(url); return fetch(s.base + '/' + u.hostname + u.pathname + u.search, opts); };
+    const searchFn = (q, o) => sources.search(q, { fetcher, order: ['bing'], ...o });
+    const p = directStore.createProject(root, { title: 'Messi sin fotos' });
+    directStore.importScript(root, { id: p.id, text: 'SECCIÓN 01 · RÉCORDS\n\nMessi marcó 672 goles en 778 partidos con el Barcelona. Messi ganó la final de 2009 en Roma. A los 24 años Messi levantó la copa como campeón.' });
+    const raw = directStore.read(root, p.id);
+    raw.sections[0].take = { id: 'take1', original: 'Tomas/x.webm', duration: 30 };
+    directStore.write(root, raw);
+    const media = { levels: async () => { throw Error('sin archivo'); } };
+    const r = await smart.fillSection({ root, directStore, media, fetcher, searchFn }, { id: p.id, sectionId: raw.sections[0].id });
+    const sec = r.project.sections[0];
+    const auto = sec.layouts.filter(l => l.autoId);
+    assert.ok(auto.length >= 3, 'Aun sin fotos hay algo cada pocos segundos (' + auto.length + ')');
+    const kinds = r.placed.map(x => x.kind);
+    assert.ok(kinds.includes('comparativa'), 'Las cifras salen como comparativa: ' + kinds.join(', '));
+    assert.ok(kinds.includes('mapa') || kinds.includes('fecha'), 'La final en Roma sale como mapa o fecha: ' + kinds.join(', '));
+    for (const l of auto) {
+      const img = r.project.images.find(i => i.id === l.imageId);
+      assert.equal(img.source.provider, 'tarjeta');
+      assert.deepEqual([img.width, img.height], [1920, 1080]);
+    }
+    if (process.env.DBG) console.log(JSON.stringify({ placed: r.placed, fx: auto.map(l => [l.start, l.effect, l.reason]) }));
+    assert.ok(auto.some(l => l.effect === 'confeti'), 'El campeón trae confeti');
+    // 🔄 Otra: pasa a la siguiente alternativa, mismo tiempo.
+    const first = auto[0], item = sec.autoImages.find(a => a.id === first.autoId);
+    const next = await smart.another({ root, directStore, fetcher }, { id: p.id, sectionId: sec.id, autoId: first.autoId });
+    assert.notEqual(next.kind, item.alternatives[item.alt]);
+    const now = next.project.sections[0].layouts.find(l => l.autoId === first.autoId);
+    assert.notEqual(now.imageId, first.imageId);
+    assert.equal(now.start, first.start);
+    // Con una foto del jugador en la biblioteca, ya puede salir el cabezón.
+    await directStore.saveImage(root, p.id, await jpeg(1600, 1200, '#335577'), { name: 'Lionel Messi', source: { provider: 'bing', query: 'Lionel Messi', license: 'Sin verificar' } });
+    const fun = await smart.makeAlternative({ root, directStore, id: p.id, fetcher }, 'foto:cabezon', { who: 'Lionel Messi', sentence: 'x' }, {});
+    assert.equal(fun.effect, 'cabezon');
+    const sad = await smart.makeAlternative({ root, directStore, id: p.id, fetcher }, 'foto:anime', { who: 'Lionel Messi', sentence: 'Messi lloró' }, {});
+    assert.deepEqual([sad.effect, sad.emotion], ['anime', 'triste']);
+  } finally { s?.srv.close(); fs.rmSync(root, { recursive: true, force: true }); }
+});

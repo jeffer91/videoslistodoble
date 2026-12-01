@@ -31,7 +31,7 @@ const label = (e, langs = ['es', 'en']) => langs.map(l => e?.labels?.[l]?.value)
 async function resolve(root, name, { fetcher = fetch } = {}) {
   const key = Layout.normalize(name);
   const cache = readCache(root);
-  if (key in cache) return cache[key];
+  if (key in cache && (cache[key] === null || cache[key]?.v >= 2)) return cache[key];
   const api = 'https://www.wikidata.org/w/api.php?format=json&origin=*&';
   let result = null;
   try {
@@ -46,17 +46,81 @@ async function resolve(root, name, { fetcher = fetch } = {}) {
         const names = await (await fetcher(api + 'action=wbgetentities&props=labels&languages=es|en&ids=' + [...new Set(teams.map(t => t.id))].slice(0, 45).join('|'))).json();
         for (const t of teams) t.name = label(names.entities?.[t.id]);
       }
+      const val = p => claims[p]?.[0]?.mainsnak?.datavalue?.value;
       result = {
-        id: hit.id, name: label(e) || hit.label || name, description: hit.description || '',
+        v: 2, id: hit.id, name: label(e) || hit.label || name, description: hit.description || '',
+        image: typeof val('P18') === 'string' ? val('P18') : null, logo: typeof val('P154') === 'string' ? val('P154') : null,
+        country: val('P27')?.id || val('P17')?.id || null, height: Number(val('P2048')?.amount) || null,
         birth: yearOf(claims.P569?.[0]?.mainsnak?.datavalue?.value?.time),
         aliases: [...(e.aliases?.es || []), ...(e.aliases?.en || [])].map(a => a.value).slice(0, 8),
-        teams: teams.filter(t => t.name).map(t => ({ name: t.name, from: t.from, to: t.to, national: /selecci[oó]n|national|sub-\d+|under-\d+|olímpic|olympic/i.test(t.name) }))
+        teams: teams.filter(t => t.name).map(t => ({ id: t.id, name: t.name, from: t.from, to: t.to, national: /selecci[oó]n|national|sub-\d+|under-\d+|olímpic|olympic/i.test(t.name) }))
       };
     }
   } catch { return null; }   // sin conexión: no se guarda en caché, se reintenta luego
   cache[key] = result;
   writeCache(root, cache);
   return result;
+}
+
+/** Imagen de una entidad de Wikidata desde Commons (escudo P154, bandera P41, retrato P18), en caché. */
+async function entityImage(root, qid, props = ['P154', 'P41'], { fetcher = fetch, width = 500 } = {}) {
+  if (!/^Q\d+$/.test(String(qid || ''))) return null;
+  const dir = path.join(root, 'Recursos', 'Directos', 'Escudos');
+  const file = path.join(dir, qid + '-' + props.join('') + '.png');
+  if (fs.existsSync(file)) return file;
+  try {
+    const api = 'https://www.wikidata.org/w/api.php?format=json&origin=*&action=wbgetentities&props=claims&ids=' + qid;
+    const claims = (await (await fetcher(api)).json()).entities?.[qid]?.claims || {};
+    const name = props.map(p => claims[p]?.[0]?.mainsnak?.datavalue?.value).find(v => typeof v === 'string');
+    if (!name) return null;
+    const res = await fetcher('https://commons.wikimedia.org/wiki/Special:FilePath/' + encodeURIComponent(name.replace(/ /g, '_')) + '?width=' + width);
+    if (!res.ok) return null;
+    const buf = Buffer.from(await res.arrayBuffer());
+    const sharp = require('sharp');
+    fs.mkdirSync(dir, { recursive: true });
+    await sharp(buf).resize({ width, height: width, fit: 'inside' }).png().toFile(file);
+    return file;
+  } catch { return null; }
+}
+
+/** Lugar (ciudad, estadio, país) con coordenadas y código de país, en caché. */
+async function placeOf(root, name, { fetcher = fetch } = {}) {
+  const key = 'lugar:' + Layout.normalize(name);
+  const cache = readCache(root);
+  if (key in cache) return cache[key];
+  const api = 'https://www.wikidata.org/w/api.php?format=json&origin=*&';
+  let result = null;
+  try {
+    const found = await (await fetcher(api + 'action=wbsearchentities&type=item&limit=5&language=es&uselang=es&search=' + encodeURIComponent(name))).json();
+    for (const hit of (found.search || []).slice(0, 3)) {
+      const e = (await (await fetcher(api + 'action=wbgetentities&props=claims|labels&languages=es|en&ids=' + hit.id)).json()).entities?.[hit.id];
+      const c = e?.claims || {};
+      const geo = c.P625?.[0]?.mainsnak?.datavalue?.value;
+      if (!geo) continue;
+      const country = c.P17?.[0]?.mainsnak?.datavalue?.value?.id || null;
+      let iso = c.P299?.[0]?.mainsnak?.datavalue?.value || null;
+      let countryName = '';
+      if (country && !iso) {
+        const ce = (await (await fetcher(api + 'action=wbgetentities&props=claims|labels&languages=es|en&ids=' + country)).json()).entities?.[country];
+        iso = ce?.claims?.P299?.[0]?.mainsnak?.datavalue?.value || null;
+        countryName = label(ce);
+      }
+      result = { id: hit.id, name: label(e) || hit.label || name, lat: geo.latitude, lon: geo.longitude, country, iso: iso ? String(iso).padStart(3, '0') : null, countryName };
+      break;
+    }
+  } catch { return null; }
+  cache[key] = result;
+  writeCache(root, cache);
+  return result;
+}
+
+/** Lugares nombrados en una frase («en Wembley», «en Roma», «en Qatar 2022»). */
+function placesIn(sentence) {
+  const out = [];
+  const re = /\b(?:en|desde|hacia|de)\s+(?:el\s+|la\s+)?((?:[A-ZÁÉÍÓÚÑ][\wáéíóúñü]+)(?:\s+(?:de\s+)?[A-ZÁÉÍÓÚÑ][\wáéíóúñü]+){0,2})/g;
+  let m;
+  while ((m = re.exec(String(sentence)))) if (!/^(La|El|Los|Las|Champions|Liga|Copa|Mundial|Balón|Bal[oó]n)$/.test(m[1])) out.push(m[1]);
+  return [...new Set(out)].slice(0, 2);
 }
 
 /** Club del jugador en un año (prefiere club a selección). */
@@ -165,7 +229,9 @@ function moments(part, { people = {}, base = null, timeAt, duration }) {
     const at = timeAt(mentionChar);
     const end = timeAt(s.index + s.text.length);
     const query = [who, club && !who.includes(club) ? club : '', ...ev, year || ''].filter(Boolean).join(' ');
-    out.push({ at: Math.min(duration, at), sentenceEnd: Math.min(duration, Math.max(at + 1, end)), query, who, year, club, events: ev, importance, opinion, sentence: s.text.slice(0, 160) });
+    const teamId = (lead?.p || person)?.teams?.find(t => t.name === club)?.id || null;
+    out.push({ at: Math.min(duration, at), sentenceEnd: Math.min(duration, Math.max(at + 1, end)), query, who, year, club, clubId: teamId, events: ev, importance, opinion,
+      sentence: s.text.slice(0, 160), personId: (lead?.p || person)?.id || null, places: placesIn(s.text), stat });
   }
   return out;
 }
@@ -206,4 +272,4 @@ function place(list, { duration, kept = null, length = 6, gap = 2.5, min = 3, bu
   return chosen.sort((a, b) => a.start - b.start);
 }
 
-module.exports = { resolve, clubAt, yearIn, eventsIn, sentencesOf, timeline, moments, place, speechRanges, SPORT };
+module.exports = { entityImage, placeOf, placesIn, resolve, clubAt, yearIn, eventsIn, sentencesOf, timeline, moments, place, speechRanges, SPORT };
