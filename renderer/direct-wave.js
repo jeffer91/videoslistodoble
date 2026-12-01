@@ -91,6 +91,26 @@
     return out.join('');
   }
 
+  /**
+   * Eje de tiempo de la onda. En «Limpiar» es la toma entera; en «Imágenes» y «Extras»
+   * los cortes ya no se ven: la onda y las pistas muestran solo lo que queda en el video.
+   */
+  function tl(p) {
+    const d = p.take.duration;
+    if ((S?.rvStep || 'limpiar') === 'limpiar') return { d, out: d, collapsed: false, X: t => t / d, T: f => f * d };
+    const ranges = L.kept(p.cuts, d);
+    const out = Math.max(0.05, ranges.reduce((n, r) => n + r.end - r.start, 0));
+    return { d, out, ranges, collapsed: true, X: t => L.mapTime(ranges, t) / out,
+      T: f => { let o = Math.max(0, Math.min(1, f)) * out; for (const r of ranges) { const len = r.end - r.start; if (o <= len) return r.start + o; o -= len; } return d; } };
+  }
+  /** Picos de la onda solo de los tramos conservados (en orden, sin huecos). */
+  function keptPeaks(peaks, v) {
+    if (!peaks?.length || !v.collapsed) return peaks;
+    const n = peaks.length, out = [];
+    for (const r of v.ranges) out.push(...peaks.slice(Math.floor(r.start / v.d * n), Math.max(Math.floor(r.start / v.d * n) + 1, Math.ceil(r.end / v.d * n))));
+    return out;
+  }
+
   function selection(p) {
     const d = p.take.duration;
     const s = W.sel[p.id] ||= { start: Math.min(1, d / 4), end: Math.min(d, Math.min(1, d / 4) + 1.5) };
@@ -129,14 +149,14 @@
   }
 
   function waveHtml(p) {
-    const d = p.take.duration;
+    const d = p.take.duration, v = tl(p);
     const peaks = W.peaks[p.take.id];
     if (!peaks && !W.error[p.take.id]) setTimeout(() => load(p));
     const zoom = WaveZoom.clampZoom(W.zoom);
-    const width = WaveZoom.widthFor(d, 600, zoom);
+    const width = WaveZoom.widthFor(v.out, 600, zoom);
     const sel = selection(p);
     const cuts = (p.cuts || []).filter(c => c.end > c.start && !c.deleted);
-    const overlays = cuts.map(c => '<div class="wave-edit-range ' + (c.enabled === false ? (c.suggested ? 'rv-cut-sug' : 'rv-cut-off') : 'rv-cut-on') + (W.picked[p.id] === c.id ? ' rv-cut-picked' : '') + '" data-cut="' + esc(c.id) + '" title="' + esc((c.reason || 'Corte') + (c.enabled === false ? (c.suggested ? ' · sugerencia: tócala para cortarla' : ' · restaurado') : '')) + '" style="left:' + (100 * c.start / d) + '%;width:' + (100 * (c.end - c.start) / d) + '%"></div>').join('');
+    const overlays = v.collapsed ? '' : cuts.map(c => '<div class="wave-edit-range ' + (c.enabled === false ? (c.suggested ? 'rv-cut-sug' : 'rv-cut-off') : 'rv-cut-on') + (W.picked[p.id] === c.id ? ' rv-cut-picked' : '') + '" data-cut="' + esc(c.id) + '" title="' + esc((c.reason || 'Corte') + (c.enabled === false ? (c.suggested ? ' · sugerencia: tócala para cortarla' : ' · restaurado') : '')) + '" style="left:' + (100 * c.start / d) + '%;width:' + (100 * (c.end - c.start) / d) + '%"></div>').join('');
     const removed = d - L.keptDuration(p.cuts, d);
     const picked = cuts.find(c => c.id === W.picked[p.id]);
     const u = W.undo[p.id] || [], r = W.redo[p.id] || [];
@@ -146,7 +166,7 @@
       (W.error[p.take.id] ? '<p class="wave-error">' + esc(W.error[p.take.id]) + '</p>' : !peaks ? '<p class="muted mini" role="status">Calculando la onda de voz…</p>' : '') +
       blockBar(p) +
       '<div class="wave-scroll" id="rv-wave-scroll"><div class="wave-content" id="rv-wave-content" style="width:' + width + 'px;min-width:100%">' +
-        '<div class="wave-ruler">' + ticks(d, width) + '</div><div class="wave-bars"><svg viewBox="0 0 ' + width + ' 66" preserveAspectRatio="none">' + bars(peaks, d, width) + '</svg></div>' +
+        '<div class="wave-ruler">' + ticks(v.out, width) + '</div><div class="wave-bars"><svg viewBox="0 0 ' + width + ' 66" preserveAspectRatio="none">' + bars(keptPeaks(peaks, v), v.out, width) + '</svg></div>' +
         tracksHtml(p) + overlays + '<div id="rv-wave-playhead" class="wave-playhead" style="left:0%"></div>' +
         '<div id="rv-wave-sel" class="wave-current-selection" style="left:' + (100 * sel.start / d) + '%;width:' + (100 * (sel.end - sel.start) / d) + '%"></div>' +
         '<button type="button" class="wave-handle" data-wave-handle="a" style="left:' + (100 * sel.start / d) + '%" title="Arrastra el inicio">A</button>' +
@@ -166,14 +186,16 @@
 
   /** Pista única de imágenes (mismo eje que la onda). Donde no hay nada, se ve solo al presentador. */
   function tracksHtml(p) {
-    const d = p.take.duration, at = W.blk[p.id];
+    const v = tl(p), at = W.blk[p.id];
     const blocks = segments(p).map((x, i) => {
       if (x.filler || x.layout === 'A') return '';
+      const left = v.X(x.start), wid = v.X(x.end) - left;
+      if (wid <= 0.0005) return ''; // quedó entera dentro de un corte
       const image = withImage(x) ? imageOf(x.imageId) : null;
       const on = at !== undefined && Math.abs(x.start - at) < 0.02;
-      const inner = image ? '<img src="' + D().fileUrl(image.file) + '" alt="" draggable="false"><small>' + (isClip(image) ? '🎞 ' : '') + '<b>' + s1(x.end - x.start) + ' s</b></small>'
+      const inner = image ? '<img src="' + D().fileUrl(image.file) + '" alt="" draggable="false"><small>' + (isClip(image) ? '🎞 ' : '') + '<b>' + s1(wid * v.out) + ' s</b></small>'
         : '<small>' + esc(LAY_NAME[x.layout] || x.layout) + '</small>';
-      return '<div class="rv-blk ' + (image ? 'rv-blk-img' : 'rv-blk-plain') + (on ? ' rv-blk-on' : '') + (image && x.end - x.start > 5 ? ' rv-blk-long' : '') + '" data-blk="' + i + '" style="left:' + (100 * x.start / d) + '%;width:' + (100 * (x.end - x.start) / d) + '%" title="' + esc((image?.name || LAY_NAME[x.layout] || '') + ' · ' + dec(x.start) + '–' + dec(x.end)) + '">' + inner +
+      return '<div class="rv-blk ' + (image ? 'rv-blk-img' : 'rv-blk-plain') + (on ? ' rv-blk-on' : '') + (image && x.end - x.start > 5 ? ' rv-blk-long' : '') + '" data-blk="' + i + '" style="left:' + (100 * left) + '%;width:' + (100 * wid) + '%" title="' + esc((image?.name || LAY_NAME[x.layout] || '') + ' · ' + dec(x.start) + '–' + dec(x.end)) + '">' + inner +
         '<span class="rv-blk-edge" data-edge="start"></span><span class="rv-blk-edge" data-edge="end"></span>' + (on ? '<button class="rv-blk-x" data-dl="wv-del" title="Quitar (Supr)" aria-label="Quitar imagen">✕</button>' : '') + '</div>';
     }).join('');
     return '<div class="rv-track rv-track-img" data-track="img">' + (blocks || '<span class="rv-track-empty">Arrastra aquí una foto de la bandeja · donde no hay fotos sales tú</span>') + '</div>';
@@ -306,7 +328,7 @@
 
   function tick() {
     const v = live(), p = part(), head = document.getElementById('rv-wave-playhead');
-    if (v && p && head) head.style.left = Math.min(100, 100 * v.currentTime / p.take.duration) + '%';
+    if (v && p && head) head.style.left = Math.min(100, 100 * tl(p).X(v.currentTime)) + '%';
     if (v && p) compose(p, v);
   }
 
@@ -364,7 +386,7 @@
     if (!stage) return;
     const t = v.currentTime;
     const time = document.getElementById('rv-st-time');
-    if (time) time.textContent = dec(t) + ' / ' + fmt(p.take.duration);
+    if (time) { const tv = tl(p); time.textContent = tv.collapsed ? dec(tv.X(t) * tv.out) + ' / ' + fmt(tv.out) : dec(t) + ' / ' + fmt(p.take.duration); }
     const play = document.getElementById('rv-st-play'), pause = document.getElementById('rv-st-pause');
     if (play) { play.disabled = !v.paused; pause.disabled = v.paused; }
     const pres = document.getElementById('rv-st-pres'), imgBox = document.getElementById('rv-st-img'), bg = document.getElementById('rv-st-bg');
@@ -476,7 +498,8 @@
   const timeAt = e => {
     const content = document.getElementById('rv-wave-content');
     const rect = content.getBoundingClientRect();
-    return WaveZoom.timeAtPointer(e.clientX, rect.left, rect.width, part().take.duration);
+    const v = tl(part());
+    return v.T(WaveZoom.timeAtPointer(e.clientX, rect.left, rect.width, v.out) / v.out);
   };
 
   const ghost = () => document.getElementById('rv-tray-ghost');
@@ -534,8 +557,8 @@
     if (W.drag.kind === 'block' || W.drag.kind === 'edge') {
       if (W.drag.seg.filler || (!W.drag.moved && Math.abs(e.clientX - W.drag.x) < 4)) return;
       W.drag.moved = true;
-      const r = dragged(p, W.drag, timeAt(e)), d = p.take.duration;
-      for (const el of document.querySelectorAll('.rv-blk[data-blk="' + W.drag.el.dataset.blk + '"]')) { el.style.left = (100 * r.start / d) + '%'; el.style.width = (100 * (r.end - r.start) / d) + '%'; }
+      const r = dragged(p, W.drag, timeAt(e)), v = tl(p);
+      for (const el of document.querySelectorAll('.rv-blk[data-blk="' + W.drag.el.dataset.blk + '"]')) { el.style.left = (100 * v.X(r.start)) + '%'; el.style.width = (100 * (v.X(r.end) - v.X(r.start))) + '%'; }
       return;
     }
     const sel = selection(p), t = timeAt(e);

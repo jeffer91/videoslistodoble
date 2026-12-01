@@ -134,6 +134,7 @@ Este apartado sirve para documentales, historias y análisis de varios minutos g
      - **Moverte**: ◀ ▶ recorren las partes. En la lista (☰), cada parte muestra sus marcas ✂ 🖼 ⭐ en verde (aprobado) o gris (pendiente).
      - **Si cambias algo de un paso aprobado**, se le quita el ✅ para que lo revises otra vez. «✏️ Editar de nuevo» lo desaprueba a mano.
      - **Lo aprobado antes** de esta versión cuenta como Limpiar aprobado.
+   - **Imágenes y Extras sin cortes a la vista (v0.30.2)**: los cortes de Limpiar ya no se dibujan ahí. La onda, la pista de fotos y el reloj muestran solo lo que queda en el video, sin huecos.
    - **Efectos de foto (v0.30)**
      - **Lápiz dibujando**: un lápiz de grafito grande y realista (madera, virola, goma y sombra) traza el contorno, sombrea y al final aparece el color.
      - **Lápices de colores** (antes «Pintura»): el lápiz de grafito dibuja el contorno y luego **varios lápices de colores a la vez**, cada uno del color de su zona, colorean la foto.

@@ -282,6 +282,7 @@ async function run() {
     await page.getByRole('button', { name: '2 · 🖼 Imágenes' }).click();
     await page.locator('#rv-wave [data-track="img"]').waitFor();
     assert.equal(await page.locator('.rv-sections, .rv-seclist').count(), 0, 'Solo se ve la parte que editas');
+    assert.equal(await page.locator('#rv-wave .wave-edit-range').count(), 0, 'En Imágenes no se ven los cortes de Limpiar');
     const imagesOf = () => page.evaluate(() => window.DirectLong.state.project.sections[1].imageIds.length);
     for (const [i, [r, g, b]] of [[200, 40, 40], [40, 160, 60], [40, 70, 200]].entries()) {
       await app.evaluate(({ clipboard, nativeImage }, c) => {
