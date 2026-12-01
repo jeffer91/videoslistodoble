@@ -390,6 +390,7 @@
       '<label class="dl-check"><input type="checkbox" id="dl-music-on" ' + (m.enabled ? 'checked' : '') + '> Música durante la narración</label>' +
       '<label class="dl-check"><input type="checkbox" id="dl-ducking" ' + (m.ducking ? 'checked' : '') + '> Ducking automático: baja la música mientras hablas</label>' +
       '<label class="dl-field">Volumen general de la música <output>' + Math.round(m.volume * 100) + '%</output><input type="range" id="dl-music-volume" min="0" max="0.6" step="0.01" value="' + m.volume + '"></label>' +
+      '<label class="dl-field">Sonidos de los efectos de foto (lápiz, tijera, cámara…) <output>' + Math.round((S.project.settings.photoFx?.volume ?? 1) * 100) + '%</output><input type="range" id="dl-photofx-volume" min="0" max="2" step="0.05" value="' + (S.project.settings.photoFx?.volume ?? 1) + '"></label>' +
       '<label class="dl-field">Estilo por defecto<select id="dl-music-default">' + ['epica', 'emotiva', 'tension', 'ambiental'].map(k => '<option value="' + k + '"' + (m.defaultMood === k ? ' selected' : '') + '>' + MOODS[k] + '</option>').join('') + '</select></label>' +
       '<h3>Por sección</h3><table class="dl-table"><thead><tr><th>Sección</th><th>Música</th><th>Volumen</th></tr></thead><tbody>' +
       p.sections.filter(s => !(s.part?.index > 0)).map(s => '<tr data-section="' + esc(s.id) + '"><td>' + esc((s.part ? String(s.number).padStart(2, '0') : label(s)) + ' · ' + s.title) + (s.part ? ' <small>(' + S.project.sections.filter(x => x.part?.group === s.part.group).length + ' subsecciones, música continua)</small>' : '') + '</td><td><select data-audio="music">' +
@@ -1206,6 +1207,7 @@
     if (t.id === 'dl-music-on') return run(settingsPatch(['music', 'enabled'], t.checked));
     if (t.id === 'dl-ducking') return run(settingsPatch(['music', 'ducking'], t.checked));
     if (t.id === 'dl-music-volume') return run(settingsPatch(['music', 'volume'], Number(t.value)));
+    if (t.id === 'dl-photofx-volume') return run(settingsPatch(['photoFx', 'volume'], Number(t.value)));
     if (t.id === 'dl-music-default') return run(settingsPatch(['music', 'defaultMood'], t.value));
     if (t.id === 'dl-voice') return run(settingsPatch(['voice', 'gain'], Number(t.value)));
     if (t.id === 'dl-sub-on') return run(settingsPatch(['subtitles', 'enabled'], t.checked));

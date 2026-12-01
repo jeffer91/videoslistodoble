@@ -344,7 +344,10 @@ async function renderAudio(ctx, timeline, total, output) {
     }
   }
   const ducking = project.settings.music.enabled && project.settings.music.ducking;
-  graph.push(voices.join('') + 'concat=n=' + voices.length + ':v=0:a=1' + (ducking ? ',asplit=2[voice][side]' : '[voice]'));
+  // Los sonidos de los efectos de foto bajan solos cuando hablas (no tapan la narración).
+  const photoFx = (ctx.sounds || []).some(x => x.photo);
+  const splits = ['[voice]', ...(ducking ? ['[side]'] : []), ...(photoFx ? ['[side2]'] : [])];
+  graph.push(voices.join('') + 'concat=n=' + voices.length + ':v=0:a=1' + (splits.length > 1 ? ',asplit=' + splits.length + splits.join('') : '[voice]'));
   // Música: una pista por sección, desde su transición hasta el final, con fundido cruzado.
   const music = [];
   if (project.settings.music.enabled) {
@@ -414,13 +417,18 @@ async function renderAudio(ctx, timeline, total, output) {
     graph.push('[' + index + ':a]aresample=48000,aformat=channel_layouts=stereo,volume=0.7,adelay=' + offset + '|' + offset + '[fx' + effects.length + ']');
     effects.push('[fx' + effects.length + ']');
   }
+  const photoEffects = [];
   for (const sound of ctx.sounds || []) {
     const file = sound.file || await audio.ensure(root, 'sfx', sound.name, media);
     const index = add(['-i', file]);
     const offset = Math.round(sound.at * 1000);
     graph.push('[' + index + ':a]aresample=48000,aformat=channel_layouts=stereo' + (sound.length ? ',atrim=0:' + sound.length.toFixed(3) + ',afade=t=out:st=' + Math.max(0, sound.length - 0.3).toFixed(3) + ':d=0.3' : '') +
-      ',volume=' + sound.volume.toFixed(3) + ',adelay=' + offset + '|' + offset + '[fx' + effects.length + ']');
-    effects.push('[fx' + effects.length + ']');
+      ',volume=' + sound.volume.toFixed(3) + (sound.photo ? ',lowpass=f=6500' : '') + ',adelay=' + offset + '|' + offset + '[fx' + (effects.length + photoEffects.length) + ']');
+    (sound.photo ? photoEffects : effects).push('[fx' + (effects.length + photoEffects.length) + ']');
+  }
+  if (photoEffects.length) {
+    graph.push(photoEffects.join('') + (photoEffects.length > 1 ? 'amix=inputs=' + photoEffects.length + ':normalize=0:duration=longest' : 'anull') + ',apad=whole_dur=' + total.toFixed(4) + '[photofx]');
+    graph.push('[photofx][side2]sidechaincompress=threshold=0.03:ratio=4:attack=15:release=350:makeup=1[photoducked]');
   }
   const mixInputs = ['[voice]'];
   if (music.length) {
@@ -434,6 +442,7 @@ async function renderAudio(ctx, timeline, total, output) {
     graph.push(effects.join('') + (effects.length > 1 ? 'amix=inputs=' + effects.length + ':normalize=0:duration=longest' : 'anull') + ',apad=whole_dur=' + total.toFixed(4) + '[fxbed]');
     mixInputs.push('[fxbed]');
   }
+  if (photoEffects.length) mixInputs.push('[photoducked]');
   graph.push(mixInputs.join('') + (mixInputs.length > 1 ? 'amix=inputs=' + mixInputs.length + ':normalize=0:duration=first' : 'anull') +
     ',atrim=0:' + total.toFixed(4) + ',loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000[mix]');
   const script = path.join(temp, 'audio.txt');
@@ -551,7 +560,7 @@ async function exportProject(root, id, { quality = 'final', signal = new AbortCo
         const at = sectionStart / FPS + Layout.mapTime(ranges, l.start);
         const shown = Layout.mapTime(ranges, l.end) - Layout.mapTime(ranges, l.start);
         const long = ['fx-lapiz', 'fx-colores', 'fx-proyector'].includes(name);
-        ctx.sounds.push({ name, at, length: long ? Math.max(0.5, Math.min(audio.SOUNDS[name].seconds, shown * 0.85)) : Math.min(audio.SOUNDS[name].seconds, Math.max(0.5, shown)), volume: long ? 0.42 : 0.55 });
+        ctx.sounds.push({ name, at, length: long ? Math.max(0.5, Math.min(audio.SOUNDS[name].seconds, shown * 0.85)) : Math.min(audio.SOUNDS[name].seconds, Math.max(0.5, shown)), volume: (long ? 0.2 : 0.28) * (project.settings.photoFx?.volume ?? 1), photo: true });
       }
       let local = 0;
       for (const [index, part] of parts.entries()) {

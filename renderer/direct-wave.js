@@ -325,7 +325,7 @@
     const go = url => {
       W.sfxPlaying?.pause();
       const a = new Audio(url);
-      a.volume = ['fx-lapiz', 'fx-colores', 'fx-proyector'].includes(name) ? 0.35 : 0.5;
+      a.volume = ['fx-lapiz', 'fx-colores', 'fx-proyector'].includes(name) ? 0.12 : 0.18;
       const stop = Math.max(0.5, (seg.end - seg.start) * 0.85);
       a.addEventListener('timeupdate', () => { if (a.currentTime > stop) a.pause(); });
       a.play().catch(() => {});

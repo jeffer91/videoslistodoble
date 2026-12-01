@@ -156,6 +156,7 @@ function syncApproved(s) {
 function defaults() {
   return {
     background: { style: 'estadio', imageId: null },
+    photoFx: { volume: 1 },
     subtitles: { enabled: true, burn: false, style: 'impacto', size: 58, position: 'bottom', highlight: true },
     music: { enabled: true, volume: 0.22, ducking: true, defaultMood: 'epica' },
     transitions: { enabled: true, duration: 4, narrator: true },
@@ -424,6 +425,8 @@ function saveSettings(root, { id, settings = {}, youtube }) {
     s.subtitles = { enabled: x.enabled !== false, burn: x.burn === true, style: pick(x.style, SUB_STYLES, 'impacto'), size: clamp(x.size, 30, 96, 58),
       position: pick(x.position, ['bottom', 'middle', 'top'], 'bottom'), highlight: x.highlight !== false };
   }
+  // Volumen de los sonidos de los efectos de foto (1 = el de fábrica, ya bajo la voz).
+  if (settings.photoFx) s.photoFx = { volume: clamp({ ...s.photoFx, ...settings.photoFx }.volume, 0, 2, 1) };
   if (settings.music) {
     const x = { ...s.music, ...settings.music };
     s.music = { enabled: x.enabled !== false, volume: clamp(x.volume, 0, 1, 0.22), ducking: x.ducking !== false, defaultMood: pick(x.defaultMood, MOODS, 'epica') };

@@ -250,8 +250,9 @@ test('sonidos de los efectos: existen, no salen en el catálogo y se mezclan sal
   assert.ok(!audioLib.catalog().sounds.some(s => s.id.startsWith('fx-')), 'Los sonidos de efectos no se ofrecen como transición');
   const root = tempRoot();
   try {
+    // Toma con voz solo en el primer segundo: así se oye el efecto sin que la voz lo baje.
     const take = path.join(root, 'toma.webm');
-    await makeTake(take, 8);
+    await ffmpeg(['-f', 'lavfi', '-i', 'testsrc2=s=640x480:r=30:d=8', '-f', 'lavfi', '-i', 'sine=f=220:d=8', '-af', "volume='if(lt(t,0.4),1,0)':eval=frame", '-c:v', 'libvpx', '-b:v', '600k', '-c:a', 'libopus', take]);
     const p = directStore.createProject(root, { title: 'Sonidos' });
     const project = directStore.importScript(root, { id: p.id, text: 'SECCIÓN 01 · PRUEBA\n\nTexto.' });
     const sec = project.sections[0];
