@@ -1260,7 +1260,12 @@
     if (detail.id && S.project && detail.id !== S.project.id) return;
     // Durante «Editar automáticamente» todo el avance va a la barra de la edición sencilla.
     if ((detail.kind === 'edit' || detail.kind === 'preview' || detail.kind === 'auto' || detail.kind === 'images') && window.DirectReview?.progress(detail)) return;
-    if (detail.kind === 'images') return;
+    if (detail.kind === 'images') {
+      // Foto elegida desde la ventana de Google: se actualiza el editor al momento.
+      if (detail.project && S.project?.id === detail.project.id) { S.project = detail.project; window.DirectWave?.refresh?.(); render(); }
+      if (detail.project || detail.error) toast(detail.message || '', Boolean(detail.error));
+      return;
+    }
     // El avance de la edición y de las vistas previas solo se muestra en la propia edición (nunca como aviso flotante).
     if (detail.kind === 'edit' || detail.kind === 'preview' || detail.kind === 'memes') { view().querySelector('.dl-progress-float')?.remove(); S.progress = null; return; }
     if (detail.kind === 'auto') {

@@ -460,6 +460,16 @@ async function run() {
       const old = autos[0].imageId;
       await page.locator('#rv-wave .rv-blkbar [data-dl="wv-other"]').click();
       await page.waitForFunction(([id, img]) => window.DirectLong.state.project.sections[1].layouts.some(l => l.autoId === id && l.imageId !== img), [autos[0].autoId, old], { timeout: 60000 });
+      // 🖼 Elegir: tira con las candidatas del momento; un clic la pone en ese tiempo.
+      const before2 = await page.evaluate(id => window.DirectLong.state.project.sections[1].layouts.find(l => l.autoId === id).imageId, autos[0].autoId);
+      await page.locator('#rv-wave .rv-blkbar [data-dl="wv-choose"]').click();
+      const item = page.locator('#rv-wave .rv-pick [data-dl="wv-pick"]').first();
+      if (await item.count()) {
+        await page.waitForFunction(() => { const i = document.querySelector('#rv-wave .rv-pick img'); return i && i.complete && i.naturalWidth > 0; }, null, { timeout: 30000 });
+        await item.click();
+        await page.waitForFunction(([id, img]) => window.DirectLong.state.project.sections[1].layouts.some(l => l.autoId === id && l.imageId !== img), [autos[0].autoId, before2], { timeout: 60000 });
+      }
+      assert.equal(await page.locator('#rv-wave .rv-blkbar [data-dl="wv-google"]').count(), 1, 'Botón de Google en las fotos automáticas');
     }
     // Extras: una reacción donde está el video.
     await page.getByRole('button', { name: '3 · ⭐ Extras' }).click();

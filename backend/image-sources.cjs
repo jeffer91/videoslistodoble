@@ -100,9 +100,61 @@ function parseGoogle(html) {
   }
   return out;
 }
-async function google(query, { fetcher } = {}) {
-  const url = 'https://www.google.com/search?tbm=isch&hl=es&tbs=isz:l&q=' + encodeURIComponent(query);
+async function google(query, { fetcher, render = renderPage } = {}) {
+  const url = 'https://www.google.com/search?udm=2&hl=es-419&tbs=isz:l&q=' + encodeURIComponent(query);
+  // Google solo da resultados si se ejecuta su JavaScript: dentro de la app se carga en una ventana oculta
+  // (como tu Chrome, misma sesión); fuera de Electron se intenta la página tal cual.
+  const html = render ? await render(url).catch(error => { if (error.captcha) throw error; return null; }) : null;
+  if (html != null) {
+    if (/\/sorry\/|captcha|unusual traffic|tráfico inusual/i.test(html.slice(0, 20000)) && !/\["https?:\/\//.test(html)) throw new CaptchaError('Google', url);
+    return parseGoogle(html);
+  }
   return parseGoogle(await page(fetcher, 'Google', url));
+}
+
+/** Carga una página en una ventana oculta de la app (ejecuta su JavaScript) y devuelve su HTML. null fuera de Electron. */
+let renderQueue = Promise.resolve();
+function renderPage(url, { wait = 1800, timeout = 20000 } = {}) {
+  let electron;
+  try { electron = require('electron'); } catch { return Promise.resolve(null); }
+  if (!electron?.BrowserWindow || !electron.app?.isReady?.()) return Promise.resolve(null);
+  const run = () => new Promise((resolve, reject) => {
+    const win = new electron.BrowserWindow({ show: false, width: 1280, height: 900, webPreferences: { partition: PARTITION, javascript: true, images: false, sandbox: true } });
+    win.webContents.setUserAgent(UA);
+    const done = (fn, v) => { clearTimeout(timer); try { win.destroy(); } catch {} fn(v); };
+    const timer = setTimeout(() => done(reject, Error('Google tardó demasiado')), timeout);
+    win.webContents.once('did-finish-load', () => setTimeout(async () => {
+      try {
+        const current = win.webContents.getURL();
+        if (/\/sorry\//.test(current)) { const e = new CaptchaError('Google', current); return done(reject, e); }
+        // Abre algo de la cuadrícula para que Google cargue más direcciones originales.
+        await win.webContents.executeJavaScript('window.scrollTo(0, document.body.scrollHeight); true').catch(() => {});
+        await new Promise(r => setTimeout(r, 700));
+        done(resolve, await win.webContents.executeJavaScript('document.documentElement.outerHTML'));
+      } catch (error) { done(reject, error); }
+    }, wait));
+    win.loadURL(url).catch(error => done(reject, error));
+  });
+  const p = renderQueue.then(run, run);
+  renderQueue = p.catch(() => {});
+  return p;
+}
+
+// ── Noticias (Google Noticias RSS, sin claves): para hechos recientes que la enciclopedia aún no tiene ──
+function parseNews(xml) {
+  const out = [];
+  for (const m of String(xml).matchAll(/<item>([\s\S]*?)<\/item>/g)) {
+    const get = tag => decode((new RegExp('<' + tag + '>([\\s\\S]*?)<\\/' + tag + '>').exec(m[1]) || [])[1] || '').replace(/<!\[CDATA\[|\]\]>/g, '').replace(/<[^>]+>/g, ' ').trim();
+    const title = get('title');
+    if (title) out.push({ title, date: get('pubDate'), source: get('source'), link: get('link') });
+  }
+  return out;
+}
+async function news(query, { fetcher = browserFetch() } = {}) {
+  const url = 'https://news.google.com/rss/search?hl=es-419&gl=US&ceid=US:es-419&q=' + encodeURIComponent(query);
+  const res = await fetcher(url);
+  if (!res.ok) throw Error('Noticias: HTTP ' + res.status);
+  return parseNews(await res.text()).slice(0, 25);
 }
 
 // ── Yandex ────────────────────────────────────────────────────────────────
@@ -146,12 +198,12 @@ const ENGINES = {
  * Busca en varias fuentes (en orden) hasta juntar `want` candidatos útiles.
  * Las fuentes que fallan o piden captcha se anotan y se sigue con las demás.
  */
-async function search(query, { fetcher = browserFetch(), order = ['duckduckgo', 'yandex', 'bing', 'sitios', 'google', 'commons'], want = 30, onCaptcha = null } = {}) {
+async function search(query, { fetcher = browserFetch(), order = ['google', 'duckduckgo', 'yandex', 'bing', 'sitios', 'commons'], want = 30, onCaptcha = null } = {}) {
   const found = [], problems = [], seen = new Set();
   for (const name of order) {
     if (found.length >= want) break;
     try {
-      for (const c of await ENGINES[name](query, { fetcher })) {
+      for (const c of await ENGINES[name](query, { fetcher, ...(name === 'google' && fetcher.fake ? { render: null } : {}) })) {
         if (!c.url || seen.has(c.url) || STOCK.test(c.url) || STOCK.test(c.page) || /\.svg(\?|$)|\.gif(\?|$)/i.test(c.url)) continue;
         seen.add(c.url);
         found.push(c);
@@ -172,4 +224,4 @@ function openCaptcha(url) {
   return new Promise(resolve => win.on('closed', resolve));
 }
 
-module.exports = { WIKI_UA, headersFor, search, bing, duck, google, yandex, commons, parseBing, parseDuck, parseGoogle, parseYandex, browserFetch, openCaptcha, CaptchaError, STOCK, SPORT_SITES, PARTITION, UA };
+module.exports = { news, parseNews, renderPage, WIKI_UA, headersFor, search, bing, duck, google, yandex, commons, parseBing, parseDuck, parseGoogle, parseYandex, browserFetch, openCaptcha, CaptchaError, STOCK, SPORT_SITES, PARTITION, UA };

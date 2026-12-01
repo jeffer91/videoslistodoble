@@ -25,11 +25,13 @@ const imageSources = require('./image-sources.cjs');
 // En las pruebas, RECORDS_IMAGE_FAKE apunta a un servidor local que hace de buscador.
 const smartFetcher = () => process.env.RECORDS_IMAGE_FAKE ? fakeImageFetcher(process.env.RECORDS_IMAGE_FAKE) : imageSources.browserFetch();
 function fakeImageFetcher(base) {
-  return (url, opts) => {
+  const f = (url, opts) => {
     const u = new URL(url);
-    if (/wikidata|bing|duckduckgo|google|yandex|wikimedia/.test(u.hostname)) return fetch(base.replace(/\/$/, '') + '/' + u.hostname + u.pathname + u.search, opts);
+    if (/wikidata|wikipedia|bing|duckduckgo|google|yandex|wikimedia/.test(u.hostname)) return fetch(base.replace(/\/$/, '') + '/' + u.hostname + u.pathname + u.search, opts);
     return fetch(url, opts);
   };
+  f.fake = true; // sin ventana oculta de Google en las pruebas
+  return f;
 }
 const motion = require('./direct-motion.cjs');
 const library = require('./direct-library.cjs');
@@ -514,6 +516,42 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
       return { ...r, captcha: captcha ? { engine: captcha.split(':')[1], url: captcha.split(':').slice(2).join(':') } : null, notes: r.notes.filter(n => !n.startsWith('captcha:')) };
     },
     'images.other': ({ id, sectionId, autoId }) => smart.another({ root, directStore, media, fetcher: smartFetcher() }, { id, sectionId, autoId }),
+    // Elegir de la tira de candidatas (las que encontró la búsqueda para ese momento).
+    'images.pick': ({ id, sectionId, autoId, index }) => smart.pick({ root, directStore, fetcher: smartFetcher() }, { id, sectionId, autoId, index: Number(index) }),
+    /**
+     * «🌐 Google»: abre Google Imágenes dentro de la app con la búsqueda del momento. Clic derecho
+     * sobre una foto → «Usar en este momento» y se pone en ese tiempo (mejor con la foto grande abierta).
+     */
+    'images.google': ({ id, sectionId, autoId, query }) => {
+      const { BrowserWindow, Menu } = require('electron');
+      const sec = directStore.read(root, id).sections.find(s => s.id === sectionId);
+      const item = (sec?.autoImages || []).find(a => a.id === autoId);
+      if (!sec?.layouts.some(l => l.autoId === autoId)) throw Error('Ese momento ya no existe: vuelve a buscar la sección');
+      const q = String(query || item?.query || sec.title || '').slice(0, 200);
+      const win = new BrowserWindow({ width: 1240, height: 880, title: 'Elige una foto · ' + q, autoHideMenuBar: true, webPreferences: { partition: imageSources.PARTITION, sandbox: true } });
+      win.webContents.setUserAgent(imageSources.UA);
+      win.webContents.setWindowOpenHandler(({ url }) => { win.loadURL(url); return { action: 'deny' }; });
+      win.webContents.on('context-menu', (event, params) => {
+        if (params.mediaType !== 'image' || !params.srcURL) return;
+        Menu.buildFromTemplate([{ label: '✅ Usar esta foto en este momento', click: async () => {
+          try {
+            let buffer;
+            if (params.srcURL.startsWith('data:')) buffer = Buffer.from(params.srcURL.split(',')[1] || '', 'base64');
+            else {
+              const res = await smartFetcher()(params.srcURL, { headers: { Referer: params.pageURL || 'https://www.google.com/', Accept: 'image/*' } });
+              if (!res.ok) throw Error('HTTP ' + res.status);
+              buffer = Buffer.from(await res.arrayBuffer());
+            }
+            const r = await smart.useImage({ root, directStore }, { id, sectionId, autoId, buffer,
+              source: { provider: 'google', title: q, pageUrl: params.pageURL || '', url: params.srcURL.startsWith('data:') ? '' : params.srcURL, query: q } });
+            send({ kind: 'images', id, project: r.project, message: r.small ? '⚠ Puesta, pero es pequeña: abre la foto en grande en Google y elígela otra vez' : '✅ Foto puesta en ese momento' });
+            if (!r.small) win.close();
+          } catch (error) { send({ kind: 'images', id, message: 'No se pudo usar esa foto: ' + error.message, error: true }); }
+        } }]).popup({ window: win });
+      });
+      win.loadURL('https://www.google.com/search?udm=2&hl=es-419&q=' + encodeURIComponent(q));
+      return { opened: true, query: q };
+    },
     'images.captcha': async ({ url }) => { if (!/^https:\/\/(www\.)?(bing|google|duckduckgo|yandex)\.com\//.test(String(url))) throw Error('Dirección no válida'); await imageSources.openCaptcha(url); return true; },
     /**
      * El efecto real de una foto para verlo en el editor en vivo (lápiz dibujando, pegatina…).
@@ -1047,6 +1085,12 @@ function serve(root, request, url) {
   else if (kind === 'sample' && pieces.length === 1 && /^[a-f0-9]{16}-[a-z]+\.(wav|m4a)$/.test(pieces[0])) file = path.join(root, 'Recursos', 'Directos', 'Muestras', pieces[0]);
   else if (kind === 'narrator' && pieces.length === 1 && /^[a-f0-9]{24}\.m4a$/.test(pieces[0])) file = narrator.fileFor(root, pieces[0].slice(0, 24));
   else if (kind === 'sting' && pieces.length === 1 && /^\d{2,3}$/.test(pieces[0])) file = audio.stingFile(root, Number(pieces[0]) / 10);
+  else if (kind === 'cand' && pieces.length === 4) {
+    // Miniatura de una candidata de la búsqueda inteligente (se baja con la sesión de la app).
+    return smart.candidateThumb({ root, directStore, fetcher: smartFetcher() }, { id: pieces[0], sectionId: pieces[1], autoId: pieces[2], index: Number(pieces[3]) })
+      .then(buf => buf ? new Response(buf, { headers: { 'Content-Type': 'image/jpeg', 'Cache-Control': 'max-age=3600' } }) : new Response('Not found', { status: 404 }))
+      .catch(() => new Response('Not found', { status: 404 }));
+  }
   else if (kind === 'library' && pieces.length === 2 && ['music', 'sfx'].includes(pieces[0])) {
     try { file = audio.fileFor(root, pieces[0], pieces[1]); } catch { file = null; }
   }

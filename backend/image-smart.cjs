@@ -142,6 +142,10 @@ function score(c, m, people = []) {
   const r = c.width && c.height ? c.width / c.height : 1.5;
   if (r > 3 || r < 0.33) s -= 2;
   if (c.engine === 'commons' && m.year && !text.includes(String(m.year))) s -= 1; // Commons acierta persona, no siempre la época
+  const where = [c.page, c.url].join(' ');
+  if (PRESS.test(where)) s += 2;
+  else if (SOCIAL.test(where)) s -= 2;
+  if (/\b(video|reels?|shorts|en vivo|live|reaccion|reaccionando|podcast)\b/i.test(c.title || '')) s -= 2;
   return s + (c.agree || 0);
 }
 
@@ -152,7 +156,16 @@ const AMBIGUOUS = new Set(['valencia', 'sevilla', 'granada', 'paris', 'milan', '
 const EN_TEAM = { qatar: ['qatar', 'catar'], catar: ['qatar', 'catar'], alemania: ['germany', 'alemania'], brasil: ['brazil', 'brasil'], 'paises bajos': ['netherlands', 'holanda', 'dutch'],
   holanda: ['netherlands', 'holanda', 'dutch'], inglaterra: ['england', 'inglaterra'], francia: ['france', 'francia'], espana: ['spain', 'espana'], italia: ['italy', 'italia'],
   japon: ['japan', 'japon'], 'estados unidos': ['usa', 'united states', 'estados unidos'], peru: ['peru'], mexico: ['mexico'], belgica: ['belgium', 'belgica'], suiza: ['switzerland', 'suiza'] };
-const variants = name => { const k = words(name).join(' '); return EN_TEAM[k] || (k ? [k] : []); };
+const variants = name => {
+  const k = words(name).join(' ');
+  if (EN_TEAM[k]) return EN_TEAM[k];
+  const core = words(name).filter(w => !['club', 'atletico', 'fc', 'cf', 'ca', 'de', 'la', 'sc', 'united', 'juniors', 'plate', 'sarsfield', 'uanl'].includes(w));
+  return [...new Set([k, core[0], core.join(' ')].filter(x => x && x.length > 2))];
+};
+// Fuentes: prensa y archivos históricos suben; miniaturas de redes (con caras de otros y titulares encima) bajan.
+const PRESS = /(espn|tycsports|ole\.com|clarin|lanacion|infobae|marca\.com|as\.com|mundodeportivo|elgrafico|bolavip|goal\.com|transfermarkt|wikipedia|wikimedia|historiadeboca|tntsports|dsports|eluniverso|elcomercio|primicias|expreso|depor|ovacion|futbolred|sport\.es|elpais|reuters|apnews|afp|efe|fifa\.com|conmebol|copaargentina|ligaprofesional|bocajuniors|cariverplate|racingclub)/i;
+const SOCIAL = /(tiktok|instagram|cdninstagram|fbcdn|facebook|ytimg|youtube|threads\.net|twimg|x\.com|kwai|snapchat|reel)/i;
+const COACH = /\b(entrenador|tecnico|\bdt\b|coach|manager|seleccionador|head coach|conferencia de prensa)\b/;
 
 /**
  * ¿La foto es de lo que hablas? Obligatorio: su texto (título, página o enlace) nombra
@@ -177,8 +190,24 @@ function relevance(c, m, people = []) {
   if (oppHit) why.push('al rival (' + opp + ')');
   if (yearHit) why.push('el año ' + m.year);
   if (eventHit) why.push('el hat-trick');
+  // Época: si hablas de cuando jugaba (hace años), fuera las de entrenador y las de años que no encajan.
+  const era = m.era || {};
+  const years = [...text.matchAll(/\b(19[5-9]\d|20[0-4]\d)\b/g)].map(x => Number(x[1]));
+  const lo = era.from ? era.from - 1 : m.year ? m.year - 2 : null, hi = era.to ? era.to + 1 : m.year ? m.year + 2 : null;
+  const inEra = lo != null && years.some(y => y >= lo && y <= (hi ?? 9999));
+  if (era.role === 'jugador' && era.past) {
+    if (COACH.test(text)) return { ok: false, confidence: null, why: 'es de su época de entrenador' };
+    if (years.length && lo != null && !inEra) return { ok: false, confidence: null, why: 'es de otra época (' + years[0] + ')' };
+    // De hace años y sin su club ni su época en el texto: puede ser otra persona o él de mayor; fuera.
+    if (!teamHit && !inEra && !oppHit && !eventHit) return { ok: false, confidence: null, why: 'no dice su club ni su época' };
+  }
+  if (era.role === 'entrenador' && COACH.test(text)) why.push('como entrenador');
+  if (teamHit && !oppHit) why.push('con ' + team);
+  if (inEra && !yearHit) why.push('de su época');
   // Foto del partido del que hablas: tiene que coincidir rival, año o el hecho; si no, queda «a revisar».
-  const strong = m.onTopic ? Boolean(oppHit || yearHit || eventHit) : Boolean(yearHit || teamHit || !m.year);
+  const strong = m.onTopic ? Boolean(oppHit || yearHit || eventHit)
+    : era.past ? Boolean(teamHit || inEra)
+    : Boolean(yearHit || teamHit || !m.year);
   return { ok: true, confidence: strong ? 'alta' : 'media', why: why.join(', ') };
 }
 
@@ -250,7 +279,9 @@ async function fillSection(deps, { id, groupKey, sectionId }) {
   if (!parts.length) throw Error('Graba esta sección antes de buscar imágenes');
   // Personas de todo el guion de la sección (+ título del proyecto) en Wikidata.
   const names = new Map();
-  for (const e of intel.entities([project.title, ...parts.map(p => p.title + '. ' + p.text)].join('. '))) if (['jugador', 'entrenador', 'nombre', 'club'].includes(e.type)) names.set(Layout.normalize(e.name), e.name);
+  const allText = [project.title, ...parts.map(p => p.title + '. ' + p.text)].join('. ');
+  for (const n of ctx.namesIn(allText)) names.set(Layout.normalize(n), n);   // nombres completos primero («Miguel Alberto Nicolau»)
+  for (const e of intel.entities(allText)) if (['jugador', 'entrenador', 'nombre'].includes(e.type) && ![...names.keys()].some(k => k.includes(Layout.normalize(e.name)))) names.set(Layout.normalize(e.name), e.name);
   const people = {};
   for (const [k, name] of [...names].slice(0, 12)) { const r = await ctx.resolve(root, name, { fetcher }); if (r) people[k] = r; }
   const base = Object.values(people).find(p => p.birth && (project.title || '').toLowerCase().includes(p.name.split(' ').at(-1).toLowerCase())) || Object.values(people).find(p => p.birth) || null;
@@ -262,7 +293,7 @@ async function fillSection(deps, { id, groupKey, sectionId }) {
   const notes = [], placed = [];
   let effects = [];
   const info = m => ({ start: m.start, end: m.end, query: m.query, sentence: m.sentence, who: m.who, year: m.year, club: m.club, clubId: m.clubId, events: m.events, places: m.places, personId: m.personId,
-    opponent: m.opponent, team: m.team, onTopic: m.onTopic });
+    opponent: m.opponent, team: m.team, onTopic: m.onTopic, era: m.era, aliases: m.aliases });
   const addToPart = (partId, imageId) => {
     const pr = directStore.read(root, id);
     const sec = pr.sections.find(x => x.id === partId);
@@ -290,7 +321,7 @@ async function fillSection(deps, { id, groupKey, sectionId }) {
     for (const m of chosen) {
       const queries = (m.onTopic
         ? [m.query, [m.who, m.opponent, m.year].filter(Boolean).join(' '), [m.who, m.team, topic.goals ? 'goles' : '', m.year].filter(Boolean).join(' '), [m.who, m.team, m.year].filter(Boolean).join(' ')]
-        : [m.query, [m.who, m.year].filter(Boolean).join(' '), m.who]).filter((q, i, a) => q && a.indexOf(q) === i);
+        : [m.query, [m.who, m.club].filter(Boolean).join(' '), [m.who, m.club, m.era?.past && m.era.from ? m.era.from : m.year].filter(Boolean).join(' '), m.era?.role === 'entrenador' ? m.who + ' entrenador' : m.who]).filter((q, i, a) => q && a.indexOf(q) === i);
       const lists = [];
       for (const q of queries) {
         const r = await searchFn(q, { want: 24 });
@@ -348,7 +379,7 @@ async function fillSection(deps, { id, groupKey, sectionId }) {
       else if (feel && lastFx !== 'anime' && Math.random() < 0.35) { effect = 'anime'; emotion = feel; }
       effects.push(effect);
       layouts.push({ start: m.start, end: m.end, layout, side: Math.random() < 0.5 ? 'left' : 'right', corner: 'br', scale: 1, imageId: image.id, effect, ...(emotion ? { emotion } : {}), intensity: 'normal', source: 'auto', reason: m.sentence.slice(0, 150), autoId });
-      autoList.push({ id: autoId, ...info(m), imageId: image.id, confidence: got.c.confidence, why: got.c.why, candidates: cands.filter(c => c.url !== got.c.url).slice(0, 10) });
+      autoList.push({ id: autoId, ...info(m), imageId: image.id, confidence: got.c.confidence, why: got.c.why, candidates: cands.filter(c => c.url !== got.c.url).slice(0, 14) });
       placed.push({ part: part.id, query: m.query, start: m.start, engine: got.c.engine, size: got.d.width + '×' + got.d.height });
       addToPart(part.id, image.id);
     }
@@ -358,6 +389,65 @@ async function fillSection(deps, { id, groupKey, sectionId }) {
   send({ stage: 'Fotos listas', percent: 100 });
   return { project: directStore.read(root, id), placed, notes: [...new Set(notes)], people: Object.values(people).map(p => ({ name: p.name, birth: p.birth })),
     topic: topic ? { name: topic.name, opponent: topic.opponent, year: topic.year, competition: topic.competition, source: topic.source } : null };
+}
+
+/** Pone una foto ya bajada en el momento `autoId` (mismo tiempo): guarda, recorta si hace falta y cambia el bloque. */
+async function useImage(deps, { id, sectionId, autoId, buffer, source, confidence = 'alta', why = 'elegida por ti' }) {
+  const { root, directStore } = deps;
+  const sharp = require('sharp');
+  const meta = await sharp(buffer).metadata();
+  if (!meta.width) throw Error('No es una imagen');
+  const project = directStore.read(root, id);
+  const sec = project.sections.find(s => s.id === sectionId);
+  const item = (sec?.autoImages || []).find(a => a.id === autoId);
+  const layout0 = sec?.layouts.find(l => l.autoId === autoId);
+  if (!layout0) throw Error('Ese momento ya no existe: vuelve a buscar la sección');
+  const saved = await directStore.saveImage(root, id, buffer, { name: (item?.who || item?.query || 'Foto').slice(0, 120), source: { license: 'Sin verificar', attribution: '', ...source, hash: await dhash(buffer).catch(() => null) } });
+  const crop = await smartCrop(buffer, saved.image.width, saved.image.height).catch(() => null);
+  if (crop) directStore.setImageCrop(root, { id, imageId: saved.image.id, crop });
+  const pr = directStore.read(root, id);
+  const s2 = pr.sections.find(s => s.id === sectionId);
+  if (!s2.imageIds.includes(saved.image.id)) { s2.imageIds.push(saved.image.id); directStore.write(root, pr); }
+  const fam = Layout.familyOf(Layout.cropRatio(saved.image.width, saved.image.height, crop));
+  const layouts = s2.layouts.map(l => l.autoId === autoId ? { ...l, imageId: saved.image.id, crop: null, layout: Layout.familyOfLayout(l.layout) === fam ? l.layout : Layout.FAMILIES[fam][0] } : l);
+  directStore.updateSection(root, { id, sectionId, patch: { layouts } });
+  if (item) {
+    Object.assign(item, { imageId: saved.image.id, confidence, why });
+    directStore.setAutoImages(root, { id, sectionId, list: directStore.read(root, id).sections.find(s => s.id === sectionId).autoImages.map(a => a.id === autoId ? item : a) });
+  }
+  return { project: directStore.read(root, id), image: saved.image, small: Math.max(meta.width, meta.height) < 900 };
+}
+
+/** «Elegir»: pone la candidata número `index` de la tira. */
+async function pick(deps, { id, sectionId, autoId, index }) {
+  const fetcher = deps.fetcher || sources.browserFetch();
+  const sec = deps.directStore.read(deps.root, id).sections.find(s => s.id === sectionId);
+  const item = (sec?.autoImages || []).find(a => a.id === autoId);
+  const c = item?.candidates?.[index];
+  if (!c) throw Error('Esa foto ya no está en la lista');
+  const d = await download(c, { fetcher, min: 0 }).catch(error => { throw Error('No se pudo bajar esa foto (' + error.message + '): prueba con otra'); });
+  item.candidates.splice(index, 1);
+  deps.directStore.setAutoImages(deps.root, { id, sectionId, list: sec.autoImages.map(a => a.id === autoId ? item : a) });
+  const rel = relevance(c, item, []);
+  return useImage(deps, { id, sectionId, autoId, buffer: d.buffer, confidence: 'alta', why: 'elegida por ti' + (rel.ok ? ' · ' + rel.why : ''),
+    source: { provider: c.engine, title: c.title, pageUrl: c.page, url: c.url, query: item.query, year: item.year } });
+}
+
+/** Miniatura (240 px) de una candidata, para la tira de «Elegir». En memoria. */
+const thumbs = new Map();
+async function candidateThumb(deps, { id, sectionId, autoId, index }) {
+  const key = [id, sectionId, autoId, index].join('/');
+  if (thumbs.has(key)) return thumbs.get(key);
+  const sec = deps.directStore.read(deps.root, id).sections.find(s => s.id === sectionId);
+  const c = (sec?.autoImages || []).find(a => a.id === autoId)?.candidates?.[index];
+  if (!c) return null;
+  const fetcher = deps.fetcher || sources.browserFetch();
+  const res = await fetcher(c.url, { headers: { Referer: c.page || new URL(c.url).origin + '/', Accept: 'image/*' } });
+  if (!res.ok) return null;
+  const buf = await require('sharp')(Buffer.from(await res.arrayBuffer())).resize(240, 160, { fit: 'cover' }).jpeg({ quality: 70 }).toBuffer();
+  thumbs.set(key, buf);
+  if (thumbs.size > 400) thumbs.delete(thumbs.keys().next().value);
+  return buf;
 }
 
 /** «🔄 Otra»: cambia la foto de un momento por el siguiente mejor candidato (mismo tiempo). */
@@ -420,4 +510,4 @@ async function another(deps, { id, sectionId, autoId }) {
   throw Error('No quedan más fotos para este momento: busca a mano o vuelve a buscar la sección');
 }
 
-module.exports = { relevance, fillSection, another, makeAlternative, rivalIn, score, merge, dhash, distance, smartCrop, download, nextEffect };
+module.exports = { useImage, pick, candidateThumb, relevance, fillSection, another, makeAlternative, rivalIn, score, merge, dhash, distance, smartCrop, download, nextEffect };

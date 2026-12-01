@@ -129,7 +129,7 @@ test('búsqueda inteligente de una sección: pone fotos grandes con contexto y �
     const r = await smart.fillSection({ root, directStore, media, fetcher, searchFn }, { id: p.id, sectionId: raw.sections[0].id });
     if (process.env.DBG) console.log(JSON.stringify({ placed: r.placed, notes: r.notes, queries }, null, 1));
     assert.ok(r.people.some(x => x.name === 'Lionel Messi' && x.birth === 1987), 'Wikidata: el futbolista, no el mesero');
-    assert.ok(queries.some(q => /Lionel Messi FC Barcelona .*2009/.test(q)), 'Búsqueda con club y año: ' + queries.join(' | '));
+    assert.ok(queries.some(q => /Lionel Messi (FC )?Barcelona .*2009/.test(q)), 'Búsqueda con club y año: ' + queries.join(' | '));
     const sec = r.project.sections[0];
     const auto = sec.layouts.filter(l => l.autoId);
     assert.ok(auto.length >= 3, 'Al menos 3 fotos puestas (' + auto.length + ')');
@@ -311,5 +311,38 @@ test('tema de la sección: Enner Valencia y sus 3 goles; fuera Messi y las fotos
     assert.match(strong.why, /Paraguay/);
     const weak = R({ title: 'Enner Valencia con Ecuador', url: 'https://a.com/e2.jpg' });
     assert.deepEqual([weak.ok, weak.confidence], [true, 'media'], 'Foto suelta del jugador: se puede, pero queda «a revisar»');
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+// ── Varias personas y épocas en una sección; hechos recientes por noticias ──────
+test('cada frase con su persona y su época: Nicolau y Gareca en Boca (no de entrenador); la remontada sale de las noticias', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'epoca-'));
+  fs.mkdirSync(path.join(root, 'Recursos', 'Directos'), { recursive: true });
+  try {
+    const enner = { id: 'Q1', name: 'Enner Valencia', birth: 1989, aliases: [], teams: [{ name: 'selección de fútbol de Ecuador', national: true, from: 2012 }, { name: 'Internacional', from: 2022, to: 2025 }] };
+    const gareca = { id: 'Q3', name: 'Ricardo Gareca', birth: 1958, aliases: ['El Tigre'], teams: [{ name: 'Club Atlético Boca Juniors', from: 1981, to: 1984 }, { name: 'Club Atlético Vélez Sarsfield', from: 1989, to: 1992 }] };
+    const text = 'Enner Valencia le remontó a Racing con tres goles. Rompió dos rachas históricas. La primera era de Miguel Alberto Nicolau, que en 1971 le hizo tres goles a Racing con Boca. La segunda era de Ricardo Gareca, que marcó con Boca en el clásico. Hoy Gareca es entrenador.';
+    const rss = async () => ({ ok: true, json: async () => ({}), text: async () => '<rss><item><title>Boca le remontó 3-2 a Racing con un hat-trick de Enner Valencia por la Copa Argentina</title><pubDate>Sun, 27 Sep 2026 23:00:00 GMT</pubDate></item></rss>' });
+    const topic = await ctx.topicOf(root, { title: 'Dos rachas históricas rotas', text, people: { a: enner, b: gareca }, fetcher: rss });
+    assert.deepEqual([topic.name, topic.team, topic.opponent, topic.year, topic.competition, topic.source], ['Enner Valencia', 'Boca Juniors', 'Racing Club', 2026, 'Copa Argentina', 'noticias'], 'Club del guion (aunque Wikidata no tenga el fichaje) y datos de las noticias');
+    const list = ctx.moments({ title: 'x', text }, { people: { 'enner valencia': enner, 'ricardo gareca': gareca }, topic, timeAt: ctx.timeline(text, 40, {}), duration: 40 });
+    const by = who => list.filter(m => m.who === who);
+    assert.match(by('Enner Valencia')[0].query, /Enner Valencia Boca Juniors vs Racing Club hat-trick 2026/);
+    const nico = by('Miguel Alberto Nicolau')[0];
+    assert.ok(nico && /Boca Juniors/.test(nico.query) && nico.year === 1971 && nico.era.past, 'Nicolau con nombre completo, Boca y 1971: ' + JSON.stringify(nico));
+    const gar = by('Ricardo Gareca');
+    assert.deepEqual([gar[0].era.role, gar[0].era.from, gar[0].era.to], ['jugador', 1981, 1984]);
+    assert.equal(gar[1].era.role, 'entrenador', 'La frase de hoy es de entrenador');
+    const R = c => smart.relevance({ url: 'https://x.com/a.jpg', ...c }, gar[0], [gareca]);
+    assert.equal(R({ title: 'Ricardo Gareca, DT de Perú, en conferencia' }).ok, false, 'Fuera las de entrenador');
+    assert.equal(R({ title: 'Ricardo Gareca con Perú en 2022' }).ok, false, 'Fuera las de otra época');
+    assert.equal(R({ title: 'Ricardo Gareca' }).ok, false, 'Sin club ni época no basta para hace 40 años');
+    assert.equal(R({ title: 'Ricardo Gareca Boca Juniors 1983' }).confidence, 'alta');
+    const N = c => smart.relevance({ url: 'https://x.com/a.jpg', ...c }, nico, []);
+    assert.equal(N({ title: 'Falleció Miguel Alberto Nicolau, defensor de Boca' }).ok, true);
+    assert.equal(N({ title: 'Miguel Nicolau en su casa' }).ok, false, 'Otro Nicolau o él de mayor: fuera');
+    // Prensa antes que miniaturas de redes.
+    const m = { who: 'Ricardo Gareca' };
+    assert.ok(smart.score({ title: 'Gareca', url: 'https://img.tycsports.com/a.jpg', width: 1600, height: 1000 }, m) > smart.score({ title: 'Gareca reacción video', url: 'https://p16.tiktokcdn.com/a.jpg', page: 'https://www.tiktok.com/x', width: 1600, height: 1000 }, m));
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });

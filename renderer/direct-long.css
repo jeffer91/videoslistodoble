@@ -573,3 +573,12 @@ details.dl-panel video,.dl-export video{width:100%;border-radius:12px;background
 
 .wv-conf{font-size:11px;color:#9fe0b4;max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .wv-conf.warn{color:#ffcf6a}
+
+.rv-pick{display:flex;flex-wrap:wrap;gap:6px;width:100%;padding-top:6px;align-items:center}
+.rv-pick-item{position:relative;padding:0;border:2px solid transparent;border-radius:8px;overflow:hidden;width:96px;height:64px;background:#0b1510;cursor:pointer}
+.rv-pick-item img{width:100%;height:100%;object-fit:cover;display:block}
+.rv-pick-item:hover{border-color:#ffd76a}
+.rv-pick-item.warn{opacity:.8}
+.rv-pick-item small{position:absolute;right:3px;bottom:2px;font-size:11px}
+.rv-pick-item.busy{opacity:.4}
+.rv-pick-note{flex-basis:100%;font-size:11px;color:#9fc4ae}

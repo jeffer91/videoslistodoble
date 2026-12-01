@@ -240,10 +240,23 @@
       ((DRAWN.includes(b.effect) && len < 4) ? '<span class="warn" title="El dibujo se ve mejor con 4 s o más">✏️ alárgala a 4 s</span>' : '') +
       btn('wv-crop', '✂ Recortar', 'secondary', 'title="Recorta a mano"') +
       (b.autoId ? (() => { const it = (part()?.autoImages || []).find(x => x.id === b.autoId); return it?.confidence === 'media' ? '<span class="wv-conf warn" title="' + esc(it.why || '') + '">⚠ Revisar: ' + esc(it.why || '') + '</span>' : it?.confidence === 'alta' ? '<span class="wv-conf" title="' + esc(it.why || '') + '">✔ ' + esc(it.why || '') + '</span>' : ''; })() : '') +
-      (b.autoId ? btn('wv-other', '🔄 Otra', 'secondary', 'title="Cambia por la siguiente mejor foto de este momento (mismo tiempo)"') : '') + btn('wv-more', W.more ? '⋯ Menos' : '⋯', 'secondary', 'title="Intensidad, tiempos exactos y partir"') +
+      (b.autoId ? btn('wv-other', '🔄 Otra', 'secondary', 'title="Cambia por la siguiente mejor foto de este momento (mismo tiempo)"') +
+        btn('wv-choose', W.pick === b.autoId ? '🖼 Cerrar' : '🖼 Elegir', 'secondary', 'title="Ver todas las fotos que encontró para este momento y elegir una"') +
+        btn('wv-google', '🌐 Google', 'secondary', 'title="Abre Google Imágenes con esta búsqueda: clic derecho en la foto → Usar en este momento"') : '') + btn('wv-more', W.more ? '⋯ Menos' : '⋯', 'secondary', 'title="Intensidad, tiempos exactos y partir"') +
       btn('wv-del', '🗑', 'secondary', 'title="Quitar esta foto (Supr)" aria-label="Quitar esta foto"') +
       (len > 5 ? '<span class="warn" id="wv-long" title="Más de 5 s con la misma imagen puede cansar">⚠ ' + s1(len) + ' s</span>' : '') +
-      (isClip(image) && len > image.duration + 0.05 ? '<span class="warn">El clip dura ' + s1(image.duration) + ' s: se repetirá</span>' : '') + more + '</div>';
+      (isClip(image) && len > image.duration + 0.05 ? '<span class="warn">El clip dura ' + s1(image.duration) + ' s: se repetirá</span>' : '') + more + pickHtml(b) + '</div>';
+  }
+
+  /** Tira de candidatas del momento (lo que encontró la búsqueda): un clic y se pone en ese tiempo. */
+  function pickHtml(b) {
+    if (!b.autoId || W.pick !== b.autoId) return '';
+    const p = part(), it = (p?.autoImages || []).find(x => x.id === b.autoId);
+    const list = (it?.candidates || []).slice(0, 12);
+    if (!list.length) return '<div class="rv-pick"><small>No quedan más fotos de este momento: usa 🌐 Google o «🔎 Búsqueda inteligente» otra vez.</small></div>';
+    return '<div class="rv-pick">' + list.map((c, i) => '<button class="rv-pick-item' + (c.confidence === 'media' ? ' warn' : '') + '" data-dl="wv-pick" data-i="' + i + '" title="' + esc((c.title || '') + (c.why ? ' · ' + c.why : '')) + '">' +
+      '<img loading="lazy" src="records://direct/cand/' + [S.project.id, p.id, b.autoId, i].map(encodeURIComponent).join('/') + '" alt="">' + (c.confidence === 'media' ? '<small>⚠</small>' : '') + '</button>').join('') +
+      '<small class="rv-pick-note">Búsqueda: «' + esc(it.query || '') + '»</small></div>';
   }
 
   /** Bandeja de fotos: primero las de la parte, luego otras del proyecto sin usar. */
@@ -696,7 +709,7 @@
       return;
     }
     if (action === 'wv-more') { W.more = !W.more; return refresh(); }
-    if (['wv-lay', 'wv-noimg', 'wv-split', 'wv-del', 'wv-blk-close', 'wv-crop', 'wv-nudge', 'wv-b-here', 'wv-mute', 'wv-other'].includes(action)) return blockAction(p, action, target);
+    if (['wv-lay', 'wv-noimg', 'wv-split', 'wv-del', 'wv-blk-close', 'wv-crop', 'wv-nudge', 'wv-b-here', 'wv-mute', 'wv-other', 'wv-choose', 'wv-pick', 'wv-google'].includes(action)) return blockAction(p, action, target);
     if (action === 'wv-crop-img') return cropImage(target.dataset.image);
     if (action === 'wv-video') return videoClips(p);
     if (action === 'wv-play-v') { if (v) { W.playSel = false; W.stopAt = null; v.play().catch(() => {}); } return tick(); }
@@ -776,6 +789,19 @@
         S.project = r.project; W.seg = null; onChange(); refresh();
         return api.toast(r.kind ? '🔄 Ahora: ' + (KIND_LABELS[r.kind] || r.kind) : '🔄 Foto cambiada');
       } catch (error) { target.disabled = false; target.textContent = '🔄 Otra'; return api.toast(error.message, true); }
+    }
+    if (action === 'wv-choose') { W.pick = W.pick === b.autoId ? null : b.autoId; return refresh(); }
+    if (action === 'wv-pick') {
+      target.disabled = true; target.classList.add('busy');
+      try {
+        const r = await api.call('images.pick', { id: S.project.id, sectionId: p.id, autoId: b.autoId, index: Number(target.dataset.i) });
+        S.project = r.project; W.seg = null; onChange(); refresh();
+        return api.toast(r.small ? '⚠ Foto puesta, pero es pequeña' : '🖼 Foto elegida');
+      } catch (error) { target.disabled = false; target.classList.remove('busy'); return api.toast(error.message, true); }
+    }
+    if (action === 'wv-google') {
+      try { const r = await api.call('images.google', { id: S.project.id, sectionId: p.id, autoId: b.autoId }); return api.toast('🌐 Google: «' + r.query + '». Abre la foto en grande, clic derecho → «Usar esta foto en este momento»'); }
+      catch (error) { return api.toast(error.message, true); }
     }
     if (action === 'wv-mute') return saveLayouts(p, (p.layouts || []).map(l => Math.abs(l.start - b.start) < 0.01 ? { ...l, mute: !b.mute } : l), b.mute ? '🔊 Efecto con sonido' : '🔇 Efecto sin sonido');
     if (action === 'wv-noimg') { Object.assign(seg, { imageId: null, layout: 'A', source: 'manual' }); return saveLayouts(p, list, 'Imagen quitada: se ve solo al presentador'); }
