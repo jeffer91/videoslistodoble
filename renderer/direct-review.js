@@ -376,12 +376,61 @@
         (window.DirectWave ? window.DirectWave.trayHtml(c, S) : '');
     }
     const fun = (c.reactions || []).slice().sort((x, y) => x.start - y.start);
-    return '<p class="dl-note">Reacciones y memes de esta parte. «＋ Reacción aquí» la pone donde está el video.</p>' + list(fun.map(r => {
+    return extrasTop(c) + '<h4 class="rv-sub-h">💥 Reacciones y memes</h4><p class="dl-note">«＋ Reacción aquí» la pone donde está el video.</p>' + list(fun.map(r => {
       const meme = r.kind === 'meme' ? (p.memes || []).find(m => m.id === r.memeId) : null;
       return '<li class="rv-item"><button class="rv-time" data-dl="rv-seek-live" data-t="' + r.start.toFixed(2) + '">' + clock(r.start) + '</button><span class="rv-thumb rv-emoji">' + (meme ? '🖼' : '💥') + '</span>' +
         '<span class="rv-text">' + (r.kind === 'texto' ? '<input class="rv-fun-text" data-section="' + esc(c.id) + '" data-reaction="' + esc(r.id) + '" value="' + esc(r.text) + '" maxlength="24">' : esc(meme?.name || 'Meme')) +
         '<small>' + (r.sound && r.sound !== 'ninguno' ? '🔊 ' + esc(SOUND_NAMES[r.sound] || r.sound) : 'Sin sonido') + '</small></span><span class="rv-actions">' + btn('rv-fun-sound', '🔊', 'secondary', data(c, 'data-reaction="' + esc(r.id) + '"')) + btn('rv-fun-del', '✗', 'secondary', data(c, 'data-reaction="' + esc(r.id) + '"')) + '</span></li>';
     }), 'Nada todavía.') + '<div class="rv-choice">' + btn('rv-fun-add', '＋ Reacción aquí', 'secondary') + '</div>' + memesHtml();
+  }
+
+  // ── Extras: música sugerida, llamados a la acción y sugerencias de memes ────
+  const MOOD_NAMES = { epica: 'Épica', emotiva: 'Emotiva', tension: 'Tensión', ambiental: 'Ambiental', ninguna: 'Sin música' };
+  const CTA_NAMES = { suscribir: '🔔 Suscríbete', like: '👍 Dale like', comentar: '💬 Comenta' };
+  const SOURCE_NAMES = { voz: 'lo dices tú', guion: 'marca del guion', manual: 'puesto por ti', 'automático': 'recordatorio automático' };
+  function extrasData(c) {
+    const key = c.id + '|' + (c.reactions || []).length + '|' + (c.ctas || []).length + '|' + (c.ctaOff || []).length;
+    if (R.sug?.key === key) return R.sug;
+    R.sug = { key, loading: true };
+    const id = project().id;
+    Promise.all([api.call('music.suggest', { id }).catch(() => ({})), api.call('cta.plan', { id }).catch(() => ({})), api.call('fun.suggest', { id, sectionId: c.id }).catch(() => [])])
+      .then(([music, ctas, fun]) => { if (R.sug?.key !== key) return; R.sug = { key, music, ctas: ctas[c.id] || [], fun }; refreshPanel(); });
+    return R.sug;
+  }
+  const headOf = c => c.part ? project().sections.find(x => x.part?.group === c.part.group && !(x.part.index > 0)) || c : c;
+  function extrasTop(c) {
+    const d = extrasData(c);
+    const head = headOf(c);
+    const sug = d.music?.[head.id];
+    const mood = head.audio?.musicId ? 'propia' : head.audio?.mood || 'auto';
+    const music = '<h4 class="rv-sub-h">🎵 Música' + (c.part ? ' <small>(de toda la sección)</small>' : '') + '</h4><div class="rv-choice"><select id="rv-part-mood" data-section="' + esc(head.id) + '">' +
+      '<option value="auto"' + (mood === 'auto' ? ' selected' : '') + '>✨ Automática' + (sug ? ' · ' + sug.label : '') + '</option>' +
+      Object.entries(MOOD_NAMES).map(([k, v]) => '<option value="' + k + '"' + (mood === k ? ' selected' : '') + '>' + v + (sug?.mood === k ? ' ✨ sugerida' : '') + '</option>').join('') +
+      (mood === 'propia' ? '<option value="propia" selected>Pista propia</option>' : '') + '</select>' +
+      (sug ? '<small class="dl-note">Sugerida: <b>' + esc(sug.label) + '</b> porque ' + esc(sug.why) + '.</small>' : '') + '</div>';
+    const ctas = (d.ctas || []).slice().sort((x, y) => x.start - y.start);
+    const off = (c.ctaOff || []).length;
+    const ctaHtml = '<h4 class="rv-sub-h">📣 Llamados a la acción</h4>' + (d.loading ? '<p class="dl-note">Calculando…</p>' : list(ctas.map(x => '<li class="rv-item"><button class="rv-time" data-dl="rv-seek-live" data-t="' + x.start.toFixed(2) + '">' + clock(x.start) + '</button>' +
+        '<span class="rv-text">' + (CTA_NAMES[x.type] || x.type) + (x.text ? ' · ' + esc(x.text) : '') + '<small>' + esc(SOURCE_NAMES[x.source] || x.source) + '</small></span><span class="rv-actions">' +
+        btn('rv-cta-del', '✗', 'secondary', 'data-id="' + esc(x.id) + '" data-source="' + esc(x.source) + '" title="Quitar este llamado"') + '</span></li>'), 'Sin llamados en esta parte.')) +
+      '<div class="rv-choice"><select id="rv-cta-type"><option value="suscribir">🔔 Suscríbete</option><option value="like">👍 Dale like</option><option value="comentar">💬 Comenta</option></select>' +
+      '<input id="rv-cta-text" maxlength="120" placeholder="Pregunta para comentar (opcional)">' + btn('rv-cta-add', '＋ Llamado aquí', 'secondary', 'title="Lo pone donde está el video"') +
+      (off ? btn('rv-cta-restore', '↺ Volver a poner ' + off + ' quitado' + (off > 1 ? 's' : ''), 'secondary') : '') + '</div>';
+    const fun = d.fun || [];
+    const funHtml = fun.length ? '<h4 class="rv-sub-h">✨ Sugerencias de memes y reacciones</h4>' + list(fun.map(x => '<li class="rv-item"><button class="rv-time" data-dl="rv-seek-live" data-t="' + x.start.toFixed(2) + '">' + clock(x.start) + '</button>' +
+        '<span class="rv-text">' + (x.kind === 'meme' ? '😂 ' + esc(x.name) : '💥 ' + esc(x.text)) + '<small>' + esc(x.sentence) + '</small></span><span class="rv-actions">' + btn('rv-sug-add', '＋', 'secondary', 'data-id="' + esc(x.id) + '" title="Ponerla"') + '</span></li>')) +
+      '<div class="rv-choice">' + btn('rv-sug-all', '＋ Poner todas (' + fun.length + ')', 'secondary') + '</div>' : '';
+    return music + ctaHtml + funHtml;
+  }
+  async function addSuggestion(c, x) {
+    let item = { kind: 'texto', text: x.text, sound: x.sound || 'ding', start: x.start, length: 2.2, source: 'manual' };
+    if (x.kind === 'meme') {
+      const r = await api.call('clips.meme', { id: project().id, clipId: x.clipId });
+      S.project = r.project;
+      const meme = S.project.memes.find(m => m.id === r.memeId);
+      item = { kind: 'meme', memeId: r.memeId, start: x.start, length: Math.min(8, Math.max(1.2, meme?.duration || 2.5)), sound: 'ninguno', source: 'manual' };
+    }
+    return item;
   }
 
   /** Memes para poner donde está el video: los de tu biblioteca (y los que ya tiene el proyecto). */
@@ -474,6 +523,10 @@
     }
     if (t.id === 'rv-rhythm') return saveSettings({ rhythm: { seconds: Number(t.value) } }, 'Ritmo guardado: pulsa «✨ Volver a editar automáticamente» para aplicarlo');
     if (t.id === 'rv-mood') return setMood(t.value);
+    if (t.id === 'rv-part-mood' && t.value !== 'propia') {
+      const head = project().sections.find(x => x.id === t.dataset.section);
+      return updateSection(head.id, { audio: { ...head.audio, mood: t.value, musicId: null } }).then(() => api.toast('🎵 Música: ' + (t.value === 'auto' ? 'automática' : MOOD_NAMES[t.value])));
+    }
     if (t.id === 'rv-volume') return saveSettings({ music: { volume: Number(t.value) } });
     if (t.id === 'rv-subs') return saveSettings({ subtitles: { enabled: t.checked || project().settings.subtitles.enabled, burn: t.checked } });
     if (t.classList.contains('rv-effect')) {
@@ -607,6 +660,31 @@
     if (action === 'rv-clip-use') {
       S.project = await api.call('clips.use', { id: p.id, role: target.dataset.role, clipId: target.dataset.clip || null });
       refreshClock(0); return api.render();
+    }
+    if (action === 'rv-cta-add') {
+      const v = document.getElementById('rv-live');
+      if (!v) return api.toast('Pulsa «✂ Editar en vivo» y pon el video donde quieras el llamado', true);
+      const part = cur();
+      const type = document.getElementById('rv-cta-type')?.value || 'suscribir';
+      const text = type === 'comentar' ? (document.getElementById('rv-cta-text')?.value || '').trim() : '';
+      await updateSection(part.id, { ctas: [...(part.ctas || []), { type, start: v.currentTime, text }] });
+      return api.toast((CTA_NAMES[type] || type) + ' en ' + clock(v.currentTime));
+    }
+    if (action === 'rv-cta-del') {
+      const part = cur(), cid = target.dataset.id;
+      await updateSection(part.id, target.dataset.source === 'manual' ? { ctas: (part.ctas || []).filter(x => x.id !== cid) } : { ctaOff: [...(part.ctaOff || []), cid] });
+      return api.toast('Llamado quitado');
+    }
+    if (action === 'rv-cta-restore') return updateSection(cur().id, { ctaOff: [] });
+    if (action === 'rv-sug-add' || action === 'rv-sug-all') {
+      const part = cur();
+      const chosen = (R.sug?.fun || []).filter(x => action === 'rv-sug-all' || x.id === target.dataset.id);
+      if (!chosen.length) return;
+      target.disabled = true;
+      const items = [];
+      for (const x of chosen) items.push(await addSuggestion(part, x));
+      await updateSection(part.id, { reactions: [...(project().sections.find(x => x.id === part.id).reactions || []), ...items] });
+      return api.toast('✨ ' + items.length + (items.length > 1 ? ' sugerencias puestas' : ' sugerencia puesta'));
     }
     if (action === 'rv-meme-lib' || action === 'rv-meme-own') {
       const v = document.getElementById('rv-live');

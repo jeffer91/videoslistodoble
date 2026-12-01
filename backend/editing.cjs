@@ -31,6 +31,12 @@ const PROFILES = {
   exterior: 'highpass=f=110,afftdn=nf=-23,equalizer=f=250:t=q:w=1.2:g=-3,acompressor=threshold=0.15:ratio=2.5'
 };
 
+/**
+ * «✨ Mejorar la voz al exportar»: quita las eses que silban, iguala el volumen de
+ * frase a frase con una compresión suave y da presencia (se entiende mejor con música).
+ */
+const ENHANCE = ',deesser=i=0.35:m=0.5:f=0.5,acompressor=threshold=-20dB:ratio=2.2:attack=6:release=140:makeup=1.5,equalizer=f=180:t=q:w=1:g=1,equalizer=f=4200:t=q:w=1.2:g=1.8';
+
 function voiceFilter(profile, fallback = false) {
   const chain = PROFILES[profile] || '';
   if (!chain) return '';
@@ -436,7 +442,7 @@ function exportHandoff(root, id) {
   return file;
 }
 
-module.exports = {
+module.exports = { ENHANCE,
   PROFILES, AI_PROFILES, voiceFilter, normalizeWords, normalizePlan, effectiveScene, clipsOnOutput, plannedMemes, assDocument,
   overlayScene, editingSettings, editSettings, parseWhisper, setTranscript, transcribe,
   importScript, applyPlan, exportHandoff

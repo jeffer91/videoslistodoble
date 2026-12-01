@@ -142,6 +142,14 @@ Este apartado sirve para documentales, historias y análisis de varios minutos g
      - **Variado**: composición según la forma de la foto, lado al azar y efecto que rota.
      - **🔄 Otra** en cada foto puesta sola: cambia la foto sin mover su tiempo. Las fotos que pusiste tú se respetan.
      - El teleprompter guarda qué palabra leías en cada momento de la grabación.
+   - **Extras más completos (v0.33)**
+     - **🎵 Música sugerida** por sección según el guion (épica, emotiva, tensión o ambiental), con el porqué; se cambia con un clic.
+     - **📣 Pista de llamados a la acción**: ves los de tu voz, del guion y los automáticos; pones los tuyos donde está el video (Suscríbete, Like o Comenta con tu pregunta) y quitas o recuperas los que no quieras.
+     - **✨ Sugerencias de memes y reacciones** en los momentos graciosos o emotivos del guion: usa un meme de tu biblioteca si su nombre encaja o un texto con sonido de la app. «＋» o «Poner todas».
+     - **Narrador más grave** en los títulos (Grave por defecto; también Documental o Tráiler).
+     - **Pantalla final con foto**: la mejor foto del video de fondo (o la que elijas, o el estadio).
+     - **✨ Mejorar la voz al exportar**: quita eses que silban, iguala el volumen y da presencia (activado por defecto, se puede apagar en Audio).
+     - **Búsqueda de fotos más fiable**: DuckDuckGo y Yandex primero (los que mejor responden), y Wikimedia con su agente propio para que no bloquee.
    - **Cuando no hay la foto exacta (v0.32)**: la búsqueda inteligente pone otra cosa en vez de dejar el hueco, en un orden que sigue a la frase. Todo es ligero, sin modelos ni descargas grandes.
      - **Tarjetas propias** (1920×1080): dato, comparativa, marcador de TV, vitrina de trofeos, versus, cita, pizarra táctica, mapa (países en 60 KB), fecha y lugar, trayectoria, carta del jugador, camiseta y silueta misteriosa.
      - **Escudos, banderas y retratos** se bajan al momento desde Wikimedia, solo los que hacen falta, y quedan en caché.

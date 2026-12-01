@@ -468,6 +468,17 @@ async function run() {
     await page.getByRole('button', { name: '＋ Reacción aquí' }).click();
     await page.waitForFunction(n => window.DirectLong.state.project.sections[1].reactions.length === n + 1, funN);
     assert.ok(Math.abs(await page.evaluate(() => window.DirectLong.state.project.sections[1].reactions.at(-1).start) - 1.5) < 0.3);
+    // Extras: música sugerida para la sección y un llamado a la acción puesto a mano.
+    await page.locator('#rv-part-mood').waitFor();
+    await page.locator('#rv-part-mood').selectOption('emotiva');
+    await page.waitForFunction(() => window.DirectLong.state.project.sections.find(s => s.audio?.mood === 'emotiva'));
+    await page.evaluate(() => { document.querySelector('#rv-live').currentTime = 2.5; });
+    await page.locator('#rv-cta-type').selectOption('like');
+    await page.locator('[data-dl="rv-cta-add"]').click();
+    await page.waitForFunction(() => window.DirectLong.state.project.sections[1].ctas.some(c => c.type === 'like' && Math.abs(c.start - 2.5) < 0.3));
+    await page.locator('#rv-panel [data-dl="rv-cta-del"][data-source="manual"]').first().waitFor({ timeout: 15000 });
+    await page.locator('#rv-panel [data-dl="rv-cta-del"][data-source="manual"]').first().click();
+    await page.waitForFunction(() => !window.DirectLong.state.project.sections[1].ctas.length);
     // Biblioteca de clips: intro del canal y un meme; el contador suma la intro.
     const summary = () => page.evaluate(() => window.DirectLong.call('timeline.summary', { id: window.DirectLong.state.project.id }));
     await page.locator('#rv-clock').getByText(/Video final/).waitFor();

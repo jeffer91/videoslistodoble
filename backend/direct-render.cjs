@@ -126,10 +126,26 @@ async function renderTransition(ctx, piece, output) {
   return frames;
 }
 
+/**
+ * Foto de fondo de la pantalla final: la elegida o, en «auto», la mejor del video
+ * (la más grande de la última sección con fotos; las tarjetas dibujadas no cuentan).
+ */
+function endscreenPhoto(root, project) {
+  const pick = project.settings.cta?.endscreenImage || 'auto';
+  if (pick === 'estadio') return null;
+  const fileOf = img => { try { const f = directStore.resolveFile(root, project.id, img.file); return fs.existsSync(f) ? f : null; } catch { return null; } };
+  if (pick !== 'auto') { const img = project.images.find(i => i.id === pick); return img ? fileOf(img) : null; }
+  const used = project.sections.filter(s => s.take).flatMap(s => (s.layouts || []).filter(l => l.imageId).map(l => l.imageId));
+  const photos = [...new Set(used)].map(id => project.images.find(i => i.id === id)).filter(i => i && i.source?.provider !== 'tarjeta' && Math.max(i.width || 0, i.height || 0) >= 900);
+  const best = photos.slice(-6).sort((a, b) => (b.width * b.height) - (a.width * a.height))[0];
+  return best ? fileOf(best) : null;
+}
+
 async function renderEndscreen(ctx, piece, output) {
   const { root, media, signal, quality, project } = ctx;
   const frames = Math.round(piece.duration * FPS);
-  const bg = await graphics.background(root, 'estadio');
+  const photo = endscreenPhoto(root, project);
+  const bg = photo ? await graphics.imageBackground(root, photo) : await graphics.background(root, 'estadio');
   const card = await graphics.endscreen(root, { title: project.title });
   const graph = '[0:v]scale=2016:1134,zoompan=z=\'1+0.04*on/' + frames + '\':x=\'iw/2-(iw/zoom/2)\':y=\'ih/2-(ih/zoom/2)\':d=' + (frames + 5) + ':s=1920x1080:fps=' + FPS + '[bg];' +
     '[1:v]loop=loop=-1:size=1:start=0,setpts=N/' + FPS + '/TB,format=rgba,fade=t=in:st=0.2:d=0.6:alpha=1[card];[bg][card]overlay=0:0,fade=t=in:st=0:d=0.4,fade=t=out:st=' + (frames / FPS - 0.6).toFixed(3) + ':d=0.6[v]' + finish('v', quality);
@@ -331,7 +347,8 @@ async function renderAudio(ctx, timeline, total, output) {
       const profile = own || project.settings.voice.profile || 'natural';
       const master = directStore.resolveFile(root, project.id, item.section.take.master);
       const cleaned = profile === 'original' ? { file: master, fallback: false } : await require('./voice-audio.cjs').cleanVoice(root, master, profile, signal).catch(() => ({ file: master, fallback: true }));
-      const chain = require('./editing.cjs').voiceFilter(profile, cleaned.fallback);
+      const editing = require('./editing.cjs');
+      const chain = editing.voiceFilter(profile, cleaned.fallback) + (project.settings.voice.enhance !== false && profile !== 'original' ? editing.ENHANCE : '');
       const index = add(['-i', cleaned.file]);
       const label = 'voz' + voices.length;
       const ranges = item.ranges;
@@ -662,4 +679,4 @@ async function exportProject(root, id, { quality = 'final', signal = new AbortCo
   }
 }
 
-module.exports = { visualFor, backgroundFor, groupKey, exportProject, plan, chapterList, transitionImage, transitionBackground, renderTransition, renderSegment, renderEndscreen, renderAudio, QUALITY, safeName };
+module.exports = { endscreenPhoto, visualFor, backgroundFor, groupKey, exportProject, plan, chapterList, transitionImage, transitionBackground, renderTransition, renderSegment, renderEndscreen, renderAudio, QUALITY, safeName };

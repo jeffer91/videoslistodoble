@@ -206,6 +206,8 @@
       check('ps-reminders', st.cta.reminders, 'Recordatorios automáticos hacia el minuto 1:30 y al final') +
       check('ps-endscreen', st.cta.endscreen, 'Pantalla final con espacio para los elementos de YouTube') +
       '<label class="dl-field">Duración de la pantalla final (5–20 s)<input type="number" id="ps-end-dur" min="5" max="20" value="' + st.cta.endscreenDuration + '"></label>' +
+      '<label class="dl-field">Fondo de la pantalla final<select id="ps-end-image"><option value="auto"' + ((st.cta.endscreenImage || 'auto') === 'auto' ? ' selected' : '') + '>La mejor foto del video (automático)</option><option value="estadio"' + (st.cta.endscreenImage === 'estadio' ? ' selected' : '') + '>Estadio (sin foto)</option>' +
+        S.project.images.filter(i => i.source?.provider !== 'tarjeta' && !i.source?.stat).slice(-30).map(i => '<option value="' + esc(i.id) + '"' + (st.cta.endscreenImage === i.id ? ' selected' : '') + '>Foto · ' + esc(i.name || i.id).slice(0, 60) + '</option>').join('') + '</select></label>' +
       '<h3>Voz</h3><label class="dl-field">Limpieza de voz<select id="ps-voice">' + [['natural', 'Natural (limpieza con IA)'], ['locutor', 'Locutor de radio'], ['podcast', 'Podcast'], ['limpia', 'Solo reducir ruido'], ['exterior', 'Exterior'], ['original', 'Sin procesar']]
         .map(([k, v]) => '<option value="' + k + '"' + (st.voice.profile === k ? ' selected' : '') + '>' + v + '</option>').join('') + '</select></label>' +
       '<div class="dl-row"><button id="ps-save">Guardar</button><button class="secondary" id="dl-modal-close">Cancelar</button></div>');
@@ -216,7 +218,7 @@
         setProject(await call('settings.save', { id: S.project.id, settings: {
           autopilot: { enabled: v('ps-enabled').checked, cuts: v('ps-cuts').checked, transcribe: v('ps-transcribe').checked, images: v('ps-images').checked, export: false, publish: false },
           recording: { continuous: false, autoStop: v('ps-autostop').checked },
-          cta: { enabled: v('ps-cta').checked, reminders: v('ps-reminders').checked, endscreen: v('ps-endscreen').checked, endscreenDuration: Number(v('ps-end-dur').value) },
+          cta: { enabled: v('ps-cta').checked, reminders: v('ps-reminders').checked, endscreen: v('ps-endscreen').checked, endscreenDuration: Number(v('ps-end-dur').value), endscreenImage: v('ps-end-image').value },
           voice: { profile: v('ps-voice').value } } }));
         closeModal(); render(); toast('Piloto automático guardado');
       } catch (e) { toast(e.message, true); }
@@ -405,7 +407,10 @@
       '<h3>Pistas propias</h3><p class="dl-note">Importa solo música con derechos de uso para YouTube (por ejemplo, de la Biblioteca de audio de YouTube). Indica su licencia:</p>' +
       '<label class="dl-field">Licencia o fuente<input id="dl-license" maxlength="300" placeholder="Biblioteca de audio de YouTube · sin atribución"></label>' + btn('audio-import', 'Importar música', 'secondary') +
       '<ul class="dl-list">' + p.audio.map(a => '<li><span>' + esc(a.name) + ' · ' + clock(a.duration) + '<small>' + esc(a.license) + '</small></span>' + btn('audio-remove', '✕', 'danger', 'data-id="' + esc(a.id) + '"') + '</li>').join('') + '</ul>' +
-      '<h3>Voz</h3><label class="dl-field">Ganancia de la voz <output>' + Math.round(p.settings.voice.gain * 100) + '%</output><input type="range" id="dl-voice" min="0.5" max="2" step="0.05" value="' + p.settings.voice.gain + '"></label></section></div>';
+      '<h3>Voz</h3><label class="dl-field">Ganancia de la voz <output>' + Math.round(p.settings.voice.gain * 100) + '%</output><input type="range" id="dl-voice" min="0.5" max="2" step="0.05" value="' + p.settings.voice.gain + '"></label>' +
+      '<label class="dl-check"><input type="checkbox" id="dl-voice-enhance" ' + (p.settings.voice.enhance !== false ? 'checked' : '') + '> ✨ Mejorar la voz al exportar (quita eses que silban, iguala el volumen y da presencia)</label>' +
+      '<label class="dl-field">Voz del narrador en los títulos<select id="dl-narrator-tone">' + [['grave', 'Grave (más profunda)'], ['documental', 'Documental'], ['trailer', 'Tráiler (muy grave y épica)']]
+        .map(([k, v]) => '<option value="' + k + '"' + ((p.settings.transitions.tone || 'grave') === k ? ' selected' : '') + '>' + v + '</option>').join('') + '</select></label></section></div>';
   }
 
   function cueLines(s) {
@@ -1215,6 +1220,8 @@
     if (t.id === 'dl-photofx-volume') return run(settingsPatch(['photoFx', 'volume'], Number(t.value)));
     if (t.id === 'dl-music-default') return run(settingsPatch(['music', 'defaultMood'], t.value));
     if (t.id === 'dl-voice') return run(settingsPatch(['voice', 'gain'], Number(t.value)));
+    if (t.id === 'dl-voice-enhance') return run(settingsPatch(['voice', 'enhance'], t.checked));
+    if (t.id === 'dl-narrator-tone') return run(settingsPatch(['transitions', 'tone'], t.value));
     if (t.id === 'dl-sub-on') return run(settingsPatch(['subtitles', 'enabled'], t.checked));
     if (t.id === 'dl-sub-burn') return run(settingsPatch(['subtitles', 'burn'], t.checked));
     if (t.id === 'dl-sub-style') return run(settingsPatch(['subtitles', 'style'], t.value));

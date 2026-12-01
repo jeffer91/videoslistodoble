@@ -161,10 +161,10 @@ function defaults() {
     photoFx: { volume: 1 },
     subtitles: { enabled: true, burn: false, style: 'impacto', size: 58, position: 'bottom', highlight: true },
     music: { enabled: true, volume: 0.22, ducking: true, defaultMood: 'epica' },
-    transitions: { enabled: true, duration: 4, narrator: true },
-    voice: { gain: 1, profile: 'natural' },
+    transitions: { enabled: true, duration: 4, narrator: true, tone: 'grave' },
+    voice: { gain: 1, profile: 'natural', enhance: true },
     autopilot: { enabled: false, export: false, publish: false, images: true, cuts: true, transcribe: false },
-    cta: { enabled: true, reminders: true, endscreen: true, endscreenDuration: 20, every: 3 },
+    cta: { enabled: true, reminders: true, endscreen: true, endscreenDuration: 20, every: 3, endscreenImage: 'auto' },
     // Ritmo: nunca más de `seconds` sin un cambio en pantalla (3 intenso · 4 normal · 5 tranquilo).
     rhythm: { seconds: 4 },
     // Detector de silencios: suave (solo pausas largas), normal o fuerte (ritmo ágil).
@@ -436,11 +436,12 @@ function saveSettings(root, { id, settings = {}, youtube }) {
   }
   if (settings.transitions) {
     const t = { ...s.transitions, ...settings.transitions };
-    s.transitions = { enabled: t.enabled !== false, duration: clamp(t.duration, 2, 10, 4), narrator: t.narrator !== false };
+    s.transitions = { enabled: t.enabled !== false, duration: clamp(t.duration, 2, 10, 4), narrator: t.narrator !== false, tone: pick(t.tone, ['grave', 'documental', 'trailer'], 'grave') };
   }
-  if (settings.voice) { const x = { ...s.voice, ...settings.voice }; s.voice = { gain: clamp(x.gain, 0.3, 3, 1), profile: pick(x.profile, ['original', 'natural', 'locutor', 'limpia', 'podcast', 'exterior'], 'natural') }; }
+  if (settings.voice) { const x = { ...s.voice, ...settings.voice }; s.voice = { gain: clamp(x.gain, 0.3, 3, 1), profile: pick(x.profile, ['original', 'natural', 'locutor', 'limpia', 'podcast', 'exterior'], 'natural'), enhance: x.enhance !== false }; }
   if (settings.autopilot) { const x = { ...s.autopilot, ...settings.autopilot }; s.autopilot = { enabled: x.enabled === true, export: x.export !== false, publish: x.publish === true, images: x.images !== false, cuts: x.cuts !== false, transcribe: x.transcribe === true }; }
-  if (settings.cta) { const x = { ...s.cta, ...settings.cta }; s.cta = { enabled: x.enabled !== false, reminders: x.reminders !== false, endscreen: x.endscreen !== false, endscreenDuration: clamp(x.endscreenDuration, 5, 20, 20), every: pick(Number(x.every), [2, 3, 4], 3) }; }
+  if (settings.cta) { const x = { ...s.cta, ...settings.cta }; s.cta = { enabled: x.enabled !== false, reminders: x.reminders !== false, endscreen: x.endscreen !== false, endscreenDuration: clamp(x.endscreenDuration, 5, 20, 20), every: pick(Number(x.every), [2, 3, 4], 3),
+    endscreenImage: x.endscreenImage === 'estadio' || x.endscreenImage === 'auto' || store.safeId(x.endscreenImage) ? x.endscreenImage : 'auto' }; }
   if (settings.clips) {
     const ref = c => c && /^[a-f0-9]{16}$/.test(c.id) && /^Recursos\/Directos\/Clips\/(intro|ending)\/[a-f0-9]{16}\.mp4$/.test(c.file) && Number(c.duration) > 0
       ? { id: c.id, name: text(c.name, 80), file: c.file, duration: clamp(c.duration, 0.2, 120, 5), hasAudio: c.hasAudio === true } : null;

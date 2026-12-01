@@ -770,7 +770,7 @@ test('narrador: solo el título, nunca en la intro, y la transición se alarga p
     assert.equal(narrator.transitionLength(3, { duration: 30 }), 10);
     assert.equal(narrator.transitionLength(3, null), 3);
     // Una locución guardada solo vale para el mismo texto.
-    const hash = narrator.hashOf('Los próceres');
+    const hash = narrator.hashOf('Los próceres', narrator.toneOf(directStore.read(root, p.id)));
     project = directStore.setNarration(root, { id: p.id, sectionId: s1.id, narration: { text: 'Los próceres', hash, voice: 'x', duration: 2.4 } });
     assert.equal(narrator.current(null, project, project.sections[1]).duration, 2.4);
     project = directStore.updateSection(root, { id: p.id, sectionId: s1.id, patch: { transition: { title: 'Otro título', duration: 2 } } });

@@ -21,6 +21,17 @@ const path = require('node:path');
         (r.problems.length ? ' · ' + r.problems.map(p => p.message).join(' / ') : '') + (r.results[0] ? ' · ej.: ' + r.results[0].url.slice(0, 90) : ''));
     } catch (e) { console.log('[fuente] ' + name + ' ERROR ' + e.message); }
   }
+  // Diagnóstico de las páginas que no dieron resultados (para ajustar los lectores).
+  for (const [name, url] of [['bing', 'https://www.bing.com/images/search?q=' + encodeURIComponent(query) + '&qft=+filterui:imagesize-large&form=IRFLTR&first=1'],
+    ['google', 'https://www.google.com/search?tbm=isch&hl=es&tbs=isz:l&q=' + encodeURIComponent(query)]]) {
+    try {
+      const res = await fetcher(url);
+      const html = await res.text();
+      const at = html.search(/murl|\["https?:\/\/[^"]+\.jpe?g",\d+,\d+\]/);
+      console.log('[pagina] ' + name + ' ' + res.status + ' ' + (res.url || url).slice(0, 80) + ' · ' + html.length + ' bytes · murl=' + (html.match(/murl/g) || []).length +
+        ' · jpg=' + (html.match(/\.jpe?g/g) || []).length + ' · trozo: ' + JSON.stringify(html.slice(Math.max(0, at - 120), at + 200)).slice(0, 400));
+    } catch (e) { console.log('[pagina] ' + name + ' ERROR ' + e.message); }
+  }
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'wd-'));
   fs.mkdirSync(path.join(root, 'Recursos', 'Directos'), { recursive: true });
   const messi = await ctx.resolve(root, 'Messi', { fetcher });

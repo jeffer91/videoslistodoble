@@ -12,6 +12,10 @@
  */
 
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36';
+// Wikimedia pide un agente que diga quién es (con uno de navegador genérico responde 429/403).
+const WIKI_UA = 'OnceRecordsStudio/1.0 (https://github.com/jeffer91/videoslistodoble) videos de futbol';
+const isWiki = url => /(^|\.)(wikimedia|wikipedia|wikidata)\.org$/i.test((() => { try { return new URL(url).hostname; } catch { return ''; } })());
+const headersFor = (url, extra = {}) => ({ 'User-Agent': isWiki(url) ? WIKI_UA : UA, ...(isWiki(url) ? { 'Api-User-Agent': WIKI_UA } : {}), 'Accept-Language': 'es-ES,es;q=0.9,en;q=0.8', ...extra });
 const PARTITION = 'persist:busqueda-imagenes';
 // Bancos de fotos con marca de agua grande: se descartan.
 const STOCK = /(gettyimages|alamy|shutterstock|dreamstime|istockphoto|depositphotos|123rf|agefotostock|imago-images|bigstockphoto|stock\.adobe|vectorstock|freepik)\./i;
@@ -32,10 +36,10 @@ function browserFetch() {
     if (app?.isReady?.()) {
       const s = session.fromPartition(PARTITION);
       s.setUserAgent?.(UA);
-      return (url, opts = {}) => s.fetch(url, { ...opts, headers: { 'User-Agent': UA, 'Accept-Language': 'es-ES,es;q=0.9,en;q=0.8', ...(opts.headers || {}) } });
+      return (url, opts = {}) => s.fetch(url, { ...opts, headers: headersFor(url, opts.headers) });
     }
   } catch {}
-  return (url, opts = {}) => fetch(url, { ...opts, headers: { 'User-Agent': UA, 'Accept-Language': 'es-ES,es;q=0.9,en;q=0.8', ...(opts.headers || {}) } });
+  return (url, opts = {}) => fetch(url, { ...opts, headers: headersFor(url, opts.headers) });
 }
 
 async function page(fetcher, engine, url, opts) {
@@ -56,6 +60,9 @@ function parseBing(html) {
       const j = JSON.parse(decode(m[1]));
       if (j.murl) out.push({ url: j.murl, page: j.purl || '', title: decode(j.t || j.desc || ''), width: 0, height: 0, engine: 'bing' });
     } catch {}
+  }
+  if (!out.length) { // otra forma de la página: el JSON va en un atributo con comillas simples o suelto
+    for (const m of decode(String(html)).matchAll(/"murl"\s*:\s*"(https?:[^"]+)"(?:[^{}]*?"purl"\s*:\s*"([^"]*)")?(?:[^{}]*?"t"\s*:\s*"([^"]*)")?/g)) out.push({ url: m[1].replace(/\\\//g, '/'), page: m[2] || '', title: m[3] || '', width: 0, height: 0, engine: 'bing' });
   }
   // Tamaños que Bing a veces deja en el texto («1920 x 1080»), en el mismo orden.
   const sizes = [...String(html).matchAll(/class="nowrap"[^>]*>\s*(\d{3,5})\s*[x×]\s*(\d{3,5})/g)];
@@ -139,7 +146,7 @@ const ENGINES = {
  * Busca en varias fuentes (en orden) hasta juntar `want` candidatos útiles.
  * Las fuentes que fallan o piden captcha se anotan y se sigue con las demás.
  */
-async function search(query, { fetcher = browserFetch(), order = ['bing', 'duckduckgo', 'sitios', 'yandex', 'google', 'commons'], want = 30, onCaptcha = null } = {}) {
+async function search(query, { fetcher = browserFetch(), order = ['duckduckgo', 'yandex', 'bing', 'sitios', 'google', 'commons'], want = 30, onCaptcha = null } = {}) {
   const found = [], problems = [], seen = new Set();
   for (const name of order) {
     if (found.length >= want) break;
@@ -165,4 +172,4 @@ function openCaptcha(url) {
   return new Promise(resolve => win.on('closed', resolve));
 }
 
-module.exports = { search, bing, duck, google, yandex, commons, parseBing, parseDuck, parseGoogle, parseYandex, browserFetch, openCaptcha, CaptchaError, STOCK, SPORT_SITES, PARTITION, UA };
+module.exports = { WIKI_UA, headersFor, search, bing, duck, google, yandex, commons, parseBing, parseDuck, parseGoogle, parseYandex, browserFetch, openCaptcha, CaptchaError, STOCK, SPORT_SITES, PARTITION, UA };

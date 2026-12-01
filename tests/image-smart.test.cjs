@@ -244,3 +244,46 @@ test('sin fotos en internet: pone tarjetas o el jugador con gracia y «🔄 Otra
     assert.deepEqual([sad.effect, sad.emotion], ['anime', 'triste']);
   } finally { s?.srv.close(); fs.rmSync(root, { recursive: true, force: true }); }
 });
+
+// ── Extras: música sugerida, memes en los momentos, narrador grave, pantalla final ─
+test('sugerencias de Extras, tono del narrador, mejora de voz y foto de la pantalla final', async () => {
+  const suggest = require('../backend/direct-suggest.cjs');
+  const narrator = require('../backend/direct-narrator.cjs');
+  const render = require('../backend/direct-render.cjs');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'extras-'));
+  store.ensureRoot(root);
+  try {
+    const p = directStore.createProject(root, { title: 'Extras' });
+    directStore.importScript(root, { id: p.id, text: 'SECCIÓN 01 · LA FINAL\n\nMessi lloró tras perder la final. Pero al año siguiente ganó el título y levantó la copa como campeón. Fue un golazo. Imagínate, se cayó al celebrar.' });
+    const raw = directStore.read(root, p.id);
+    raw.sections[0].take = { id: 't', original: 'Tomas/x.webm', duration: 60 };
+    directStore.write(root, raw);
+    const project = directStore.read(root, p.id);
+    const music = suggest.music(project);
+    assert.ok(['epica', 'emotiva', 'tension'].includes(music[project.sections[0].id].mood) && music[project.sections[0].id].why, JSON.stringify(music));
+    const clips = [{ id: 'c1', kind: 'meme', name: 'Señor llorando triste' }, { id: 'c2', kind: 'meme', name: 'Baile de celebración' }];
+    const fun = suggest.fun(project, project.sections[0], { clips, gap: 5 });
+    assert.ok(fun.length >= 3, JSON.stringify(fun));
+    assert.ok(fun.some(x => x.kind === 'meme' && x.clipId === 'c1'), 'Meme triste en la derrota');
+    assert.ok(fun.some(x => x.kind === 'texto' && x.text === '¡GOLAZO!'), 'Reacción de gol');
+    for (let i = 1; i < fun.length; i++) assert.ok(fun[i].start > fun[i - 1].start);
+    // Narrador: el tono cambia la voz (y su caché); por defecto grave.
+    assert.equal(project.settings.transitions.tone, 'grave');
+    assert.notEqual(narrator.hashOf('Sección 1', 'grave'), narrator.hashOf('Sección 1', 'documental'));
+    assert.equal(narrator.toneOf(project), 'grave');
+    assert.ok(/asetrate=48000\*0\.8[0-9]/.test(narrator.TONE_FILTER.grave));
+    // Pantalla final: la foto más grande usada (no las tarjetas).
+    const big = await directStore.saveImage(root, p.id, await jpeg(2400, 1600, '#123456'), { name: 'grande', source: { provider: 'bing', license: 'x' } });
+    const small = await directStore.saveImage(root, p.id, await jpeg(1000, 800, '#654321'), { name: 'chica', source: { provider: 'bing', license: 'x' } });
+    const card = await directStore.saveImage(root, p.id, await jpeg(3000, 2000, '#000000'), { name: 'tarjeta', source: { provider: 'tarjeta', license: 'x' } });
+    const pr = directStore.read(root, p.id);
+    pr.sections[0].layouts = [big, small, card].map((x, i) => ({ start: i * 10, end: i * 10 + 5, layout: 'B', imageId: x.image.id }));
+    directStore.write(root, pr);
+    const file = render.endscreenPhoto(root, directStore.read(root, p.id));
+    assert.equal(path.basename(file), path.basename(directStore.read(root, p.id).images.find(i => i.id === big.image.id).file));
+    const pr2 = directStore.read(root, p.id); pr2.settings.cta.endscreenImage = 'estadio'; directStore.write(root, pr2);
+    assert.equal(render.endscreenPhoto(root, directStore.read(root, p.id)), null);
+    assert.equal(directStore.read(root, p.id).settings.voice.enhance, true, 'Mejorar la voz viene activado');
+    assert.match(require('../backend/editing.cjs').ENHANCE, /deesser/);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});

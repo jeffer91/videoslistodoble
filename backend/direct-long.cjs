@@ -683,7 +683,7 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
       const section = project.sections.find(s => s.id === sectionId);
       if (!section) throw Error('Sección no encontrada');
       if (section.intro) throw Error('La introducción no lleva narrador');
-      const n = await narrator.speak(root, narrator.narratorText(section), { send: m => send({ type: 'narrator', message: m.message }) }, media);
+      const n = await narrator.speak(root, narrator.narratorText(section), { tone: narrator.toneOf(project), send: m => send({ type: 'narrator', message: m.message }) }, media);
       const saved = directStore.setNarration(root, { id, sectionId, narration: n });
       const t = saved.sections.find(s => s.id === sectionId).transition;
       const length = narrator.transitionLength(t.duration || saved.settings.transitions.duration, t.narration);
@@ -909,6 +909,14 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
         intro: pieces.filter(p => p.kind === 'clip' && p.role === 'intro').reduce((n, p) => n + len(p), 0),
         ending: pieces.filter(p => p.kind === 'clip' && p.role === 'ending').reduce((n, p) => n + len(p), 0),
         removed: Math.max(0, raw - by('section')), groups, missing: missing.length };
+    },
+    // Sugerencias de Extras: música por sección y memes/reacciones en los momentos del guion.
+    'music.suggest': ({ id }) => require('./direct-suggest.cjs').music(directStore.read(root, id)),
+    'fun.suggest': ({ id, sectionId }) => {
+      const project = directStore.read(root, id);
+      let list = [];
+      try { list = clips.list(root); } catch {}
+      return require('./direct-suggest.cjs').fun(project, project.sections.find(s => s.id === sectionId), { clips: Array.isArray(list) ? list : list.clips || [] });
     },
     'fun.sounds': () => directStore.FUN_SOUNDS.filter(x => x !== 'ninguno').map(name => ({ name, label: audio.SOUNDS[name]?.label || name })),
     'export.plan': ({ id }) => {

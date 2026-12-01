@@ -57,7 +57,10 @@ function wants(project, section) {
     section.transition?.enabled !== false && section.transition?.narrator !== false && narratorText(section));
 }
 
-const hashOf = text => createHash('sha256').update(CACHE_VERSION + '|' + VOICE.key + '|' + text).digest('hex').slice(0, 24);
+// Tono del narrador de los títulos: «documental» (el de siempre), «grave» (más profundo) o «tráiler» (épico, con eco largo).
+const TONES = ['grave', 'documental', 'trailer'];
+const toneOf = project => TONES.includes(project?.settings?.transitions?.tone) ? project.settings.transitions.tone : 'grave';
+const hashOf = (text, tone = 'documental') => createHash('sha256').update(CACHE_VERSION + '|' + VOICE.key + '|' + text + (tone === 'documental' ? '' : '|' + tone)).digest('hex').slice(0, 24);
 const fileFor = (root, hash) => path.join(cacheDir(root), hash + '.m4a');
 
 /** Duración de la transición con narrador: la configurada o la que haga falta para que la voz quepa. */
@@ -69,7 +72,7 @@ function transitionLength(base, narration) {
 /** Locución vigente de una sección (o null si falta o es de otro título). */
 function current(root, project, section) {
   const n = section?.transition?.narration;
-  if (!wants(project, section) || !n || n.text !== narratorText(section) || n.hash !== hashOf(n.text)) return null;
+  if (!wants(project, section) || !n || n.text !== narratorText(section) || n.hash !== hashOf(n.text, toneOf(project))) return null;
   return root && !fs.existsSync(fileFor(root, n.hash)) ? null : n;
 }
 
@@ -178,13 +181,26 @@ const VOICE_FILTER = 'silenceremove=start_periods=1:start_threshold=-45dB,arever
   'equalizer=f=110:t=q:w=1:g=4,equalizer=f=3200:t=q:w=1.2:g=2.5,highpass=f=70,' +
   'acompressor=threshold=-20dB:ratio=3:attack=8:release=180,aecho=0.85:0.55:45|95:0.22|0.1,' +
   'loudnorm=I=-16:TP=-1.5:LRA=7,aresample=48000';
+const TRIM = 'silenceremove=start_periods=1:start_threshold=-45dB,areverse,silenceremove=start_periods=1:start_threshold=-45dB,areverse,';
+const TONE_FILTER = {
+  documental: VOICE_FILTER,
+  // Más profunda: tono más bajo, pecho y algo de aire; el ritmo se mantiene.
+  grave: TRIM + 'aresample=48000,asetrate=48000*0.87,aresample=48000,atempo=1.1494,' +
+    'equalizer=f=95:t=q:w=1:g=6,equalizer=f=250:t=q:w=1.4:g=-2,equalizer=f=3000:t=q:w=1.2:g=2,highpass=f=55,' +
+    'acompressor=threshold=-22dB:ratio=3.5:attack=6:release=200,aecho=0.85:0.5:55|110:0.2|0.1,loudnorm=I=-16:TP=-1.5:LRA=7,aresample=48000',
+  // Voz de tráiler: muy grave, compresión fuerte y eco de sala grande.
+  trailer: TRIM + 'aresample=48000,asetrate=48000*0.82,aresample=48000,atempo=1.2195,' +
+    'equalizer=f=80:t=q:w=1:g=8,equalizer=f=2600:t=q:w=1:g=3,highpass=f=45,' +
+    'acompressor=threshold=-26dB:ratio=5:attack=4:release=250,aecho=0.8:0.6:90|200|340:0.32|0.2|0.12,loudnorm=I=-15:TP=-1.5:LRA=6,aresample=48000'
+};
 
 const pendingSpeech = new Map();
 /** Genera (o reutiliza) la locución de un texto. Devuelve { text, hash, duration, voice, file }. */
-async function speak(root, text, { signal, send } = {}, media = require('./media.cjs')) {
+async function speak(root, text, { signal, send, tone = 'documental' } = {}, media = require('./media.cjs')) {
   const clean = String(text || '').trim();
   if (!clean) throw Error('No hay título que leer');
-  const hash = hashOf(clean);
+  if (!TONES.includes(tone)) tone = 'documental';
+  const hash = hashOf(clean, tone);
   const file = fileFor(root, hash);
   const done = async () => ({ text: clean, hash, voice: VOICE.key, duration: Math.round((await media.probe(file)).duration * 1000) / 1000, file });
   if (fs.existsSync(file)) return done();
@@ -197,7 +213,7 @@ async function speak(root, text, { signal, send } = {}, media = require('./media
       const raw = await runPiper(p.exe, p.model, clean, path.join(temp, 'voz.wav'), signal);
       fs.mkdirSync(cacheDir(root), { recursive: true });
       const partial = file.replace(/\.m4a$/, '.parcial.m4a');
-      await media.command(media.toolPath('ffmpeg'), ['-hide_banner', '-loglevel', 'error', '-y', '-i', raw, '-af', VOICE_FILTER,
+      await media.command(media.toolPath('ffmpeg'), ['-hide_banner', '-loglevel', 'error', '-y', '-i', raw, '-af', TONE_FILTER[tone],
         '-ac', '2', '-c:a', 'aac', '-b:a', '192k', partial], signal);
       fs.renameSync(partial, file);
       return done();
@@ -221,7 +237,7 @@ async function prepare(root, id, { signal, send = () => {} } = {}, media = requi
   for (const [i, section] of missing.entries()) {
     send({ stage: 'prepare', percent: 5, message: 'Narrador · «' + narratorText(section) + '» (' + (i + 1) + '/' + missing.length + ')' });
     try {
-      const n = await speak(root, narratorText(section), { signal, send: m => send({ stage: 'prepare', percent: 5, message: m.message }) }, media);
+      const n = await speak(root, narratorText(section), { signal, tone: toneOf(project), send: m => send({ stage: 'prepare', percent: 5, message: m.message }) }, media);
       store.setNarration(root, { id, sectionId: section.id, narration: { text: n.text, hash: n.hash, voice: n.voice, duration: n.duration } });
     } catch (error) {
       if (signal?.aborted) throw error;
@@ -232,4 +248,4 @@ async function prepare(root, id, { signal, send = () => {} } = {}, media = requi
   return { project: store.read(root, id), warning };
 }
 
-module.exports = { START, TAIL, MAX, VOICE, PIPER, narratorText, wants, current, transitionLength, status, install, speak, prepare, fileFor, hashOf, VOICE_FILTER };
+module.exports = { TONES, toneOf, TONE_FILTER, START, TAIL, MAX, VOICE, PIPER, narratorText, wants, current, transitionLength, status, install, speak, prepare, fileFor, hashOf, VOICE_FILTER };

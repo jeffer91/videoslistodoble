@@ -272,3 +272,11 @@ npm run test:direct    # Electron con cámara y micrófono simulados (incluye su
 - Orden automático según la frase (marcador, cifras, trofeos, rival, cita, táctica, lugar, año, trayectoria; luego cabezón/anime/habla si hay foto del jugador; carta, camiseta, silueta). «🔄 Otra» recorre la lista.
 - Efectos del motor nuevos (OpenCV, sin modelos): cabezon, habla (voz 0-9 a 12/s en `layout.voice`), anime (`layout.emotion`), misterio, comic, popart, acuarela, boceto, confeti, fuego, rayos. Cara con el detector Haar que trae OpenCV.
 - Sonidos sintetizados para cada efecto nuevo.
+
+## Extras (v0.33)
+
+- `music.suggest` (por sección, `intel.mood`) y `fun.suggest` (`backend/direct-suggest.cjs`): emoción/gol/risa por frase, tiempo por guion (teleprompter o proporcional sin cortes), separación mínima 18 s, meme de la biblioteca por nombre o reacción propia.
+- Paso Extras: selector de música de la sección, lista de llamados (`cta.plan`) con alta manual (`section.ctas`) y baja (`ctaOff` para los automáticos), sugerencias con «＋».
+- `settings.transitions.tone`: grave (defecto) | documental | trailer; la caché del narrador incluye el tono.
+- `settings.cta.endscreenImage`: auto | estadio | id de foto. Auto = la foto más grande usada en las últimas (sin tarjetas).
+- `settings.voice.enhance` (defecto sí): `deesser` + compresión suave + presencia en la cadena de voz al exportar.
