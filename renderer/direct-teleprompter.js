@@ -83,6 +83,17 @@
     }
     const max = Math.max(0, text.scrollHeight - text.parentElement.clientHeight * 0.35);
     state.scroll = Math.max(0, Math.min(max, state.scroll));
+    const mask = text.parentElement;
+    if (state.picking) {
+      text.style.transform = 'none';
+      mask.style.overflowY = 'auto';
+      mask.style.maskImage = 'none';
+      mask.scrollTop = state.scroll;
+      return;
+    }
+    mask.style.overflowY = '';
+    mask.style.maskImage = '';
+    mask.scrollTop = 0;
     text.style.transform = 'translateY(' + (-state.scroll).toFixed(1) + 'px)';
   }
 
@@ -141,6 +152,7 @@
     state.picking = Boolean(on);
     state.onPick = on ? onPick : null;
     state.root?.classList.toggle('picking', state.picking);
+    if (state.root) paint();
   }
 
   /** ¿Se llegó al final del texto? (para detener la grabación automáticamente). */
