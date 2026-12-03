@@ -128,7 +128,7 @@ function liveStageHTML(chapter){
  const backdrop=background?'<img id="review-motion-background" class="template-back" src="'+esc(background)+'" alt="">':
   '<div id="review-motion-background" class="fallback-back"></div>';
  const first=(s.media||[]).map(m=>p.assets.find(a=>a.id===m.assetId)).find(a=>a?.type==='image');
- const support=closing&&!s.media?.length?'':'<img id="review-support-image" class="photo" alt="" '+(first?'src="'+url(p,first.id)+'"':'')+' hidden>'+
+ const support=closing&&!s.media?.length&&!chapter.photos?.length?'':'<img id="review-support-image" class="photo" alt="" '+(first?'src="'+url(p,first.id)+'"':'')+' hidden>'+
   '<video id="review-support-video" class="photo" muted playsinline preload="metadata" hidden></video>';
  return '<div class="stage '+(wide?'wide ':'')+(closing?'closing ':'')+'live-stage style-'+esc(p.style||'historic')+'">'+
   backdrop+support+'<div id="review-photo-transition" class="review-photo-transition"></div>'+
@@ -188,6 +188,7 @@ async function liveLoadScene(index,offset=0,autoplay=false){
   },{once:true});
   video.load();
   const tkey=ch.projectId+':'+ch.scene;
+  if(ch.photoTimeline)live.timelines[tkey]=ch.photoTimeline;
   if(!live.timelines[tkey])api('media:timeline',{projectId:ch.projectId,scene:ch.scene}).then(data=>{
    live.timelines[tkey]=data;if(token===live.token)liveUpdateSupport();
   }).catch(()=>{});
@@ -210,7 +211,7 @@ function liveUpdateSupport(){
   if(clip){clip.hidden=true;clip.pause()}
   if(photo){
    if(photo.dataset.asset!==segment.assetId){
-    photo.src=url(liveProject(ch),segment.assetId);photo.dataset.asset=segment.assetId;
+    photo.src=ch.photos?.some(b=>b.assetId===segment.assetId)?sectionPhotoURL(state.reviewInfo,segment.assetId):url(liveProject(ch),segment.assetId);photo.dataset.asset=segment.assetId;
     photo.style.transform='';
     const item=VisualDirector.at(ch.motion,video.currentTime,segment.assetId);
     if(live.lastVisual!==segment.assetId)liveTriggerPhotoEffect(item);

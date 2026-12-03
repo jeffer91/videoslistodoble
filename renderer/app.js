@@ -526,7 +526,7 @@ function reviewPage(){
  btn('review-forward-five','+5 s','secondary')+btn('review-fullscreen','Ampliar','secondary')+'</div>'+
  '<input type="range" class="review-seekbar" id="review-seekbar" min="0" max="'+duration+'" step=".05" value="0" aria-label="Avanzar en el montaje">'+
  '<div class="row between review-controls"><span id="review-clock">0:00 / '+fmt(duration)+'</span><small>Gancho · Desarrollo · Cierre</small></div>'+
- timeline+warnings+(busy?'<div class="review-working"><span class="review-spinner"></span><div><strong>Exportando MP4</strong>'+
+ timeline+sectionPhotoBar(m,busy)+warnings+(busy?'<div class="review-working"><span class="review-spinner"></span><div><strong>Exportando MP4</strong>'+
  '<small id="review-progress-msg">Preparando el montaje final…</small><progress id="review-progress" max="100" value="0" aria-label="Avance de render"></progress></div>'+btn('cancel-render','Cancelar','danger')+'</div>':'')+
  speedControls+'<div class="row wrap review-actions">'+btn('review-export','Exportar MP4',m?.canExport&&!busy?'':'secondary',
  !m?.canExport||busy?'disabled':'')+btn('review-render-preview','Renderizar vista previa','secondary',m?.complete&&!busy?'':'disabled')+'</div>'+

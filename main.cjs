@@ -46,6 +46,11 @@ app.whenReady().then(()=>{
   protocol.handle('records',async request=>{
     try{
       const u=new URL(request.url);
+      if(u.hostname==='section-photo'){
+        const file=require('./backend/section-photos.cjs').file(ROOT,...u.pathname.slice(1).split('/'));
+        const data=u.search==='?thumb'?await require('sharp')(file).resize(160,100,{fit:'inside'}).jpeg().toBuffer():await fs.promises.readFile(file);
+        return new Response(data,{headers:{'Content-Type':'image/jpeg','Cache-Control':'private, max-age=86400'}});
+      }
       if(u.hostname==='direct')return directLong.serve(ROOT,request,u);
       if(['preview','review','output','rendered','take','thumbnail','audio-sample'].includes(u.hostname)){
         const pieces=u.pathname.split('/').filter(Boolean).map(decodeURIComponent);
@@ -250,6 +255,7 @@ app.whenReady().then(()=>{
   register('weekly:create',x=>store.createWeek(ROOT,x));
   register('weekly:get',x=>store.getWeek(ROOT,x.id));
   register('weekly:save',x=>store.saveWeek(ROOT,x));
+  register('review:photos',x=>require('./backend/section-photos.cjs').handle(ROOT,x,dialog,win,clipboard));
   register('review:status',x=>reviews.inspect(ROOT,x.kind,x.id));
   register('review:rendered',x=>runMedia(async signal=>{
     const result=await reviews.exportApproved(ROOT,x.kind,x.id,x.hash,signal,broadcast,{preview:true});

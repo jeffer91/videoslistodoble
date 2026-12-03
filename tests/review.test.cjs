@@ -51,6 +51,26 @@ test('la revisión es instantánea y la exportación crea MP4 con audio normaliz
  try{
   store.ensureRoot(root);
   const id=completeProject(root,mockVideo(root));
+  async function addPhoto(kind,id){
+   const track=require('../backend/section-photos.cjs');
+   const initial=await reviews.inspect(root,kind,id);
+   assert.equal(initial.gallery.items.length,0);
+   const folder=path.join(root,'input-'+kind);
+   fs.mkdirSync(folder);
+   await require('sharp')({create:{width:200,height:180,channels:3,background:'#ff00ff'}}).png().toFile(path.join(folder,'photo.png'));
+   const args={kind,id,hash:initial.hash};
+   let prompt;
+   await track.handle(root,{...args,op:'copy',context:'Final'},null,null,{writeText:s=>prompt=s});
+   assert.match(prompt,/Final/);
+   await track.handle(root,{...args,op:'folder'},{showOpenDialog:async()=>({filePaths:[folder]})});
+   const c=initial.chapters.find(a=>a.scene==='body');
+   const key=track.read(root,kind,id).items[0].id;
+   await track.handle(root,{...args,op:'place',key,section:c.photoKey,start:0,length:c.voiceLength});
+   const edited=await reviews.inspect(root,kind,id);
+   assert.notEqual(edited.hash,initial.hash);
+   assert.equal(edited.chapters.find(a=>a.scene==='body').photoTimeline[0].assetId,key);
+  }
+  await addPhoto('short',id);
   const before=await reviews.inspect(root,'short',id);
   assert.equal(before.ready,true);
   assert.equal(before.live,true);
@@ -85,6 +105,7 @@ test('la revisión es instantánea y la exportación crea MP4 con audio normaliz
   assert.equal(require('../backend/delivery.cjs').resolveOutput(root,second.target),second.file);
   const week=store.createWeek(root,{});
   store.saveWeek(root,{id:week.id,intro:{projectId:id,scene:'hook'},closing:{projectId:id,scene:'closing'}});
+  await addPhoto('week',week.id);
   const wide=await reviews.inspect(root,'week',week.id);
   store.saveWeek(root,{id:week.id,exportSpeed:speed});
   const fastWide=await reviews.inspect(root,'week',week.id);

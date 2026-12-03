@@ -88,6 +88,25 @@ async function run() {
     await page.getByRole('heading', { name: 'Estadísticas', level: 1 }).waitFor();
     await page.getByRole('tab', { name: /Conexiones/ }).click();
     await page.getByRole('button', { name: 'Conectar paso a paso' }).first().waitFor();
+    await page.evaluate(async id=>{
+      state.project=await api('projects:get',{id});
+      await openReview('short');
+    },p.id);
+    await page.getByRole('button',{name:'Imágenes por sección'}).click();
+    await page.locator('[data-photo-op=copy]').click();
+    await page.getByText(/Prompt copiado/).first().waitFor();
+    const images=path.join(root,'test-images');
+    fs.mkdirSync(images);
+    await require('sharp')({create:{width:120,height:90,channels:3,background:'red'}}).png().toFile(path.join(images,'foto.png'));
+    await app.evaluate(({dialog},folder)=>{
+      const original=dialog.showOpenDialog;
+      dialog.showOpenDialog=async()=>{dialog.showOpenDialog=original;return {filePaths:[folder]}};
+    },images);
+    await page.locator('[data-photo-op=folder]').click();
+    await page.locator('dialog [data-photo-key]').first().click();
+    await page.locator('[data-photo-op=place]').click();
+    await page.waitForFunction(()=>document.querySelector('dialog [data-track] img')?.naturalWidth>0);
+    await page.locator('[data-photo-op=close]').click();
     assert.deepEqual(errors, []);
     console.log('Electron verificado: inicio, ideas, ficha, grabación 1080² con audio, pausa, recuperación, edición y pantallas de publicación.');
   } catch (error) {

@@ -3,6 +3,7 @@ const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypt
 const store=require('./store.cjs'),media=require('./media.cjs'),logos=require('./logo.cjs'),templates=require('./templates.cjs');
 const KINDS=['short','week'],UUID=/^[a-f0-9-]{36}$/i,KEYS=['hook','body','closing'];
 const NAMES={hook:'Gancho',body:'Desarrollo',closing:'Cierre'};
+const photos=require('./section-photos.cjs');
 const VERSION='montage-v4';
 const editing=require('./editing.cjs'),delivery=require('./delivery.cjs'),production=require('./production.cjs');
 const masterAudio=require('./master-audio.cjs');
@@ -33,6 +34,7 @@ function backgroundPath(root,p,scene,format){
 }
 async function inspect(root,kind,id){
  const sequence=sequenceFor(root,kind,id),projects=new Map(),settings=store.getSettings(root);
+ const gallery=photos.read(root,kind,id);
  const chapters=[],missing=[],files=[];let elapsed=0,approved=true;
  const first=kind==='short'?store.getProject(root,id):null;
  const transitions=first?.transitions||{hookBody:'fade',bodyClosing:'fade',duration:.3};
@@ -50,15 +52,26 @@ async function inspect(root,kind,id){
    missing.push(entry.title+': falta narración');continue;
   }
   const voice=store.resolveAsset(root,p.id,scene.video),info=await media.probe(voice);
-  const visualSegments=await media.getPreviewTimeline(root,p.id,entry.scene);
-  const motion=visualDirector.sequence({projectId:p.id,sceneKey:entry.scene,
-   segments:visualSegments,duration:info.duration,settings:p.effects,format:kind==='short'?'short':'wide'});
   const rate=Math.max(.5,Math.min(2,Number(scene.playbackSpeed)||1))*master.speed;
   const ranges=media.retainedRanges(scene,info.duration).map(r=>({...r,duration:(r.end-r.start)/rate}));
   const duration=ranges.reduce((sum,r)=>sum+r.duration,0)+editing.plannedMemes(scene,ranges,rate).reduce((sum,meme)=>sum+meme.duration/rate*(Number(scene.playbackSpeed)||1),0);
   if(duration*master.speed<.5)missing.push(entry.title+': duración insuficiente');
-  chapters.push({label:entry.title,scene:entry.scene,projectId:p.id,assetId:scene.video,
-   start:elapsed,duration,playbackSpeed:rate,ranges,transition:false,motion});
+  const chapter={label:entry.title,scene:entry.scene,projectId:p.id,assetId:scene.video,
+   start:elapsed,duration,playbackSpeed:rate,ranges,transition:false,
+   muted:(scene.cuts||[]).filter(r=>r.mode==='audio'),
+   baseMedia:(scene.media||[]).some(m=>!Number.isFinite(m.at)||!(m.seconds>0)),
+   reserved:(scene.media||[]).filter(m=>Number.isFinite(m.at)&&m.seconds>0).map(m=>({start:m.at,end:m.at+Number(m.seconds)}))};
+  const description=photos.describe(chapter,p);
+  chapter.photoKey=description.key;
+  chapter.voiceLength=description.length;
+  chapter.transcribed=!!description.words.length;
+  chapter.photos=photos.blocks(gallery,description);
+  for(const block of chapter.photos)files.push(stamp(photos.file(root,kind,id,block.assetId)));
+  const visualSegments=await media.getPreviewTimeline(root,p.id,entry.scene,chapter.photos);
+  if(chapter.photos.length)chapter.photoTimeline=visualSegments;
+  chapter.motion=visualDirector.sequence({projectId:p.id,sceneKey:entry.scene,
+   segments:visualSegments,duration:info.duration,settings:p.effects,format:kind==='short'?'short':'wide'});
+  chapters.push(chapter);
   elapsed+=duration;
  }
  if(kind==='short'&&master.musicAssetId){
@@ -79,7 +92,7 @@ async function inspect(root,kind,id){
  const hash=crypto.createHash('sha256').update(JSON.stringify({v:VERSION,kind,id,master,chapters,models,files,
   week:kind==='week'?weekPlan(root,id):null,autoMicrocuts:settings.autoMicrocuts,logo:settings.logo}))
   .digest('hex').slice(0,32);
- return {kind,id,hash,ready:true,live:true,complete:missing.length===0,approved:kind==='short'?approved:true,
+ return {kind,id,hash,gallery,ready:true,live:true,complete:missing.length===0,approved:kind==='short'?approved:true,
   canExport:missing.length===0&&(kind!=='short'||approved)&&(kind!=='week'||elapsed>=480),
   chapters,duration:elapsed,missing,transition:autoEffects,master,autoEffects:first?.effects?.enabled!==false};
 }
@@ -112,7 +125,7 @@ async function exportApproved(root,kind,id,expectedHash,signal=new AbortControll
    const p=store.getProject(root,entry.projectId);
    send({type:'status',message:'Componiendo '+entry.title,percent:Math.round(80*index/sequence.length)});
    const parts=await media.compileScene(root,p,entry.scene,kind==='week',tmp,signal,
-    ()=>send({type:'segment',stage:entry.title}),logo);
+    ()=>send({type:'segment',stage:entry.title}),logo,snapshot.chapters[index].photos.map(b=>({...b,file:photos.file(root,kind,id,b.assetId)})));
    const joined=path.join(tmp,'escena-'+sceneFiles.length+'.mp4');
    await media.concat(tmp,parts.segments,joined,signal);
    sceneFiles.push(joined);

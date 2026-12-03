@@ -202,7 +202,7 @@ function resolvePreview(root,projectId,assetId,version){
  if(!fs.existsSync(output))throw Error('El video de vista previa aún no está preparado');
  return output;
 }
-async function getPreviewTimeline(root,projectId,key){
+async function getPreviewTimeline(root,projectId,key,photos=[]){
  if(!['hook','body','closing'].includes(key))throw Error('Escena inválida');
  const project=store.getProject(root,projectId),scene=editing.effectiveScene(project,key);
  if(!scene?.video)return [];
@@ -212,7 +212,7 @@ async function getPreviewTimeline(root,projectId,key){
   if(!asset)return null;
   return {...m,assetId:asset.id,type:asset.type,sourceStart:Number(m.start)||0,sourceEnd:Number(m.end)||duration};
  }).filter(Boolean);
- return timeline(scene,duration,resources).map(entry=>({start:entry.start,end:entry.end,assetId:entry.medium?.assetId||null,
+ return timeline(scene,duration,resources.concat(photos)).map(entry=>({start:entry.start,end:entry.end,assetId:entry.medium?.assetId||null,
   type:entry.medium?.type||null,mediaStart:entry.mediaStart||0,speed:entry.speed||1}));
 }
 function ffFilterPath(p){return p.replace(/\\/g,'/').replace(/:/g,'\\:').replace(/'/g,"\\'").replace(/,/g,'\\,')}
@@ -396,7 +396,7 @@ function timeline(scene,duration,mediaEntries){
  }}
  return output;
 }
-async function compileScene(root,p,key,wide,tmp,signal,progress,logo){
+async function compileScene(root,p,key,wide,tmp,signal,progress,logo,photos=[]){
  const scene=editing.effectiveScene(p,key);if(!scene||!scene.video)throw Error('Falta video de '+key+' en '+p.title);
  const take=store.resolveAsset(root,p.id,scene.video),voiceInfo=await probe(take);
  // Voz limpiada con IA una sola vez por toma (se reutiliza en cada fragmento y en exportaciones siguientes).
@@ -412,7 +412,7 @@ async function compileScene(root,p,key,wide,tmp,signal,progress,logo){
   const duration=asset.type==='video'?(await probe(file)).duration:0;
   return {at:m.at,seconds:m.seconds,fitDuration:m.fitDuration,assetId:asset.id,file,type:asset.type,sourceStart:Math.max(0,Number(m.start)||0),sourceEnd:Math.min(duration||voiceInfo.duration,Number(m.end)>0?Number(m.end):duration||voiceInfo.duration),speed:Math.max(.5,Math.min(2,Number(m.speed)||1)),microcuts:autoMicrocuts&&m.microcuts!==false}
  }));
- const timelineEntries=timeline(scene,voiceInfo.duration,media);
+ const timelineEntries=timeline(scene,voiceInfo.duration,media.concat(photos));
  const plan=visualDirector.sequence({projectId:p.id,sceneKey:key,duration:voiceInfo.duration,
   segments:timelineEntries.map(x=>({assetId:x.medium?.assetId||null,type:x.medium?.type||null,start:x.start,end:x.end})),
   settings:p.effects,format:wide?'wide':'short'});

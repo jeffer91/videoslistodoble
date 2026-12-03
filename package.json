@@ -25,7 +25,8 @@
     "ffprobe-static": "^3.1.0",
     "gsap": "^3.13.0",
     "pdfjs-dist": "^4.10.38",
-    "sharp": "^0.34.4"
+    "sharp": "^0.34.4",
+    "yauzl": "2.10.0"
   },
   "devDependencies": {
     "electron": "^34.3.0",
