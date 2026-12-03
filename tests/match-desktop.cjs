@@ -143,7 +143,10 @@ async function run() {
     // Guarda lo que está al aire (1920 × 1080) para revisarlo.
     const shot = async name => { const url = await page.evaluate(() => document.getElementById('ml-program').toDataURL('image/png')); fs.writeFileSync(path.join(os.tmpdir(), 'live-' + name + '.png'), Buffer.from(url.split(',')[1], 'base64')); };
     await page.locator('#mb-svg').waitFor();
-    const svgPoint = (u, v) => page.evaluate(([u, v]) => { const s = document.getElementById('mb-svg'), m = s.getScreenCTM(), pt = s.createSVGPoint(); pt.x = u * 1050; pt.y = v * 680; const r = pt.matrixTransform(m); return [r.x, r.y]; }, [u, v]);
+    const svgPoint = async (u, v) => {
+      await page.locator("#mb-svg").scrollIntoViewIfNeeded();
+      return page.evaluate(([u, v]) => { const s = document.getElementById('mb-svg'), m = s.getScreenCTM(), pt = s.createSVGPoint(); pt.x = u * 1050; pt.y = v * 680; const r = pt.matrixTransform(m); return [r.x, r.y]; }, [u, v]);
+    };
     const dragSvg = async (from, to) => { const [x1, y1] = await svgPoint(...from), [x2, y2] = await svgPoint(...to); await page.mouse.move(x1, y1); await page.mouse.down(); await page.mouse.move(x2, y2, { steps: 8 }); await page.mouse.up(); };
     // Mover a Lewandowski (home:9) hacia el área rival.
     const lewa = await page.evaluate(() => window.MatchBoard.players(window.MatchLive.state.data.analysis, window.MatchLive.state.board).find(p => p.key === 'home:9'));
@@ -153,6 +156,7 @@ async function run() {
     // Dibujar un pase, una zona, poner el balón y resaltar a Pedri.
     await page.locator('[data-ml="board-tool"][data-tool="pase"]').click();
     await dragSvg([0.5, 0.5], [0.8, 0.45]);
+    await page.waitForFunction(() => window.MatchLive.state.board.lines.length === 1);
     await page.locator('[data-ml="board-tool"][data-tool="rect"]').click();
     await dragSvg([0.75, 0.3], [0.95, 0.7]);
     await page.locator('[data-ml="board-tool"][data-tool="balon"]').click();
