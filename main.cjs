@@ -256,7 +256,7 @@ app.whenReady().then(()=>{
     return {joins:result.joins,url:'records://rendered/'+x.kind+'/'+encodeURIComponent(x.id)+'/'+result.hash};
   }));
   mobileRecording.install({app,root:ROOT,register,safeStorage,clipboard});
-  workflow.installWorkflow({app,shell,dialog,safeStorage,root:ROOT,window:()=>win,register,runMedia,send:broadcast});
+  workflow.installWorkflow({app,shell,dialog,safeStorage,root:ROOT,window:()=>win,register,runMedia,send:broadcast,mediaBusy:()=>Boolean(activeJob)});
   // Apartado 3 · Videos largos directos (módulo independiente).
   // Motor de animación de fotos (lápiz, pintura, profundidad…) también para los videos largos.
   const animation=async signal=>app.isPackaged

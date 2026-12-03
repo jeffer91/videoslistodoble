@@ -3,6 +3,12 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self' records: data: blob:; img-src 'self' records: data: blob:; media-src 'self' records: data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self' records: wss://0.peerjs.com;">
 <title>11 Récords Studio Desktop</title><link rel="stylesheet" href="./style.css"><link rel="stylesheet" href="./statistics.css"><link rel="stylesheet" href="../grabador/frame.css"><link rel="stylesheet" href="./direct-long.css"><link rel="stylesheet" href="./match.css">
+<style>
+#studio-updatebar{position:sticky;top:0;z-index:15;display:flex;justify-content:flex-end;align-items:center;gap:12px;padding:5px 20px;background:#101c14;border-bottom:1px solid #27402f;min-height:38px}
+#studio-update-status{color:#a7bbac;font-size:11px;text-align:right}
+#studio-update{padding:5px 13px;border:1px solid #55a972;background:#1b6237;border-radius:7px;font-size:13px;white-space:nowrap}
+#studio-update.update-ready{background:#d8b766;color:#142018;border-color:#e9ce88}
+</style>
 </head><body>
 <div id="app" class="shell">
 <aside id="sidebar">
@@ -26,7 +32,7 @@
  <div id="sidebar-project" class="sidebar-project" hidden><small>PROYECTO ACTUAL</small><strong id="sidebar-project-title"></strong><button data-action="record-card" class="nav">▤ &nbsp; Ficha y guion</button><button data-action="project-library" class="nav">▦ &nbsp; Biblioteca del proyecto</button><button data-action="open-current-project" class="nav">▣ &nbsp; Volver al editor</button></div>
  <div class="asidefoot"><strong>Almacenamiento local</strong><span>Disco D: · 11-Records-Studio</span><small>Los originales se guardan dentro del proyecto.</small></div>
 </aside>
-<main id="main"><div id="studio-activity" class="panel" role="status" hidden></div><div id="view" aria-live="polite"></div><div id="direct-view" hidden></div><div id="match-view" hidden></div></main>
+<main id="main"><div id="studio-updatebar"><span id="studio-update-status" role="status" aria-live="polite">Comprobando versión…</span><button id="studio-update" type="button">Actualizar</button></div><div id="studio-activity" class="panel" role="status" hidden></div><div id="view" aria-live="polite"></div><div id="direct-view" hidden></div><div id="match-view" hidden></div></main>
 </div>
 <div id="toast" role="status" aria-live="polite" hidden></div>
 <div id="modal-root" hidden></div>
@@ -56,4 +62,5 @@
 <script defer src="./match.js"></script>
 <script defer src="./match-board.js"></script>
 <script defer src="./match-live.js"></script>
+<script defer src="./updates.js"></script>
 </body></html>

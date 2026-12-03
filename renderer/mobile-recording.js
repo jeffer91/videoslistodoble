@@ -375,5 +375,5 @@
     connectionLabel = error.message;
     renderDialog();
   }));
-  window.MobileRecording = { open };
+  window.MobileRecording = { open, busy: () => Boolean(transfer || controlPending || testRecorder || ['recording', 'paused', 'stopping'].includes(phone.mode)) };
 })();

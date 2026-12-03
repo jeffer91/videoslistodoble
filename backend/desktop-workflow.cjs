@@ -10,6 +10,7 @@ const store = require('./store.cjs');
 const { createCloud } = require('./cloud-sync.cjs');
 const { buildCentral } = require('./insights.cjs');
 const { createAutopublish } = require('./autopublish.cjs');
+const { createUpdates } = require('./updates.cjs');
 
 // Páginas oficiales que abre el asistente de conexión de Estadísticas.
 const GUIDES = Object.freeze({
@@ -27,7 +28,7 @@ const GUIDES = Object.freeze({
   'tiktok-audit': 'https://developers.tiktok.com/doc/content-sharing-guidelines'
 });
 
-function installWorkflow({ app, shell, dialog, safeStorage, root, window, register, runMedia, send }) {
+function installWorkflow({ app, shell, dialog, safeStorage, root, window, register, runMedia, send, mediaBusy = () => false }) {
   const { publishWithBrowser } = require('./browser-publish.cjs');
   const publishing = createPublishing(root, safeStorage, { ...clients,
     browserPublish: (network, context) => publishWithBrowser(app, network, context, root) });
@@ -40,8 +41,18 @@ function installWorkflow({ app, shell, dialog, safeStorage, root, window, regist
   let backupTask = null;
   let oauthTask = null;
   let facebookPending = null;
-  const update = { status: 'disponible en una instalación publicada', message: '', installed: app.getVersion(), available: '' };
-  let updater;
+  const updates = createUpdates({
+    installed: app.getVersion(), supported: app.isPackaged && process.platform === 'win32',
+    getUpdater: () => require('electron-updater').autoUpdater,
+    blocked: () => mediaBusy() || backupTask || publishing.jobsRaw().some(job => job.status === 'enviando')
+      ? 'Espera a que termine el procesamiento, respaldo o publicación antes de reiniciar.' : '',
+    confirmInstall: async version => (await dialog.showMessageBox(window(), {
+      type: 'question', title: 'Actualizar 11 Récords Studio',
+      message: 'Instalar la versión ' + version + ' y reiniciar',
+      detail: 'Guarda tu trabajo y termina las grabaciones o publicaciones antes de continuar. Los proyectos permanecen en su carpeta local.',
+      buttons: ['Ahora no', 'Actualizar y reiniciar'], defaultId: 0, cancelId: 0
+    })).response === 1
+  });
 
   /** Videos terminados para Inicio: última exportación, si está aprobada y en qué redes salió. */
   function homeOutputs() {
@@ -72,24 +83,6 @@ function installWorkflow({ app, shell, dialog, safeStorage, root, window, regist
     }
     for (const week of store.listWeeks(root)) add('week', week.id, week.title, week.outputs || [], week.updatedAt);
     return list.sort((a, b) => String(b.exportedAt).localeCompare(String(a.exportedAt))).slice(0, 24);
-  }
-
-  function getUpdater() {
-    if (updater) return updater;
-    if (!app.isPackaged || process.platform !== 'win32') throw Error('Las actualizaciones requieren el instalador de Windows');
-    updater = require('electron-updater').autoUpdater;
-    updater.logger = null;
-    updater.autoDownload = false;
-    updater.autoInstallOnAppQuit = false;
-    updater.on('checking-for-update', () => { update.status = 'buscando'; update.message = ''; });
-    updater.on('update-available', info => { update.status = 'actualización disponible'; update.available = info.version; });
-    updater.on('update-not-available', () => { update.status = 'versión al día'; update.available = ''; });
-    updater.on('update-downloaded', info => { update.status = 'lista para instalar'; update.available = info.version; });
-    updater.on('error', () => {
-      update.status = 'sin conexión de actualización';
-      update.message = 'GitHub no devolvió una versión instalable. Puedes seguir editando.';
-    });
-    return updater;
   }
 
   async function chooseFile(title, extensions) {
@@ -307,22 +300,12 @@ function installWorkflow({ app, shell, dialog, safeStorage, root, window, regist
     },
     'statistics.manual': data => publishing.manualStats(data),
     'statistics.export': () => publishing.exportStats(),
-    'updates.status': () => ({ ...update, automatic: production.readState(root, 'actualizaciones', { automatic: true }).automatic }),
+    'updates.status': () => ({ ...updates.status(), automatic: production.readState(root, 'actualizaciones', { automatic: true }).automatic }),
     'updates.enable': ({ automatic }) => production.writeState(root, 'actualizaciones', { automatic: automatic === true }),
-    'updates.check': async () => {
-      await getUpdater().checkForUpdates();
-      return update;
-    },
-    'updates.install': () => {
-      if (update.status !== 'lista para instalar') throw Error('Descarga primero la actualización');
-      getUpdater().quitAndInstall();
-      return true;
-    },
-    'updates.download': async () => {
-      if (update.status !== 'actualización disponible') throw Error('Busca primero una nueva versión');
-      await getUpdater().downloadUpdate();
-      return update;
-    }
+    'updates.check': updates.check,
+    'updates.refresh': updates.refresh,
+    'updates.download': updates.download,
+    'updates.install': updates.install
   };
   register('studio:flow', ({ action, data }) => {
     if (!Object.hasOwn(handlers, action)) throw Error('Acción de producción no permitida');
@@ -349,16 +332,10 @@ function installWorkflow({ app, shell, dialog, safeStorage, root, window, regist
       lastStatsAttempt = now;
       publishing.refreshStats().then(cloudQuiet).catch(() => {});
     }
-    if (app.isPackaged && process.platform === 'win32' && now - lastUpdateAttempt >= 86400000 &&
-        production.readState(root, 'actualizaciones', { automatic: true }).automatic) {
+    if (app.isPackaged && process.platform === 'win32' && now - lastUpdateAttempt >= 60 * 60000 &&
+        production.readState(root, 'actualizaciones', { automatic: true }).automatic && !updates.status().busy) {
       lastUpdateAttempt = now;
-      try {
-        getUpdater().checkForUpdates().then(async () => {
-          if (update.status === 'actualización disponible') await updater.downloadUpdate();
-        }).catch(() => {});
-      } catch {
-        update.status = 'sin conexión de actualización';
-      }
+      updates.refresh().catch(() => {});
     }
   };
   timer = setInterval(maintenance, 15000);

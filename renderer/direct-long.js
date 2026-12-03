@@ -1358,5 +1358,5 @@
     else if (S.page === 'project') { view().querySelector('.dl-shell')?.insertAdjacentHTML('beforeend', progressPanel()); }
   });
 
-  window.DirectLong = { activate, deactivate, state: S, call, render, refresh, section, fileUrl, esc, clock, btn, label, name, fullName, toast };
+  window.DirectLong = { activate, deactivate, busy: () => Recorder.busy() || S.exportBusy || S.uploadBusy, state: S, call, render, refresh, section, fileUrl, esc, clock, btn, label, name, fullName, toast };
 })();

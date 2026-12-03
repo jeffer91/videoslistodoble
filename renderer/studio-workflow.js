@@ -519,7 +519,7 @@
       return navigateTo('statistics');
     }
     if (name.startsWith('updates-')) {
-      if (name === 'updates-install') return flow('updates.install');
+      if (name === 'updates-install') return window.StudioUpdates.install();
       const method = name === 'updates-check' ? 'updates.check' : 'updates.download';
       element.disabled = true;
       try {
