@@ -85,7 +85,7 @@ async function run() {
     const recordFor = async ms => {
       await page.getByText(/Guardando en disco/).waitFor({ timeout: 30000 });
       await page.waitForTimeout(ms);
-      await page.getByRole('button', { name: '■ Detener' }).click();
+      await page.getByRole('button', { name: '■ Terminar grabación' }).click();
       await page.locator('#dl-reviewbar').waitFor({ state: 'visible', timeout: 90000 });
     };
 

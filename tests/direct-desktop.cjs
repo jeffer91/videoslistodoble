@@ -69,6 +69,18 @@ async function run() {
     await page.getByRole('button', { name: '2 · Grabación' }).click();
     assert.equal(await page.getByText(/Piloto automático/).count(), 0, 'Sin barra del piloto (edición a mano)');
     await page.locator('#dl-prompter-host .dl-prompter-text').waitFor();
+    assert.ok(await page.evaluate(() => {
+      const P = DirectPrompter, words = document.querySelectorAll('.dl-w');
+      const aligned = i => {
+        P.seek(i);
+        const w = words[i].getBoundingClientRect();
+        return Math.abs(w.top + w.height / 2 - document.querySelector('.dl-prompter-guide').getBoundingClientRect().top) < 5;
+      };
+      P.setGuide(60);
+      const ok = aligned(0) && aligned(words.length - 1);
+      P.setGuide(50); P.reset();
+      return ok;
+    }), 'Primera y última palabra centradas en la guía');
     const prompt = await page.locator('#dl-prompter-host').innerText();
     assert.ok(!prompt.includes('━') && !prompt.includes('SECCIÓN') && !prompt.includes('IMAGEN'), 'El teleprompter solo muestra texto narrable');
     await page.getByRole('button', { name: 'Activar cámara y micrófono' }).click();
@@ -83,7 +95,21 @@ async function run() {
     for (let index = 0; index < 3; index++) {
       await page.getByText(/Guardando en disco/).waitFor({ timeout: 25000 });
       await page.waitForTimeout(2600);
-      await page.getByRole('button', { name: '■ Detener' }).click();
+      if (index === 0) {
+        await page.locator('[data-dl="rec-text"]').click();
+        await page.locator('[data-dl="rec-pause"]').click();
+        await page.waitForTimeout(150);
+        const clock = await page.locator('#dl-clock').innerText();
+        await page.waitForTimeout(1100);
+        assert.equal(await page.locator('#dl-clock').innerText(), clock);
+        await page.getByRole('button',{name:'Reanudar grabación'}).click();
+        assert.equal(await page.evaluate(()=>DirectPrompter.state().running),false);
+        await page.locator('[data-dl="rec-text"]').click();
+        assert.equal(await page.evaluate(()=>DirectPrompter.state().running),true);
+        await page.waitForTimeout(600);
+      }
+      if (index === 1) await page.locator('[data-dl="rec-pause"]').click();
+      await page.getByRole('button', { name: '■ Terminar grabación' }).click();
       await page.locator('#dl-reviewbar').waitFor({ state: 'visible', timeout: 30000 });
       await page.waitForTimeout(3500);
       assert.equal(await page.evaluate(() => window.DirectLong.state.project.sections.filter(s => s.take).length), index, 'Detener no guarda la toma por su cuenta');
@@ -131,7 +157,7 @@ async function run() {
       await page.getByRole('button', { name: '● Grabar desde aquí' }).click();
       await page.getByText(/Guardando en disco/).waitFor({ timeout: 25000 });
       await page.waitForTimeout(2600);
-      await page.getByRole('button', { name: '■ Detener' }).click();
+      await page.getByRole('button', { name: '■ Terminar grabación' }).click();
       await page.getByText(/Toma unida de/).waitFor({ timeout: 90000 });
       assert.equal((await page.evaluate(() => window.DirectLong.state.project.sections[1].take)).id, before.id, 'La toma activa no cambia antes de guardar');
       // Primer intento: «Descartar y repetir» vuelve a la misma marca, no al principio.

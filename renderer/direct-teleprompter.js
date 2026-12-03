@@ -56,9 +56,14 @@
       '<div class="dl-prompter-mask"><div class="dl-prompter-text">' + markup() + '</div></div><div class="dl-prompter-guide"></div>' +
       '<div class="dl-prompter-status" aria-live="polite"></div></div>';
     paint();
+    if (typeof ResizeObserver !== 'undefined') {
+      observer = new ResizeObserver(() => paint());
+      observer.observe(container);
+    }
   }
 
   function unmount() {
+    observer?.disconnect();
     stop();
     pickable(false);
     stopVoice();
@@ -70,31 +75,46 @@
 
   function status(message) { const s = el('.dl-prompter-status'); if (s) s.textContent = message || ''; }
 
+  let guide = 50, generation = 0, observer;
+  try { guide = Math.min(65, Math.max(35, Number(localStorage.getItem('dl-guide')) || 50)); } catch {}
+  function setGuide(value) {
+    guide = Math.min(65, Math.max(35, Number(value) || 50));
+    try { localStorage.setItem('dl-guide', String(guide)); } catch {}
+    paint();
+  }
+  const center = w => w ? w.offsetTop + w.offsetHeight / 2 : 0;
+  const first = text => center(text.querySelector('.dl-w'));
+  const limit = text => Math.max(0, center(text.querySelector('.dl-w[data-i="' + (state.tokens.length - 1) + '"]')) - first(text));
   function paint() {
     const text = el('.dl-prompter-text');
     if (!text) return;
     if (state.mode === 'voice') {
       const target = text.querySelector('.dl-w[data-i="' + Math.min(state.cursor, state.tokens.length - 1) + '"]');
-      if (target) state.scroll += ((target.offsetTop - text.parentElement.clientHeight * 0.3) - state.scroll) * 0.18;
+      if (target) state.scroll += ((center(target) - first(text)) - state.scroll) * 0.18;
       text.querySelectorAll('.dl-w.read').forEach(w => { if (Number(w.dataset.i) >= state.cursor) w.classList.remove('read'); });
       for (let i = Math.max(0, state.cursor - 80); i < state.cursor; i++) text.querySelector('.dl-w[data-i="' + i + '"]')?.classList.add('read');
       text.querySelectorAll('.dl-w.now').forEach(w => w.classList.remove('now'));
       target?.classList.add('now');
     }
-    const max = Math.max(0, text.scrollHeight - text.parentElement.clientHeight * 0.35);
+    const max = limit(text);
     state.scroll = Math.max(0, Math.min(max, state.scroll));
     const mask = text.parentElement;
+    const y = mask.clientHeight * guide / 100;
+    el('.dl-prompter-guide').style.top = guide + '%';
     if (state.picking) {
+      text.style.marginTop = Math.max(0, y - first(text) - 10) + 'px';
+      text.style.marginBottom = (mask.clientHeight - y) + 'px';
       text.style.transform = 'none';
       mask.style.overflowY = 'auto';
       mask.style.maskImage = 'none';
       mask.scrollTop = state.scroll;
       return;
     }
+    text.style.marginTop = text.style.marginBottom = '';
     mask.style.overflowY = '';
     mask.style.maskImage = '';
     mask.scrollTop = 0;
-    text.style.transform = 'translateY(' + (-state.scroll).toFixed(1) + 'px)';
+    text.style.transform = 'translateY(' + (y - text.offsetTop - first(text) - state.scroll).toFixed(1) + 'px)';
   }
 
   function loop(now) {
@@ -115,6 +135,7 @@
   }
 
   function stop() {
+    generation++;
     state.running = false;
     cancelAnimationFrame(state.frame);
     state.frame = 0;
@@ -139,7 +160,7 @@
     const text = el('.dl-prompter-text');
     const target = text?.querySelector('.dl-w[data-i="' + Math.min(state.cursor, state.tokens.length - 1) + '"]');
     clearResume();
-    if (target) { state.scroll = target.offsetTop - text.parentElement.clientHeight * 0.3; target.classList.add('resume'); }
+    if (target) { state.scroll = center(target) - first(text); target.classList.add('resume'); }
     paint();
     return state.cursor;
   }
@@ -161,7 +182,7 @@
     if (state.mode === 'voice') return state.cursor >= state.tokens.length - 1;
     const text = el('.dl-prompter-text');
     if (!text) return false;
-    const max = Math.max(0, text.scrollHeight - text.parentElement.clientHeight * 0.35);
+    const max = limit(text);
     return state.scroll >= max - 2;
   }
 
@@ -197,6 +218,7 @@
     v.processor = v.ctx.createScriptProcessor(4096, 1, 1);
     v.buffer = [];
     v.processor.onaudioprocess = event => {
+      if (!state.running) { v.buffer = []; return; }
       v.buffer.push(new Float32Array(event.inputBuffer.getChannelData(0)));
       const max = Math.ceil(v.rate * 4 / 4096);
       if (v.buffer.length > max) v.buffer.splice(0, v.buffer.length - max);
@@ -275,7 +297,9 @@
     v.pending = true;
     const sentAt = state.cursor;
     try {
+      const epoch = generation;
       const response = await window.studio.call('direct:call', { action: 'intel.listen', data: { wav: wav(merged, v.rate) } });
+      if (!state.running || epoch !== generation) return;
       const text = response.ok ? response.data?.text || '' : '';
       if (!text) return;
       v.heard = text;
@@ -296,7 +320,7 @@
     if (state.mode === 'voice') return state.cursor;
     const text = el('.dl-prompter-text');
     if (!text) return 0;
-    const line = state.scroll + text.parentElement.clientHeight * 0.3;
+    const line = state.scroll + first(text);
     let best = 0, bestD = Infinity;
     for (const w of text.querySelectorAll('.dl-w')) {
       const d = Math.abs(w.offsetTop + w.offsetHeight / 2 - line);
@@ -306,5 +330,5 @@
     return best;
   }
 
-  window.DirectPrompter = { readingIndex, mount, unmount, start, stop, toggle, jump, reset, seek, locate, pickable, atEnd, setSize, setSpeed, setOpacity, setMode, state: () => ({ mode: state.mode, running: state.running, speed: state.speed, size: state.size, opacity: state.opacity, cursor: state.cursor, words: state.tokens.length }), wav };
+  window.DirectPrompter = { setGuide, guide: () => guide, readingIndex, mount, unmount, start, stop, toggle, jump, reset, seek, locate, pickable, atEnd, setSize, setSpeed, setOpacity, setMode, state: () => ({ mode: state.mode, running: state.running, speed: state.speed, size: state.size, opacity: state.opacity, cursor: state.cursor, words: state.tokens.length }), wav };
 })();

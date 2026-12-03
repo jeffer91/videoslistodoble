@@ -362,9 +362,9 @@
       }).join('') + '</div>' : '') + '</div>' +
       '<section class="dl-stage-wrap"><div class="dl-row between"><h2>' + esc(s.part ? fullName(s) : label(s) + ' · ' + s.title) + '</h2><span class="dl-take-state">' + (s.take ? 'Toma activa: ' + clock(s.take.duration) + (s.take.master ? '' : ' · preparando copia MP4') : 'Sin toma') + '</span></div>' +
       '<div class="dl-stage" id="dl-stage"><video id="dl-camera" autoplay muted playsinline></video><video id="dl-review" controls playsinline hidden></video>' +
-      '<div class="dl-prompter-host" id="dl-prompter-host"></div><div class="dl-rec-badge" id="dl-rec-badge" hidden>● REC <span id="dl-clock">0:00</span></div>' +
+      '<div class="dl-prompter-host" id="dl-prompter-host"></div><div class="dl-rec-badge" id="dl-rec-badge" hidden><b id="dl-rec-state">● REC</b> <span id="dl-clock">0:00</span></div>' +
       '<div class="dl-stage-empty" id="dl-stage-empty"><p>La cámara se mostrará en formato cuadrado 1:1, centrada.</p>' + btn('camera-on', 'Activar cámara y micrófono') + '</div></div>' +
-      '<div class="dl-controls"><div class="dl-row wrap" id="dl-live">' + btn('rec-start', '● Grabar', 'dl-rec', 'disabled title="Empieza a grabar tras una cuenta de 3 s"') + btn('rec-stop', '■ Detener', 'danger', 'disabled') +
+      '<div class="dl-controls"><div class="dl-row wrap" id="dl-live">' + btn('rec-start', '● Grabar', 'dl-rec', 'disabled title="Empieza a grabar tras una cuenta de 3 s"') + btn('rec-text', 'Pausar texto', 'secondary', 'disabled') + btn('rec-pause', 'Pausar grabación', 'secondary', 'disabled') + btn('rec-stop', '■ Terminar grabación', 'danger', 'disabled') + '<small>' + (S.project.settings.recording.autoStop ? 'Final automático' : 'Final manual') + '</small>' +
       '<span class="dl-mic"><meter id="dl-meter" min="0" max="60" low="25" high="55" optimum="45"></meter><small id="dl-meter-text">Micrófono</small></span><small id="dl-write"></small></div>' +
       '<div class="dl-row wrap" id="dl-reviewbar" hidden><strong id="dl-review-info"></strong>' + btn('rec-keep', s.take ? '✓ Aprobar (reemplaza la toma activa)' : '✓ Aprobar') + btn('rec-retry', 'Descartar y repetir', 'secondary') +
         btn('rec-mark', '✂ Bueno hasta aquí', 'secondary', 'title="Pausa el video en el último momento bueno: se conserva hasta ahí y grabas solo lo que sigue"') + '</div>' +
@@ -376,6 +376,7 @@
       '<div class="dl-panel dl-prompter-panel"><h2>Teleprompter</h2>' +
       '<div class="dl-seg"><button data-dl="prompter-mode" data-mode="auto" class="' + (DirectPrompter.state().mode === 'auto' ? 'active' : '') + '">A · Automático</button><button data-dl="prompter-mode" data-mode="voice" class="' + (DirectPrompter.state().mode === 'voice' ? 'active' : '') + '">B · Seguimiento por voz</button></div>' +
       '<div class="dl-row wrap">' + btn('prompter-toggle', '▶ Iniciar / pausar', 'secondary') + btn('prompter-back', '⟲ Retroceder', 'secondary') + btn('prompter-forward', 'Avanzar ⟳', 'secondary') + btn('prompter-reset', 'Inicio', 'secondary') + '</div>' +
+      '<label class="dl-field">Altura de lectura<input type="range" id="dl-guide" min="35" max="65" value="' + DirectPrompter.guide() + '"></label>' +
       '<label class="dl-field">Velocidad<input type="range" id="dl-speed" min="0.5" max="12" step="0.5" value="' + DirectPrompter.state().speed + '"></label>' +
       '<label class="dl-field">Tamaño de letra<input type="range" id="dl-size" min="24" max="110" step="2" value="' + DirectPrompter.state().size + '"></label>' +
       '<label class="dl-field">Opacidad del fondo<input type="range" id="dl-opacity" min="0.2" max="0.95" step="0.05" value="' + DirectPrompter.state().opacity + '"></label>' +
@@ -543,6 +544,42 @@
     let splice = null;
     const PREROLL = 3;
 
+    let pausedAt = 0, resumeText = false;
+    function controls() {
+      const active = recorder && recorder.state !== 'inactive' && !inspecting;
+      const paused = recorder?.state === 'paused';
+      q('#dl-live').classList.toggle('dl-recording-controls', Boolean(active));
+      q('#dl-rec-state').textContent = paused ? 'Ⅱ EN PAUSA' : '● REC';
+      const text = q('[data-dl="rec-text"]'), pause = q('[data-dl="rec-pause"]');
+      text.disabled = !active || paused;
+      text.textContent = DirectPrompter.state().running ? 'Pausar texto' : 'Continuar texto';
+      pause.disabled = !active;
+      pause.textContent = paused ? 'Reanudar grabación' : 'Pausar grabación';
+      q('[data-dl="rec-stop"]').disabled = !active;
+      q('[data-dl="prompter-toggle"]').disabled = paused;
+    }
+    function toggleText() {
+      if (recorder?.state === 'paused') return;
+      DirectPrompter.toggle();
+      lastVoice = performance.now();
+      if (recorder) controls();
+    }
+    function pause() {
+      if (!recorder || inspecting) return;
+      if (recorder.state === 'recording') {
+        recorder.pause();
+        pausedAt = Date.now();
+        resumeText = DirectPrompter.state().running;
+        DirectPrompter.stop();
+      } else if (recorder.state === 'paused') {
+        recorder.resume();
+        started += Date.now() - pausedAt;
+        pausedAt = 0;
+        lastVoice = performance.now();
+        if (resumeText) DirectPrompter.start();
+      }
+      controls();
+    }
     function busy() { return Boolean(recorder); }
 
     function mountStage() {
@@ -744,7 +781,7 @@
         ctx.drawImage(camera, (camera.videoWidth - side) / 2, (camera.videoHeight - side) / 2, side, side, 0, 0, 1080, 1080);
         track.requestFrame();
         const c = q('#dl-clock');
-        if (c) c.textContent = clock((Date.now() - started) / 1000);
+        if (c) c.textContent = clock(((pausedAt || Date.now()) - started) / 1000);
       };
       const mime = ['video/webm;codecs=vp8,opus', 'video/webm;codecs=vp9,opus', 'video/webm'].find(t => MediaRecorder.isTypeSupported(t));
       recorder = new MediaRecorder(new MediaStream([track, ...stream.getAudioTracks()]), { mimeType: mime, videoBitsPerSecond: 7000000, audioBitsPerSecond: 160000 });
@@ -759,6 +796,7 @@
           if (w) w.textContent = 'Guardando en disco · ' + n + ' s';
         }).catch(error => { writeError = error; toast('Se conservó la parte ya escrita. ' + error.message, true); });
       });
+      pausedAt = 0;
       started = Date.now();
       paint();
       draw = setInterval(paint, 1000 / 30);
@@ -772,12 +810,14 @@
       q('[data-dl="rec-stop"]').disabled = false;
       for (const id of ['#dl-cam', '#dl-mic']) if (q(id)) q(id).disabled = true;
       if (DirectPrompter.state().mode === 'voice') await DirectPrompter.setMode('voice', stream).catch(e => toast(e.message, true));
+      if (!recorder || inspecting) return;
       DirectPrompter.start();
+      controls();
       lastVoice = performance.now();
       // Detención automática: texto terminado y 2 s sin voz.
       clearInterval(watcher);
       watcher = setInterval(() => {
-        if (!recorder || !S.project.settings.recording.autoStop) return;
+        if (recorder?.state !== 'recording' || !DirectPrompter.state().running || !S.project.settings.recording.autoStop) return;
         if (Date.now() - started > 4000 && DirectPrompter.atEnd() && performance.now() - lastVoice > 2000) { clearInterval(watcher); stop().catch(e => toast(e.message, true)); }
       }, 250);
     }
@@ -786,8 +826,12 @@
     // siempre queda en revisión: nada se guarda ni se graba sin tu clic.
     async function stop() {
       const active = recorder;
-      if (!active) return;
+      if (!active || inspecting) return;
       inspecting = true;
+      clearInterval(watcher);
+      clearInterval(promptTimer);
+      DirectPrompter.stop();
+      controls();
       const done = new Promise(r => active.addEventListener('stop', r, { once: true }));
       if (active.state === 'recording') active.requestData();
       active.stop();
@@ -796,6 +840,7 @@
       clearInterval(draw);
       clearInterval(watcher);
       recorder = null;
+      controls();
       DirectPrompter.stop();
       q('#dl-rec-badge').hidden = true;
       q('[data-dl="rec-stop"]').disabled = true;
@@ -914,7 +959,7 @@
       splice = null;
     }
 
-    return { mountStage, open, start, begin, cancelCount, stop, keep, retry, close, busy, mark, startSplice, cancelSplice, splicing: () => Boolean(splice) && !take, stream: () => stream };
+    return { pause, toggleText, mountStage, open, start, begin, cancelCount, stop, keep, retry, close, busy, mark, startSplice, cancelSplice, splicing: () => Boolean(splice) && !take, stream: () => stream };
   })();
 
   // ── Eventos ───────────────────────────────────────────────────────────────
@@ -1026,6 +1071,7 @@
     if (action === 'rec-mark-active') return Recorder.mark('active');
     if (action === 'rec-splice-start') return Recorder.startSplice();
     if (action === 'rec-splice-cancel') return Recorder.cancelSplice();
+    if (action === 'rec-pause') return Recorder.pause();
     if (action === 'rec-stop') return Recorder.stop();
     if (action === 'rec-keep') return Recorder.keep();
     if (action === 'rec-retry') return Recorder.retry();
@@ -1037,7 +1083,7 @@
       view().querySelectorAll('[data-dl="prompter-mode"]').forEach(b => b.classList.toggle('active', b.dataset.mode === DirectPrompter.state().mode));
       return;
     }
-    if (action === 'prompter-toggle') return DirectPrompter.toggle();
+    if (action === 'prompter-toggle' || action === 'rec-text') return Recorder.toggleText();
     if (action === 'prompter-back') return DirectPrompter.jump(-3);
     if (action === 'prompter-forward') return DirectPrompter.jump(3);
     if (action === 'prompter-reset') return DirectPrompter.reset();
@@ -1265,6 +1311,7 @@
       return autosave(s.id, { title: s.title, text: s.text });
     }
     if (t.id === 'dl-speed') DirectPrompter.setSpeed(t.value);
+    if (t.id === 'dl-guide') DirectPrompter.setGuide(t.value);
     if (t.id === 'dl-size') DirectPrompter.setSize(t.value);
     if (t.id === 'dl-opacity') DirectPrompter.setOpacity(t.value);
     const out = t.parentElement?.querySelector('output');
@@ -1309,7 +1356,7 @@
 
   document.addEventListener('keydown', event => {
     if (!S.active || S.tab !== 'grabacion' || /input|textarea|select/i.test(event.target.tagName)) return;
-    if (event.code === 'Space') { event.preventDefault(); DirectPrompter.toggle(); }
+    if (event.code === 'Space') { event.preventDefault(); if (!event.repeat) Recorder.toggleText(); }
     if (event.key === 'ArrowUp') { event.preventDefault(); DirectPrompter.jump(-1); }
     if (event.key === 'ArrowDown') { event.preventDefault(); DirectPrompter.jump(1); }
   });

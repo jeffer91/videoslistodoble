@@ -171,7 +171,7 @@ function defaults() {
     silence: { mode: 'normal' },
     // Intro y ending del canal (de la biblioteca de clips): { id, name, file, duration, hasAudio } o null.
     clips: { intro: null, ending: null },
-    recording: { continuous: true, autoStop: true }
+    recording: { continuous: true, autoStop: false }
   };
 }
 
@@ -193,6 +193,10 @@ function read(root, id) {
     store.atomic(projectFile(root, id), project);
   }
   // Edición a mano: el piloto automático queda apagado en los proyectos de antes.
+  if (!project.manualFinishVersion) {
+    project.settings.recording.autoStop = false;
+    project.manualFinishVersion = 1;
+  }
   if (project.settings && !project.manualEdit) { project.settings.autopilot = { ...(project.settings.autopilot || {}), enabled: false }; project.manualEdit = true; }
   for (const section of project.sections || []) {
     section.cuts ||= []; section.ctas ||= []; section.ctaOff ||= [];
@@ -251,7 +255,7 @@ function createProject(root, { title } = {}) {
   if (!clean) throw Error('Escribe un título para el proyecto');
   const id = uid();
   const project = { schema: 1, kind: 'direct-long', id, title: clean, createdAt: now(), updatedAt: now(), script: null,
-    sections: [], settings: defaults(), images: [], audio: [], memes: [], exports: [], youtube: { title: clean, description: '', privacy: 'private', tags: [], madeForKids: false } };
+    manualFinishVersion: 1, sections: [], settings: defaults(), images: [], audio: [], memes: [], exports: [], youtube: { title: clean, description: '', privacy: 'private', tags: [], madeForKids: false } };
   for (const sub of ['Tomas', 'Imagenes', 'Audio', 'Exportaciones', 'Temporales']) fs.mkdirSync(path.join(projectDir(root, id), sub), { recursive: true });
   return write(root, project);
 }
@@ -450,7 +454,7 @@ function saveSettings(root, { id, settings = {}, youtube }) {
   }
   if (settings.silence) s.silence = { mode: pick(settings.silence.mode, ['suave', 'normal', 'fuerte'], 'normal') };
   if (settings.rhythm) s.rhythm = { seconds: pick(Number(settings.rhythm.seconds), [3, 4, 5], 4) };
-  if (settings.recording) { const x = { ...s.recording, ...settings.recording }; s.recording = { continuous: x.continuous !== false, autoStop: x.autoStop !== false }; }
+  if (settings.recording) { const x = { ...s.recording, ...settings.recording }; s.recording = { continuous: x.continuous !== false, autoStop: x.autoStop === true }; }
   if (youtube) {
     project.youtube = { ...project.youtube, title: text(youtube.title ?? project.youtube.title, 100).trim(),
       description: text(youtube.description ?? project.youtube.description, 5000).replace(/[<>]/g, ''),
