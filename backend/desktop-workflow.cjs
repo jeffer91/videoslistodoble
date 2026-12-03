@@ -44,7 +44,10 @@ function installWorkflow({ app, shell, dialog, safeStorage, root, window, regist
   const updates = createUpdates({
     installed: app.getVersion(), supported: app.isPackaged && process.platform === 'win32',
     getUpdater: () => require('electron-updater').autoUpdater,
-    previousInstall: production.readState(root, 'ultima-actualizacion', null),
+    previousInstall: (() => {
+      try { return production.readState(root, 'ultima-actualizacion', null); }
+      catch { return null; } // Un registro dañado no debe impedir abrir la aplicación.
+    })(),
     saveInstall: record => production.writeState(root, 'ultima-actualizacion', record),
     blocked: () => mediaBusy() || backupTask || publishing.jobsRaw().some(job => job.status === 'enviando')
       ? 'Espera a que termine el procesamiento, respaldo o publicación antes de reiniciar.' : '',

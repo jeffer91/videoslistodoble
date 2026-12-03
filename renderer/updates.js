@@ -20,7 +20,7 @@
     button.classList.toggle('update-ready', ready || available);
     detail.textContent = 'v' + state.installed + (ready ? ' · v' + state.available + ' lista' :
       available ? ' · Nueva versión ' + state.available : ' · ' + state.status);
-        if (state.lastInstall?.status === 'confirmed' && ['sin comprobar', 'versión al día'].includes(state.status)) {
+    if (state.lastInstall?.status === 'confirmed' && ['sin comprobar', 'versión al día'].includes(state.status)) {
       detail.textContent = 'v' + state.installed + ' · Actualización completada';
     } else if (state.lastInstall?.status === 'failed' && !installing && !state.busy) {
       detail.textContent += ' · No se confirmó v' + state.lastInstall.target;
@@ -43,7 +43,7 @@
     if (typeof notice === 'function') notice(message, error);
     else detail.textContent = message;
   }
-  button.addEventListener('click', async () => {
+  async function update() {
     if (clicking || state?.busy) return;
     clicking = true;
     show();
@@ -57,8 +57,9 @@
       }
     } catch (error) { notify(error.message, true); }
     finally { clicking = false; await poll(); show(); }
-  });
-  window.StudioUpdates = { install };
+  }
+  button.addEventListener('click', update);
+  window.StudioUpdates = { install, update };
   poll();
   setInterval(poll, 1500);
   window.addEventListener('focus', poll);

@@ -251,9 +251,7 @@
       panel('Actualizaciones', '<p>' + esc((updateConfig?.installed || '') + ' · ' + (updateConfig?.status || '')) + '</p>' +
         checked('update-auto', 'Buscar y descargar automáticamente', updateConfig?.automatic !== false) +
         (updateConfig?.message ? '<p class="muted mini">' + esc(updateConfig.message) + '</p>' : '') +
-        '<div class="row wrap">' + btn('updates-check', 'Buscar actualización', 'secondary') +
-        (updateConfig?.status === 'actualización disponible' ? btn('updates-download', 'Descargar', 'secondary') : '') +
-        (updateConfig?.status === 'lista para instalar' ? btn('updates-install', 'Reiniciar e instalar') : '') + '</div>') + '</div>';
+        '<div class="row wrap">' + btn('updates-check', updateConfig?.status === 'lista para instalar' ? 'Reiniciar e instalar' : 'Actualizar') + '</div>') + '</div>';
   }
 
   function workingPlan() {
@@ -519,11 +517,9 @@
       return navigateTo('statistics');
     }
     if (name.startsWith('updates-')) {
-      if (name === 'updates-install') return window.StudioUpdates.install();
-      const method = name === 'updates-check' ? 'updates.check' : 'updates.download';
       element.disabled = true;
       try {
-        await flow(method);
+        await window.StudioUpdates.update();
         updateConfig = await flow('updates.status');
         render();
       } finally {

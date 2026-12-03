@@ -3,7 +3,7 @@
 // El proceso principal es el único responsable de comprobar y descargar versiones.
 function createUpdates({ installed, supported, getUpdater, confirmInstall = async () => false, blocked = () => '', previousInstall = null, saveInstall = () => {} }) {
   const state = { installed, available: '', status: supported ? 'sin comprobar' : 'disponible en una instalación publicada', message: '', percent: 0 };
-  let updater, pending = null, installing = false;
+  let updater, pending = null, installing = false, installTimer = null;
   let lastInstall = previousInstall;
   const remember = record => { saveInstall(record); lastInstall = record; };
   if (lastInstall?.status === 'pending') {
@@ -11,13 +11,15 @@ function createUpdates({ installed, supported, getUpdater, confirmInstall = asyn
     const actual = versionParts(installed), target = versionParts(lastInstall.target);
     const order = actual.map((n, i) => n - target[i]).find(n => n !== 0) ?? 0;
     const verified = actual.length === 3 && target.length === 3 && [...actual, ...target].every(Number.isSafeInteger) && order >= 0;
-    remember({ ...lastInstall, status: verified ? 'confirmed' : 'failed', actual: installed });
+    try { remember({ ...lastInstall, status: verified ? 'confirmed' : 'failed', actual: installed }); }
+    catch { lastInstall = { ...lastInstall, status: verified ? 'confirmed' : 'failed', actual: installed }; }
   }
   const snapshot = () => ({ ...state, busy: Boolean(pending) || installing, supported, lastInstall });
   const fail = error => {
     const detail = String(error?.message || error || '').slice(0, 300);
     if (installing && state.status === 'instalando') {
       installing = false;
+      clearTimeout(installTimer);
       Object.assign(state, { status: 'error de instalación', message: 'No se pudo instalar. Pulsa Actualizar para reintentar. ' + detail });
       try { remember({ ...lastInstall, status: 'failed', actual: installed, error: detail }); } catch { /* conservar el aviso de instalación */ }
       return;
@@ -43,7 +45,12 @@ function createUpdates({ installed, supported, getUpdater, confirmInstall = asyn
   }
   async function run(download = false, check = true) {
     if (installing) return snapshot();
-    if (pending) { await pending; return snapshot(); }
+    if (pending) {
+      await pending;
+      // Una comprobación sin descarga puede coincidir con un clic en Actualizar.
+      if (download && state.status === 'actualización disponible') return run(true, false);
+      return snapshot();
+    }
     if (state.status === 'lista para instalar') return snapshot();
     const u = get();
     pending = (async () => {
@@ -70,6 +77,9 @@ function createUpdates({ installed, supported, getUpdater, confirmInstall = asyn
       if (reason) throw Error(reason);
       remember({ status: 'pending', previous: installed, target: state.available, at: new Date().toISOString() });
       Object.assign(state, { status: 'instalando', message: 'Instalando la actualización y reiniciando automáticamente.' });
+      // Si el instalador no consigue cerrar la app, no bloquear el botón indefinidamente.
+      installTimer = setTimeout(() => fail(Error('Windows no cerró la aplicación para instalar la actualización.')), 30000);
+      installTimer.unref?.();
       try { get().quitAndInstall(true, true); } catch (error) { fail(error); }
       if (state.status === 'error de instalación') throw Error(state.message);
       return true;

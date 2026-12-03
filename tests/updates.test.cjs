@@ -106,3 +106,31 @@ test('la interfaz solicita reinicio al terminar la descarga con un solo clic', a
   assert.equal(calls.filter(action => action === 'updates.install').length, 1);
   assert.equal(button.textContent, 'Instalando…');
 });
+
+test('un clic durante una comprobación manual también descarga', async () => {
+  const { service, updater, counts } = fixture();
+  let release;
+  updater.checkForUpdates = async () => {
+    updater.emit('checking-for-update');
+    await new Promise(resolve => { release = resolve; });
+    updater.emit('update-available', { version: '0.38.1' });
+  };
+  const checking = service.check();
+  const refreshing = service.refresh();
+  release();
+  await checking;
+  assert.equal((await refreshing).status, 'lista para instalar');
+  assert.equal(counts().downloads, 1);
+});
+test('el registro de un reinicio no impide abrir si no se puede guardar', () => {
+  const { service } = fixture({ installed: '0.38.1', previousInstall: { status: 'pending', target: '0.38.1' }, saveInstall: () => { throw Error('Disco'); } });
+  assert.equal(service.status().lastInstall.status, 'confirmed');
+});
+test('la actividad iniciada durante la confirmación bloquea la instalación', async () => {
+  let busy = false;
+  const { service, counts } = fixture({ blocked: () => busy ? 'Grabación activa' : '', confirmInstall: async () => { busy = true; return true; } });
+  await service.refresh();
+  await assert.rejects(service.install(), /Grabación activa/);
+  assert.equal(counts().installs, 0);
+  assert.equal(service.status().busy, false);
+});
