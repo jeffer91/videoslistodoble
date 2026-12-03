@@ -57,6 +57,7 @@
 
   // ── Activación del apartado ────────────────────────────────────────────────
   async function activate() {
+    if (S.active) return;
     S.active = true;
     document.body.classList.add('direct-active');
     document.getElementById('view').hidden = true;
@@ -101,7 +102,7 @@
 
   // ── Vistas ────────────────────────────────────────────────────────────────
   function render() {
-    if (!S.active) return;
+    if (!S.active || Recorder.busy() || Recorder.reviewing()) return;
     const root = view();
     if (S.page === 'home') root.innerHTML = homePage();
     else root.innerHTML = projectPage();
@@ -538,7 +539,14 @@
 
   // ── Grabación ─────────────────────────────────────────────────────────────
   const Recorder = (function () {
-    let stream = null, recorder = null, draw = 0, meter = 0, audioCtx = null, take = null, writes = Promise.resolve(), sequence = 0, writeError = null, started = 0, inspecting = false;
+    let stream = null, recorder = null, draw = 0, meter = 0, audioCtx = null, take = null, started = 0, inspecting = false;
+    let session = null, starting = false, opening = false, committing = false, prerolling = false;
+    const live = () => Boolean(stream?.getVideoTracks().some(t => t.readyState === 'live') && stream?.getAudioTracks().some(t => t.readyState === 'live'));
+    const status = message => { const el = q('#dl-write'); if (el) el.textContent = message; };
+    const bounded = (promise, ms, label) => {
+      let timer;
+      return Promise.race([promise, new Promise((_, reject) => { timer = setTimeout(() => reject(Error(label)), ms); })]).finally(() => clearTimeout(timer));
+    };
     let lastVoice = 0, watcher = 0, countdown = 0, promptLog = [], promptTimer = 0;
     // Continuación: { source, sectionId, cut, snapped, heard, index, drafts } mientras se graba «desde aquí».
     let splice = null;
@@ -548,6 +556,7 @@
     function controls() {
       const active = recorder && recorder.state !== 'inactive' && !inspecting;
       const paused = recorder?.state === 'paused';
+      if (!q('#dl-live')) return;
       q('#dl-live').classList.toggle('dl-recording-controls', Boolean(active));
       q('#dl-rec-state').textContent = paused ? 'Ⅱ EN PAUSA' : '● REC';
       const text = q('[data-dl="rec-text"]'), pause = q('[data-dl="rec-pause"]');
@@ -556,7 +565,10 @@
       pause.disabled = !active;
       pause.textContent = paused ? 'Reanudar grabación' : 'Pausar grabación';
       q('[data-dl="rec-stop"]').disabled = !active;
-      q('[data-dl="prompter-toggle"]').disabled = paused;
+      q('[data-dl="rec-start"]').disabled = busy() || Boolean(take) || !live();
+      for (const id of ['#dl-cam', '#dl-mic']) if (q(id)) q(id).disabled = busy();
+      q('[data-dl="prompter-toggle"]').disabled = paused || inspecting;
+      const cameraOn = q('[data-dl="camera-on"]'); if (cameraOn) cameraOn.disabled = busy();
     }
     function toggleText() {
       if (recorder?.state === 'paused') return;
@@ -571,16 +583,19 @@
         pausedAt = Date.now();
         resumeText = DirectPrompter.state().running;
         DirectPrompter.stop();
+        status('Grabación pausada · ' + clock((pausedAt - started) / 1000));
       } else if (recorder.state === 'paused') {
         recorder.resume();
         started += Date.now() - pausedAt;
+        if (session) session.lastChunk = Date.now();
         pausedAt = 0;
         lastVoice = performance.now();
         if (resumeText) DirectPrompter.start();
+        status('Grabando · ' + clock((Date.now() - started) / 1000));
       }
       controls();
     }
-    function busy() { return Boolean(recorder); }
+    function busy() { return Boolean(recorder || starting || opening || inspecting || committing || prerolling || countdown); }
 
     function mountStage() {
       const s = section();
@@ -608,7 +623,7 @@
 
     /** «Bueno hasta aquí»: marca el punto de la toma en revisión ('review') o de la toma activa ('active'). */
     async function mark(kind) {
-      if (recorder || inspecting) return;
+      if (busy()) return;
       const s = section();
       const video = q(kind === 'active' ? '#dl-active-video' : '#dl-review');
       if (kind === 'review' && !take) return;
@@ -626,6 +641,7 @@
       take = null;
       closeReview();
       showCamera();
+      controls();
       applySplice();
     }
 
@@ -635,12 +651,17 @@
       if (q('#dl-camera')) q('#dl-camera').hidden = false;
       if (q('#dl-reviewbar')) q('#dl-reviewbar').hidden = true;
       if (q('#dl-live')) q('#dl-live').hidden = false;
+      if (q('#dl-stage-empty')) q('#dl-stage-empty').hidden = live();
     }
 
     /** Preroll: reproduce los últimos segundos buenos y después graba solo la continuación. */
     async function startSplice() {
-      if (!splice || recorder || inspecting) return;
-      if (!stream) await open();
+      if (!splice || busy()) return;
+      if (!live()) await open();
+      if (!live()) throw Error('Activa cámara y micrófono antes de continuar');
+      prerolling = true;
+      controls();
+      try {
       DirectPrompter.pickable(false);
       q('#dl-splicebar').hidden = true;
       const review = q('#dl-review');
@@ -650,7 +671,7 @@
       review.hidden = false;
       const w = q('#dl-write');
       if (w) w.textContent = 'Preroll: escucha el final de la parte buena…';
-      await new Promise(resolve => review.addEventListener('loadedmetadata', resolve, { once: true }));
+      await bounded(new Promise((resolve, reject) => { review.addEventListener('loadedmetadata', resolve, { once: true }); review.addEventListener('error', () => reject(Error('No se pudo abrir la toma de referencia')), { once: true }); }), 15000, 'La toma de referencia no respondió');
       review.currentTime = from;
       await review.play().catch(() => {});
       await new Promise(resolve => {
@@ -663,6 +684,8 @@
       closeReview();
       showCamera();
       if (w) w.textContent = '';
+      } catch (error) { closeReview(); showCamera(); applySplice(); status(error.message); throw error; }
+      finally { prerolling = false; controls(); }
       await start();
     }
 
@@ -682,6 +705,7 @@
       q('#dl-reviewbar').hidden = false;
       q('#dl-review-info').textContent = label;
       q('#dl-camera').hidden = true;
+      q('#dl-stage-empty').hidden = true;
       const review = q('#dl-review');
       review.hidden = false;
       review.src = takeUrl(takeId);
@@ -689,9 +713,13 @@
     }
 
     async function open() {
+      if (opening || recorder || inspecting || committing || prerolling || take) return;
       if (!navigator.mediaDevices?.getUserMedia) throw Error('Este equipo no ofrece cámara');
       const cam = q('#dl-cam')?.value, mic = q('#dl-mic')?.value;
       release();
+      opening = true;
+      controls();
+      try {
       try {
         stream = await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30 }, ...(cam ? { deviceId: { exact: cam } } : {}) },
           audio: { echoCancellation: false, noiseSuppression: true, autoGainControl: false, ...(mic ? { deviceId: { exact: mic } } : {}) } });
@@ -700,6 +728,13 @@
           NotFoundError: 'No se encontró cámara o micrófono.', NotReadableError: 'Otra aplicación está usando la cámara o el micrófono.', OverconstrainedError: 'El dispositivo elegido no está disponible.' };
         throw Error(reasons[error.name] || 'Cámara o micrófono: ' + error.message);
       }
+      const connected = stream;
+      for (const track of connected.getTracks()) track.addEventListener('ended', () => {
+        if (stream !== connected) return;
+        const reason = (track.kind === 'audio' ? 'Micrófono' : 'Cámara') + ' desconectado';
+        if (session) stop(reason, session).catch(e => toast(e.message, true));
+        else { release(); if (take && q('#dl-stage-empty')) q('#dl-stage-empty').hidden = true; controls(); status(reason + '. Vuelve a activar cámara y micrófono.'); }
+      }, { once: true });
       attach();
       const devices = await navigator.mediaDevices.enumerateDevices();
       for (const [id, kind, track] of [['#dl-cam', 'videoinput', stream.getVideoTracks()[0]], ['#dl-mic', 'audioinput', stream.getAudioTracks()[0]]]) {
@@ -708,6 +743,7 @@
         const current = track?.getSettings().deviceId;
         select.innerHTML = devices.filter(d => d.kind === kind).map((d, i) => '<option value="' + esc(d.deviceId) + '"' + (d.deviceId === current ? ' selected' : '') + '>' + esc(d.label || (kind === 'videoinput' ? 'Cámara ' : 'Micrófono ') + (i + 1)) + '</option>').join('');
       }
+      } finally { opening = false; controls(); }
     }
 
     function attach() {
@@ -717,7 +753,7 @@
       video.play().catch(() => {});
       q('#dl-stage-empty')?.setAttribute('hidden', '');
       const start = q('[data-dl="rec-start"]');
-      if (start) start.disabled = false;
+      if (start) start.disabled = busy() || Boolean(take) || !live();
       levels();
     }
 
@@ -748,8 +784,10 @@
       cancelAnimationFrame(meter);
       if (audioCtx) audioCtx.close().catch(() => {});
       audioCtx = null;
-      stream?.getTracks().forEach(t => t.stop());
+      const previous = stream;
       stream = null;
+      previous?.getTracks().forEach(t => t.stop());
+      q('#dl-stage-empty')?.removeAttribute('hidden');
     }
 
     function encode(blob) {
@@ -763,18 +801,30 @@
     }
 
     async function start() {
-      if (recorder || inspecting) return;
-      if (!stream) await open();
+      if (busy() || take) return;
+      starting = true;
+      controls();
+      try {
+      if (!live()) await open();
       const camera = q('#dl-camera');
-      if (!camera?.videoWidth || !stream.getAudioTracks().length) throw Error('La cámara y el micrófono deben estar listos');
+      if (!camera || !live()) throw Error('Activa una cámara y un micrófono disponibles');
+      const ready = new Promise(resolve => {
+        const check = () => { if (camera.videoWidth && camera.readyState >= 2) resolve(); else if (starting) setTimeout(check, 100); };
+        check();
+      });
+      await bounded(ready, 10000, 'La cámara no está lista');
+      if (!live()) throw Error('La cámara o el micrófono se desconectaron');
       const s = section();
-      take = await call('take.begin', { id: S.project.id, sectionId: s.id, mic: stream.getAudioTracks()[0]?.label || '' });
-      sequence = 0; writeError = null; writes = Promise.resolve();
+      take = await bounded(call('take.begin', { id: S.project.id, sectionId: s.id, mic: stream.getAudioTracks()[0]?.label || '' }), 15000, 'No se pudo preparar la toma en disco');
+      if (!live()) throw Error('La cámara o el micrófono se desconectaron');
+      const current = { projectId: S.project.id, draft: take, writes: Promise.resolve(), sequence: 0, error: null, reason: '', accepting: true, stopped: false, lastChunk: Date.now() };
+      session = current;
       // Lienzo cuadrado 1080 × 1080: solo recibe la imagen de la cámara (nunca el teleprompter).
       const canvas = document.createElement('canvas');
       canvas.width = canvas.height = 1080;
       const ctx = canvas.getContext('2d', { alpha: false });
       const track = canvas.captureStream(0).getVideoTracks()[0];
+      current.track = track;
       const paint = () => {
         if (camera.readyState < 2) return;
         const side = Math.min(camera.videoWidth, camera.videoHeight);
@@ -785,22 +835,39 @@
       };
       const mime = ['video/webm;codecs=vp8,opus', 'video/webm;codecs=vp9,opus', 'video/webm'].find(t => MediaRecorder.isTypeSupported(t));
       recorder = new MediaRecorder(new MediaStream([track, ...stream.getAudioTracks()]), { mimeType: mime, videoBitsPerSecond: 7000000, audioBitsPerSecond: 160000 });
-      const draft = take;
-      recorder.addEventListener('dataavailable', ({ data }) => {
-        if (!data.size || writeError) return;
-        const n = sequence++;
-        writes = writes.then(async () => {
-          if (writeError) return;
-          await call('take.append', { id: S.project.id, takeId: draft.id, sequence: n, data: await encode(data) });
-          const w = q('#dl-write');
-          if (w) w.textContent = 'Guardando en disco · ' + n + ' s';
-        }).catch(error => { writeError = error; toast('Se conservó la parte ya escrita. ' + error.message, true); });
+      const active = recorder;
+      current.done = new Promise(resolve => {
+        active.addEventListener('stop', () => {
+          current.stopped = true;
+          resolve();
+          if (session === current && !inspecting) stop('La grabación se detuvo inesperadamente', current).catch(e => toast(e.message, true));
+        }, { once: true });
+      });
+      active.addEventListener('error', event => {
+        if (session === current) stop('Error de captura: ' + (event.error?.message || 'MediaRecorder'), current).catch(e => toast(e.message, true));
+      });
+      active.addEventListener('dataavailable', ({ data }) => {
+        if (!data.size || current.error || !current.accepting || session !== current) return;
+        const n = current.sequence++;
+        current.lastChunk = Date.now();
+        current.writes = current.writes.then(async () => {
+          if (current.error || !current.accepting) return;
+          const data64 = await bounded(encode(data), 10000, 'No se pudo preparar el fragmento');
+          if (!current.accepting) return;
+          await bounded(call('take.append', { id: current.projectId, takeId: current.draft.id, sequence: n, data: data64 }), 30000, 'El disco no confirmó la escritura');
+          if (session === current && !inspecting && active.state === 'recording') status('Grabando · Guardando en disco · ' + clock(((pausedAt || Date.now()) - started) / 1000));
+        }).catch(error => {
+          current.error = error;
+          if (session === current && !inspecting) stop('Error al guardar: ' + error.message, current).catch(e => toast(e.message, true));
+        });
       });
       pausedAt = 0;
       started = Date.now();
       paint();
       draw = setInterval(paint, 1000 / 30);
       recorder.start(1000);
+      starting = false;
+      status('Grabando · esperando primer fragmento…');
       // El teleprompter anota por qué palabra vas (cada medio segundo): así las fotos se ubican casi exacto.
       promptLog = [];
       clearInterval(promptTimer);
@@ -809,70 +876,103 @@
       q('[data-dl="rec-start"]').disabled = true;
       q('[data-dl="rec-stop"]').disabled = false;
       for (const id of ['#dl-cam', '#dl-mic']) if (q(id)) q(id).disabled = true;
-      if (DirectPrompter.state().mode === 'voice') await DirectPrompter.setMode('voice', stream).catch(e => toast(e.message, true));
-      if (!recorder || inspecting) return;
-      DirectPrompter.start();
       controls();
       lastVoice = performance.now();
       // Detención automática: texto terminado y 2 s sin voz.
       clearInterval(watcher);
       watcher = setInterval(() => {
+        if (session !== current || inspecting) return;
+        if (!live() || recorder?.state === 'inactive' || (recorder?.state === 'recording' && Date.now() - current.lastChunk > 20000)) {
+          stop('Captura interrumpida: cámara, micrófono o flujo de video no disponible', current).catch(e => toast(e.message, true)); return;
+        }
         if (recorder?.state !== 'recording' || !DirectPrompter.state().running || !S.project.settings.recording.autoStop) return;
         if (Date.now() - started > 4000 && DirectPrompter.atEnd() && performance.now() - lastVoice > 2000) { clearInterval(watcher); stop().catch(e => toast(e.message, true)); }
       }, 250);
+      if (DirectPrompter.state().mode === 'voice') await bounded(DirectPrompter.setMode('voice', stream), 10000, 'El seguimiento de voz no respondió').catch(e => toast(e.message, true));
+      if (session === current && recorder?.state === 'recording' && !inspecting) { DirectPrompter.start(); controls(); }
+      } catch (error) {
+        starting = false;
+        if (session && recorder && recorder.state !== 'inactive') { await stop(error.message, session); }
+        else {
+          session?.track?.stop(); session = null; recorder = null; take = null;
+          clearInterval(draw); clearInterval(watcher); clearInterval(promptTimer);
+          q('#dl-rec-badge').hidden = true; controls(); status('No se pudo iniciar: ' + error.message);
+        }
+        throw error;
+      } finally { starting = false; if (q('#dl-live')) controls(); }
     }
 
     // Se detenga sola (texto terminado y silencio) o con «Detener», la toma
     // siempre queda en revisión: nada se guarda ni se graba sin tu clic.
-    async function stop() {
+    async function stop(reason = '', current = session) {
+      if (!current || session !== current || inspecting) return;
       const active = recorder;
-      if (!active || inspecting) return;
+      if (!active) return;
       inspecting = true;
+      current.reason = reason;
       clearInterval(watcher);
       clearInterval(promptTimer);
       DirectPrompter.stop();
       controls();
-      const done = new Promise(r => active.addEventListener('stop', r, { once: true }));
-      if (active.state === 'recording') active.requestData();
-      active.stop();
-      await done;
-      await writes;
-      clearInterval(draw);
-      clearInterval(watcher);
-      recorder = null;
-      controls();
-      DirectPrompter.stop();
-      q('#dl-rec-badge').hidden = true;
-      q('[data-dl="rec-stop"]').disabled = true;
-      let info = null;
+      status('Finalizando grabación · guardando últimos fragmentos…');
       try {
-        info = await call('take.inspect', { id: S.project.id, takeId: take.id });
-        if (!info.ok) throw Error('La toma no tiene suficiente imagen y sonido. Repite la grabación.');
-        if (splice) {
-          const w = q('#dl-write');
-          if (w) w.textContent = 'Uniendo con la parte buena… (unos segundos por cada minuto grabado)';
-          let joined;
-          try { joined = await call('take.join', { id: S.project.id, source: splice.source, cut: splice.cut, takeId: take.id }); }
-          catch (error) { take = null; showCamera(); applySplice(); throw error; }
-          finally { if (w) w.textContent = ''; }
+        if (active.state !== 'inactive') active.stop();
+        await bounded(current.done, 10000, 'La grabadora no confirmó el cierre');
+        await bounded(current.writes, 45000, 'No se confirmó el guardado de los fragmentos');
+        current.accepting = false;
+        if (current.error) throw current.error;
+        clearInterval(draw);
+        current.track?.stop();
+        if (!live()) release();
+        status('Verificando la toma…');
+        const info = await bounded(call('take.inspect', { id: current.projectId, takeId: current.draft.id }), 120000, 'La verificación tardó demasiado');
+        if (!info.ok) throw Error('La toma no tiene suficiente imagen y sonido');
+        if (splice && !reason) {
+          status('Uniendo con la parte buena…');
+          const joined = await bounded(call('take.join', { id: current.projectId, source: splice.source, cut: splice.cut, takeId: current.draft.id }), 300000, 'No se confirmó la unión de las tomas');
           take = { id: joined.id };
           DirectPrompter.reset();
           await reviewDraft(joined.id, 'Toma unida de ' + clock(joined.duration) + ' · revisa la unión en ' + clock(joined.cut), Math.max(0, joined.cut - PREROLL));
-          return;
+        } else {
+          if (splice && reason) {
+            // Una continuación incompleta nunca sustituye por sí sola la base.
+            throw Error(reason + '. La continuación quedó en Tomas recuperables; la parte anterior sigue intacta');
+          }
+          await reviewDraft(current.draft.id, (reason ? 'Toma interrumpida · revisa antes de aprobar · ' : 'Toma de ') + clock(info.duration) + ' · ' + Math.round(info.size / 1048576) + ' MB');
+          if (reason) toast(reason + '. Se recuperó la grabación; revísala antes de aprobar.', true);
         }
-        q('#dl-live').hidden = true;
-        q('#dl-reviewbar').hidden = false;
-        q('#dl-review-info').textContent = 'Toma de ' + clock(info.duration) + ' · ' + Math.round(info.size / 1048576) + ' MB';
-        const review = q('#dl-review');
-        q('#dl-camera').hidden = true;
-        review.hidden = false;
-        review.src = 'records://direct/take/' + encodeURIComponent(S.project.id) + '/' + encodeURIComponent(take.id);
-      } finally { inspecting = false; }
+      } catch (error) {
+        current.accepting = false;
+        current.error = current.error || error;
+        // Nunca borrar automáticamente una captura que ya llegó al disco.
+        take = null;
+        closeReview();
+        showCamera();
+        S.pending = await bounded(call('take.pending', { id: current.projectId }), 10000, 'No se pudo cargar la recuperación').catch(() => S.pending);
+        toast('Grabación interrumpida: ' + error.message + '. Revisa Tomas recuperables antes de repetir.', true);
+      } finally {
+        current.accepting = false;
+        clearInterval(draw);
+        clearInterval(watcher);
+        clearInterval(promptTimer);
+        if (active.state !== 'inactive') { try { active.stop(); } catch {} }
+        current.track?.stop();
+        if (!live() || !current.stopped) release();
+        recorder = null; session = null; inspecting = false;
+        q('#dl-rec-badge').hidden = true;
+        if (!take) {
+          S.saving = 'Grabación interrumpida · revisa Tomas recuperables';
+          render();
+          status('Grabación interrumpida · revisa Tomas recuperables');
+        } else status('');
+        controls();
+      }
     }
 
     /** «● Grabar»: cuenta de 3 s para acomodarte (se puede cancelar) y empieza a grabar. */
     function begin() {
-      if (recorder || inspecting || take || !stream) return;
+      if (busy() || take) return;
+      if (!live()) { toast('Activa la cámara y el micrófono antes de grabar', true); return; }
       if (splice) return startSplice(); // «Bueno hasta aquí» ya tiene su preroll.
       const stage = q('#dl-stage');
       if (!stage) return;
@@ -885,18 +985,18 @@
       countdown = setInterval(() => {
         n--;
         const el = q('#dl-countdown strong');
-        if (!el) { clearInterval(countdown); return; }
+        if (!el) { clearInterval(countdown); countdown = 0; return; }
         if (n > 0) { el.textContent = String(n); return; }
-        clearInterval(countdown);
+        clearInterval(countdown); countdown = 0;
         q('#dl-countdown')?.remove();
         start().catch(e => toast(e.message, true));
       }, 1000);
     }
 
     function cancelCount() {
-      clearInterval(countdown);
+      clearInterval(countdown); countdown = 0;
       q('#dl-countdown')?.remove();
-      for (const el of document.querySelectorAll('[data-dl="rec-start"]')) el.disabled = !stream;
+      for (const el of document.querySelectorAll('[data-dl="rec-start"]')) el.disabled = !live();
     }
 
     /** Tras aprobar: pantalla de descanso, sin cuenta atrás, hasta que pulses «Grabar». */
@@ -909,13 +1009,17 @@
     }
 
     async function keep() {
-      if (!take) return;
+      if (!take || committing) return;
+      committing = true;
       const current = take;
+      for (const action of ['rec-retry', 'rec-mark']) { const button = q('[data-dl="' + action + '"]'); if (button) button.disabled = true; }
       S.saving = 'Verificando y guardando la toma…';
       const el = q('[data-dl="rec-keep"]');
       if (el) el.disabled = true;
       clearInterval(promptTimer);
-      const result = await call('take.commit', { id: S.project.id, takeId: current.id, prompter: splice ? null : promptLog });
+      let result;
+      try { result = await call('take.commit', { id: S.project.id, takeId: current.id, prompter: splice ? null : promptLog }); }
+      catch (error) { S.saving = 'No se pudo aprobar la toma'; if (el) el.disabled = false; committing = false; for (const action of ['rec-retry', 'rec-mark']) { const button = q('[data-dl="' + action + '"]'); if (button) button.disabled = false; } throw error; }
       take = null;
       if (splice) {
         // Ya está guardada la toma unida: los borradores intermedios sobran.
@@ -924,6 +1028,7 @@
         S.pending = await call('take.pending', { id: S.project.id }).catch(() => S.pending);
       }
       setProject(result.project);
+      committing = false;
       S.saving = 'Toma guardada';
       const approved = S.project.sections.find(x => x.id === result.sectionId);
       const next = nextPending(result.sectionId);
@@ -934,10 +1039,11 @@
     }
 
     async function retry() {
+      if (committing || inspecting) return;
       if (take) await call('take.discard', { id: S.project.id, takeId: take.id }).catch(() => {});
       take = null;
       closeReview();
-      if (splice) { showCamera(); return applySplice(); } // Repite solo desde la misma marca.
+      if (splice) { showCamera(); controls(); return applySplice(); } // Repite solo desde la misma marca.
       DirectPrompter.reset();
       render();
     }
@@ -948,10 +1054,12 @@
     }
 
     function close() {
+      if (session) { session.accepting = false; session.track?.stop(); session = null; }
       if (recorder) { try { recorder.stop(); } catch { /* detenido */ } recorder = null; }
       clearInterval(draw);
       clearInterval(watcher);
-      clearInterval(countdown);
+      clearInterval(countdown); countdown = 0;
+      clearInterval(promptTimer);
       release();
       DirectPrompter.unmount();
       // Una toma sin confirmar no se borra: queda en «Tomas recuperables».
@@ -959,7 +1067,7 @@
       splice = null;
     }
 
-    return { pause, toggleText, mountStage, open, start, begin, cancelCount, stop, keep, retry, close, busy, mark, startSplice, cancelSplice, splicing: () => Boolean(splice) && !take, stream: () => stream };
+    return { reviewing: () => Boolean(take), pause, toggleText, mountStage, open, start, begin, cancelCount, stop, keep, retry, close, busy, mark, startSplice, cancelSplice, splicing: () => Boolean(splice) && !take, stream: () => stream };
   })();
 
   // ── Eventos ───────────────────────────────────────────────────────────────
@@ -1006,8 +1114,10 @@
     }
     if (action === 'select') {
       if (Recorder.busy()) throw Error('Detén la grabación antes de cambiar de sección');
+      const cameraWasOn = Boolean(Recorder.stream());
+      if (S.tab === 'grabacion' && Recorder.reviewing()) { Recorder.close(); S.pending = await call('take.pending', { id: S.project.id }).catch(() => S.pending); }
       S.sectionId = id; S.proposal = null; S.entities = null; S.search = null; S.time = 0;
-      if (S.tab === 'grabacion') { const live = Recorder.stream(); render(); if (live) Recorder.open().catch(e => toast(e.message, true)); return; }
+      if (S.tab === 'grabacion') { render(); if (cameraWasOn) Recorder.open().catch(e => toast(e.message, true)); return; }
       return render();
     }
     // Guion
@@ -1075,8 +1185,8 @@
     if (action === 'rec-stop') return Recorder.stop();
     if (action === 'rec-keep') return Recorder.keep();
     if (action === 'rec-retry') return Recorder.retry();
-    if (action === 'recover-use') { const r = await call('take.commit', { id: S.project.id, takeId: id }); setProject(r.project); S.pending = await call('take.pending', { id: S.project.id }); toast('Toma recuperada'); return render(); }
-    if (action === 'recover-discard') { await call('take.discard', { id: S.project.id, takeId: id }); S.pending = await call('take.pending', { id: S.project.id }); return render(); }
+    if (action === 'recover-use') { if (Recorder.busy() || Recorder.reviewing()) throw Error('Finaliza primero la revisión de la grabación'); await call('take.inspect', { id: S.project.id, takeId: id }); const r = await call('take.commit', { id: S.project.id, takeId: id }); setProject(r.project); S.pending = await call('take.pending', { id: S.project.id }); toast('Toma recuperada'); return render(); }
+    if (action === 'recover-discard') { if (Recorder.busy() || Recorder.reviewing()) throw Error('Finaliza primero la revisión de la grabación'); await call('take.discard', { id: S.project.id, takeId: id }); S.pending = await call('take.pending', { id: S.project.id }); return render(); }
     if (action === 'prompter-mode') {
       const mode = target.dataset.mode;
       await DirectPrompter.setMode(mode, Recorder.stream()).catch(e => { toast(e.message, true); return DirectPrompter.setMode('auto'); });

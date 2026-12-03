@@ -89,6 +89,37 @@ async function run() {
       await page.locator('#dl-reviewbar').waitFor({ state: 'visible', timeout: 90000 });
     };
 
+    // Interrupción real del MediaRecorder: debe mostrar una toma recuperable y permitir repetir.
+    await page.evaluate(() => {
+      const NativeRecorder = window.MediaRecorder;
+      window.MediaRecorder = class extends NativeRecorder {
+        start(...args) { window.__directTestRecorder = this; return super.start(...args); }
+      };
+    });
+    await page.locator('#dl-live [data-dl="rec-start"]').click();
+    await page.getByText(/Guardando en disco/).waitFor({ timeout: 30000 });
+    await page.waitForTimeout(2000);
+    await page.evaluate(() => window.__directTestRecorder.stop());
+    await page.locator('#dl-reviewbar').waitFor({ state: 'visible', timeout: 90000 });
+    assert.match(await page.locator('#dl-review-info').innerText(), /Toma interrumpida/);
+    assert.equal(await page.evaluate(() => window.DirectLong.busy()), false);
+    assert.equal((await parts())[1].take, null, 'La interrupción no aprueba automáticamente');
+    await page.getByRole('button', { name: 'Descartar y repetir' }).click();
+    await page.locator('#dl-live [data-dl="rec-start"]').waitFor({ state: 'visible' });
+    assert.equal(await page.locator('#dl-live [data-dl="rec-start"]').isEnabled(), true);
+
+    // Desconexión del micrófono: simular ended en una pista real y reactivar sin reiniciar.
+    await page.locator('#dl-live [data-dl="rec-start"]').click();
+    await page.getByText(/Guardando en disco/).waitFor({ timeout: 30000 });
+    await page.waitForTimeout(2000);
+    await page.evaluate(() => { const track = document.querySelector('#dl-camera').srcObject.getAudioTracks()[0]; track.stop(); track.dispatchEvent(new Event('ended')); });
+    await page.locator('#dl-reviewbar').waitFor({ state: 'visible', timeout: 90000 });
+    assert.match(await page.locator('#dl-review-info').innerText(), /Toma interrumpida/);
+    assert.equal(await page.evaluate(() => window.DirectLong.busy()), false);
+    await page.getByRole('button', { name: 'Descartar y repetir' }).click();
+    await page.getByRole('button', { name: 'Activar cámara y micrófono' }).click();
+    await page.waitForFunction(() => document.querySelector('#dl-camera')?.videoWidth > 0 && !document.querySelector('[data-dl="rec-start"]').disabled);
+
     // 1.1: se graba y se aprueba sola.
     await page.locator('#dl-live [data-dl="rec-start"]').click();
     await recordFor(2600);
