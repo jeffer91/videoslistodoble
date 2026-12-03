@@ -13,12 +13,18 @@
     if (!state) return;
     const ready = state.status === 'lista para instalar';
     const available = state.status === 'actualización disponible';
+    const installing = state.status === 'instalando';
     button.disabled = clicking || state.busy || state.supported === false;
-    button.textContent = state.status === 'descargando' ? 'Descargando ' + state.percent + '%' :
-      state.status === 'buscando' ? 'Buscando…' : 'Actualizar' + (ready || available ? ' •' : '');
+    button.textContent = installing ? 'Instalando…' : state.status === 'descargando' ? 'Descargando ' + state.percent + '%' :
+      state.status === 'buscando' ? 'Buscando…' : ready ? 'Reiniciar e instalar' : 'Actualizar' + (available ? ' •' : '');
     button.classList.toggle('update-ready', ready || available);
     detail.textContent = 'v' + state.installed + (ready ? ' · v' + state.available + ' lista' :
       available ? ' · Nueva versión ' + state.available : ' · ' + state.status);
+        if (state.lastInstall?.status === 'confirmed' && ['sin comprobar', 'versión al día'].includes(state.status)) {
+      detail.textContent = 'v' + state.installed + ' · Actualización completada';
+    } else if (state.lastInstall?.status === 'failed' && !installing && !state.busy) {
+      detail.textContent += ' · No se confirmó v' + state.lastInstall.target;
+    }
     button.title = state.message || detail.textContent;
   }
   async function poll() {
@@ -28,7 +34,7 @@
     if (window.Recording?.busy?.() || window.DirectLong?.busy?.() ||
         window.MatchLive?.busy?.() || window.MatchLive?.state?.yt?.busy ||
         window.MobileRecording?.busy?.() || document.querySelector('dialog[open]') ||
-        !document.getElementById('modal-root').hidden) {
+        document.getElementById('modal-root')?.hidden === false) {
       throw Error('Termina la grabación, edición activa o diálogo antes de reiniciar.');
     }
     return flow('updates.install');
@@ -46,11 +52,11 @@
       else {
         const next = await flow('updates.refresh');
         show(next);
-        if (next.status === 'lista para instalar') notify('Actualización descargada. Pulsa Actualizar para reiniciar e instalar.');
+        if (next.status === 'lista para instalar') await install();
         else notify(next.message || next.status, next.status === 'sin conexión de actualización');
       }
     } catch (error) { notify(error.message, true); }
-    finally { clicking = false; await poll(); }
+    finally { clicking = false; await poll(); show(); }
   });
   window.StudioUpdates = { install };
   poll();

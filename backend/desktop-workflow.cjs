@@ -44,13 +44,15 @@ function installWorkflow({ app, shell, dialog, safeStorage, root, window, regist
   const updates = createUpdates({
     installed: app.getVersion(), supported: app.isPackaged && process.platform === 'win32',
     getUpdater: () => require('electron-updater').autoUpdater,
+    previousInstall: production.readState(root, 'ultima-actualizacion', null),
+    saveInstall: record => production.writeState(root, 'ultima-actualizacion', record),
     blocked: () => mediaBusy() || backupTask || publishing.jobsRaw().some(job => job.status === 'enviando')
       ? 'Espera a que termine el procesamiento, respaldo o publicación antes de reiniciar.' : '',
     confirmInstall: async version => (await dialog.showMessageBox(window(), {
       type: 'question', title: 'Actualizar 11 Récords Studio',
       message: 'Instalar la versión ' + version + ' y reiniciar',
       detail: 'Guarda tu trabajo y termina las grabaciones o publicaciones antes de continuar. Los proyectos permanecen en su carpeta local.',
-      buttons: ['Ahora no', 'Actualizar y reiniciar'], defaultId: 0, cancelId: 0
+      buttons: ['Ahora no', 'Reiniciar e instalar'], defaultId: 1, cancelId: 0
     })).response === 1
   });
 

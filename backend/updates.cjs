@@ -1,17 +1,36 @@
 'use strict';
 
 // El proceso principal es el único responsable de comprobar y descargar versiones.
-function createUpdates({ installed, supported, getUpdater, confirmInstall = async () => false, blocked = () => '' }) {
+function createUpdates({ installed, supported, getUpdater, confirmInstall = async () => false, blocked = () => '', previousInstall = null, saveInstall = () => {} }) {
   const state = { installed, available: '', status: supported ? 'sin comprobar' : 'disponible en una instalación publicada', message: '', percent: 0 };
-  let updater, pending = null;
-  const snapshot = () => ({ ...state, busy: Boolean(pending), supported });
-  const fail = () => { state.status = 'sin conexión de actualización'; state.message = 'No se pudo comprobar o descargar la versión. Puedes seguir trabajando y volver a intentarlo.'; };
+  let updater, pending = null, installing = false;
+  let lastInstall = previousInstall;
+  const remember = record => { saveInstall(record); lastInstall = record; };
+  if (lastInstall?.status === 'pending') {
+    const versionParts = v => String(v).split('.').map(Number);
+    const actual = versionParts(installed), target = versionParts(lastInstall.target);
+    const order = actual.map((n, i) => n - target[i]).find(n => n !== 0) ?? 0;
+    const verified = actual.length === 3 && target.length === 3 && [...actual, ...target].every(Number.isSafeInteger) && order >= 0;
+    remember({ ...lastInstall, status: verified ? 'confirmed' : 'failed', actual: installed });
+  }
+  const snapshot = () => ({ ...state, busy: Boolean(pending) || installing, supported, lastInstall });
+  const fail = error => {
+    const detail = String(error?.message || error || '').slice(0, 300);
+    if (installing && state.status === 'instalando') {
+      installing = false;
+      Object.assign(state, { status: 'error de instalación', message: 'No se pudo instalar. Pulsa Actualizar para reintentar. ' + detail });
+      try { remember({ ...lastInstall, status: 'failed', actual: installed, error: detail }); } catch { /* conservar el aviso de instalación */ }
+      return;
+    }
+    Object.assign(state, { status: 'sin conexión de actualización', message: 'No se pudo comprobar o descargar la versión. Puedes seguir trabajando y volver a intentarlo. ' + detail });
+  };
   function get() {
     if (!supported) throw Error('Las actualizaciones requieren el instalador de Windows');
     if (updater) return updater;
     updater = getUpdater();
     updater.autoDownload = false;
     updater.autoInstallOnAppQuit = false;
+    updater.autoRunAppAfterInstall = true;
     updater.allowPrerelease = false;
     updater.allowDowngrade = false;
     updater.on('checking-for-update', () => Object.assign(state, { status: 'buscando', message: '', percent: 0 }));
@@ -23,6 +42,7 @@ function createUpdates({ installed, supported, getUpdater, confirmInstall = asyn
     return updater;
   }
   async function run(download = false, check = true) {
+    if (installing) return snapshot();
     if (pending) { await pending; return snapshot(); }
     if (state.status === 'lista para instalar') return snapshot();
     const u = get();
@@ -33,20 +53,29 @@ function createUpdates({ installed, supported, getUpdater, confirmInstall = asyn
           Object.assign(state, { status: 'descargando', percent: 0 });
           await u.downloadUpdate();
         }
-      } catch { fail(); }
+      } catch (error) { fail(error); }
     })();
     try { await pending; } finally { pending = null; }
     return snapshot();
   }
   async function install() {
+    if (installing) return false;
     if (pending || state.status !== 'lista para instalar') throw Error('Descarga primero la actualización');
     let reason = blocked();
     if (reason) throw Error(reason);
-    if (!(await confirmInstall(state.available))) return false;
-    reason = blocked();
-    if (reason) throw Error(reason);
-    get().quitAndInstall(false, true);
-    return true;
+    installing = true;
+    try {
+      if (!(await confirmInstall(state.available))) return false;
+      reason = blocked();
+      if (reason) throw Error(reason);
+      remember({ status: 'pending', previous: installed, target: state.available, at: new Date().toISOString() });
+      Object.assign(state, { status: 'instalando', message: 'Instalando la actualización y reiniciando automáticamente.' });
+      try { get().quitAndInstall(true, true); } catch (error) { fail(error); }
+      if (state.status === 'error de instalación') throw Error(state.message);
+      return true;
+    } finally {
+      if (state.status !== 'instalando') installing = false;
+    }
   }
   return { status: snapshot, check: () => run(), refresh: () => run(true), download: () => run(true, false), install };
 }
