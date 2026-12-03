@@ -22,9 +22,11 @@ function editSectionPhotos(selected){
  const find=s=>panel.querySelector(s);
  const chapters=()=>m.chapters.filter(c=>c.voiceLength);
  const current=()=>chapters().find(c=>c.photoKey===section)||chapters()[0];
- const blockFor=id=>chapters().flatMap(c=>c.photos).find(b=>b.assetId===id);
+ let blocks;
+ const blockFor=id=>blocks.get(id);
  const action=(op,label)=>'<button type="button" class="secondary" data-photo-op="'+op+'">'+label+'</button>';
  function draw(follow=false){
+  blocks=new Map(chapters().flatMap(c=>c.photos.map(b=>[b.assetId,b])));
   const items=m.gallery.items,photo=items.find(x=>x.id===selected);
   if(follow&&photo)section=photo.section;
   const c=current();section=c.photoKey;

@@ -5,6 +5,8 @@
 <title>11 Récords Studio Desktop</title><link rel="stylesheet" href="./style.css"><link rel="stylesheet" href="./statistics.css"><link rel="stylesheet" href="../grabador/frame.css"><link rel="stylesheet" href="./direct-long.css"><link rel="stylesheet" href="./match.css">
 <style>
 #studio-updatebar{position:sticky;top:0;z-index:15;display:flex;justify-content:flex-end;align-items:center;gap:12px;padding:5px 20px;background:#101c14;border-bottom:1px solid #27402f;min-height:38px}
+#main{scroll-padding-top:52px}
+#main:has(#dl-prompter-host) #studio-updatebar{position:relative}
 #studio-update-status{color:#a7bbac;font-size:11px;text-align:right}
 #studio-update{padding:5px 13px;border:1px solid #55a972;background:#1b6237;border-radius:7px;font-size:13px;white-space:nowrap}
 #studio-update.update-ready{background:#d8b766;color:#142018;border-color:#e9ce88}
