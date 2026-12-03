@@ -80,7 +80,7 @@ async function main() {
     await page.waitForFunction(v => document.getElementById('studio-update-status')?.textContent.startsWith('v' + v), baseline);
     // Sustituir únicamente el servidor externo y la confirmación nativa (no el updater ni NSIS).
     await first.evaluate(({ app, dialog }, url) => {
-      const requireFromApp = require('node:module').createRequire(require('node:path').join(app.getAppPath(), 'package.json'));
+      const requireFromApp = process.getBuiltinModule('module').createRequire(process.getBuiltinModule('path').join(app.getAppPath(), 'package.json'));
       const updater = requireFromApp('electron-updater').autoUpdater;
       updater.setFeedURL({ provider: 'generic', url, useMultipleRangeRequest: false });
       updater.disableDifferentialDownload = true;
