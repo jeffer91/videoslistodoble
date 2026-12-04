@@ -38,15 +38,22 @@ function buildPrompt(project, { perPart = '3 a 5' } = {}) {
     'Para cada parte, propón ' + perPart + ' imágenes en el orden en que se mencionan en la narración.',
     '',
     'Para cada imagen indícame:',
-    '  1. Nombre de archivo EXACTO: CÓDIGO_NÚMERO.jpg, por ejemplo P03_01.jpg, P03_02.jpg (el número marca el orden).',
+    '  1. Nombre de archivo EXACTO: CÓDIGO_NÚMERO_palabras-clave.jpg, por ejemplo P03_01_uruguay-campeon.jpg.',
+    '     · El número marca el orden dentro de la parte.',
+    '     · Las palabras clave (2 a 4, sin tildes, separadas por guiones) deben ser palabras que SE DICEN',
+    '       en la frase donde va la foto: la app coloca la imagen justo cuando se pronuncian.',
     '  2. Qué debe mostrar (persona, club, año, partido o momento concreto).',
     '  3. Frase de la narración donde debe aparecer.',
     '  4. Término de búsqueda preciso para encontrarla (nombre + año + evento).',
     '  5. Alternativa si no hay foto real (escudo, marcador, estadística, mapa o tarjeta).',
     '',
     'Reglas:',
-    '  - Fotos reales, horizontales y grandes (mínimo 1600 px de ancho), sin marcas de agua.',
-    '  - La persona y la época deben coincidir con lo que se narra; nunca otra persona parecida.',
+    '  - Fotos reales y grandes (lado mayor de 1600 px o más), sin marcas de agua.',
+    '  - Sirve cualquier forma: horizontal, cuadrada o vertical (tipo TikTok 9:16). La app tiene',
+    '    composiciones para cada una y nunca deforma la foto: elige la imagen que mejor muestre',
+    '    el momento, no la que tenga cierta forma. Indica la forma de cada una (H, C o V).',
+    '  - La persona, el equipo y la época deben coincidir con lo que se narra; nunca otro equipo o persona parecida.',
+    '  - Una imagen por mención: si la frase habla de Uruguay campeón, la foto es de Uruguay, no del rival.',
     '  - Prioriza imágenes con licencia libre (Wikimedia Commons) e indica la fuente y la licencia.',
     '  - Si generas imágenes tú mismo, usa exactamente los mismos nombres de archivo.',
     '  - Al final, dame la lista completa de nombres agrupada por código para guardar los archivos',
@@ -58,26 +65,39 @@ function buildPrompt(project, { perPart = '3 a 5' } = {}) {
   ].join('\n');
 }
 
-/** Parte que corresponde a un archivo según su nombre o su carpeta. Devuelve { index, order } o null. */
+const PREFIX = /^(?:P\d{1,3}|(?:S(?:ECCI[OÓ]N)?[_\-\s]*)?\d{1,3}\.\d{1,3}|intro)(?!\d)[_\-\s.]*/i;
+
+/** Orden y palabras clave de un nombre: «P03_01_uruguay-campeon.jpg» → { order: 1, keywords: ['uruguay', 'campeon'] }. */
+function nameParts(base) {
+  const stem = String(base).replace(/\.[a-z0-9]+$/i, '');
+  const rest = stem.replace(PREFIX, '');
+  const lead = /^(\d{1,3})(?!\d)[_\-\s.]*/.exec(rest);
+  const order = lead ? Number(lead[1]) : Number((/(?:^|[_\-\s.])(\d{1,3})$/.exec(stem) || [])[1]) || 0;
+  const words = (lead ? rest.slice(lead[0].length) : rest === stem ? '' : rest)
+    .normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().split(/[^a-z0-9ñ]+/).filter(w => w.length > 2 && !/^\d+$/.test(w) || /^(19|20)\d\d$/.test(w));
+  return { order, keywords: [...new Set(words)].slice(0, 8) };
+}
+
+/** Parte que corresponde a un archivo según su nombre o su carpeta. Devuelve { index, order, keywords } o null. */
 function matchFile(relative, sections) {
   const segments = String(relative).split(/[\\/]+/).filter(Boolean);
   const base = segments.pop() || '';
-  const order = Number((/(?:^|[_\-\s.])(\d{1,3})(?=\.[a-z0-9]+$)/i.exec(base) || [])[1]) || 0;
+  const { order, keywords } = nameParts(base);
   for (const name of [base, ...segments.reverse()]) {
     const code = /^P(\d{1,3})(?!\d)/i.exec(name);
     if (code) {
       const index = Number(code[1]) - 1;
-      if (index >= 0 && index < sections.length) return { index, order };
+      if (index >= 0 && index < sections.length) return { index, order, keywords };
     }
     const label = /^(?:S(?:ECCI[OÓ]N)?[_\-\s]*)?(\d{1,3})\.(\d{1,3})(?!\d)/i.exec(name);
     if (label) {
       const wanted = Number(label[1]) + '.' + Number(label[2]);
       const index = sections.findIndex(s => s.part && s.part.label.split('.').map(Number).join('.') === wanted);
-      if (index >= 0) return { index, order };
+      if (index >= 0) return { index, order, keywords };
     }
     if (/^intro/i.test(name)) {
       const index = sections.findIndex(s => s.intro);
-      if (index >= 0) return { index, order };
+      if (index >= 0) return { index, order, keywords };
     }
   }
   return null;
@@ -150,7 +170,9 @@ function walkFolder(folder, max = LIMITS.entries) {
 
 /**
  * Importa archivos (imágenes, ZIP o entradas { file, relative } de una carpeta) y los reparte por partes.
- * deps: { saveImage(file, name) → image, assign(sectionId, imageIds) }
+ * deps: { saveImage(input, name, tags) → image, assign(sectionId, [{ id, order }]) }
+ * Se pasa el contenido en memoria: en Windows, sharp deja abierto el archivo de origen
+ * y el temporal no se podría borrar (EPERM).
  */
 async function importPack(project, inputs, deps) {
   const sections = project.sections;
@@ -177,12 +199,12 @@ async function importPack(project, inputs, deps) {
       a.relative.localeCompare(b.relative, 'es', { numeric: true }));
     for (const item of matched) {
       let image;
-      try { image = await deps.saveImage(item.file, path.basename(item.relative)); }
+      try { image = await deps.saveImage(fs.readFileSync(item.file), path.basename(item.relative), item.match?.keywords || []); }
       catch (error) { errors.push(path.basename(item.relative) + ': ' + error.message); continue; }
       if (!item.match) { unmatched.push(path.basename(item.relative)); continue; }
       const id = sections[item.match.index].id;
       if (!bySection.has(id)) bySection.set(id, []);
-      bySection.get(id).push(image.id);
+      bySection.get(id).push({ id: image.id, order: item.match.order });
     }
     for (const [sectionId, ids] of bySection) await deps.assign(sectionId, ids);
     const parts = [...bySection].map(([sectionId, ids]) => {
@@ -191,8 +213,10 @@ async function importPack(project, inputs, deps) {
     });
     return { parts, added: parts.reduce((n, p) => n + p.count, 0), unmatched, errors };
   } finally {
-    fs.rmSync(temp, { recursive: true, force: true });
+    // Limpieza sin bloquear el resultado: si Windows retiene un archivo, se reintenta luego.
+    try { fs.rmSync(temp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); }
+    catch { setTimeout(() => { try { fs.rmSync(temp, { recursive: true, force: true }); } catch {} }, 30000).unref?.(); }
   }
 }
 
-module.exports = { buildPrompt, matchFile, importPack, extractZip, walkFolder, codeOf, describePart, IMAGE_EXT };
+module.exports = { buildPrompt, matchFile, nameParts, importPack, extractZip, walkFolder, codeOf, describePart, IMAGE_EXT };

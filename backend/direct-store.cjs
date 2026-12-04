@@ -834,7 +834,7 @@ function deleteMeme(root, { id, memeId }) {
   return project;
 }
 
-async function saveImage(root, id, input, { name, source } = {}) {
+async function saveImage(root, id, input, { name, source, tags } = {}) {
   const sharp = require('sharp');
   const project = read(root, id);
   const imageId = uid();
@@ -846,6 +846,7 @@ async function saveImage(root, id, input, { name, source } = {}) {
   const latest = read(root, id);
   const image = { id: imageId, file: relative, name: text(name || 'Imagen', 160), width: info.width, height: info.height, addedAt: now(),
     source: source || { provider: 'propia', license: 'Imagen propia del usuario', attribution: '' } };
+  if (Array.isArray(tags) && tags.length) image.tags = tags.map(t => text(t, 40)).filter(Boolean).slice(0, 12);
   latest.images.push(image);
   write(root, latest);
   return { image, project: latest, wasEmpty: !project.images.length };

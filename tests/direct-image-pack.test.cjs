@@ -44,17 +44,20 @@ function makeZip(entries) {
 test('el prompt da un código por parte, nombres de archivo y narración sin marcas', () => {
   const text = pack.buildPrompt(project);
   for (const code of ['[P01] Introducción', '[P02] SECCIÓN 01 · 1.1 Primer tema', '[P03] SECCIÓN 01 · 1.2 Segundo tema', '[P04] SECCIÓN 02 · La final']) assert.ok(text.includes(code), code);
-  assert.match(text, /P03_01\.jpg/);
+  assert.match(text, /P03_01_uruguay-campeon\.jpg/);
+  assert.match(text, /cuadrada o vertical/);
   assert.ok(!text.includes('[IMAGEN'), 'Las marcas del guion no se envían como narración');
 });
 
 test('cada nombre de archivo o carpeta encuentra su parte y su orden', () => {
-  const m = name => pack.matchFile(name, sections);
+  const m = name => { const r = pack.matchFile(name, sections); return r && { index: r.index, order: r.order }; };
   assert.deepEqual(m('P03_02.jpg'), { index: 2, order: 2 });
   assert.deepEqual(m('p4.png'), { index: 3, order: 0 });
   assert.deepEqual(m('1.2_01.webp'), { index: 2, order: 1 });
   assert.deepEqual(m('Seccion 1.1 - foto_3.jpg'), { index: 1, order: 3 });
   assert.deepEqual(m('intro_1.jpg'), { index: 0, order: 1 });
+  assert.deepEqual(pack.matchFile('P03_01_uruguay-campeón-1977.jpg', sections), { index: 2, order: 1, keywords: ['uruguay', 'campeon', '1977'] });
+  assert.deepEqual(pack.matchFile('1.1_02 Brasil final.png', sections), { index: 1, order: 2, keywords: ['brasil', 'final'] });
   assert.equal(m('fotos/P02/estadio.jpg').index, 1);
   assert.equal(m('P09_01.jpg'), null, 'Un código inexistente no se asigna a otra parte');
   assert.equal(m('estadio.jpg'), null);
@@ -72,8 +75,8 @@ test('subir fotos y ZIP reparte por partes en orden y no extrae rutas peligrosas
     fs.writeFileSync(loose, 'd1');
     const saved = [], assigned = {};
     const result = await pack.importPack(project, [zip, loose, path.join(dir, 'notas.txt')], {
-      saveImage: async (file, name) => { saved.push({ name, content: fs.readFileSync(file, 'utf8') }); return { id: 'img-' + name }; },
-      assign: async (sectionId, ids) => { assigned[sectionId] = ids; }
+      saveImage: async (input, name) => { saved.push({ name, content: Buffer.from(input).toString('utf8') }); return { id: 'img-' + name }; },
+      assign: async (sectionId, entries) => { assigned[sectionId] = entries.map(e => e.id); }
     });
     assert.deepEqual(assigned.b, ['img-P02_01.jpg', 'img-P02_02.jpg']);
     assert.deepEqual(assigned.c, ['img-1.2_01.png']);
@@ -114,8 +117,24 @@ test('una carpeta completa con subcarpetas y ZIP dentro se reparte por partes', 
     const entries = pack.walkFolder(folder);
     assert.equal(entries.length, 4, 'Solo imágenes y ZIP');
     const assigned = {};
-    const result = await pack.importPack(project, entries, { saveImage: async (f, name) => ({ id: name }), assign: async (s, ids) => { assigned[s] = ids; } });
+    const result = await pack.importPack(project, entries, { saveImage: async (f, name) => ({ id: name }), assign: async (s, entries) => { assigned[s] = entries.map(e => e.id); } });
     assert.deepEqual(assigned, { b: ['estadio.jpg'], c: ['copa_01.png', 'copa_02.png'], d: ['P04_01.jpg'] });
     assert.equal(result.added, 4);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('cada foto con palabras clave se coloca en la frase donde se dicen', () => {
+  const intel = require('../backend/direct-intel.cjs');
+  const text = 'Así empezó todo aquel torneo juvenil en Sudamérica hace décadas. Uruguay fue campeón de la primera edición del torneo con una generación brillante. ' +
+    'Años después Brasil dominó la competición con figuras que llegarían a Europa. Y hoy la historia continúa con nuevas selecciones jóvenes.';
+  const section = { id: 's', number: 1, title: 'Historia', text, imageIds: ['br', 'uy'], layouts: [], take: { id: 't', duration: 40 } };
+  const project = { sections: [section], images: [
+    { id: 'br', name: 'P02_01_brasil-domino.jpg', tags: ['brasil', 'domino'], width: 1600, height: 900 },
+    { id: 'uy', name: 'P02_02_uruguay-campeon.jpg', tags: ['uruguay', 'campeon'], width: 1600, height: 900 }
+  ] };
+  const { layouts } = intel.propose(project, section);
+  const at = id => layouts.find(l => l.imageId === id);
+  assert.ok(at('uy') && at('br'), 'Las dos fotos se usan');
+  assert.ok(at('uy').start < at('br').start, 'Uruguay aparece antes que Brasil, como en la narración');
+  assert.match(at('uy').reason, /uruguay/);
 });

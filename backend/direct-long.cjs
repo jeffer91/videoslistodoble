@@ -598,10 +598,20 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
       if (!files.length) return { canceled: true, project: directStore.read(root, id) };
       send({ kind: 'images', id, message: 'Repartiendo las imágenes por partes…', percent: 10 });
       const result = await imagePack.importPack(directStore.read(root, id), files, {
-        saveImage: async (file, name) => (await directStore.saveImage(root, id, file, { name })).image,
-        assign: async (sectionId, ids) => {
-          const s = directStore.read(root, id).sections.find(x => x.id === sectionId);
-          if (s) directStore.updateSection(root, { id, sectionId, patch: { imageIds: [...new Set([...s.imageIds, ...ids])] } });
+        saveImage: async (input, name, tags) => (await directStore.saveImage(root, id, input, { name, tags })).image,
+        // Una foto nueva con el mismo código y número (P03_01…) sustituye a la anterior de esa parte.
+        assign: async (sectionId, entries) => {
+          const project = directStore.read(root, id);
+          const index = project.sections.findIndex(x => x.id === sectionId);
+          const s = project.sections[index];
+          if (!s) return;
+          const orders = new Set(entries.map(e => e.order).filter(Boolean));
+          const keep = s.imageIds.filter(imageId => {
+            const old = project.images.find(i => i.id === imageId);
+            const m = old && imagePack.matchFile(old.name || '', project.sections);
+            return !(m && m.index === index && m.order && orders.has(m.order));
+          });
+          directStore.updateSection(root, { id, sectionId, patch: { imageIds: [...new Set([...keep, ...entries.map(e => e.id)])] } });
         }
       });
       // Colocar en la pista las partes ya grabadas; una composición manual se respeta.

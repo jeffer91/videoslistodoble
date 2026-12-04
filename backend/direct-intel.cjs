@@ -133,10 +133,28 @@ function estimateWords(section) {
   });
 }
 
-/** Imagen del proyecto asociada a alguna de las entidades. */
-function imageFor(project, names, used) {
+/** Foto de la parte cuyas palabras clave (del nombre de archivo) se dicen en la frase. */
+function keywordImageFor(sectionImages, sentence, used) {
+  const said = new Set(sentence.split(/\s+/).map(w => Layout.normalize(w)).filter(Boolean));
+  let best = null, bestScore = 0;
+  for (const img of sectionImages) {
+    const tags = (img.tags || []).map(t => Layout.normalize(t)).filter(t => t.length > 2);
+    if (!tags.length) continue;
+    const hits = tags.filter(t => said.has(t) || [...said].some(w => w.length > 4 && (w.startsWith(t) || t.startsWith(w)))).length;
+    const score = hits / tags.length - (used.get(img.id) || 0) * 0.5;
+    if (hits && score > bestScore) { best = img; bestScore = score; }
+  }
+  return best;
+}
+
+/** Imagen asociada a alguna de las entidades: primero entre las fotos de la parte, luego del proyecto. */
+function imageFor(project, names, used, sectionImages = []) {
+  return imageIn(sectionImages, names, used) || imageIn(project.images, names, used);
+}
+
+function imageIn(images, names, used) {
   const keys = names.map(n => Layout.normalize(n.replace(/\s+/g, '')));
-  const candidates = project.images.filter(img => {
+  const candidates = images.filter(img => {
     const tags = [...(img.tags || []), img.name, img.source?.title, img.source?.query].filter(Boolean).map(t => Layout.normalize(String(t).replace(/\s+/g, '')));
     return keys.some(k => k.length > 3 && tags.some(t => t.includes(k)));
   });
@@ -154,24 +172,29 @@ function propose(project, section, { statImages = {} } = {}) {
   const used = new Map();
   const out = [];
   let side = 'left', corner = 'br';
-  const sectionImages = project.images.filter(i => section.imageIds.includes(i.id));
+  // Fotos de la parte en su orden (P03_01, P03_02…); las que tienen palabras clave van a su frase.
+  const sectionImages = section.imageIds.map(id => project.images.find(i => i.id === id)).filter(Boolean);
+  const keyed = sectionImages.filter(i => i.tags?.length);
+  const plain = sectionImages.filter(i => !i.tags?.length);
   let generic = 0;
   list.forEach((sentence, index) => {
     const tags = classify(sentence.text);
     const names = entities(sentence.text).map(e => e.name);
-    const image = imageFor(project, names, used);
+    const image = keywordImageFor(keyed, sentence.text, used) || imageFor(project, names, used, sectionImages);
     let item = { layout: 'A', scale: 1, reason: 'Narración' };
     const stat = tags.includes('stat') && statistic(sentence.text);
     const isFirst = index === 0, isLast = index === list.length - 1;
     if (tags.includes('cta')) item = { layout: 'A', scale: 1.05, reason: 'Llamado a la acción: presentador en primer plano' };
-    else if (isFirst) item = { layout: 'A', scale: 1, reason: 'Apertura de la sección' };
+    else if (isFirst && !(image && keyed.includes(image))) item = { layout: 'A', scale: 1, reason: 'Apertura de la sección' };
     else if (tags.includes('news')) item = { layout: 'A', scale: 1, reason: 'Noticia: presentador grande' };
     else if (tags.includes('opinion')) item = { layout: 'A', scale: 1.15, reason: 'Opinión importante: presentador ampliado' };
     else if (stat && statImages[stat.value + '|' + stat.label]) item = { layout: 'B', imageId: statImages[stat.value + '|' + stat.label], reason: 'Estadística: gráfico ' + stat.value + ' ' + stat.label };
+    else if (image && keyed.includes(image)) item = { layout: sentence.end - sentence.start > 9 ? 'C' : 'B', imageId: image.id, reason: 'Foto de la frase: ' + image.tags.slice(0, 3).join(' ') };
     else if (image) item = { layout: names.length > 1 || sentence.end - sentence.start > 9 ? 'C' : 'B', imageId: image.id, reason: 'Menciona a ' + names[0] };
     else if (stat) item = { layout: 'E', reason: 'Estadística sin gráfico: fondo deportivo' };
-    else if (sentence.end - sentence.start > 6 && sectionImages.length) {
-      const pickImage = sectionImages[generic++ % sectionImages.length];
+    else if (sentence.end - sentence.start > 6 && (plain.length || sectionImages.length)) {
+      const pool = plain.length ? plain : sectionImages;
+      const pickImage = pool[generic++ % pool.length];
       item = { layout: generic % 2 ? 'C' : 'D', imageId: pickImage.id, reason: 'Narración descriptiva: imagen protagonista' };
     } else if (sentence.end - sentence.start > 6) item = { layout: 'E', reason: 'Narración descriptiva sobre fondo deportivo' };
     else if (isLast) item = { layout: 'A', reason: 'Cierre de la sección' };
