@@ -107,7 +107,6 @@ async function main() {
   const project = store.createProject(root, { title: 'Proyecto antes de actualizar' });
   store.atomic(path.join(root, 'Configuracion', 'actualizaciones.json'), { automatic: false });
   const logFile = path.join(root, 'Configuracion', 'ultima-actualizacion.json');
-  const restartLog = path.join(root, 'Configuracion', 'instalacion-actualizacion.log');
   const env = { ...process.env, RECORDS_TEST_ROOT: root };
   const requested = [];
   const notes = [];
@@ -200,7 +199,10 @@ async function main() {
   } catch (error) {
     failed = true;
     notes.push('Error: ' + (error?.stack || error));
-    if (fs.existsSync(restartLog)) console.error('Registro del instalador:\n' + fs.readFileSync(restartLog, 'utf8'));
+    const config = path.join(root, 'Configuracion');
+    for (const name of fs.existsSync(config) ? fs.readdirSync(config) : []) {
+      if (/actualiza/i.test(name)) console.error('--- ' + name + ' ---\n' + fs.readFileSync(path.join(config, name), 'utf8').slice(-12000));
+    }
     if (exe) console.error('Procesos al fallar:\n' + describeProcesses(exe));
     throw error;
   } finally {

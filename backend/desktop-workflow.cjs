@@ -11,7 +11,6 @@ const { createCloud } = require('./cloud-sync.cjs');
 const { buildCentral } = require('./insights.cjs');
 const { createAutopublish } = require('./autopublish.cjs');
 const { createUpdates } = require('./updates.cjs');
-const { launchWindowsUpdate } = require('./windows-update-install.cjs');
 
 // Páginas oficiales que abre el asistente de conexión de Estadísticas.
 const GUIDES = Object.freeze({
@@ -44,16 +43,26 @@ function installWorkflow({ app, shell, dialog, safeStorage, root, window, regist
   let facebookPending = null;
   const updates = createUpdates({
     installed: app.getVersion(), supported: app.isPackaged && process.platform === 'win32',
-    getUpdater: () => require('electron-updater').autoUpdater,
+    getUpdater: () => {
+      const updater = require('electron-updater').autoUpdater;
+      // Registro local para diagnosticar descargas e instalaciones sin exponer credenciales.
+      const logFile = path.join(root, 'Configuracion', 'actualizador.log');
+      const write = level => (...parts) => {
+        try {
+          if (fs.existsSync(logFile) && fs.statSync(logFile).size > 1024 * 1024) fs.renameSync(logFile, logFile + '.1');
+          fs.appendFileSync(logFile, new Date().toISOString() + ' ' + level + ' ' + parts.map(p => p instanceof Error ? p.stack || p.message : String(p)).join(' ') + '\n');
+        } catch { /* el registro nunca debe impedir actualizar */ }
+      };
+      updater.logger = { info: write('INFO'), warn: write('WARN'), error: write('ERROR'), debug: write('DEBUG') };
+      return updater;
+    },
     previousInstall: (() => {
       try { return production.readState(root, 'ultima-actualizacion', null); }
       catch { return null; } // Un registro dañado no debe impedir abrir la aplicación.
     })(),
     saveInstall: record => production.writeState(root, 'ultima-actualizacion', record),
-    installDownloaded: async installer => {
-      await launchWindowsUpdate({ installer, executable: process.execPath, logFile: path.join(root, 'Configuracion', 'instalacion-actualizacion.log') });
-      app.quit();
-    },
+    // Instalación estándar de electron-updater: NSIS en silencio con --force-run, que
+    // reabre la aplicación al terminar. Es el mismo camino que usan las versiones publicadas.
     blocked: () => mediaBusy() || backupTask || publishing.jobsRaw().some(job => job.status === 'enviando')
       ? 'Espera a que termine el procesamiento, respaldo o publicación antes de reiniciar.' : '',
     confirmInstall: async version => (await dialog.showMessageBox(window(), {
