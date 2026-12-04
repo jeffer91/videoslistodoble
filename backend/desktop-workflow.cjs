@@ -269,6 +269,15 @@ function installWorkflow({ app, shell, dialog, safeStorage, root, window, regist
       return autopublish.overview();
     },
     'auto.plan': async () => ({ ...(await autopublish.plan()), overview: autopublish.overview() }),
+    // 📱 Video largo directo → su versión TikTok (9:16) o Facebook (1:1), por la misma cola de publicación.
+    'direct.publish': async ({ id, format, dueAt }) => publishDirect(id, format, dueAt),
+    'direct.published': ({ id }) => {
+      const project = require('./direct-store.cjs').read(root, id);
+      return Object.fromEntries(['tiktok', 'facebook'].map(format => {
+        const last = project.formats?.[format]?.last;
+        return [format, last ? publishing.jobsFor({ kind: 'direct', id, file: path.basename(last.file) }) : []];
+      }));
+    },
     // Ensayo: hace todo en la web de la red excepto pulsar «Publicar», con el último video apto.
     'auto.test': async ({ network }) => {
       const cfg = autopublish.config();
@@ -326,6 +335,43 @@ function installWorkflow({ app, shell, dialog, safeStorage, root, window, regist
     'updates.download': updates.download,
     'updates.install': updates.install
   };
+  /**
+   * Publica la versión TikTok o Facebook de un video largo directo. El texto sale de los datos de YouTube
+   * (título, descripción y etiquetas) adaptado a cada red por Publicación automática: su cierre, su límite
+   * de hashtags y su visibilidad. Solo cuenta como publicado cuando la red lo confirma (la cola lo marca).
+   */
+  async function publishDirect(id, format, dueAt) {
+    const directStore = require('./direct-store.cjs');
+    const formats = require('./direct-formats.cjs');
+    const network = { tiktok: 'tiktok', facebook: 'facebook' }[format];
+    if (!network) throw Error('Formato desconocido');
+    const project = directStore.read(root, id);
+    const last = project.formats?.[format]?.last;
+    if (!last) throw Error('Primero exporta TikTok + Facebook');
+    const src = formats.sourceExport(root, project);
+    if (src.error || src.entry.file !== last.from) throw Error('El video cambió desde la última exportación: vuelve a exportar TikTok + Facebook antes de publicar');
+    const target = { kind: 'direct', id, file: path.basename(last.file) };
+    const file = delivery.resolveOutput(root, target);
+    let entry = delivery.entryFor(root, target);
+    if (!entry.approval || entry.approval.sha256 !== await delivery.fingerprint(file)) entry = await delivery.approveOutput(root, target, true);
+    const yt = project.youtube || {};
+    // TikTok no admite capítulos (los tiempos no se pueden pulsar): se quitan las líneas «0:00 …».
+    const body = String(yt.description || '').split('\n').filter(line => network !== 'tiktok' || !/^\s*\d{1,2}:\d{2}(:\d{2})?\s/.test(line))
+      .join('\n').replace(/\n{3,}/g, '\n\n').trim();
+    const title = String(yt.title || project.title || 'Récord de fútbol').trim();
+    const hashtags = [...new Set((Array.isArray(yt.tags) ? yt.tags : String(yt.tags || '').split(',')).map(tag => require('./autopublish.cjs').tagWord(tag)).filter(w => w && w.length >= 2))].slice(0, 5);
+    const cfg = autopublish.config();
+    const metadata = autopublish.adapt({ title, tags: {}, format: 'long', entry: { networks: {}, sheet: { hook: title.slice(0, 150), description: body.slice(0, 1500), hashtags } } }, network, cfg);
+    const settings = cfg.networks[network];
+    const ready = autopublish.readiness(network, cfg);
+    if (!ready.ok) throw Error(ready.reason + ' (Publicación automática → ' + (network === 'tiktok' ? 'TikTok' : 'Facebook') + ')');
+    const fb = cfg.networks.facebook;
+    const job = await publishing.enqueue({ target, network, dueAt: dueAt || null, confirmed: true, metadata, method: settings.method,
+      groupUrl: network === 'facebook' && fb.groupEnabled ? fb.groupUrl : '', group: { mode: fb.groupMode, name: fb.groupName, pageUrl: fb.pageUrl } });
+    publishing.tick().catch(() => {});
+    return { job, quality: entry.quality, method: settings.method, readiness: ready };
+  }
+
   register('studio:flow', ({ action, data }) => {
     if (!Object.hasOwn(handlers, action)) throw Error('Acción de producción no permitida');
     return handlers[action](data || {});

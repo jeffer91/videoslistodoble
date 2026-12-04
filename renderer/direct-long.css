@@ -695,3 +695,25 @@ details.dl-panel video,.dl-export video{width:100%;border-radius:12px;background
 .dl-tabs button::after{font-size:10.5px;min-height:12px}
 #rv-wave .rv-blkbar .rv-blk-tip{flex-basis:auto;order:9;margin-left:auto;font-size:10.5px;opacity:.85}
 @media (max-width:1500px){#rv-wave .rv-blkbar .rv-blk-tip{display:none}}
+
+/* 📱 TikTok y Facebook */
+.dl-fmt-box{margin:14px 0;padding:14px;border:1px solid #2f4d3a;border-radius:12px;background:#0f1d15;display:grid;gap:8px}
+.dl-fmt-head{display:flex;justify-content:space-between;align-items:center;gap:10px}.dl-fmt-head h3{margin:0;font-size:15px}
+.dl-fmt-box>.dl-note{margin:0}
+.dl-fmt-tabs{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.dl-fmt-tabs button{padding:5px 12px;font-size:12.5px;border-radius:20px;background:#13261b;border:1px solid #2a4434;color:#a9c2b0}
+.dl-fmt-tabs button.active{background:var(--dl-gold);color:#14150c;border-color:var(--dl-gold)}
+.dl-fmt-tabs span{margin-left:auto;font-size:12px;color:#8fa898}
+.dl-fmt-list{list-style:none;margin:0;padding:0;display:grid;gap:4px;max-height:420px;overflow:auto}
+.dl-fmt-row{display:grid;grid-template-columns:40px minmax(80px,1fr) minmax(140px,210px) auto;align-items:center;gap:8px;padding:6px 8px;border-radius:9px;background:#0b160f}
+.dl-fmt-row.manual{box-shadow:inset 3px 0 0 var(--dl-gold)}
+.dl-fmt-time{font-variant-numeric:tabular-nums;font-size:12px;color:#9fc4ae}
+.dl-fmt-what{display:grid;min-width:0}.dl-fmt-what b{font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.dl-fmt-what small{font-size:11px;color:#8fa898}
+.dl-fmt-comp{padding:6px;border-radius:8px;border:1px solid #375741;background:#0f1d15;color:var(--text);font-size:12px}
+.dl-fmt-row button{padding:4px 9px}
+.dl-fmt-thumb{height:96px;border-radius:6px;border:1px solid #2a4434}.dl-fmt-thumb.facebook{height:72px}
+.dl-fmt-pub{display:grid;gap:6px}
+.dl-fmt-pubrow{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 10px;border-radius:9px;background:#0b160f;font-size:13px}
+.dl-fmt-pubrow>span:first-child{min-width:130px}
+.dl-fmt-pubrow button{padding:5px 11px;font-size:12.5px}
+.dl-fmt-state{font-size:12.5px;color:#cfe3d6}.dl-fmt-state.fallo{color:#ff9b8f}.dl-fmt-state.publicado{color:#8fe3a6}.dl-fmt-state.revisar{color:var(--dl-gold)}

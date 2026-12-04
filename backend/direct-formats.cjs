@@ -1,0 +1,449 @@
+'use strict';
+/**
+ * Videos largos directos · otros formatos (TikTok 9:16 y Facebook 1:1).
+ *
+ * Toma el MP4 de YouTube ya exportado y produce la MISMA edición en otros
+ * tamaños: mismos cortes, fotos, memes, música, subtítulos y audio (se copia
+ * tal cual del MP4 de YouTube, así que todo queda sincronizado fotograma a
+ * fotograma). Solo cambian las composiciones:
+ *   - 11 por formato, que se alternan solas cada 5 s;
+ *   - elegidas según haya foto o no, su forma (vertical, cuadrada, horizontal)
+ *     y la intención de YouTube (si allí era «solo foto», aquí también);
+ *   - nunca la misma dos veces seguidas, y siempre igual para el mismo
+ *     momento (la vista previa coincide con el video);
+ *   - con zonas seguras (los botones de TikTok no tapan nada importante);
+ *   - y cambiables a mano por bloque, solo en ese formato.
+ * Las cartelas, la intro, el ending y la pantalla final se reencuadran del MP4
+ * de YouTube sobre un fondo desenfocado.
+ */
+const fs = require('node:fs');
+const path = require('node:path');
+const Layout = require('../renderer/direct-layout.js');
+const directStore = require('./direct-store.cjs');
+const graphics = require('./direct-graphics.cjs');
+const captions = require('./direct-captions.cjs');
+const render = require('./direct-render.cjs');
+const auto = require('./direct-auto.cjs');
+
+const FPS = Layout.FPS;
+const SLOT = 5;
+
+const FORMATS = {
+  tiktok: { id: 'tiktok', name: 'TikTok', label: 'TikTok · vertical 9:16', w: 1080, h: 1920, safe: { top: 150, bottom: 420, left: 50, right: 160 },
+    subs: { marginV: 560, marginH: 90, scale: 1.15 }, meme: { w: 640, h: 480, x: '(W-w)/2', y: 170 }, cta: { scale: 0.78, x: 50, y: 1310 } },
+  facebook: { id: 'facebook', name: 'Facebook', label: 'Facebook · cuadrado 1:1', w: 1080, h: 1080, safe: { top: 40, bottom: 70, left: 40, right: 40 },
+    subs: { marginV: 60, marginH: 70, scale: 0.92 }, meme: { w: 440, h: 330, x: 'W-w-40', y: 40 }, cta: { scale: 0.62, x: 40, y: 40 } }
+};
+
+/**
+ * Catálogo: kind = 'yo' (sin foto) · 'mixta' (foto + presentador) · 'foto' (la foto manda).
+ * suits = formas de foto que mejor quedan. build(W, H) → cajas.
+ * presenter/photo: { x, y, w, h, shape: 'rect'|'round'|'circle', fit: 'cover'|'contain', frame, tilt, zoom }
+ */
+const R = 30;
+const CATALOG = {
+  tiktok: {
+    T1: { name: 'Tú a pantalla completa', kind: 'yo', build: (W, H) => ({ presenter: { x: 0, y: 0, w: W, h: H } }) },
+    T2: { name: 'Tú con zoom suave', kind: 'yo', build: (W, H) => ({ presenter: { x: 0, y: 0, w: W, h: H, zoom: true } }) },
+    T3: { name: 'Foto arriba, tú abajo', kind: 'mixta', suits: ['horizontal', 'cuadrada'], build: (W, H) => ({ photo: { x: 0, y: 0, w: W, h: H / 2 }, presenter: { x: 0, y: H / 2, w: W, h: H / 2 } }) },
+    T4: { name: 'Foto grande arriba, tú en franja', kind: 'mixta', suits: ['horizontal', 'cuadrada', 'vertical'], build: (W, H) => ({ photo: { x: 0, y: 0, w: W, h: 1240 }, presenter: { x: 0, y: 1240, w: W, h: H - 1240 } }) },
+    T5: { name: 'Tú arriba, foto abajo', kind: 'mixta', suits: ['horizontal', 'cuadrada'], build: (W, H) => ({ presenter: { x: 0, y: 0, w: W, h: H / 2 }, photo: { x: 0, y: H / 2, w: W, h: H / 2 } }) },
+    T6: { name: 'Foto completa + tú en círculo', kind: 'foto', suits: ['vertical'], build: (W, H) => ({ photo: { x: 0, y: 0, w: W, h: H }, presenter: { x: 50, y: 170, w: 360, h: 360, shape: 'circle' } }) },
+    T7: { name: 'Foto con fondo desenfocado + tú abajo', kind: 'mixta', suits: ['horizontal', 'cuadrada', 'vertical'], build: (W, H) => ({ bg: 'photo', photo: { x: 40, y: 150, w: W - 80, h: 900, fit: 'contain', shape: 'round' }, presenter: { x: 160, y: 1090, w: 760, h: 760, shape: 'round' } }) },
+    T8: { name: 'Solo foto con fondo desenfocado', kind: 'foto', suits: ['horizontal', 'cuadrada', 'vertical'], build: (W, H) => ({ bg: 'photo', photo: { x: 40, y: 150, w: W - 80, h: H - 600, fit: 'contain', shape: 'round' } }) },
+    T9: { name: 'Foto en tarjeta inclinada', kind: 'mixta', suits: ['horizontal', 'cuadrada'], build: (W, H) => ({ order: 'presenter', presenter: { x: 0, y: 0, w: W, h: H, dim: true }, photo: { x: 110, y: 260, w: 860, h: 700, fit: 'contain', frame: true, tilt: -4 } }) },
+    T10: { name: 'Foto de fondo + tú en círculo grande', kind: 'foto', suits: ['vertical', 'cuadrada'], build: (W, H) => ({ photo: { x: 0, y: 0, w: W, h: H }, presenter: { x: 280, y: 1020, w: 520, h: 520, shape: 'circle' } }) },
+    T11: { name: 'Foto con marco + tú', kind: 'mixta', suits: ['cuadrada', 'horizontal', 'vertical'], build: (W, H) => ({ bg: 'stadium', photo: { x: 90, y: 170, w: W - 180, h: 860, fit: 'contain', frame: true }, presenter: { x: 190, y: 1090, w: 700, h: 700, shape: 'round' } }) }
+  },
+  facebook: {
+    F1: { name: 'Tú completo', kind: 'yo', build: (W, H) => ({ presenter: { x: 0, y: 0, w: W, h: H } }) },
+    F2: { name: 'Tú con zoom suave', kind: 'yo', build: (W, H) => ({ presenter: { x: 0, y: 0, w: W, h: H, zoom: true } }) },
+    F3: { name: 'Foto a la izquierda, tú a la derecha', kind: 'mixta', suits: ['vertical', 'cuadrada'], build: (W, H) => ({ photo: { x: 0, y: 0, w: W / 2, h: H }, presenter: { x: W / 2, y: 0, w: W / 2, h: H } }) },
+    F4: { name: 'Tú a la izquierda, foto a la derecha', kind: 'mixta', suits: ['vertical', 'cuadrada'], build: (W, H) => ({ presenter: { x: 0, y: 0, w: W / 2, h: H }, photo: { x: W / 2, y: 0, w: W / 2, h: H } }) },
+    F5: { name: 'Foto arriba, tú en franja', kind: 'mixta', suits: ['horizontal'], build: (W, H) => ({ photo: { x: 0, y: 0, w: W, h: 620 }, presenter: { x: 0, y: 620, w: W, h: H - 620 } }) },
+    F6: { name: 'Foto completa + tú en la esquina', kind: 'foto', suits: ['horizontal', 'cuadrada'], build: (W, H) => ({ photo: { x: 0, y: 0, w: W, h: H }, presenter: { x: W - 340, y: H - 340, w: 300, h: 300, shape: 'round' } }) },
+    F7: { name: 'Foto completa + tú en círculo', kind: 'foto', suits: ['horizontal', 'cuadrada'], build: (W, H) => ({ photo: { x: 0, y: 0, w: W, h: H }, presenter: { x: 40, y: H - 360, w: 320, h: 320, shape: 'circle' } }) },
+    F8: { name: 'Solo foto con fondo desenfocado', kind: 'foto', suits: ['vertical', 'horizontal', 'cuadrada'], build: (W, H) => ({ bg: 'photo', photo: { x: 40, y: 40, w: W - 80, h: H - 80, fit: 'contain', shape: 'round' } }) },
+    F9: { name: 'Foto en tarjeta inclinada', kind: 'mixta', suits: ['horizontal', 'cuadrada'], build: (W, H) => ({ order: 'presenter', presenter: { x: 0, y: 0, w: W, h: H, dim: true }, photo: { x: 150, y: 120, w: 780, h: 600, fit: 'contain', frame: true, tilt: -4 } }) },
+    F10: { name: 'Tú completo + foto en la esquina', kind: 'mixta', suits: ['horizontal', 'cuadrada', 'vertical'], build: (W, H) => ({ order: 'presenter', presenter: { x: 0, y: 0, w: W, h: H }, photo: { x: W - 480, y: 40, w: 440, h: 440, fit: 'contain', frame: true } }) },
+    F11: { name: 'Foto con marco + tú en círculo', kind: 'mixta', suits: ['cuadrada', 'horizontal', 'vertical'], build: (W, H) => ({ bg: 'stadium', photo: { x: 70, y: 60, w: W - 140, h: 700, fit: 'contain', frame: true }, presenter: { x: W / 2 - 150, y: H - 330, w: 300, h: 300, shape: 'circle' } }) }
+  }
+};
+
+/** Número estable a partir de un texto (misma clave → misma elección). */
+function seedOf(text) {
+  let h = 2166136261;
+  for (const ch of String(text)) { h ^= ch.charCodeAt(0); h = Math.imul(h, 16777619); }
+  return (h >>> 0) / 4294967296;
+}
+
+/** Composición para un bloque: la manual si la hay; si no, la mejor del catálogo sin repetir las últimas. */
+/** Parte de la foto que se pierde al llenar una caja (0 = nada; 0,7 = se ve menos de un tercio). */
+function cropLoss(box, ratio) {
+  if (!box || !ratio || box.fit === 'contain') return 0;
+  const r = box.w / box.h;
+  return 1 - Math.min(r / ratio, ratio / r);
+}
+
+function choose(format, { hasPhoto, solo, family, ratio = null }, history, key, override = null) {
+  const cat = CATALOG[format];
+  if (override && cat[override] && (hasPhoto || cat[override].kind === 'yo')) return override;
+  const { w, h } = FORMATS[format];
+  let pool = Object.entries(cat).filter(([, c]) => {
+    if (!hasPhoto) return c.kind === 'yo';
+    if (c.kind === 'yo' || (solo && c.kind !== 'foto')) return false;
+    const spec = c.build(w, h);
+    // Si en YouTube sales con la foto, aquí también sales (nada de «solo foto»).
+    if (!solo && !spec.presenter) return false;
+    // La foto debe verse: nada de composiciones que recorten más de la mitad.
+    return cropLoss(spec.photo, ratio) <= 0.5;
+  });
+  if (!pool.length) pool = Object.entries(cat).filter(([, c]) => hasPhoto ? c.kind !== 'yo' && c.build(w, h).photo?.fit === 'contain' : c.kind === 'yo');
+  const recent = history.slice(-2);
+  const fresh = pool.filter(([id]) => !recent.includes(id));
+  if (fresh.length) pool = fresh;
+  if (pool.length > 1) pool = pool.filter(([id]) => id !== history.at(-1));
+  const weighted = pool.map(([id, c]) => [id, c.suits?.includes(family) ? (c.suits[0] === family ? 3 : 2) : 1]);
+  const total = weighted.reduce((n, [, w]) => n + w, 0);
+  let r = seedOf(format + '|' + key) * total;
+  for (const [id, w] of weighted) { if ((r -= w) < 0) return id; }
+  return weighted.at(-1)[0];
+}
+
+/**
+ * Bloques de 5 s de una sección (en tiempo de salida) con su composición.
+ * Mismos tramos y fotogramas que el MP4 de YouTube: la suma de fotogramas es idéntica.
+ */
+function slots(project, section, format, history = [], overrides = {}) {
+  const duration = section.take.duration;
+  const ranges = Layout.kept(section.cuts, duration);
+  const parts = Layout.pieces(Layout.fill(section.layouts, duration), ranges);
+  const chunks = [];
+  let out = 0;
+  for (const part of parts) {
+    const blockOut = Layout.mapTime(ranges, Math.max(part.start ?? part.srcStart, ranges[0]?.start ?? 0));
+    let f = 0;
+    while (f < part.frames) {
+      const t = out + f / FPS;
+      const slot = Math.max(0, Math.floor((t - blockOut + 1e-6) / SLOT));
+      const boundary = blockOut + (slot + 1) * SLOT;
+      const n = Math.min(part.frames - f, Math.max(1, Math.round((boundary - t) * FPS)));
+      chunks.push({ part, srcStart: part.srcStart + f / FPS, frames: n, outStart: t, key: section.id + '#' + part.index + '#' + slot, offset: f });
+      f += n;
+    }
+    out += part.frames / FPS;
+  }
+  // Una composición por bloque (los trozos del mismo bloque comparten composición).
+  const decided = new Map();
+  for (const c of chunks) {
+    if (!decided.has(c.key)) {
+      const image = Layout.usesImage(c.part.layout) && c.part.imageId ? project.images.find(i => i.id === c.part.imageId) : null;
+      const ratio = image ? Layout.cropRatio(image.width, image.height, c.part.crop || image.crop) : null;
+      const hasPhoto = Boolean(image && ratio);
+      const box = hasPhoto ? Layout.boxes(c.part, true, ratio) : null;
+      const intent = { hasPhoto, solo: Boolean(hasPhoto && !box?.presenter), family: hasPhoto ? Layout.familyOf(ratio) : null, ratio };
+      const comp = choose(format, intent, history, c.key, overrides[c.key]);
+      history.push(comp);
+      decided.set(c.key, { comp, intent, imageId: hasPhoto ? image.id : null, manual: Boolean(overrides[c.key] && overrides[c.key] === comp) });
+    }
+    Object.assign(c, decided.get(c.key));
+  }
+  return chunks;
+}
+
+/** Lista de bloques de todo el video para la pantalla de formatos (sin renderizar). */
+function plan(project, format) {
+  const overrides = project.formats?.[format]?.overrides || {};
+  const history = [];
+  const out = [];
+  let cursor = 0;
+  for (const piece of render.plan(project).pieces) {
+    if (piece.kind !== 'section') { cursor += Math.round(piece.duration * FPS) / FPS; continue; }
+    const list = slots(project, piece.section, format, history, overrides);
+    const seen = new Set();
+    for (const c of list) {
+      if (seen.has(c.key)) continue;
+      seen.add(c.key);
+      const same = list.filter(x => x.key === c.key);
+      out.push({ key: c.key, sectionId: piece.section.id, section: piece.section.part ? piece.section.part.label + ' ' + (piece.section.part.title || piece.section.title) : piece.section.title,
+        start: cursor + c.outStart, duration: same.reduce((n, x) => n + x.frames, 0) / FPS, comp: c.comp, name: CATALOG[format][c.comp].name, imageId: c.imageId, manual: c.manual, kind: c.intent.hasPhoto ? (c.intent.solo ? 'foto' : 'mixta') : 'yo' });
+    }
+    cursor += list.reduce((n, x) => n + x.frames, 0) / FPS;
+  }
+  return out;
+}
+
+/** Composiciones posibles para un bloque (para cambiarlo a mano). */
+function options(format, kind) {
+  return Object.entries(CATALOG[format]).filter(([, c]) => kind === 'yo' ? c.kind === 'yo' : c.kind !== 'yo').map(([id, c]) => ({ id, name: c.name, kind: c.kind }));
+}
+
+// ── Render ──────────────────────────────────────────────────────────────────
+
+const even = n => Math.max(2, Math.round(n / 2) * 2);
+const video = (quality, frames) => ['-frames:v', String(frames), '-an', '-r', String(FPS), '-c:v', 'libx264', '-preset', quality === 'draft' ? 'ultrafast' : 'veryfast', '-crf', quality === 'draft' ? '30' : '20',
+  '-profile:v', 'high', '-pix_fmt', 'yuv420p', '-g', '60', '-video_track_timescale', '15360'];
+
+/** Caja de la foto ajustada a su proporción (sin deformar) dentro del espacio disponible. */
+function fitInside(box, ratio) {
+  let w = box.w, h = box.w / ratio;
+  if (h > box.h) { h = box.h; w = box.h * ratio; }
+  return { x: Math.round(box.x + (box.w - w) / 2), y: Math.round(box.y + (box.h - h) / 2), w: even(w), h: even(h) };
+}
+
+/** Cartela, intro, ending o pantalla final: el trozo del MP4 de YouTube sobre su propio fondo desenfocado. */
+async function reframe(ctx, piece, output) {
+  const { media, signal, format, source, quality } = ctx;
+  const F = FORMATS[format];
+  const frames = Math.max(1, Math.round(piece.duration * FPS));
+  const fitH = even(F.w * 9 / 16);
+  const graph = '[0:v]fps=' + FPS + ',split=2[a][b];' +
+    '[a]scale=' + F.w + ':' + F.h + ':force_original_aspect_ratio=increase,crop=' + F.w + ':' + F.h + ',boxblur=28:2,eq=brightness=-0.18[bg];' +
+    '[b]scale=' + F.w + ':' + fitH + '[fg];[bg][fg]overlay=0:' + Math.round((F.h - fitH) / 2 - (format === 'tiktok' ? 120 : 0)) + ',setsar=1,format=yuv420p,tpad=stop_mode=clone:stop_duration=1[out]';
+  await media.command(media.toolPath('ffmpeg'), ['-hide_banner', '-loglevel', 'error', '-y', '-ss', piece.start.toFixed(4), '-t', (piece.duration + 0.5).toFixed(4), '-i', source,
+    '-filter_complex', graph, '-map', '[out]', ...video(quality, frames), output], signal);
+  return frames;
+}
+
+/** Un bloque de una sección en el formato elegido. */
+async function renderChunk(ctx, section, chunk, output, { ctas = [], fun = [] } = {}) {
+  const { root, project, media, signal, format, temp, quality } = ctx;
+  const F = FORMATS[format], W = F.w, H = F.h;
+  const spec = CATALOG[format][chunk.comp].build(W, H);
+  const length = chunk.frames / FPS;
+  const inputs = [], graph = [];
+  const add = args => { inputs.push(...args); return inputs.filter(x => x === '-i').length - 1; };
+  const still = (file, before = '') => '[' + add(['-i', file]) + ':v]' + (before ? before + ',' : '') + 'loop=loop=-1:size=1:start=0,setpts=N/' + FPS + '/TB';
+  const visual = chunk.imageId ? await render.visualFor(root, project, chunk.part) : null;
+  const master = directStore.resolveFile(root, project.id, section.take.master);
+  const presenterSource = (w, h, zoom, dim) => {
+    const take = add(['-ss', chunk.srcStart.toFixed(3), '-t', (length + 0.5).toFixed(3), '-i', master]);
+    // Recorte a la proporción de la caja, con la cara algo arriba del centro.
+    const fill = 'scale=' + w + ':' + h + ':force_original_aspect_ratio=increase,crop=' + w + ':' + h + ':(iw-ow)/2:(ih-oh)*0.3';
+    const z = zoom ? ',zoompan=z=\'1+0.10*on/' + chunk.frames + '\':x=\'iw/2-(iw/zoom/2)\':y=\'ih*0.3-(ih/zoom*0.3)\':d=1:s=' + w + 'x' + h + ':fps=' + FPS : '';
+    return '[' + take + ':v]fps=' + FPS + ',' + fill + z + (dim ? ',eq=brightness=-0.12:saturation=0.85' : '') + ',setsar=1';
+  };
+  // Fondo.
+  let last;
+  if (spec.bg === 'photo' && visual) graph.push(still(visual.still, 'scale=' + W + ':' + H + ':force_original_aspect_ratio=increase,crop=' + W + ':' + H + ',boxblur=30:2,eq=brightness=-0.2:saturation=1.1') + '[base]');
+  else if (spec.bg === 'stadium' || !spec.presenter || spec.presenter.w < W || spec.presenter.h < H) {
+    const bg = await graphics.background(root, project.settings.background.style || 'estadio');
+    graph.push(still(bg, 'scale=' + W + ':' + H + ':force_original_aspect_ratio=increase,crop=' + W + ':' + H + (spec.bg === 'stadium' ? '' : ',boxblur=18:2,eq=brightness=-0.15')) + '[base]');
+  } else graph.push('color=c=black:s=' + W + 'x' + H + ':r=' + FPS + ':d=' + (length + 0.5).toFixed(3) + '[base]');
+  last = 'base';
+  let n = 0;
+  const layerPhoto = async () => {
+    const p = spec.photo;
+    if (!p || !visual) return;
+    const box = p.fit === 'contain' ? fitInside(p, visual.ratio) : { x: Math.round(p.x), y: Math.round(p.y), w: even(p.w), h: even(p.h) };
+    const span = Math.max(0.1, (chunk.part.end ?? chunk.srcStart + length) - (chunk.part.start ?? chunk.srcStart));
+    const p0 = Math.min(1, Math.max(0, (chunk.srcStart - (chunk.part.start ?? chunk.srcStart)) / span)), p1 = Math.min(1, p0 + length / span);
+    let src;
+    if (visual.clip) {
+      const c = visual.crop, into = (p0 * span) % Math.max(0.3, visual.duration || 4);
+      src = '[' + add(['-stream_loop', '-1', '-ss', into.toFixed(3), '-t', (length + 0.5).toFixed(3), '-i', visual.clip]) + ':v]fps=' + FPS +
+        ',crop=iw*' + c.w.toFixed(4) + ':ih*' + c.h.toFixed(4) + ':iw*' + c.x.toFixed(4) + ':ih*' + c.y.toFixed(4) + ',scale=' + box.w + ':' + box.h + ':force_original_aspect_ratio=increase,crop=' + box.w + ':' + box.h + ',setsar=1';
+    } else src = '[' + add(['-i', visual.still]) + ':v]' + render.cameraMove(chunk.part.effect, box.w, box.h, p0, p1, chunk.frames, n, chunk.part.intensity);
+    let label = 'ph' + n;
+    let x = box.x, y = box.y;
+    if (p.shape === 'round') {
+      graph.push(src + ',format=yuva420p[phc' + n + ']', still(await graphics.mask(root, box.w, box.h, R), 'format=gray,scale=' + box.w + ':' + box.h) + '[phm' + n + ']', '[phc' + n + '][phm' + n + ']alphamerge[' + label + ']');
+    } else if (p.frame || p.tilt) {
+      const b = 16;
+      graph.push(src + ',pad=iw+' + 2 * b + ':ih+' + 2 * b + ':' + b + ':' + b + ':white,format=rgba' + (p.tilt ? ',rotate=' + (p.tilt * Math.PI / 180).toFixed(5) + ':ow=rotw(' + (p.tilt * Math.PI / 180).toFixed(5) + '):oh=roth(' + (p.tilt * Math.PI / 180).toFixed(5) + '):c=none' : '') + '[' + label + ']');
+      const grow = p.tilt ? Math.round(Math.abs(Math.sin(p.tilt * Math.PI / 180)) * (box.w + box.h) / 2) : 0;
+      x -= b + grow; y -= b + grow;
+    } else graph.push(src + '[' + label + ']');
+    graph.push('[' + last + '][' + label + ']overlay=' + x + ':' + y + ':shortest=0[l' + n + ']');
+    last = 'l' + n++;
+  };
+  const layerPresenter = async () => {
+    const p = spec.presenter;
+    if (!p) return;
+    const w = even(p.w), h = even(p.h);
+    const src = presenterSource(w, h, p.zoom, p.dim);
+    if (p.shape === 'round' || p.shape === 'circle') {
+      graph.push(src + ',format=yuva420p[pv' + n + ']', still(await graphics.mask(root, w, h, p.shape === 'circle' ? Math.floor(w / 2) : R), 'format=gray,scale=' + w + ':' + h) + '[pm' + n + ']', '[pv' + n + '][pm' + n + ']alphamerge[pr' + n + ']');
+      graph.push('[' + last + '][pr' + n + ']overlay=' + Math.round(p.x) + ':' + Math.round(p.y) + ':eof_action=repeat[l' + n + ']');
+    } else {
+      graph.push(src + '[pr' + n + ']', '[' + last + '][pr' + n + ']overlay=' + Math.round(p.x) + ':' + Math.round(p.y) + ':eof_action=repeat[l' + n + ']');
+    }
+    last = 'l' + n++;
+  };
+  if (spec.order === 'presenter') { await layerPresenter(); await layerPhoto(); }
+  else { await layerPhoto(); await layerPresenter(); }
+  // Subtítulos (los mismos del video), fuera de las zonas que tapan los botones.
+  const subs = ctx.subtitles(section);
+  if (subs) {
+    const name = 'sub-' + format + '-' + ctx.counter++ + '.ass';
+    const st = project.settings.subtitles;
+    fs.writeFileSync(path.join(temp, name), captions.ass(subs, { ...st, position: 'bottom', size: Math.round((st.size || 58) * F.subs.scale), marginV: F.subs.marginV, marginH: F.subs.marginH }, W, H,
+      { from: chunk.srcStart, to: chunk.srcStart + length }), 'utf8');
+    graph.push('[' + last + ']ass=' + name + '[subs]');
+    last = 'subs';
+  }
+  // Llamados a la acción, más pequeños y en su zona segura.
+  for (const [i, cta] of ctas.entries()) {
+    const card = await graphics.ctaCard(root, { type: cta.type, text: cta.text });
+    const a = Math.max(0, cta.localStart), b = cta.localEnd;
+    graph.push(still(card, 'scale=iw*' + F.cta.scale + ':-1') + ',format=rgba,fade=t=in:st=' + a.toFixed(3) + ':d=0.25:alpha=1,fade=t=out:st=' + Math.max(0, b - 0.3).toFixed(3) + ':d=0.3:alpha=1[cta' + i + ']',
+      '[' + last + '][cta' + i + ']overlay=' + F.cta.x + ':' + F.cta.y + ':enable=\'between(t,' + a.toFixed(3) + ',' + b.toFixed(3) + ')\'[ctal' + i + ']');
+    last = 'ctal' + i;
+  }
+  // Memes y textos de reacción, arriba y sin tapar la cara.
+  for (const [i, r] of fun.entries()) {
+    const a = Math.max(0, r.localStart), b = r.localEnd;
+    const enable = ':enable=\'between(t,' + a.toFixed(3) + ',' + b.toFixed(3) + ')\'';
+    const meme = r.memeId ? project.memes.find(m => m.id === r.memeId) : null;
+    const file = meme && directStore.resolveFile(root, project.id, meme.file);
+    if (r.kind === 'meme' && meme?.kind === 'video' && fs.existsSync(file)) {
+      const clip = add(['-ss', Math.max(0, -r.localStart).toFixed(3), '-t', (b - a + 0.1).toFixed(3), '-i', file]);
+      const look = meme.chroma && /^0x[0-9a-f]{6}$/i.test(meme.chromaKey || '')
+        ? ',format=rgba,chromakey=' + meme.chromaKey + ':0.16:0.08,scale=' + Math.round(F.meme.w * 1.15) + ':' + Math.round(F.meme.h * 1.15) + ':force_original_aspect_ratio=decrease'
+        : ',scale=' + F.meme.w + ':' + F.meme.h + ':force_original_aspect_ratio=decrease,pad=iw+20:ih+20:10:10:white';
+      graph.push('[' + clip + ':v]fps=' + FPS + look + ',setpts=PTS-STARTPTS+' + a.toFixed(3) + '/TB,format=rgba[fun' + i + ']', '[' + last + '][fun' + i + ']overlay=x=' + F.meme.x + ':y=' + F.meme.y + ':eof_action=pass' + enable + '[funl' + i + ']');
+    } else if (r.kind === 'meme' && meme && fs.existsSync(file)) {
+      const framed = await graphics.memeFrame(root, file, F.meme.w, F.meme.h);
+      graph.push(still(framed) + ',format=rgba[fun' + i + ']', '[' + last + '][fun' + i + ']overlay=x=' + F.meme.x + ':y=' + F.meme.y + enable + '[funl' + i + ']');
+    } else if (r.kind === 'texto' && r.text) {
+      const card = await graphics.reactionCard(root, { text: r.text, seed: r.seed || 0 });
+      graph.push(still(card, 'scale=' + Math.round(W * 0.7) + ':-1') + ',format=rgba[fun' + i + ']', '[' + last + '][fun' + i + ']overlay=x=(W-w)/2:y=' + Math.round(H * (format === 'tiktok' ? 0.42 : 0.55)) + enable + '[funl' + i + ']');
+    } else continue;
+    last = 'funl' + i;
+  }
+  graph.push('[' + last + ']setsar=1,format=yuv420p[out]');
+  await media.command(media.toolPath('ffmpeg'), ['-hide_banner', '-loglevel', 'error', '-y', ...inputs, '-filter_complex', graph.join(';'), '-map', '[out]', ...video(quality, chunk.frames), output], signal, null, temp);
+}
+
+/** Última exportación final de YouTube y si sigue al día con la edición. */
+function sourceExport(root, project) {
+  const entry = [...(project.exports || [])].reverse().find(e => e.quality === 'final' && !e.format);
+  if (!entry) return { error: 'Primero exporta el MP4 final de YouTube: los otros formatos usan su audio y sus tiempos.' };
+  const file = directStore.resolveFile(root, project.id, entry.file);
+  if (!fs.existsSync(file)) return { error: 'No se encontró el MP4 de YouTube exportado. Vuelve a exportarlo.' };
+  // La edición debe ser la misma que la del MP4 (mismas piezas y mismos fotogramas).
+  const now = render.plan(project).pieces;
+  const frames = p => p.kind === 'section' ? Layout.pieces(Layout.fill(p.section.layouts, p.section.take.duration), Layout.kept(p.section.cuts, p.section.take.duration)).reduce((n, x) => n + x.frames, 0) : Math.max(1, Math.round(p.duration * FPS));
+  const same = entry.pieces?.length === now.length && now.every((p, i) => entry.pieces[i].kind === p.kind && Math.abs(Math.round(entry.pieces[i].duration * FPS) - frames(p)) <= 1);
+  if (!same) return { error: 'La edición cambió desde el último MP4 de YouTube. Exporta otra vez el MP4 final y luego los otros formatos.', entry };
+  return { entry, file };
+}
+
+/** Exporta los formatos pedidos (TikTok, Facebook) desde el MP4 final de YouTube. */
+async function exportFormats(root, id, { formats = ['tiktok', 'facebook'], quality = 'final', signal = new AbortController().signal, send = () => {} } = {}, media = require('./media.cjs')) {
+  let project = directStore.read(root, id);
+  const src = sourceExport(root, project);
+  if (src.error) throw Error(src.error);
+  directStore.ensureSpace(root, 1.5 * 1024 * 1024 * 1024);
+  const { entry, file: source } = src;
+  const results = [];
+  for (const [fi, format] of formats.entries()) {
+    if (!FORMATS[format]) continue;
+    const F = FORMATS[format];
+    const temp = media.temporary(root);
+    const ctx = { root, project, media, signal, format, temp, quality, source, counter: 0,
+      subtitles: section => project.settings.subtitles.enabled && project.settings.subtitles.burn && section.transcript?.takeId === section.take.id ? section.transcript.words : null };
+    try {
+      const files = [];
+      const overrides = project.formats?.[format]?.overrides || {};
+      const history = [];
+      const outputStarts = {};
+      for (const p of entry.pieces) if (p.kind === 'section') outputStarts[p.sectionId] = p.start;
+      const plannedCtas = auto.plannedCtas(project, outputStarts);
+      const total = entry.pieces.length;
+      for (const [pi, piece] of entry.pieces.entries()) {
+        const base = (fi + pi / total) / formats.length * 90;
+        if (piece.kind !== 'section') {
+          send({ stage: 'formats', format, percent: Math.round(base), message: F.name + ' · ' + ({ transition: 'cartela', clip: 'intro/ending', endscreen: 'pantalla final' }[piece.kind] || piece.kind) });
+          const out = path.join(temp, 'f' + files.length + '.mp4');
+          await reframe(ctx, piece, out);
+          files.push(out);
+          continue;
+        }
+        const section = project.sections.find(s => s.id === piece.sectionId);
+        const ranges = Layout.kept(section.cuts, section.take.duration);
+        const chunks = slots(project, section, format, history, overrides);
+        const ctas = (plannedCtas[section.id] || []).map(c => { const s = Layout.mapTime(ranges, c.start); return { ...c, outStart: s, outEnd: s + (c.end - c.start) }; });
+        const fun = (section.reactions || []).filter(r => r.enabled !== false && ranges.some(x => r.start >= x.start && r.start < x.end))
+          .map((r, i) => { const s = Layout.mapTime(ranges, r.start); return { ...r, seed: i + section.number, outStart: s, outEnd: s + r.length }; });
+        for (const [ci, chunk] of chunks.entries()) {
+          send({ stage: 'formats', format, percent: Math.round(base + (ci / chunks.length) * (90 / formats.length / total)), message: F.name + ' · «' + section.title + '» ' + (ci + 1) + '/' + chunks.length });
+          const out = path.join(temp, 'f' + files.length + '.mp4');
+          const len = chunk.frames / FPS, a = chunk.outStart;
+          const local = list => list.filter(x => x.outEnd > a && x.outStart < a + len).map(x => ({ ...x, localStart: x.outStart - a, localEnd: Math.min(len, x.outEnd - a) }));
+          await renderChunk(ctx, section, chunk, out, { ctas: local(ctas), fun: local(fun) });
+          files.push(out);
+        }
+      }
+      send({ stage: 'formats', format, percent: Math.round((fi + 0.92) / formats.length * 90), message: F.name + ' · uniendo y poniendo el audio' });
+      const list = path.join(temp, 'lista.txt');
+      fs.writeFileSync(list, files.map(f => "file '" + f.replace(/\\/g, '/').replace(/'/g, "'\\''") + "'").join('\n'), 'utf8');
+      const silent = path.join(temp, 'video.mp4');
+      await media.command(media.toolPath('ffmpeg'), ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'concat', '-safe', '0', '-i', list, '-c', 'copy', silent], signal);
+      const relative = entry.file.replace(/\.mp4$/i, '') + '-' + format + '.mp4';
+      const destination = directStore.resolveFile(root, id, relative);
+      const partial = destination.replace(/\.mp4$/, '.parcial.mp4');
+      // El audio es el del MP4 de YouTube, sin tocar: voz, música, efectos y memes idénticos.
+      await media.command(media.toolPath('ffmpeg'), ['-hide_banner', '-loglevel', 'error', '-y', '-i', silent, '-i', source, '-map', '0:v:0', '-map', '1:a:0', '-c', 'copy',
+        '-t', entry.duration.toFixed(4), '-movflags', '+faststart', partial], signal);
+      const info = await media.probe(partial);
+      if (info.width !== F.w || info.height !== F.h || !info.hasAudio || Math.abs(info.duration - entry.duration) > 0.6) {
+        throw Error('La verificación del MP4 de ' + F.name + ' falló (' + info.width + '×' + info.height + ', ' + info.duration.toFixed(1) + ' s)');
+      }
+      fs.renameSync(partial, destination);
+      results.push({ format, file: relative, at: new Date().toISOString(), duration: info.duration, width: info.width, height: info.height, size: fs.statSync(destination).size, from: entry.file });
+    } finally {
+      fs.rmSync(temp, { recursive: true, force: true });
+    }
+  }
+  const latest = directStore.read(root, id);
+  latest.formats ||= {};
+  for (const r of results) {
+    latest.formats[r.format] ||= {};
+    latest.formats[r.format].last = r;
+  }
+  directStore.write(root, latest);
+  send({ stage: 'done', percent: 100, message: 'Formatos listos' });
+  return results;
+}
+
+/** Cambiar a mano la composición de un bloque (solo en ese formato). null = volver a automático. */
+function setOverride(root, id, format, key, comp) {
+  if (!FORMATS[format]) throw Error('Formato desconocido');
+  const project = directStore.read(root, id);
+  project.formats ||= {};
+  project.formats[format] ||= {};
+  const map = { ...(project.formats[format].overrides || {}) };
+  if (comp && CATALOG[format][comp]) map[String(key).slice(0, 80)] = comp; else delete map[key];
+  project.formats[format].overrides = map;
+  directStore.write(root, project);
+  return project;
+}
+
+/** Fotograma de un bloque para verlo antes de exportar (JPG en base64). */
+async function still(root, id, format, key, media = require('./media.cjs')) {
+  const project = directStore.read(root, id);
+  const piece = render.plan(project).pieces.find(p => p.kind === 'section' && String(key).startsWith(p.section.id + '#'));
+  if (!piece) throw Error('Bloque no encontrado');
+  // Mismo historial que en el video: se recorre desde el principio.
+  const history = [];
+  let found = null;
+  for (const p of render.plan(project).pieces.filter(x => x.kind === 'section')) {
+    const list = slots(project, p.section, format, history, project.formats?.[format]?.overrides || {});
+    if (p === piece || p.section.id === piece.section.id) { found = list.filter(c => c.key === key); break; }
+  }
+  if (!found?.length) throw Error('Bloque no encontrado');
+  const mid = found[Math.floor(found.length / 2)];
+  const temp = media.temporary(root);
+  try {
+    const ctx = { root, project, media, signal: new AbortController().signal, format, temp, quality: 'draft', counter: 0, subtitles: () => null };
+    const one = { ...mid, frames: 1, srcStart: mid.srcStart + (mid.frames / FPS) / 2 };
+    const out = path.join(temp, 'frame.mp4');
+    await renderChunk(ctx, piece.section, one, out);
+    const jpg = path.join(temp, 'frame.jpg');
+    await media.command(media.toolPath('ffmpeg'), ['-hide_banner', '-loglevel', 'error', '-y', '-i', out, '-frames:v', '1', '-vf', 'scale=-2:480', '-q:v', '4', jpg]);
+    return 'data:image/jpeg;base64,' + fs.readFileSync(jpg).toString('base64');
+  } finally { fs.rmSync(temp, { recursive: true, force: true }); }
+}
+
+module.exports = { FORMATS, CATALOG, SLOT, choose, cropLoss, slots, plan, options, exportFormats, sourceExport, setOverride, still, fitInside, reframe };

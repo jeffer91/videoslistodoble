@@ -82,13 +82,14 @@ const HIGHLIGHT = '&H005FB1D4&'; // dorado Once Records (BGR)
  * Documento ASS para un tramo: palabras con tiempos relativos al tramo.
  * El estilo «impacto» resalta la palabra que se está diciendo.
  */
-function ass(words, { style = 'impacto', size = 58, position = 'bottom', highlight = true } = {}, width = 1920, height = 1080, range = null) {
+function ass(words, { style = 'impacto', size = 58, position = 'bottom', highlight = true, marginV = null, marginH = 120 } = {}, width = 1920, height = 1080, range = null) {
   const s = STYLES[style] || STYLES.impacto;
   const alignment = position === 'top' ? 8 : position === 'middle' ? 5 : 2;
-  const margin = position === 'bottom' ? 70 : 60;
+  // marginV/marginH: otros formatos (TikTok, Facebook) suben los subtítulos fuera de los botones de la app.
+  const margin = Number.isFinite(marginV) ? Math.round(marginV) : position === 'bottom' ? 70 : 60;
   const header = ['[Script Info]', 'ScriptType: v4.00+', 'PlayResX: ' + width, 'PlayResY: ' + height, 'WrapStyle: 0', 'ScaledBorderAndShadow: yes', '',
     '[V4+ Styles]', 'Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding',
-    'Style: Sub,' + s.font + ',' + size + ',' + s.primary + ',' + (s.secondary || s.primary) + ',' + s.outlineColor + ',' + s.back + ',' + s.bold + ',0,0,0,100,100,0,0,' + s.box + ',' + (s.box === 3 ? 12 : s.outline) + ',' + s.shadow + ',' + alignment + ',120,120,' + margin + ',1', '',
+    'Style: Sub,' + s.font + ',' + size + ',' + s.primary + ',' + (s.secondary || s.primary) + ',' + s.outlineColor + ',' + s.back + ',' + s.bold + ',0,0,0,100,100,0,0,' + s.box + ',' + (s.box === 3 ? 12 : s.outline) + ',' + s.shadow + ',' + alignment + ',' + Math.round(marginH) + ',' + Math.round(marginH) + ',' + margin + ',1', '',
     '[Events]', 'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text'];
   const events = [];
   const from = range ? range.from : 0, to = range ? range.to : Infinity;

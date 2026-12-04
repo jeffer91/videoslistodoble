@@ -254,7 +254,7 @@
     const pr = S.progress;
     if (!pr) return '';
     return '<div class="dl-progress-float" role="status"><strong>' + esc(pr.message || 'Procesando…') + '</strong><div class="dl-progress"><span style="width:' + (pr.percent || 0) + '%"></span></div>' +
-      (pr.kind === 'export' ? btn('export-cancel', 'Cancelar', 'danger') : '') + '</div>';
+      (pr.kind === 'export' || pr.kind === 'formats' ? btn('export-cancel', 'Cancelar', 'danger') : '') + '</div>';
   }
 
   function sectionList(selectable = true) {
@@ -505,6 +505,67 @@
       btn('thumbs-make', th ? '↻ Otras miniaturas' : 'Crear 3 miniaturas (foto fuerte + tu cara + texto)', 'secondary') + '</div>';
   }
 
+  /**
+   * 📱 TikTok y Facebook: la misma edición en vertical y en cuadrado. Cambian solo las composiciones
+   * (11 por formato, cada 5 s, automáticas y cambiables aquí por bloque); el audio es el del MP4 de YouTube.
+   */
+  function formatsHtml() {
+    const fm = S.fmt || {};
+    const data = fm.data;
+    const f = fm.format || 'tiktok';
+    if (!data) return '<div class="dl-fmt-box"><h3>📱 TikTok y Facebook</h3><p class="dl-note">Cargando…</p></div>';
+    const tab = id => '<button data-dl="fmt-tab" data-format="' + id + '" class="' + (f === id ? 'active' : '') + '">' + (id === 'tiktok' ? 'TikTok · 9:16' : 'Facebook · 1:1') + '</button>';
+    const lasts = ['tiktok', 'facebook'].map(id => fm.lasts?.[id]).filter(Boolean);
+    const rows = data.plan.map(b => {
+      const opts = (b.kind === 'yo' ? data.options.yo : data.options.foto);
+      const thumb = fm.stills?.[f + b.key];
+      return '<li class="dl-fmt-row' + (b.manual ? ' manual' : '') + '"><span class="dl-fmt-time">' + clock(b.start) + '</span>' +
+        '<span class="dl-fmt-what"><b>' + esc(b.section) + '</b><small>' + (b.kind === 'yo' ? 'Sin foto' : b.kind === 'foto' ? 'Solo foto en YouTube' : 'Foto + tú') + ' · ' + b.duration.toFixed(1).replace('.', ',') + ' s</small></span>' +
+        '<select class="dl-fmt-comp" data-key="' + esc(b.key) + '" aria-label="Composición">' + '<option value="">' + (b.manual ? 'Automática' : '✨ Auto: ' + esc(b.name)) + '</option>' +
+        opts.map(o => '<option value="' + o.id + '"' + (b.manual && o.id === b.comp ? ' selected' : '') + '>' + esc(o.name) + '</option>').join('') + '</select>' +
+        (thumb ? '<img class="dl-fmt-thumb ' + f + '" src="' + thumb + '" alt="Vista del bloque">' : btn('fmt-still', '👁', 'secondary', 'data-key="' + esc(b.key) + '" title="Ver cómo queda"')) + '</li>';
+    }).join('');
+    const manual = data.plan.filter(b => b.manual).length;
+    return '<div class="dl-fmt-box"><div class="dl-fmt-head"><h3>📱 TikTok y Facebook</h3>' +
+      btn('fmt-export', fm.busy ? 'Exportando…' : 'Exportar TikTok + Facebook', '', data.source.ok && !fm.busy && !S.exportBusy ? '' : 'disabled') + '</div>' +
+      '<p class="dl-note">' + (data.source.ok ? 'Misma edición y mismo audio que tu MP4 de YouTube; la composición cambia sola cada 5 s (11 por formato). Si algún bloque no te gusta, cámbialo aquí: solo cambia en ese formato.' : esc(data.source.message)) + '</p>' +
+      (lasts.length ? '<div class="dl-fmt-pub">' + lasts.map(publishRow).join('') + '</div>' : '') +
+      '<div class="dl-fmt-tabs">' + tab('tiktok') + tab('facebook') + '<span>' + data.plan.length + ' bloques' + (manual ? ' · ✋ ' + manual + ' a mano ' : ' ') + '</span>' + (manual ? btn('fmt-reset', '↺ Todo automático', 'secondary') : '') + '</div>' +
+      '<ol class="dl-fmt-list">' + (rows || '<li class="dl-note">Graba al menos una parte.</li>') + '</ol></div>';
+  }
+
+  /** Una fila por versión exportada: abrirla, publicarla y el estado real que devuelve la cola de publicación. */
+  function publishRow(l) {
+    const net = l.format === 'tiktok' ? 'TikTok' : 'Facebook';
+    const job = (S.fmt.jobs?.[l.format] || []).find(j => j.status !== 'cancelado');
+    const words = { programado: '🕒 Programado', pendiente: '⏳ En cola', enviando: '⏳ Publicando…', procesando: '⏳ ' + net + ' lo está procesando',
+      publicado: '✅ Publicado', revisar: '⚠️ Revísalo en ' + net, fallo: '❌ No se publicó' };
+    const state = job ? '<span class="dl-fmt-state ' + job.status + '" title="' + esc(job.message || '') + '">' + (words[job.status] || job.status) +
+      (job.status === 'publicado' && !job.url ? ' · compruébalo en ' + net : '') + (job.status === 'fallo' && job.message ? ' · ' + esc(job.message.slice(0, 90)) : '') + '</span>' +
+      (job.url ? btn('fmt-link', 'Ver en ' + net, 'secondary', 'data-url="' + esc(job.url) + '"') : '') : '';
+    const busy = S.fmt.publishing === l.format;
+    return '<div class="dl-fmt-pubrow"><span>' + (l.format === 'tiktok' ? '📱' : '🟦') + ' <b>' + net + '</b> · ' + clock(l.duration) + '</span>' +
+      btn('export-show', 'Abrir', 'secondary', 'data-file="' + esc(l.file) + '"') +
+      (!job || job.status === 'fallo' ? btn('fmt-publish', busy ? 'Preparando…' : 'Publicar en ' + net, '', 'data-format="' + l.format + '"' + (busy ? ' disabled' : '')) : '') + state + '</div>';
+  }
+
+  async function loadJobs() {
+    if (!window.StudioWorkflow?.flow || !S.project) return;
+    try { S.fmt.jobs = await window.StudioWorkflow.flow('direct.published', { id: S.project.id }); } catch { /* sin cola */ }
+  }
+
+  async function loadFormats(format = S.fmt?.format || 'tiktok') {
+    S.fmt ||= { format, stills: {}, lasts: {} };
+    S.fmt.format = format;
+    const data = await call('formats.plan', { id: S.project.id, format });
+    S.fmt.data = data;
+    S.fmt.lasts[format] = data.last;
+    await loadJobs();
+    const other = format === 'tiktok' ? 'facebook' : 'tiktok';
+    if (!(other in S.fmt.lasts)) call('formats.plan', { id: S.project.id, format: other }).then(d => { S.fmt.lasts[other] = d.last; if (S.tab === 'exportar') render(); }).catch(() => {});
+    if (S.tab === 'exportar') render();
+  }
+
   /** 🎬 Intro (al principio) y ending (al final) del canal, elegidos aquí mismo antes de exportar. */
   function introEndingHtml() {
     const lib = S.clipList || [];
@@ -530,6 +591,7 @@
       (missing.length ? '<p class="dl-warn">Sin grabar: ' + missing.map(s => esc(fullName(s))).join(', ') + '. Se exportarán solo las secciones grabadas.</p>' : '') +
       introEndingHtml() +
       '<div class="dl-row wrap">' + btn('export', 'Vista previa rápida (960 × 540)', 'secondary', 'data-quality="draft"') + btn('export', 'Exportar MP4 final', '', 'data-quality="final"') + '</div>' +
+      formatsHtml() +
       finishHtml() +
       (last ? '<div class="dl-export"><h3>' + (last.quality === 'final' ? 'Último MP4 final' : 'Última vista previa') + ' · ' + clock(last.duration) + ' · ' + last.width + '×' + last.height + '</h3>' +
         '<video controls preload="metadata" src="' + fileUrl(last.file) + '"></video><div class="dl-row wrap">' + btn('export-show', 'Mostrar en la carpeta', 'secondary', 'data-file="' + esc(last.file) + '"') +
@@ -1121,6 +1183,54 @@
       if (key) { toast('Probando…'); try { const t = await call('ai.test', { provider: p }); toast(t.ok ? '✔ ' + p + ' funciona' + (t.model ? ' (' + t.model + ')' : '') : 'La IA respondió algo raro', !t.ok); } catch (e) { toast(e.message, true); } }
       S.ai = await call('ai.status'); return render();
     }
+    if (action === 'fmt-tab') { S.fmt.data = null; render(); return loadFormats(target.dataset.format); }
+    if (action === 'fmt-still') {
+      target.disabled = true; target.textContent = '…';
+      const f = S.fmt.format;
+      try { S.fmt.stills[f + target.dataset.key] = await call('formats.still', { id: S.project.id, format: f, key: target.dataset.key }); }
+      catch (e) { toast(e.message, true); }
+      return render();
+    }
+    if (action === 'fmt-link') return call('youtube.open', { url: target.dataset.url });
+    if (action === 'fmt-publish') {
+      const f = target.dataset.format, net = f === 'tiktok' ? 'TikTok' : 'Facebook';
+      if (!confirm('¿Publicar ahora la versión ' + net + ' en tu cuenta de ' + net + '?\n\nTexto: el título y la descripción de YouTube, adaptados a ' + net + ' (hashtags y cierre de Publicación automática).')) return;
+      S.fmt.publishing = f; render();
+      try {
+        const r = await window.StudioWorkflow.flow('direct.publish', { id: S.project.id, format: f });
+        toast(net + ': en la cola de publicación' + (r.readiness?.note ? ' · ' + r.readiness.note : ''));
+      } catch (e) { toast(e.message, true); }
+      finally { S.fmt.publishing = null; }
+      await loadJobs();
+      // La cola publica en segundo plano: se consulta el estado unos minutos hasta que la red responda.
+      clearInterval(S.fmt.poll);
+      let n = 0;
+      S.fmt.poll = setInterval(async () => {
+        if (!S.active || S.tab !== 'exportar' || ++n > 60) return clearInterval(S.fmt.poll);
+        await loadJobs();
+        const open = Object.values(S.fmt.jobs || {}).flat().some(j => ['pendiente', 'enviando', 'procesando'].includes(j.status));
+        const box = view().querySelector('.dl-fmt-pub');
+        if (box) box.innerHTML = ['tiktok', 'facebook'].map(x => S.fmt.lasts[x]).filter(Boolean).map(publishRow).join('');
+        if (!open) clearInterval(S.fmt.poll);
+      }, 10000);
+      return render();
+    }
+    if (action === 'fmt-reset') {
+      if (!confirm('¿Volver a las composiciones automáticas en todo el video de ' + (S.fmt.format === 'tiktok' ? 'TikTok' : 'Facebook') + '?')) return;
+      S.fmt.data = await call('formats.reset', { id: S.project.id, format: S.fmt.format }); S.fmt.stills = {};
+      return render();
+    }
+    if (action === 'fmt-export') {
+      S.fmt.busy = true; S.exportBusy = true; render();
+      try {
+        const r = await call('formats.export', { id: S.project.id, list: ['tiktok', 'facebook'] });
+        setProject(r.project);
+        for (const x of r.results) S.fmt.lasts[x.format] = x;
+        toast('📱 TikTok y Facebook listos · mismo audio que YouTube');
+      } catch (e) { toast(e.message, true); }
+      finally { S.fmt.busy = false; S.exportBusy = false; S.progress = null; }
+      return loadFormats();
+    }
     if (action === 'ie-upload') {
       const kind = target.dataset.kind;
       S.ieBusy = kind; render();
@@ -1159,6 +1269,7 @@
       if (S.tab === 'exportar') {
         S.youtube = null; call('youtube.status').then(y => { S.youtube = y; if (S.tab === 'exportar') render(); }).catch(() => {});
         call('clips.list').then(list => { S.clipList = list; if (S.tab === 'exportar') render(); }).catch(() => {});
+        loadFormats().catch(() => {});
       }
       return render();
     }
@@ -1275,6 +1386,8 @@
         await refresh();
         toast((entry.quality === 'final' ? 'MP4 final listo · ' : 'Vista previa lista · ') + clock(entry.duration));
       } finally { S.exportBusy = false; S.progress = null; render(); }
+      // El bloque de TikTok/Facebook depende del MP4 final de YouTube: se vuelve a leer su estado.
+      if (S.tab === 'exportar') loadFormats().catch(() => {});
       return;
     }
     if (action === 'export-cancel') return call('export.cancel');
@@ -1480,6 +1593,12 @@
   });
 
   document.addEventListener('change', event => {
+    if (S.active && S.project && event.target?.classList?.contains('dl-fmt-comp')) {
+      const t = event.target, f = S.fmt.format;
+      call('formats.set', { id: S.project.id, format: f, key: t.dataset.key, comp: t.value || null })
+        .then(d => { S.fmt.data = d; delete S.fmt.stills[f + t.dataset.key]; toast(t.value ? 'Composición elegida solo para ' + (f === 'tiktok' ? 'TikTok' : 'Facebook') : 'Vuelve a ser automática'); render(); }).catch(e => toast(e.message, true));
+      return;
+    }
     const ie = event.target?.id;
     if (S.active && S.project && (ie === 'dl-exp-intro' || ie === 'dl-exp-ending')) {
       const role = ie === 'dl-exp-intro' ? 'intro' : 'ending', t = event.target;

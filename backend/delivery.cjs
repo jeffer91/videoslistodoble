@@ -8,6 +8,8 @@ const media = require('./media.cjs');
 const production = require('./production.cjs');
 
 const NETWORKS = ['youtube', 'tiktok', 'instagram', 'facebook'];
+// Se carga al usarse: direct-store es grande y solo hace falta para los videos largos directos.
+const directStore = () => require('./direct-store.cjs');
 
 function outputs(root, kind, id) {
   if (kind === 'short') {
@@ -15,12 +17,15 @@ function outputs(root, kind, id) {
     return (project.exports || []).map(item => item.file).filter(Boolean);
   }
   if (kind === 'week') return store.getWeek(root, id).outputs || [];
+  // Video largo directo: sus versiones TikTok (9:16) y Facebook (1:1), las únicas que se publican desde aquí.
+  if (kind === 'direct') return Object.values(directStore().read(root, id).formats || {}).map(f => f?.last?.file).filter(Boolean);
   throw Error('Tipo de video inválido');
 }
 
 function resolveOutput(root, { kind, id, file }) {
   if (typeof file !== 'string' || !/^[0-9a-z_-]+\.mp4$/i.test(file)) throw Error('Exportación inválida');
-  const dir = path.join(root, 'Exportaciones', kind === 'short' ? 'Shorts' : 'Videos-Largos');
+  const dir = kind === 'direct' ? path.join(directStore().projectDir(root, id), 'Exportaciones') :
+    path.join(root, 'Exportaciones', kind === 'short' ? 'Shorts' : 'Videos-Largos');
   const found = outputs(root, kind, id).find(candidate => path.basename(candidate) === file);
   if (!found) throw Error('El video no pertenece a la ficha');
   const resolved = fs.realpathSync(path.join(dir, file));
@@ -35,6 +40,7 @@ function sidecar(file) {
 }
 
 function titleFor(root, { kind, id }) {
+  if (kind === 'direct') { const p = directStore().read(root, id); return String(p.youtube?.title || p.title || 'Video'); }
   return kind === 'short' ? store.getProject(root, id).title : store.getWeek(root, id).title;
 }
 
@@ -147,12 +153,14 @@ function saveNetwork(root, target, network, value) {
 
 async function qualityCheck(file, kind, signal, expected) {
   const info = await media.probe(file);
-  const min = kind === 'short' ? 1 : production.EIGHT_MINUTES;
+  const min = kind === 'short' || kind === 'direct' ? 1 : production.EIGHT_MINUTES;
   const test = process.env.RECORDS_RENDER_TEST_MODE === '1';
   const [width, height] = kind === 'short' ? (test ? [270, 480] : [1080, 1920]) : (test ? [480, 270] : [1920, 1080]);
+  // TikTok 1080 × 1920 o Facebook 1080 × 1080 (la versión de un video largo directo).
+  const sizeOk = kind === 'direct' ? info.width === 1080 && (info.height === 1920 || info.height === 1080) : info.width === width && info.height === height;
   const checks = [
     { label: 'Duración', ok: info.duration >= min, value: info.duration.toFixed(2) + ' s' },
-    { label: 'Resolución', ok: info.width === width && info.height === height, value: info.width + ' × ' + info.height },
+    { label: 'Resolución', ok: sizeOk, value: info.width + ' × ' + info.height },
     { label: 'Pista de audio', ok: info.hasAudio, value: info.hasAudio ? 'Presente' : 'Ausente' }
   ];
   let volume = null;

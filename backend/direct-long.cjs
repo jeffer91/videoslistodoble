@@ -43,6 +43,7 @@ const memePack = require('./direct-meme-pack.cjs');
 const memeSuggest = require('./direct-meme-suggest.cjs');
 const memeSplit = require('./direct-meme-split.cjs');
 const align = require('./direct-align.cjs');
+const formats = require('./direct-formats.cjs');
 
 const TYPES = { '.webm': 'video/webm', '.mp4': 'video/mp4', '.m4a': 'audio/mp4', '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.ogg': 'audio/ogg', '.flac': 'audio/flac', '.aac': 'audio/aac',
   '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.srt': 'text/plain; charset=utf-8', '.txt': 'text/plain; charset=utf-8' };
@@ -992,6 +993,29 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
       } finally { exportJob = null; }
     },
     'export.cancel': () => { exportJob?.abort(); return true; },
+    /** 📱 TikTok y Facebook: misma edición, otras composiciones (cada 5 s), audio idéntico al de YouTube. */
+    'formats.plan': ({ id, format }) => {
+      const project = directStore.read(root, id);
+      const src = formats.sourceExport(root, project);
+      return { format, info: formats.FORMATS[format], plan: formats.plan(project, format), options: { yo: formats.options(format, 'yo'), foto: formats.options(format, 'foto') },
+        source: src.error ? { ok: false, message: src.error } : { ok: true, file: src.entry.file }, last: project.formats?.[format]?.last || null };
+    },
+    'formats.set': ({ id, format, key, comp }) => { formats.setOverride(root, id, format, key, comp || null); return handlers['formats.plan']({ id, format }); },
+    'formats.reset': ({ id, format }) => {
+      const project = directStore.read(root, id);
+      if (project.formats?.[format]) { project.formats[format].overrides = {}; directStore.write(root, project); }
+      return handlers['formats.plan']({ id, format });
+    },
+    'formats.still': ({ id, format, key }) => formats.still(root, id, format, key, media),
+    'formats.export': async ({ id, list }) => {
+      if (exportJob) throw Error('Ya hay una exportación en marcha');
+      exportJob = new AbortController();
+      try {
+        const chosen = (Array.isArray(list) ? list : ['tiktok', 'facebook']).filter(f => formats.FORMATS[f]);
+        const results = await formats.exportFormats(root, id, { formats: chosen, signal: exportJob.signal, send: d => send({ kind: 'formats', id, ...d }) }, media);
+        return { results, project: directStore.read(root, id) };
+      } finally { exportJob = null; }
+    },
     // Vista previa rápida del video completo para revisar en la edición (no es una exportación).
     'preview.render': async ({ id }) => {
       if (exportJob) throw Error('Ya hay una exportación o vista previa en curso');
@@ -1375,7 +1399,7 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
     'youtube.check': data => youtube.check(data),
     'youtube.open': ({ url }) => {
       const parsed = new URL(url);
-      if (parsed.protocol !== 'https:' || !['www.youtube.com', 'studio.youtube.com', 'console.cloud.google.com', 'commons.wikimedia.org', 'creativecommons.org'].includes(parsed.hostname)) throw Error('Enlace no permitido');
+      if (parsed.protocol !== 'https:' || !['www.youtube.com', 'studio.youtube.com', 'console.cloud.google.com', 'commons.wikimedia.org', 'creativecommons.org', 'www.tiktok.com', 'www.facebook.com', 'business.facebook.com'].includes(parsed.hostname)) throw Error('Enlace no permitido');
       return shell.openExternal(parsed.href);
     }
   };
