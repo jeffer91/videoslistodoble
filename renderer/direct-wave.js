@@ -43,7 +43,7 @@
     ['Llamativos', [['pegatina', '✂️ Pegatina recortada'], ['foco', '🔦 Foco de estadio'], ['marcador', '⭕ Marcador de análisis'], ['periodico', '📰 Recorte de periódico'],
       ['polaroid', '📸 Polaroid que se revela'], ['cromo', '🃏 Cromo de álbum'], ['var', '📺 Repetición VAR'], ['sale', '🧍 Sale del marco (3D)'],
       ['duotono', '🎨 Duotono del club'], ['pelicula', '🎞️ Película antigua'], ['tinta', '🖋️ Tinta que se expande'], ['mosaico', '🧩 Mosaico que se arma'],
-      ['profundidad', 'Profundidad 2.5D'], ['destacado', 'Jugador destacado'], ['impacto', '💥 Impacto']]],
+      ['destacado', 'Jugador destacado'], ['impacto', '💥 Impacto']]],
     ['Divertidos', [['cabezon', '🎈 Cabezón'], ['habla', '🗣️ Cabeza que habla'], ['anime', '✨ Anime (emoción)'], ['misterio', '❓ Silueta misteriosa']]],
     ['Estilos', [['comic', '💬 Cómic'], ['popart', '🟨 Pop art'], ['acuarela', '🎨 Acuarela'], ['boceto', '✏️ Boceto']]],
     ['Animados', [['confeti', '🎉 Confeti'], ['fuego', '🔥 Fuego'], ['rayos', '⚡ Rayos']]]];
@@ -386,8 +386,8 @@
   }
 
   // Mientras se prepara el efecto real, una versión rápida (el dibujo empieza en papel en blanco).
-  const EFFECT_CLASS = { in: 'fx-in', out: 'fx-out', pan: 'fx-pan', 'pan-r': 'fx-panr', lapiz: 'fx-lapiz', pintura: 'fx-pintura', profundidad: 'fx-in', destacado: 'fx-destacado', impacto: 'fx-impacto',
-    tinta: 'fx-pintura', pelicula: 'fx-lapiz', duotono: 'fx-in', foco: 'fx-destacado', var: 'fx-impacto' };
+  const EFFECT_CLASS = { in: 'fx-in', out: 'fx-out', pan: 'fx-pan', 'pan-r': 'fx-panr', lapiz: 'fx-lapiz', pintura: 'fx-pintura', destacado: 'fx-destacado', impacto: 'fx-impacto',
+    tinta: 'fx-pintura', pelicula: 'fx-lapiz', foco: 'fx-destacado', var: 'fx-impacto' };
   const FX_SOUND = { lapiz: 'fx-lapiz', pintura: 'fx-colores', pegatina: 'fx-tijera', foco: 'fx-foco', marcador: 'fx-plumon', periodico: 'fx-papel', polaroid: 'fx-camara',
     cromo: 'fx-carta', var: 'fx-tv', sale: 'fx-salida', duotono: 'whoosh', pelicula: 'fx-proyector', tinta: 'fx-gotas', mosaico: 'fx-fichas', impacto: 'impacto',
     cabezon: 'fx-cabezon', anime: 'fx-anime', misterio: 'fx-misterio', comic: 'fx-comic', popart: 'fx-fichas', acuarela: 'fx-gotas', boceto: 'fx-lapiz', confeti: 'fx-confeti', fuego: 'fx-fuego', rayos: 'fx-rayo' };

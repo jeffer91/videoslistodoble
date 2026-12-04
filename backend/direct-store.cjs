@@ -889,7 +889,7 @@ async function refreshFocus(root, id, signal) {
 /** ¿Hay fotos sin mapa o bloques automáticos sin componer? */
 function needsFocus(project) {
   const ids = new Set(project.images.filter(i => !i.focus && /\.(jpe?g|png|webp)$/i.test(i.file || '')).map(i => i.id));
-  return project.sections.some(s => (s.layouts || []).some(l => compose().ZOOMS.includes(l.effect) || l.source === 'auto' && l.imageId && Layout.usesImage(l.layout) && (!l.composed || l.composed === 'aprox' || ids.has(l.imageId))));
+  return project.sections.some(s => (s.layouts || []).some(l => compose().REPLACED.includes(l.effect) || (l.imageId && compose().CUTTING.includes(l.layout)) || l.source === 'auto' && l.imageId && Layout.usesImage(l.layout) && (!l.composed || l.composed === 'aprox' || ids.has(l.imageId))));
 }
 
 async function importImageFile(root, id, file) {

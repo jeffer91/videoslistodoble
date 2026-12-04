@@ -392,7 +392,7 @@ test('ritmo: nunca más de N s sin cambio, ninguna imagen repetida y siempre en 
   const used1 = new Set(s1.layouts.map(l => l.imageId).filter(Boolean)), used2 = new Set(s2.layouts.map(l => l.imageId).filter(Boolean));
   assert.deepEqual([...used1].filter(i => used2.has(i)), [], 'Ninguna imagen se repite entre secciones');
   assert.ok(used2.has('i5') && used2.has('i6'), 'Usa sus fotos y las etiquetadas con lo que se dice: ' + [...used2]);
-  assert.ok(s1.layouts.some(l => l.effect === 'profundidad' || l.effect === 'destacado'), 'El jugador mencionado lleva profundidad o destacado');
+  assert.ok(s1.layouts.some(l => l.effect === 'destacado'), 'El jugador mencionado lleva «jugador destacado»');
   assert.ok(s1.layouts.some(l => l.effect === 'lapiz' || l.effect === 'pintura'), 'Una imagen dibujada por sección');
   assert.ok(s2.layouts.some(l => l.punch > 1), 'Sin imágenes suficientes, zoom a la cara en vez de repetir');
   // Lo hecho a mano se respeta.

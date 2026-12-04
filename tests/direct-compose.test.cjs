@@ -99,7 +99,7 @@ test('en el proyecto: fotos nuevas con mapa, bloques automáticos compuestos y f
       { start: 10, end: 15, layout: 'D', imageId: a.id, source: 'manual' }] } });
     const lay = project.sections.find(x => x.id === s.id).layouts;
     assert.ok(lay[0].composed === true && lay[1].composed === true && lay[0].layout !== lay[1].layout, lay.map(l => l.layout).join(','));
-    assert.equal(lay[2].layout, 'D', 'Lo manual se queda');
+    assert.ok(!['B', 'C', 'D'].includes(lay[2].layout) && lay[2].source === 'manual', 'La antigua «Solo imagen» recortaba: pasa a una que la muestra entera, sigue siendo tuya');
     // Foto «antigua» sin mapa: al abrir se analiza y se recompone.
     const j2 = JSON.parse(fs.readFileSync(file, 'utf8'));
     delete j2.images.find(i => i.id === b.id).focus;

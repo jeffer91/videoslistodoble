@@ -36,7 +36,7 @@ test('catálogo: 11 composiciones por formato, dentro del cuadro, y rotación si
       for (let i = 0; i < 30; i++) {
         const id = formats.choose(f, { hasPhoto: true, solo: false, family, ratio }, hist, family + i);
         const spec = formats.CATALOG[f][id].build(w, h);
-        assert.ok(formats.cropLoss(spec.photo, ratio) <= 0.5, f + ' ' + id + ' recorta demasiado una foto ' + family);
+        assert.ok(formats.photoFits(spec, ratio, w, h), f + ' ' + id + ': la foto ' + family + ' entera se ve pequeña o tapada');
         assert.ok(spec.presenter, f + ' ' + id + ' sin presentador');
         hist.push(id);
       }

@@ -19,6 +19,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const Layout = require('../renderer/direct-layout.js');
+const compose = require('./direct-compose.cjs');
 const directStore = require('./direct-store.cjs');
 const graphics = require('./direct-graphics.cjs');
 const captions = require('./direct-captions.cjs');
@@ -85,7 +86,29 @@ function cropLoss(box, ratio) {
   return 1 - Math.min(r / ratio, ratio / r);
 }
 
-function choose(format, { hasPhoto, solo, family, ratio = null }, history, key, override = null) {
+/**
+ * La foto entera (sin recortar) en su hueco: que se vea grande y sin el presentador encima de lo importante.
+ * Con el mapa de la foto (texto, caras) se mira qué tapa de verdad; sin mapa, que apenas se toquen.
+ * `loose`: más permisivo, solo para no repetir la misma composición dos bloques seguidos.
+ */
+function photoFits(spec, ratio, w, h, focus = null, loose = false, crop = null) {
+  if (!spec.photo) return false;
+  const box = ratio ? fitInside(spec.photo, ratio) : spec.photo;
+  if ((box.w * box.h) / (w * h) < 0.12) return false;
+  const p = spec.presenter;
+  if (!p || spec.order === 'presenter') return true;
+  const ox = Math.max(0, Math.min(p.x + p.w, box.x + box.w) - Math.max(p.x, box.x));
+  const oy = Math.max(0, Math.min(p.y + p.h, box.y + box.h) - Math.max(p.y, box.y));
+  if (!ox || !oy) return true;
+  const map = compose.parseFocus(focus);
+  if (map) {
+    const cov = compose.covered({ presenter: p, image: box }, map, Layout.cropOf(crop));
+    return cov.frac < (loose ? 0.08 : 0.03) && cov.peak < (loose ? 0.7 : 0.45);
+  }
+  return (ox * oy) / (box.w * box.h) < (loose ? 0.12 : 0.04);
+}
+
+function choose(format, { hasPhoto, solo, family, ratio = null, focus = null, crop = null }, history, key, override = null) {
   const cat = CATALOG[format];
   if (override && cat[override] && (hasPhoto || cat[override].kind === 'yo')) return override;
   const { w, h } = FORMATS[format];
@@ -95,9 +118,15 @@ function choose(format, { hasPhoto, solo, family, ratio = null }, history, key, 
     const spec = c.build(w, h);
     // Si en YouTube sales con la foto, aquí también sales (nada de «solo foto»).
     if (!solo && !spec.presenter) return false;
-    // La foto debe verse: nada de composiciones que recorten más de la mitad.
-    return cropLoss(spec.photo, ratio) <= 0.5;
+    // La foto se ve siempre entera: que no quede diminuta ni con el presentador encima de lo importante.
+    return photoFits(spec, ratio, w, h, focus, false, crop);
   });
+  // Si así solo queda la misma de antes, se admiten las que tapan muy poco (para que cambie cada bloque).
+  if (hasPhoto && pool.filter(([id]) => id !== history.at(-1)).length === 0) {
+    const loose = Object.entries(cat).filter(([id, c]) => c.kind !== 'yo' && !(solo && c.kind !== 'foto') && id !== history.at(-1) &&
+      (solo || c.build(w, h).presenter) && photoFits(c.build(w, h), ratio, w, h, focus, true, crop));
+    pool = [...pool, ...loose];
+  }
   if (!pool.length) pool = Object.entries(cat).filter(([, c]) => hasPhoto ? c.kind !== 'yo' && c.build(w, h).photo?.fit === 'contain' : c.kind === 'yo');
   const recent = history.slice(-2);
   const fresh = pool.filter(([id]) => !recent.includes(id));
@@ -141,7 +170,7 @@ function slots(project, section, format, history = [], overrides = {}) {
       const ratio = image ? Layout.cropRatio(image.width, image.height, c.part.crop || image.crop) : null;
       const hasPhoto = Boolean(image && ratio);
       const box = hasPhoto ? Layout.boxes(c.part, true, ratio) : null;
-      const intent = { hasPhoto, solo: Boolean(hasPhoto && !box?.presenter), family: hasPhoto ? Layout.familyOf(ratio) : null, ratio };
+      const intent = { hasPhoto, solo: Boolean(hasPhoto && !box?.presenter), family: hasPhoto ? Layout.familyOf(ratio) : null, ratio, focus: image?.focus || null, crop: image ? (c.part.crop || image.crop || null) : null };
       const comp = choose(format, intent, history, c.key, overrides[c.key]);
       history.push(comp);
       decided.set(c.key, { comp, intent, imageId: hasPhoto ? image.id : null, manual: Boolean(overrides[c.key] && overrides[c.key] === comp) });
@@ -225,7 +254,9 @@ async function renderChunk(ctx, section, chunk, output, { ctas = [], fun = [] } 
   };
   // Fondo.
   let last;
-  if (spec.bg === 'photo' && visual) graph.push(still(visual.still, 'scale=' + W + ':' + H + ':force_original_aspect_ratio=increase,crop=' + W + ':' + H + ',boxblur=30:2,eq=brightness=-0.2:saturation=1.1') + '[base]');
+  // Si la foto entera no llena su hueco, detrás va la misma foto difuminada (nada de franjas negras).
+  const gaps = visual && spec.photo && !spec.bg && (() => { const b = fitInside(spec.photo, visual.ratio); return b.w < spec.photo.w - 4 || b.h < spec.photo.h - 4; })();
+  if ((spec.bg === 'photo' || gaps) && visual) graph.push(still(visual.still, 'scale=' + W + ':' + H + ':force_original_aspect_ratio=increase,crop=' + W + ':' + H + ',boxblur=30:2,eq=brightness=-0.2:saturation=1.1') + '[base]');
   else if (spec.bg === 'stadium' || !spec.presenter || spec.presenter.w < W || spec.presenter.h < H) {
     const bg = await graphics.background(root, project.settings.background.style || 'estadio');
     graph.push(still(bg, 'scale=' + W + ':' + H + ':force_original_aspect_ratio=increase,crop=' + W + ':' + H + (spec.bg === 'stadium' ? '' : ',boxblur=18:2,eq=brightness=-0.15')) + '[base]');
@@ -235,7 +266,8 @@ async function renderChunk(ctx, section, chunk, output, { ctas = [], fun = [] } 
   const layerPhoto = async () => {
     const p = spec.photo;
     if (!p || !visual) return;
-    const box = p.fit === 'contain' ? fitInside(p, visual.ratio) : { x: Math.round(p.x), y: Math.round(p.y), w: even(p.w), h: even(p.h) };
+    // Siempre entera: la foto se ajusta dentro de su hueco, nunca se recorta para llenarlo.
+    const box = fitInside(p, visual.ratio);
     const span = Math.max(0.1, (chunk.part.end ?? chunk.srcStart + length) - (chunk.part.start ?? chunk.srcStart));
     const p0 = Math.min(1, Math.max(0, (chunk.srcStart - (chunk.part.start ?? chunk.srcStart)) / span)), p1 = Math.min(1, p0 + length / span);
     let src, gentle = null;
@@ -455,4 +487,4 @@ async function still(root, id, format, key, media = require('./media.cjs')) {
   } finally { fs.rmSync(temp, { recursive: true, force: true }); }
 }
 
-module.exports = { FORMATS, CATALOG, SLOT, choose, cropLoss, slots, plan, options, exportFormats, sourceExport, setOverride, still, fitInside, reframe };
+module.exports = { FORMATS, CATALOG, SLOT, choose, cropLoss, photoFits, slots, plan, options, exportFormats, sourceExport, setOverride, still, fitInside, reframe };

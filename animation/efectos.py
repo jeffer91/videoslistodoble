@@ -52,10 +52,28 @@ def fit(image, w, h):
     return r[y0:y0 + h, x0:x0 + w]
 
 
+# Videos largos: la foto se ve siempre entera (los efectos animan lo de encima, nunca la agrandan).
+WHOLE = {"on": False}
+
+
 def zoom(image, z, cx=0.5, cy=0.5):
+    if WHOLE["on"]:
+        return image.copy()
     h, w = image.shape[:2]
     m = cv2.getRotationMatrix2D((cx * w, cy * h), 0, z)
     return cv2.warpAffine(image, m, (w, h), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REFLECT101)
+
+
+def fit_whole(image, w, h):
+    """La foto entera dentro de w×h (sin recortar); el hueco se rellena con la misma foto difuminada."""
+    ih, iw = image.shape[:2]
+    s = min(w / iw, h / ih)
+    r = cv2.resize(image, (max(1, round(iw * s)), max(1, round(ih * s))), interpolation=cv2.INTER_AREA if s < 1 else cv2.INTER_CUBIC)
+    back = cv2.GaussianBlur(fit(image, w, h), (0, 0), max(3, w / 40))
+    back = cv2.addWeighted(back, 0.6, np.zeros_like(back), 0.4, 0)
+    y0, x0 = (h - r.shape[0]) // 2, (w - r.shape[1]) // 2
+    back[y0:y0 + r.shape[0], x0:x0 + r.shape[1]] = r
+    return back
 
 
 def over(dst, src, alpha):
@@ -391,7 +409,7 @@ def fx_polaroid(c, t, seconds):
     pw, ph = side * 0.86, side * 0.86
     fw, fh = pw + 0.08 * side, ph + 0.26 * side
     dev = ease(span(t, 0.22, 0.85))
-    photo = fit(c["photo"], int(pw), int(ph))
+    photo = (fit_whole if WHOLE["on"] else fit)(c["photo"], int(pw), int(ph))
     hsv = cv2.cvtColor(photo, cv2.COLOR_BGR2HSV).astype(np.float32)
     hsv[..., 1] *= 0.2 + 0.8 * dev
     hsv[..., 2] *= 0.08 + 0.92 * dev
@@ -425,7 +443,7 @@ def prep_cromo(c):
     yy = np.linspace(0, 1, ch)[:, None, None]
     card[:] = (np.array([40, 160, 215]) * (1 - yy) + np.array([20, 110, 170]) * yy).astype(np.uint8)  # dorado
     m = int(0.045 * cw)
-    inner = fit(c["photo"], cw - 2 * m, int(ch * 0.78) - m)
+    inner = (fit_whole if WHOLE["on"] else fit)(c["photo"], cw - 2 * m, int(ch * 0.78) - m)
     card[m:m + inner.shape[0], m:m + inner.shape[1]] = inner
     band = (m + inner.shape[0] + m // 2, ch - m)
     cv2.rectangle(card, (m, band[0]), (cw - m, band[1]), (30, 40, 25), -1)

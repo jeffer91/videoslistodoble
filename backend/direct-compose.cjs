@@ -14,6 +14,7 @@ const L = require('../renderer/direct-layout.js');
 
 const GRID = 20;
 const DIGITS = '0123456789abcdefghijklmnopqrstuvwxyz';
+const CUTTING = ['B', 'C', 'D'];
 const SMALL = ['S2', 'H1', 'V3']; // presentador pequeño en una esquina: se prueba cada esquina
 const CORNERS = ['br', 'bl', 'tr', 'tl'];
 
@@ -154,7 +155,8 @@ function composeList(images, layouts) {
     const image = l.imageId && L.usesImage(l.layout) ? byId.get(l.imageId) : null;
     if (!image) return l;
     let next = l;
-    const pending = l.source === 'auto' && (!l.composed || (l.composed === 'aprox' && parseFocus(image.focus)));
+    // Las composiciones antiguas (B, C, D) recortaban la foto para llenar su hueco: se cambian siempre, también si eran a mano.
+    const pending = CUTTING.includes(l.layout) || (l.source === 'auto' && (!l.composed || (l.composed === 'aprox' && parseFocus(image.focus))));
     if (pending) {
       const pick = choose(image, l, recent, uses);
       if (pick) {
@@ -178,13 +180,15 @@ function composeList(images, layouts) {
  * Se cambian por los suaves, que la dejan entera, alternándolos para que no se repitan seguidos.
  */
 const ZOOMS = ['in', 'out', 'pan', 'pan-r'];
+// Los que se cambian por uno suave: los de zoom y «profundidad 2.5D» (sin acercar ya no se movía).
+const REPLACED = [...ZOOMS, 'profundidad'];
 const GENTLE = ['aparecer', 'deslizar', 'brillo'];
 function gentleEffects(layouts) {
   let changed = false, prev = null, k = 0;
   const out = [...layouts].sort((a, b) => a.start - b.start).map(l => {
     if (!l.imageId || !L.usesImage(l.layout)) return l;
     let effect = l.effect;
-    if (ZOOMS.includes(effect) || !effect) {
+    if (REPLACED.includes(effect) || !effect) {
       effect = GENTLE[k++ % GENTLE.length];
       if (effect === prev) effect = GENTLE[k++ % GENTLE.length];
       changed = true;
@@ -195,4 +199,4 @@ function gentleEffects(layouts) {
   return { layouts: out, changed };
 }
 
-module.exports = { ZOOMS, GENTLE, gentleEffects, focusMap, parseFocus, choose, composeList, covered, GRID, CANDIDATES };
+module.exports = { CUTTING, ZOOMS, REPLACED, GENTLE, gentleEffects, focusMap, parseFocus, choose, composeList, covered, GRID, CANDIDATES };

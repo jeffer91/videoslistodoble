@@ -318,10 +318,10 @@ details.dl-panel video,.dl-export video{width:100%;border-radius:12px;background
 .fx-out{animation-name:fx-out}@keyframes fx-out{from{transform:scale(calc(1 + var(--z,.16)))}to{transform:scale(1)}}
 .fx-pan{animation-name:fx-pan}@keyframes fx-pan{from{transform:scale(1.14) translateX(-5%)}to{transform:scale(1.14) translateX(5%)}}
 .fx-panr{animation-name:fx-panr}@keyframes fx-panr{from{transform:scale(1.14) translateX(5%)}to{transform:scale(1.14) translateX(-5%)}}
-.fx-lapiz{animation-name:fx-lapiz}@keyframes fx-lapiz{0%{filter:grayscale(1) contrast(2.2) brightness(1.4);transform:scale(1)}55%{filter:grayscale(.6) contrast(1.4) brightness(1.1)}100%{filter:none;transform:scale(1.06)}}
-.fx-pintura{animation-name:fx-pintura}@keyframes fx-pintura{0%{filter:saturate(2.2) blur(6px) contrast(1.3);transform:scale(1.02)}60%{filter:saturate(1.4) blur(1px)}100%{filter:none;transform:scale(1.08)}}
-.fx-destacado{animation-name:fx-destacado}@keyframes fx-destacado{from{transform:scale(1);filter:brightness(.8)}to{transform:scale(1.14);filter:brightness(1.1) contrast(1.1)}}
-.fx-impacto{animation-name:fx-impacto}@keyframes fx-impacto{0%{transform:scale(1.3);filter:brightness(1.8)}12%{transform:scale(1);filter:none}100%{transform:scale(1.05)}}
+.fx-lapiz{animation-name:fx-lapiz}@keyframes fx-lapiz{0%{filter:grayscale(1) contrast(2.2) brightness(1.4);transform:scale(1)}55%{filter:grayscale(.6) contrast(1.4) brightness(1.1)}100%{filter:none}}
+.fx-pintura{animation-name:fx-pintura}@keyframes fx-pintura{0%{filter:saturate(2.2) blur(6px) contrast(1.3);}60%{filter:saturate(1.4) blur(1px)}100%{filter:none}}
+.fx-destacado{animation-name:fx-destacado}@keyframes fx-destacado{from{filter:brightness(.8)}to{filter:brightness(1.1) contrast(1.1)}}
+.fx-impacto{animation-name:fx-impacto}@keyframes fx-impacto{0%{filter:brightness(1.8)}12%{filter:none}100%{filter:none}}
 #rv-wave .wave-editor{margin-top:8px}
 .wave-edit-range.rv-cut-on{background:rgba(207,71,83,.38);cursor:pointer}
 .wave-edit-range.rv-cut-off{background:repeating-linear-gradient(45deg,rgba(150,160,155,.22) 0 6px,transparent 6px 12px);cursor:pointer}

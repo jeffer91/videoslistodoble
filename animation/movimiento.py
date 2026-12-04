@@ -43,6 +43,9 @@ def camera(image, size, zoom, cx, cy, angle=0.0, dx=0.0, dy=0.0, border=cv2.BORD
     """Vista de la imagen con zoom centrado en (cx, cy) (0-1), giro en grados y desplazamiento relativo."""
     w, h = size
     ih, iw = image.shape[:2]
+    # Videos largos: la foto se ve siempre entera, sin acercar, girar ni desplazar (eso cortaba lo importante).
+    if efectos.WHOLE["on"]:
+        zoom, angle, dx, dy, cx, cy = 1.0, 0.0, 0.0, 0.0, 0.5, 0.5
     base = max(w / iw, h / ih)
     s = base * zoom
     # El centro de la vista no puede salir de la foto: limita el encuadre a lo visible.
@@ -206,6 +209,7 @@ def render(source, destination, style, seconds, ffmpeg, options):
     image = cv2.imread(str(source), cv2.IMREAD_COLOR)
     if image is None:
         raise ValueError("No se pudo leer la foto")
+    efectos.WHOLE["on"] = bool(options.get("whole"))
     focus = options.get("focus") or [0.5, 0.5]
     size = output_size(image)
     layers = None
@@ -213,8 +217,8 @@ def render(source, destination, style, seconds, ffmpeg, options):
         model = options.get("model")
         mask = subject_mask(image, model, focus) if model and Path(model).is_file() else None
         if mask is None:
-            print("AVISO: no se distinguió un protagonista; se usa un acercamiento suave.", file=sys.stderr)
-            style = "in"
+            print("AVISO: no se distinguió un protagonista; se usa un movimiento suave.", file=sys.stderr)
+            style = "still" if options.get("whole") else "in"
         else:
             layers = (image, clean_plate(image, mask), mask, subject_center(mask))
     fx = None

@@ -14,7 +14,7 @@ const Layout = require('../renderer/direct-layout.js');
 const auto = require('./direct-auto.cjs');
 
 const SIMPLE = ['aparecer', 'deslizar', 'brillo']; // efectos suaves: la foto siempre entera
-const ANIMATED = new Set(['lapiz', 'pintura', 'profundidad', 'destacado', 'impacto']);
+const ANIMATED = new Set(['lapiz', 'pintura', 'destacado', 'impacto']); // «profundidad» agrandaba la foto: ya no se usa
 const IMAGE_LAYOUTS = new Set(require('../renderer/direct-layout.js').IMAGE_LAYOUTS);
 const PUNCH = 1.28;
 
@@ -55,8 +55,9 @@ function poolFor(project, section) {
 
 /** Elige el movimiento de una imagen sin repetir el anterior. */
 function chooseEffect({ image, reason, previous, state, emotive, firstSeen }) {
-  if (isStat(image)) return 'in';
-  if (firstSeen && /^Menciona/.test(reason || '') && !emotive) return state.players++ % 2 ? 'destacado' : 'profundidad';
+  const other = e => e !== previous ? e : SIMPLE.find(x => x !== previous);
+  if (isStat(image)) return other('aparecer');
+  if (firstSeen && /^Menciona/.test(reason || '') && !emotive) return other(state.players++ % 2 ? 'brillo' : 'destacado');
   // Lápiz o pintura una vez por sección: llamativos, mejor con moderación.
   if (!state.drawn) { state.drawn = true; return emotive || state.sectionIndex % 2 ? 'pintura' : 'lapiz'; }
   const options = SIMPLE.filter(e => e !== previous);

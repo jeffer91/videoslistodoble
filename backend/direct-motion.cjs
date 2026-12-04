@@ -7,7 +7,7 @@ const Layout = require('../renderer/direct-layout.js');
  * motor de animación de los Shorts (Python + OpenCV, empaquetado en el
  * instalador). Cada clip se guarda en caché por imagen, efecto y duración, así
  * que solo se genera una vez y la vista previa y la exportación final lo comparten.
- * Si el motor no está disponible, la imagen usa un acercamiento suave (nunca queda quieta).
+ * La foto se ve siempre entera: los efectos animan lo de encima, nunca la agrandan ni la recortan.
  */
 const fs = require('node:fs');
 const path = require('node:path');
@@ -29,7 +29,7 @@ const SUBJECT = new Set(['profundidad', 'destacado', 'pegatina', 'foco', 'marcad
 const optionsOf = layout => layout?.effect === 'duotono' ? { duo1: layout.duo1 || '#0a1c5a', duo2: layout.duo2 || '#f5c83c' }
   : layout?.effect === 'anime' ? { emotion: EMOTIONS.includes(layout.emotion) ? layout.emotion : 'sorpresa' }
   : layout?.effect === 'habla' && layout.voice ? { voice: String(layout.voice) } : {};
-const VERSION = 2; // 2: lápiz realista y lápices de colores
+const VERSION = 3; // 2: lápiz realista y lápices de colores · 3: la foto siempre entera (sin acercar ni recortar)
 const cacheDir = root => path.join(root, 'Recursos', 'Directos', 'Animadas');
 
 /** Duración del clip en décimas (se reutiliza para tramos parecidos). */
@@ -78,7 +78,7 @@ function animate(root, file, effect, seconds, runtime, { signal, media = require
           model = await require('./verified-download.cjs').ensure(path.join(root, 'Recursos', 'Modelos', 'u2net.onnx'), SUBJECT, signal).catch(() => null);
           if (process.env.RECORDS_SUBJECT_MODEL !== undefined) model = process.env.RECORDS_SUBJECT_MODEL || null;
         }
-        await media.command(engine.exe, [...engine.args, source, clip, effect, seconds2, media.toolPath('ffmpeg'), JSON.stringify({ focus: [0.5, 0.42], glow: false, model, ...opts })], signal);
+        await media.command(engine.exe, [...engine.args, source, clip, effect, seconds2, media.toolPath('ffmpeg'), JSON.stringify({ focus: [0.5, 0.42], glow: false, model, whole: true, ...opts })], signal);
       }
       fs.mkdirSync(cacheDir(root), { recursive: true });
       fs.renameSync(clip, out);
