@@ -979,7 +979,7 @@ function clearImages(root, { id }) {
   const preserved = new Set(project.images.flatMap(x=>[x.file,x.clip]));
   const errors=[];
   for (const file of new Set(removed.map(x=>x.file))) {
-    if (!file || preserved.has(file) || !/^Imagenes\\/[^/]+\\.jpg$/i.test(file)) continue;
+    if (!file || preserved.has(file) || !/^Imagenes\/[^/]+\.jpg$/i.test(file)) continue;
     try { fs.rmSync(resolveFile(root,id,file),{force:true}); } catch(e) { errors.push(file+': '+e.message); }
   }
   return {project,removed:removed.length,errors};
