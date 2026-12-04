@@ -1658,6 +1658,14 @@
     // Durante «Editar automáticamente» todo el avance va a la barra de la edición sencilla.
     if ((detail.kind === 'edit' || detail.kind === 'preview' || detail.kind === 'auto' || detail.kind === 'images') && window.DirectReview?.progress(detail)) return;
     if (detail.kind === 'images-bg' || detail.kind === 'whisper') return;
+    if (detail.kind === 'compose') {
+      // Composiciones por foto listas: se actualizan las fotos y los bloques automáticos (lo manual no cambia).
+      if (!S.project || S.project.id !== detail.id || !detail.project) return;
+      S.project.images = detail.project.images;
+      for (const s of S.project.sections) { const f = detail.project.sections.find(x => x.id === s.id); if (f) s.layouts = f.layouts; }
+      if (!Recorder.busy() && !S.exportBusy) { render(); if (window.DirectWave?.refresh) window.DirectWave.refresh(); }
+      return;
+    }
     if (detail.kind === 'meme-pack') { window.DirectReview?.packProgress?.(detail); return; }
     if (detail.kind === 'images') {
       // Foto elegida desde la ventana de Google: se actualiza el editor al momento.

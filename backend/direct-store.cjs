@@ -11,6 +11,7 @@ const { randomUUID } = require('node:crypto');
 const store = require('./store.cjs');
 const scripts = require('./direct-script.cjs');
 const Layout = require('../renderer/direct-layout.js');
+const compose = () => require('./direct-compose.cjs');
 
 const DIR = 'Directos';
 const LAYOUTS = ['A', 'B', 'C', 'D', 'E', 'S1', 'S2', 'S3', 'H1', 'H2', 'H3', 'V1', 'V2', 'V3'];
@@ -330,7 +331,8 @@ function normalizeLayouts(list, duration) {
     effect: pick(item.effect, EFFECTS, 'in'), punch: clamp(item.punch, 1, 1.5, 1),
     crop: cleanCrop(item.crop), intensity: pick(item.intensity, INTENSITIES, 'normal'), ...(store.safeId(item.autoId) ? { autoId: item.autoId } : {}),
     ...(HEX(item.duo1) ? { duo1: HEX(item.duo1) } : {}), ...(HEX(item.duo2) ? { duo2: HEX(item.duo2) } : {}), ...(item.mute === true ? { mute: true } : {}), ...(item.rhythm === true ? { rhythm: true } : {}),
-    ...(EMOTIONS.includes(item.emotion) ? { emotion: item.emotion } : {}), ...(/^[0-9]{1,1500}$/.test(String(item.voice || '')) ? { voice: String(item.voice) } : {})
+    ...(EMOTIONS.includes(item.emotion) ? { emotion: item.emotion } : {}), ...(/^[0-9]{1,1500}$/.test(String(item.voice || '')) ? { voice: String(item.voice) } : {}),
+    ...(item.composed === true || item.composed === 'aprox' ? { composed: item.composed } : {})
   })).filter(item => item.end - item.start >= FRAME * 15).sort((a, b) => a.start - b.start);
   for (let i = 1; i < items.length; i++) if (items[i].start < items[i - 1].end) items[i].start = items[i - 1].end;
   return items.filter(item => item.end - item.start >= FRAME * 15);
@@ -347,7 +349,11 @@ function updateSection(root, { id, sectionId, patch = {} }) {
   }
   if (patch.partTitle !== undefined && s.part) s.part.title = text(patch.partTitle, 140).trim();
   if (patch.text !== undefined) s.text = text(patch.text, 200000);
-  if (patch.layouts !== undefined) s.layouts = normalizeLayouts(patch.layouts, s.take?.duration);
+  if (patch.layouts !== undefined) {
+    s.layouts = normalizeLayouts(patch.layouts, s.take?.duration);
+    // Cada foto automática recibe su composición según su forma y lo que tiene (sin tapar texto ni caras).
+    s.layouts = compose().composeList(project.images, s.layouts).layouts;
+  }
   if (patch.imageIds !== undefined) s.imageIds = [...new Set((patch.imageIds || []).filter(x => project.images.some(i => i.id === x)))];
   if (patch.transition) {
     const t = { ...s.transition, ...patch.transition };
@@ -846,13 +852,43 @@ async function saveImage(root, id, input, { name, source, tags } = {}) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const info = await sharp(input, { limitInputPixels: 120e6 }).rotate().resize({ width: 3840, height: 3840, fit: 'inside', withoutEnlargement: true })
     .flatten({ background: '#000000' }).jpeg({ quality: 92, progressive: false, mozjpeg: false, chromaSubsampling: '4:2:0' }).toFile(file); // JPEG básico: FFmpeg no decodifica algunos JPEG progresivos de mozjpeg
+  // Dónde está lo importante de la foto (texto, caras): el presentador nunca se pondrá encima.
+  const focus = await compose().focusMap(file).catch(() => null);
   const latest = read(root, id);
   const image = { id: imageId, file: relative, name: text(name || 'Imagen', 160), width: info.width, height: info.height, addedAt: now(),
-    source: source || { provider: 'propia', license: 'Imagen propia del usuario', attribution: '' } };
+    source: source || { provider: 'propia', license: 'Imagen propia del usuario', attribution: '' }, ...(focus ? { focus } : {}) };
   if (Array.isArray(tags) && tags.length) image.tags = tags.map(t => text(t, 40)).filter(Boolean).slice(0, 12);
   latest.images.push(image);
   write(root, latest);
   return { image, project: latest, wasEmpty: !project.images.length };
+}
+
+/**
+ * Fotos de antes (sin mapa de lo importante): se calcula su mapa y se recomponen
+ * los bloques automáticos. Lo elegido a mano no cambia. Devuelve cuántas fotos se analizaron.
+ */
+async function refreshFocus(root, id, signal) {
+  const missing = read(root, id).images.filter(i => !i.focus && /\.(jpe?g|png|webp)$/i.test(i.file || ''));
+  const maps = {};
+  for (const image of missing) {
+    if (signal?.aborted) break;
+    try { maps[image.id] = await compose().focusMap(resolveFile(root, id, image.file)); } catch { /* imagen ilegible */ }
+  }
+  const project = read(root, id);
+  for (const image of project.images) if (maps[image.id]) image.focus = maps[image.id];
+  let changed = Object.keys(maps).length > 0;
+  for (const s of project.sections) {
+    const r = compose().composeList(project.images, s.layouts || []);
+    if (r.changed) { s.layouts = r.layouts; changed = true; }
+  }
+  if (changed) write(root, project);
+  return { analyzed: Object.keys(maps).length, project };
+}
+
+/** ¿Hay fotos sin mapa o bloques automáticos sin componer? */
+function needsFocus(project) {
+  const ids = new Set(project.images.filter(i => !i.focus && /\.(jpe?g|png|webp)$/i.test(i.file || '')).map(i => i.id));
+  return project.sections.some(s => (s.layouts || []).some(l => l.source === 'auto' && l.imageId && Layout.usesImage(l.layout) && (!l.composed || l.composed === 'aprox' || ids.has(l.imageId))));
 }
 
 async function importImageFile(root, id, file) {
@@ -1141,7 +1177,7 @@ module.exports = {
   splitParts, sameGroup,
   setAutoImages, STEPS, setCutProposal, CUT_KINDS, setImageCrop, duplicateImage, importVideoSource, makeClip, VIDEO_EXT, CLIP_MAX, INTENSITIES, cleanCrop,
   DIR, LAYOUTS, BACKGROUNDS, MOODS, SOUNDS, SUB_STYLES, FRAME, frame,
-  projectDir, resolveFile, listProjects, createProject, getProject, renameProject, deleteProject, write, read,
+  refreshFocus, needsFocus, projectDir, resolveFile, listProjects, createProject, getProject, renameProject, deleteProject, write, read,
   importScript, updateSection, addSection, removeSection, moveSection, saveSettings, normalizeLayouts, normalizeWords, progress, summary,
   storageInfo, ensureSpace, beginTake, appendTake, pendingTakes, inspectTake, discardTake, commitTake, resumePoint, setNarration, joinTake, spliceFile, indexTake, snapToPause, SPLICE_FADE, prepareMaster, takeFile,
   saveImage, importImageFile, removeImage, clearImages, importAudioFile, removeAudio, exportBackup, importBackup

@@ -519,7 +519,7 @@ async function orchestrate(deps, { id, part, words, timeAt, plan, layouts, durat
       const pr = directStore.read(root, id), sec = pr.sections.find(x => x.id === part.id);
       if (!sec.imageIds.includes(saved.image.id)) { sec.imageIds.push(saved.image.id); directStore.write(root, pr); }
       outL.push({ kind: w.kind, start: at, end: at + len, layout, side: Math.random() < 0.5 ? 'left' : 'right', corner: 'br', scale: 1, imageId: saved.image.id, effect: w.kind === 'pegatina' || w.kind === 'marcador' ? 'impacto' : 'in',
-        intensity: 'normal', mute: true, source: 'auto', rhythm: true, reason: (w.why || w.kind) });
+        intensity: 'normal', mute: true, source: 'auto', rhythm: true, composed: true, reason: (w.why || w.kind) }); // tarjeta diseñada para su composición
       if (SOUND[w.kind]) outR.push({ kind: 'sonido', text: '', sound: SOUND[w.kind], start: at + 0.05, length: 1.2, source: 'auto', trigger: 'orquesta-' + w.kind });
     } catch {}
   }

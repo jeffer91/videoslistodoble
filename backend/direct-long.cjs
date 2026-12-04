@@ -69,6 +69,7 @@ function streamFile(file, request) {
 
 function install({ app, root, register, dialog, shell, clipboard, safeStorage, window, animation = null }) {
   const media = require('./media.cjs');
+  const focusJobs = new Set();
   const send = detail => { const win = window(); if (win && !win.isDestroyed()) win.webContents.send('direct:progress', detail); };
   const clients = require('./network-clients.cjs');
   const { createPublishing } = require('./publishing.cjs');
@@ -542,7 +543,17 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
   const handlers = {
     'list': () => ({ projects: directStore.listProjects(root), storage: directStore.storageInfo(root) }),
     'create': data => directStore.createProject(root, data),
-    'get': ({ id }) => directStore.read(root, id),
+    'get': ({ id }) => {
+      const project = directStore.read(root, id);
+      // Fotos de antes: se analiza en segundo plano dónde está lo importante y se recomponen los bloques automáticos.
+      if (directStore.needsFocus(project) && !focusJobs.has(id)) {
+        focusJobs.add(id);
+        directStore.refreshFocus(root, id)
+          .then(r => send({ kind: 'compose', id, project: r.project, analyzed: r.analyzed }))
+          .catch(() => {}).finally(() => focusJobs.delete(id));
+      }
+      return project;
+    },
     'rename': data => directStore.renameProject(root, data),
     'delete': data => directStore.deleteProject(root, data),
     'storage': () => directStore.storageInfo(root),
