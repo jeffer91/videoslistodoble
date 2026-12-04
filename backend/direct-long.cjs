@@ -41,6 +41,7 @@ const fun = require('./direct-fun.cjs');
 const imagePack = require('./direct-image-pack.cjs');
 const memePack = require('./direct-meme-pack.cjs');
 const memeSuggest = require('./direct-meme-suggest.cjs');
+const memeSplit = require('./direct-meme-split.cjs');
 
 const TYPES = { '.webm': 'video/webm', '.mp4': 'video/mp4', '.m4a': 'audio/mp4', '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.ogg': 'audio/ogg', '.flac': 'audio/flac', '.aac': 'audio/aac',
   '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.srt': 'text/plain; charset=utf-8', '.txt': 'text/plain; charset=utf-8' };
@@ -1156,6 +1157,30 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
       } finally { packJob = null; }
     },
     'clips.pack.cancel': () => { packJob?.abort(); return { canceled: Boolean(packJob) }; },
+    /** ✂ Video con muchos memes: detecta los cortes y devuelve los tramos para revisarlos. */
+    'memes.split.open': async ({ id }) => {
+      if (packJob) throw Error('Ya hay una importación de memes en marcha');
+      const [file] = await pick({ title: 'Elige el video con muchos memes', properties: ['openFile'],
+        filters: [{ name: 'Video', extensions: ['mp4', 'mov', 'm4v', 'webm', 'mkv', 'avi'] }] });
+      if (!file) return null;
+      packJob = new AbortController();
+      try {
+        return await memeSplit.analyze(file, { media, ai: editorAI, signal: packJob.signal, progress: ({ message, percent }) => send({ kind: 'meme-pack', id, message, percent }) });
+      } finally { packJob = null; }
+    },
+    'memes.split.preview': ({ jobId, start, end }) => memeSplit.preview(jobId, { start, end }, { media }),
+    /** Guarda los tramos marcados: se cortan y pasan por el análisis del pack (nombre, emoción, fondo verde). */
+    'memes.split.save': async ({ id, jobId, segments }) => {
+      if (packJob) throw Error('Ya hay una importación de memes en marcha');
+      packJob = new AbortController();
+      const signal = packJob.signal;
+      const progress = ({ message, percent }) => send({ kind: 'meme-pack', id, message, percent });
+      try {
+        const report = await memeSplit.save(jobId, segments, { media, signal, progress,
+          importPack: (files, prog) => memePack.importPack(files, { root, media, clips, ai: editorAI, whisper: intel.whisperConfig(root), signal, progress: prog }) });
+        return { ...report, items: clips.list(root) };
+      } finally { packJob = null; }
+    },
     /** ✨ Memes sugeridos según la emoción de cada frase (en una parte o en todo el video). Quedan sin activar. */
     'memes.suggest': ({ id, sectionId = null }) => {
       const project = directStore.read(root, id);

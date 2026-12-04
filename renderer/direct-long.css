@@ -636,3 +636,25 @@ details.dl-panel video,.dl-export video{width:100%;border-radius:12px;background
 .rv-item.rv-sug .rv-thumb img{width:100%;height:100%;object-fit:cover;border-radius:5px}
 .rv-item.rv-sug small{color:#ffd76a}
 .rv-item.rv-sug .rv-text{min-width:0}.rv-item.rv-sug .rv-text small{display:block;white-space:normal;overflow:visible;text-overflow:clip;line-height:1.3}
+
+/* ✂ Revisión de un video cortado en memes */
+.rv-mpack-btns{display:flex;flex-direction:column;gap:5px;flex:none}.rv-mpack-btns button{white-space:nowrap;padding:6px 11px;font-size:12.5px}
+.rv-split{position:fixed;inset:0;z-index:40;background:#000c;display:grid;place-items:center;padding:24px}
+.rv-split-box{width:min(1280px,100%);max-height:100%;display:flex;flex-direction:column;background:#0f1a14;border:1px solid #2f4d3a;border-radius:16px;overflow:hidden}
+.rv-split-box header{display:flex;justify-content:space-between;align-items:flex-start;gap:14px;padding:16px 18px;border-bottom:1px solid #22382a}
+.rv-split-box h2{margin:0 0 4px;font-size:17px}.rv-split-box header small{color:#9fc4ae;line-height:1.4}
+.rv-split-box header .row{flex:none}
+.rv-split-status{margin:0;padding:8px 18px;color:#ffd76a;font-size:12.5px;border-bottom:1px solid #22382a}
+.rv-sgrid{overflow:auto;padding:14px 18px;display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:12px}
+.rv-scard{display:grid;gap:6px;padding:8px;border-radius:11px;border:1px solid #22382a;background:#0b140f;opacity:.55;transition:opacity .15s,border-color .15s}
+.rv-scard.on{opacity:1;border-color:#31c870}
+.rv-sthumb{position:relative;padding:0;aspect-ratio:16/9;border-radius:8px;overflow:hidden;background:#000;display:grid;place-items:center}
+.rv-sthumb img,.rv-sthumb video{width:100%;height:100%;object-fit:contain}
+.rv-sthumb b{position:absolute;right:6px;bottom:6px;font-size:11px;background:#000a;border-radius:20px;padding:2px 7px}
+.rv-sthumb:has(video) b{display:none}
+.rv-smeta{display:flex;justify-content:space-between;align-items:center;gap:6px;font-size:12.5px}
+.rv-smeta label{display:flex;gap:6px;align-items:center;cursor:pointer;font-weight:650}
+.rv-snote{color:#ffd76a;font-size:11px}
+.rv-sadj{display:flex;align-items:center;gap:3px;font-size:11px;color:#8fb09c}
+.rv-sadj span{margin:0 2px 0 4px}.rv-sadj span:first-child{margin-left:0}
+.rv-sadj button{padding:1px 8px;font-size:12px;min-width:24px}

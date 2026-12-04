@@ -473,14 +473,36 @@
       Object.entries(counts).sort((a, b) => b[1] - a[1]).map(([e, c]) => btn('rv-mfilter', e + ' · ' + c, R.memeFilter === e ? '' : 'secondary', 'data-emo="' + esc(e) + '"')).join('') + '</div>' : '';
     const packBox = '<div class="rv-mpack"><div><strong>📦 Pack de memes</strong><small>ZIP, carpeta o videos: se renombran, se clasifican por emoción y se detecta el fondo verde.</small></div>' +
       (R.packing ? '<span id="rv-mpack-status" role="status">' + esc(R.packing) + '</span>' + btn('rv-mpack-stop', 'Detener', 'secondary')
-        : btn('rv-mpack', '📦 Importar pack', '', R.busy ? 'disabled' : '')) + '</div>';
+        : '<span class="rv-mpack-btns">' + btn('rv-mpack', '📦 Importar pack', '', R.busy ? 'disabled' : '') +
+          btn('rv-msplit', '✂ Cortar video de memes', 'secondary', (R.busy ? 'disabled ' : '') + 'title="Un video con muchos memes seguidos: se cortan en clips sueltos y los revisas antes de guardarlos"') + '</span>') + '</div>';
     // Los memes del proyecto que no salieron de la biblioteca (por ejemplo, de «Carpeta de memes»).
     const own = (project().memes || []).filter(m => !lib.some(x => String(m.origin || '').includes(x.id)));
     const card = (thumb, name, attrs) => '<button class="rv-meme" ' + attrs + ' title="Ponerlo donde está el video">' + (thumb ? '<img src="' + thumb + '" alt="">' : '<span>🎞</span>') + '<small>' + esc(name) + '</small><b>＋ Aquí</b></button>';
     return '<h4 class="rv-sub-h">😂 Memes</h4>' + packBox + chips +
       ((lib.length || own.length) ? '<div class="rv-memes">' + lib.map(x => card(x.thumb ? clipThumb(x) : '', (x.chroma ? '🟩 ' : '') + x.name, 'data-dl="rv-meme-lib" data-clip="' + x.id + '"' + (x.chroma ? ' data-chroma="1"' : ''))).join('') +
         own.map(m => card(m.kind === 'image' ? D().fileUrl(m.file) : '', m.name || 'Meme', 'data-dl="rv-meme-own" data-meme="' + esc(m.id) + '"')).join('') + '</div>' : '<p class="dl-note">Añade memes a tu biblioteca y aparecen aquí en todos tus videos.</p>') +
-      '<div class="rv-choice">' + btn('rv-clip-add', '＋ Añadir memes a la biblioteca', 'secondary', 'data-kind="meme"') + btn('rv-memes', '📁 Carpeta de memes', 'secondary') + '</div>';
+      '<div class="rv-choice">' + btn('rv-clip-add', '＋ Añadir memes a la biblioteca', 'secondary', 'data-kind="meme"') + btn('rv-memes', '📁 Carpeta de memes', 'secondary') + '</div>' + splitHtml();
+  }
+
+  /** ✂ Revisión de un video cortado en memes: marcar, ver y ajustar cada tramo antes de guardar. */
+  function splitHtml() {
+    const j = R.split;
+    if (!j) return '';
+    const kept = j.segments.filter(x => x.keep).length;
+    const dur = x => (x.end - x.start).toFixed(1).replace('.', ',') + ' s';
+    const card = x => '<div class="rv-scard' + (x.keep ? ' on' : '') + '">' +
+      '<button class="rv-sthumb" data-dl="rv-ssplit-play" data-i="' + x.i + '" title="Ver este tramo">' +
+        (R.splitPlay?.i === x.i && R.splitPlay.url ? '<video src="' + R.splitPlay.url + '" autoplay controls></video>' : (x.thumb ? '<img src="' + x.thumb + '" alt="">' : '<span>🎞</span>') + '<b>▶</b>') + '</button>' +
+      '<div class="rv-smeta"><label><input type="checkbox" data-dl="rv-ssplit-keep" data-i="' + x.i + '"' + (x.keep ? ' checked' : '') + '> Guardar</label><small>' + clock(x.start) + ' · ' + dur(x) + '</small></div>' +
+      (x.note ? '<small class="rv-snote">' + esc(x.note) + '</small>' : '') +
+      '<div class="rv-sadj"><span>Inicio</span>' + btn('rv-ssplit-adj', '−', 'secondary', 'data-i="' + x.i + '" data-edge="start" data-d="-0.25"') + btn('rv-ssplit-adj', '+', 'secondary', 'data-i="' + x.i + '" data-edge="start" data-d="0.25"') +
+        '<span>Final</span>' + btn('rv-ssplit-adj', '−', 'secondary', 'data-i="' + x.i + '" data-edge="end" data-d="-0.25"') + btn('rv-ssplit-adj', '+', 'secondary', 'data-i="' + x.i + '" data-edge="end" data-d="0.25"') + '</div></div>';
+    return '<div class="rv-split" role="dialog" aria-label="Revisar cortes"><div class="rv-split-box"><header><div><h2>✂ ' + esc(j.source) + '</h2>' +
+      '<small>' + j.segments.length + ' tramos encontrados · ' + kept + ' marcados. Desmarca lo que no sea meme (portadas, números, presentador) y ajusta los bordes si hace falta.</small></div>' +
+      '<div class="row">' + btn('rv-ssplit-all', kept === j.segments.length ? 'Desmarcar todos' : 'Marcar todos', 'secondary') + btn('rv-ssplit-cancel', 'Cancelar', 'secondary') +
+      btn('rv-ssplit-save', '💾 Guardar ' + kept + ' meme' + (kept === 1 ? '' : 's'), '', kept && !R.packing ? '' : 'disabled') + '</div></header>' +
+      (R.packing ? '<p class="rv-split-status" id="rv-mpack-status" role="status">' + esc(R.packing) + '</p>' : '') +
+      '<div class="rv-sgrid">' + j.segments.map(card).join('') + '</div></div></div>';
   }
 
   /** Cambia la distribución de un momento; si necesita imagen y no tiene, usa una de la sección sin usar. */
@@ -689,6 +711,47 @@
           api.toast(parts.join(' · '), !r.added);
           if (r.errors?.length) setTimeout(() => api.toast(r.errors.length + ' sin importar: ' + r.errors.slice(0, 2).join(' · '), true), 2500);
         }
+      } finally { R.packing = null; }
+      return api.render();
+    }
+    if (action === 'rv-msplit') {
+      R.packing = 'Elige el video…';
+      api.render();
+      try {
+        const r = await api.call('memes.split.open', { id: p.id });
+        if (r) { R.split = r; R.splitPlay = null; api.toast(r.segments.length + ' tramos encontrados: revísalos'); }
+      } finally { R.packing = null; }
+      return api.render();
+    }
+    if (action === 'rv-ssplit-keep') { const x = R.split?.segments[+target.dataset.i]; if (x) x.keep = target.checked; return api.render(); }
+    if (action === 'rv-ssplit-all') { const all = R.split.segments.every(x => x.keep); R.split.segments.forEach(x => { x.keep = !all; }); return api.render(); }
+    if (action === 'rv-ssplit-adj') {
+      const x = R.split?.segments[+target.dataset.i];
+      if (!x) return;
+      const d = Number(target.dataset.d), j = R.split;
+      if (target.dataset.edge === 'start') x.start = Math.max(0, Math.min(x.end - 0.6, Math.round((x.start + d) * 100) / 100));
+      else x.end = Math.min(j.duration, Math.max(x.start + 0.6, Math.round((x.end + d) * 100) / 100));
+      if (R.splitPlay?.i === x.i) R.splitPlay = null;
+      return api.render();
+    }
+    if (action === 'rv-ssplit-play') {
+      const x = R.split?.segments[+target.dataset.i];
+      if (!x || R.splitPlay?.i === x.i) return;
+      R.splitPlay = { i: x.i, url: null };
+      target.classList.add('busy');
+      R.splitPlay.url = await api.call('memes.split.preview', { jobId: R.split.jobId, start: x.start, end: x.end });
+      return api.render();
+    }
+    if (action === 'rv-ssplit-cancel') { R.split = null; R.splitPlay = null; return api.render(); }
+    if (action === 'rv-ssplit-save') {
+      const chosen = R.split.segments.filter(x => x.keep).map(x => ({ start: x.start, end: x.end }));
+      R.packing = 'Guardando…';
+      api.render();
+      try {
+        const r = await api.call('memes.split.save', { id: p.id, jobId: R.split.jobId, segments: chosen });
+        R.clips = r.items;
+        R.split = null; R.splitPlay = null;
+        api.toast(r.added + ' memes nuevos en tu biblioteca' + (r.duplicates ? ' · ' + r.duplicates + ' repetidos' : '') + (r.chroma ? ' · ' + r.chroma + ' con fondo verde' : ''), !r.added);
       } finally { R.packing = null; }
       return api.render();
     }
