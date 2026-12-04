@@ -49,8 +49,11 @@ function packLayouts(project, section) {
   const byOrder = new Map(pool.map(x => [x.match.order, x.image]));
   const toSource = t => { let at = 0; for (const r of ranges) { const len = r.end-r.start; if (t <= at+len+1e-7) return r.start + Math.max(0, Math.min(len,t-at)); at+=len; } return ranges.at(-1).end; };
   const frames = Math.round(info.duration * 30);
-  // Reparte el último intervalo corto entre los demás para no perderlo al normalizar.
-  const boundaries = Array.from({length:info.count+1}, (_,i) => Math.round(frames*i/info.count)/30);
+  // Intervalos de cinco segundos; si sobra menos de medio segundo, redistribuye
+  // los intervalos para que el normalizador no descarte el último recurso.
+  const remainder = frames % 150;
+  const balance = remainder > 0 && remainder < 15;
+  const boundaries = Array.from({length:info.count+1}, (_,i) => (balance ? Math.round(frames*i/info.count) : Math.min(frames,i*150))/30);
   return boundaries.slice(0,-1).map((t,i) => {
     const image = byOrder.get(i+1);
     return { start: toSource(t), end: toSource(boundaries[i+1]), layout: image ? ['B','C','D'][i%3] : 'A', imageId: image?.id || null, source: 'auto', side: i%2 ? 'right' : 'left', effect: i%2 ? 'out' : 'in', punch: image ? 1 : i%2 ? 1.2 : 1, reason: image ? 'Paquete · imagen '+(i+1) : 'Falta imagen '+info.code+'_'+pad(i+1) };
@@ -73,10 +76,9 @@ function buildPrompt(project, { sectionId = null } = {}) {
     'Total de imágenes requeridas en este prompt: ' + plan.reduce((n,x)=>n+x.count,0) + '. Distribuye los temas en orden cronológico de narración, sin repetir imágenes.',
     '',
     'Para cada imagen indícame:',
-    '  1. Nombre de archivo EXACTO: CÓDIGO_NÚMERO_palabras-clave.jpg, por ejemplo P03_01_uruguay-campeon.jpg.',
-    '     · El número marca el orden dentro de la parte.',
-    '     · Las palabras clave (2 a 4, sin tildes, separadas por guiones) deben ser palabras que SE DICEN',
-    '       en la frase donde va la foto: la app coloca la imagen justo cuando se pronuncian.',
+    '  1. Nombre de archivo EXACTO: CÓDIGO_NÚMERO.jpg, por ejemplo P03_01.jpg. Usa la lista de nombres de cada parte.',
+    '     · El número marca el orden dentro de la parte. La app admite nombres antiguos como P03_01_uruguay-campeon.jpg, pero usa los nombres exactos solicitados.',
+    '     · Distribuye la narración en intervalos consecutivos de hasta 5 segundos y elige la imagen de cada intervalo según lo que se dice en él.',
     '  2. Qué debe mostrar (persona, club, año, partido o momento concreto).',
     '  3. Frase de la narración donde debe aparecer.',
     '  4. Término de búsqueda preciso para encontrarla (nombre + año + evento).',

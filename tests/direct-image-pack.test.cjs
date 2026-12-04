@@ -157,3 +157,31 @@ test('paquete respeta orden, cortes y duración máxima de cinco segundos', () =
   assert.equal(list.at(-1).end,13);
   section.imageIds=['a','c']; assert.deepEqual(pack.packLayouts(q,section).map(x=>x.imageId),['a',null,'c']);
 });
+
+
+test('eliminar fotos del proyecto conserva grabación, cortes, audio y clips', () => {
+  const ds=require('../backend/direct-store.cjs');
+  const store=require('../backend/store.cjs');
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'clear-pack-'));
+  try {
+    store.ensureRoot(root);
+    let p=ds.createProject(root,{title:'Prueba limpieza'});
+    p=ds.addSection(root,{id:p.id,title:'Historia',text:'Narración'});
+    const s=p.sections[0];
+    s.take={id:'take',duration:20,original:'Tomas/original.webm'};
+    s.cuts=[{start:1,end:2,enabled:true}];
+    p.images=[{id:'foto',file:'Imagenes/foto.jpg'},{id:'clip',kind:'video',file:'Imagenes/clip.jpg',clip:'Imagenes/clip.mp4'}];
+    p.audio=[{id:'musica',file:'Audio/musica.mp3'}];
+    s.imageIds=['foto','clip']; s.layouts=[{id:'l1',start:0,end:5,imageId:'foto',layout:'B'},{id:'l2',start:5,end:9,imageId:'clip',layout:'B'}];
+    s.transition.image='foto'; p.settings.background.imageId='foto'; p.settings.cta.endscreenImage='foto';
+    fs.writeFileSync(ds.resolveFile(root,p.id,'Imagenes/foto.jpg'),'foto');
+    fs.writeFileSync(ds.resolveFile(root,p.id,'Imagenes/clip.jpg'),'clip');
+    ds.write(root,p);
+    const r=ds.clearImages(root,{id:p.id});
+    assert.equal(r.removed,1); assert.deepEqual(r.project.images.map(x=>x.id),['clip']);
+    assert.deepEqual(r.project.sections[0].take,s.take); assert.deepEqual(r.project.sections[0].cuts,s.cuts);
+    assert.deepEqual(r.project.audio,p.audio); assert.deepEqual(r.project.sections[0].imageIds,['clip']);
+    assert.equal(r.project.sections[0].layouts.length,1); assert.equal(r.project.settings.cta.endscreenImage,'auto');
+    assert.ok(!fs.existsSync(ds.resolveFile(root,p.id,'Imagenes/foto.jpg'))); assert.ok(fs.existsSync(ds.resolveFile(root,p.id,'Imagenes/clip.jpg')));
+  } finally {fs.rmSync(root,{recursive:true,force:true});}
+});
