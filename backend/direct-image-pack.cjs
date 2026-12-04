@@ -91,7 +91,6 @@ function buildPrompt(project, { sectionId = null } = {}) {
     '    el momento, no la que tenga cierta forma. Indica la forma de cada una (H, C o V).',
     '  - La persona, el equipo y la época deben coincidir con lo que se narra; nunca otro equipo o persona parecida.',
     '  - Cada intervalo debe tener una imagen distinta y relevante. No omitas acontecimientos históricos; si la frase habla de Uruguay campeón, la foto es de Uruguay, no del rival.',
-    '  - Prioriza imágenes con licencia libre (Wikimedia Commons) e indica la fuente y la licencia.',
     '  - Si generas imágenes tú mismo, usa exactamente los mismos nombres de archivo.',
     '  - Al final, dame la lista completa de nombres agrupada por código para guardar los archivos',
     '    en una carpeta (o un ZIP) que luego subiré de una sola vez.',
