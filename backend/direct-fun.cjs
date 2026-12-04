@@ -66,7 +66,8 @@ function plan(project) {
   // Memes de tu carpeta: uno sí y uno no, cada uno una sola vez.
   const memes = [...(project.memes || [])].filter(m => !recorded.some(s => (s.reactions || []).some(r => r.source === 'manual' && r.memeId === m.id)));
   const result = {};
-  for (const s of recorded) result[s.id] = (s.reactions || []).filter(r => r.source === 'manual');
+  // Lo manual se respeta, y las sugerencias de memes (aceptar/descartar) también se conservan.
+  for (const s of recorded) result[s.id] = (s.reactions || []).filter(r => r.source === 'manual' || r.source === 'sugerido' || r.source === 'descartado');
   chosen.forEach((c, i) => {
     const meme = i % 2 === 1 ? memes.shift() : null;
     const item = meme

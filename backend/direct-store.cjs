@@ -91,12 +91,15 @@ const FUN_SOUNDS = ['ding', 'boing', 'rasguno', 'trombon', 'pop', 'tambor', 'imp
 function normalizeReactions(list, duration = Infinity, project = null) {
   if (!Array.isArray(list)) throw Error('Reacciones inválidas');
   const memes = new Set((project?.memes || []).map(m => m.id));
-  return list.slice(0, 60).map(r => ({
+  return list.slice(0, 80).map(r => ({
     id: store.safeId(r.id) ? r.id : uid(), kind: pick(r.kind, REACTION_KINDS, 'texto'),
     start: frame(Math.max(0, Math.min(Number(r.start) || 0, duration))), length: clamp(r.length, 0.6, 8, 2.2),
     text: text(r.text, 40).trim(), sound: pick(r.sound, FUN_SOUNDS, 'ninguno'), memeId: memes.has(r.memeId) ? r.memeId : null,
-    source: r.source === 'auto' ? 'auto' : 'manual', enabled: r.enabled !== false, trigger: text(r.trigger, 60)
-  })).filter(r => r.kind !== 'meme' || r.memeId).sort((a, b) => a.start - b.start);
+    // «sugerido»: meme propuesto que aún no sale en el video; «descartado»: no volver a proponerlo aquí.
+    source: ['auto', 'sugerido', 'descartado'].includes(r.source) ? r.source : 'manual',
+    enabled: ['sugerido', 'descartado'].includes(r.source) ? false : r.enabled !== false, trigger: text(r.trigger, 60),
+    clipId: /^[a-f0-9]{16}$/.test(String(r.clipId || '')) ? r.clipId : null
+  })).filter(r => r.kind !== 'meme' || r.memeId || (r.clipId && ['sugerido', 'descartado'].includes(r.source))).sort((a, b) => a.start - b.start);
 }
 
 // ── Subsecciones ─────────────────────────────────────────────────────────────

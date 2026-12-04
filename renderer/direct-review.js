@@ -159,7 +159,7 @@
     }
     if (R.step === 'diversion') {
       const zooms = recorded().flatMap(s => s.layouts.filter(l => l.layout === 'A' && l.punch > 1.01).map(l => ({ s, l })));
-      const fun = recorded().flatMap(s => (s.reactions || []).map(r => ({ s, r }))).sort((a, b) => (outAt(a.s, a.r.start) ?? 0) - (outAt(b.s, b.r.start) ?? 0));
+      const fun = recorded().flatMap(s => (s.reactions || []).filter(r => r.source !== 'sugerido' && r.source !== 'descartado').map(r => ({ s, r }))).sort((a, b) => (outAt(a.s, a.r.start) ?? 0) - (outAt(b.s, b.r.start) ?? 0));
       const memes = p.memes || [];
       const memeOf = id => memes.find(m => m.id === id);
       return '<h2>Diversión</h2><p class="rv-big"><strong>' + fun.length + '</strong> reacciones · ' + memes.length + ' memes en tu carpeta</p>' +
@@ -391,8 +391,21 @@
         '<div class="rv-search"><input id="rv-search-q" placeholder="Buscar en internet (licencia libre)" value="' + esc(R.search?.query || '') + '">' + btn('rv-search', '🔎', 'secondary') + '</div>' + search +
         (window.DirectWave ? window.DirectWave.trayHtml(c, S) : '');
     }
-    const fun = (c.reactions || []).slice().sort((x, y) => x.start - y.start);
-    return extrasTop(c) + '<h4 class="rv-sub-h">💥 Reacciones y memes</h4><p class="dl-note">«＋ Reacción aquí» la pone donde está el video.</p>' + list(fun.map(r => {
+    const fun = (c.reactions || []).filter(r => r.source !== 'descartado').slice().sort((x, y) => x.start - y.start);
+    const pending = fun.filter(r => r.source === 'sugerido');
+    const hasLib = (R.clips || []).some(x => x.kind === 'meme' && x.emotions?.length);
+    // ✨ Sugerencias: la app propone, tú aceptas o descartas (no salen en el video hasta aceptarlas).
+    const suggestBar = '<div class="rv-msug">' + btn('rv-msug-part', '✨ Sugerir memes aquí', hasLib ? '' : 'secondary', (hasLib && !R.busy ? '' : 'disabled ') + 'title="' + (hasLib ? 'Busca en tu biblioteca memes con la emoción de cada frase de esta parte' : 'Importa primero un pack de memes') + '"') +
+      btn('rv-msug-all', 'En todo el video', 'secondary', hasLib && !R.busy ? '' : 'disabled') + (pending.length > 1 ? btn('rv-msug-okall', '✓ Aceptar las ' + pending.length, 'secondary') : '') + '</div>';
+    const clipOf = id => (R.clips || []).find(x => x.id === id);
+    return extrasTop(c) + '<h4 class="rv-sub-h">💥 Reacciones y memes</h4><p class="dl-note">«＋ Reacción aquí» la pone donde está el video.</p>' + suggestBar + list(fun.map(r => {
+      if (r.source === 'sugerido') {
+        const clip = clipOf(r.clipId);
+        const ref = data(c, 'data-reaction="' + esc(r.id) + '"');
+        return '<li class="rv-item rv-sug"><button class="rv-time" data-dl="rv-seek-live" data-t="' + r.start.toFixed(2) + '">' + clock(r.start) + '</button><span class="rv-thumb">' +
+          (clip?.thumb ? '<img src="' + clipThumb(clip) + '" alt="">' : '✨') + '</span><span class="rv-text">' + esc(clip?.name || 'Meme sugerido') + '<small>✨ Sugerido · ' + esc(r.trigger || '') + '</small></span>' +
+          '<span class="rv-actions">' + btn('rv-msug-ok', '✓', '', ref + ' title="Aceptar: sale en el video"') + btn('rv-msug-no', '✕', 'secondary', ref + ' title="Descartar: no se vuelve a proponer aquí"') + '</span></li>';
+      }
       const meme = r.kind === 'meme' ? (p.memes || []).find(m => m.id === r.memeId) : null;
       return '<li class="rv-item"><button class="rv-time" data-dl="rv-seek-live" data-t="' + r.start.toFixed(2) + '">' + clock(r.start) + '</button><span class="rv-thumb rv-emoji">' + (meme ? '🖼' : '💥') + '</span>' +
         '<span class="rv-text">' + (r.kind === 'texto' ? '<input class="rv-fun-text" data-section="' + esc(c.id) + '" data-reaction="' + esc(r.id) + '" value="' + esc(r.text) + '" maxlength="24">' : esc(meme?.name || 'Meme')) +
@@ -677,6 +690,32 @@
           if (r.errors?.length) setTimeout(() => api.toast(r.errors.length + ' sin importar: ' + r.errors.slice(0, 2).join(' · '), true), 2500);
         }
       } finally { R.packing = null; }
+      return api.render();
+    }
+    if (action === 'rv-msug-part' || action === 'rv-msug-all') {
+      target.disabled = true;
+      try {
+        if (!R.clips) R.clips = await api.call('clips.list', {}).catch(() => R.clips);
+        const r = await api.call('memes.suggest', { id: p.id, sectionId: action === 'rv-msug-part' ? cur().id : null });
+        S.project = r.project; R.summary = null;
+        api.toast(r.count ? '✨ ' + r.count + ' meme' + (r.count > 1 ? 's' : '') + ' sugerido' + (r.count > 1 ? 's' : '') + ': acéptalos o descártalos' : 'No hay frases con una emoción clara para tus memes', !r.count);
+      } finally { target.disabled = false; }
+      return api.render();
+    }
+    if (action === 'rv-msug-ok' || action === 'rv-msug-no') {
+      const sid = target.dataset.section || cur().id;
+      target.disabled = true;
+      S.project = await api.call(action === 'rv-msug-ok' ? 'memes.accept' : 'memes.reject', { id: p.id, sectionId: sid, reactionId: target.dataset.reaction });
+      R.summary = null;
+      api.toast(action === 'rv-msug-ok' ? '😂 Meme aceptado' : 'Descartado');
+      return api.render();
+    }
+    if (action === 'rv-msug-okall') {
+      const part = cur();
+      target.disabled = true;
+      for (const r of (part.reactions || []).filter(x => x.source === 'sugerido')) S.project = await api.call('memes.accept', { id: p.id, sectionId: part.id, reactionId: r.id });
+      R.summary = null;
+      api.toast('😂 Memes aceptados');
       return api.render();
     }
     if (action === 'rv-mpack-stop') { await api.call('clips.pack.cancel', {}); R.packing = 'Deteniendo…'; const el = document.getElementById('rv-mpack-status'); if (el) el.textContent = R.packing; return; }

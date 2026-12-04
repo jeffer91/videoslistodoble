@@ -40,6 +40,7 @@ const rhythm = require('./direct-rhythm.cjs');
 const fun = require('./direct-fun.cjs');
 const imagePack = require('./direct-image-pack.cjs');
 const memePack = require('./direct-meme-pack.cjs');
+const memeSuggest = require('./direct-meme-suggest.cjs');
 
 const TYPES = { '.webm': 'video/webm', '.mp4': 'video/mp4', '.m4a': 'audio/mp4', '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.ogg': 'audio/ogg', '.flac': 'audio/flac', '.aac': 'audio/aac',
   '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.srt': 'text/plain; charset=utf-8', '.txt': 'text/plain; charset=utf-8' };
@@ -1155,6 +1156,38 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
       } finally { packJob = null; }
     },
     'clips.pack.cancel': () => { packJob?.abort(); return { canceled: Boolean(packJob) }; },
+    /** ✨ Memes sugeridos según la emoción de cada frase (en una parte o en todo el video). Quedan sin activar. */
+    'memes.suggest': ({ id, sectionId = null }) => {
+      const project = directStore.read(root, id);
+      const library = clips.list(root);
+      if (!library.some(c => c.kind === 'meme' && c.emotions?.length)) throw Error('Importa primero un pack de memes: hacen falta memes clasificados por emoción');
+      const approved = new Set(project.sections.filter(s => s.approved).map(s => s.id));
+      const ids = sectionId ? [sectionId] : project.sections.filter(s => s.take && !approved.has(s.id)).map(s => s.id);
+      const plan = memeSuggest.suggest(project, library, { sectionIds: ids });
+      let count = 0;
+      for (const [sid, reactions] of Object.entries(plan)) {
+        count += reactions.filter(r => r.source === 'sugerido').length;
+        directStore.updateSection(root, { id, sectionId: sid, patch: { reactions } });
+      }
+      return { project: directStore.read(root, id), count };
+    },
+    /** Aceptar una sugerencia: el meme se copia al proyecto y pasa a ser tuyo (ya sale en el video). */
+    'memes.accept': async ({ id, sectionId, reactionId }) => {
+      const section = directStore.read(root, id).sections.find(s => s.id === sectionId);
+      const r = section?.reactions.find(x => x.id === reactionId);
+      if (!r || r.source !== 'sugerido' || !r.clipId) throw Error('Esa sugerencia ya no existe');
+      const { memeId } = await handlers['clips.meme']({ id, clipId: r.clipId });
+      const latest = directStore.read(root, id).sections.find(s => s.id === sectionId);
+      const reactions = latest.reactions.map(x => x.id === reactionId ? { ...x, memeId, clipId: null, source: 'manual', enabled: true } : x);
+      return directStore.updateSection(root, { id, sectionId, patch: { reactions } });
+    },
+    /** Descartar: no sale y no se vuelve a proponer ese meme en esta parte. */
+    'memes.reject': ({ id, sectionId, reactionId }) => {
+      const section = directStore.read(root, id).sections.find(s => s.id === sectionId);
+      if (!section) throw Error('Parte no encontrada');
+      const reactions = section.reactions.map(x => x.id === reactionId && x.source === 'sugerido' ? { ...x, source: 'descartado' } : x);
+      return directStore.updateSection(root, { id, sectionId, patch: { reactions } });
+    },
     /** Usar un meme de la biblioteca en este proyecto (se copia y queda listo para ponerlo en un momento). */
     'clips.meme': async ({ id, clipId }) => {
       const clip = clips.find(root, clipId);

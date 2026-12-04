@@ -514,7 +514,7 @@
       }
     }
     // Reacciones (texto de cómic o meme) del momento.
-    const fun = (p.reactions || []).find(r => t >= r.start && t < r.start + (r.length || 2.5));
+    const fun = (p.reactions || []).find(r => r.enabled !== false && t >= r.start && t < r.start + (r.length || 2.5));
     const funBox = document.getElementById('rv-st-fun');
     const funKey = fun ? fun.id || fun.start : '';
     if (funBox.dataset.key !== String(funKey)) {
