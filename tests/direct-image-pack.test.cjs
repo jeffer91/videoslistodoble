@@ -138,3 +138,22 @@ test('cada foto con palabras clave se coloca en la frase donde se dicen', () => 
   assert.ok(at('uy').start < at('br').start, 'Uruguay aparece antes que Brasil, como en la narración');
   assert.match(at('uy').reason, /uruguay/);
 });
+
+
+test('prompt por parte: duración útil real, redondeo y códigos globales', () => {
+  const q={...project,sections:sections.map((s,i)=>({...s,take:i===0?{duration:37}:i===1?{duration:10}:null,cuts:i===0?[{start:0,end:2}]:[],imageIds:[]})),images:[]};
+  assert.deepEqual(pack.requirements(q).map(x=>x.count),[7,2,0,0]);
+  const text=pack.buildPrompt(q,{sectionId:'b'});
+  assert.match(text,/Imágenes EXACTAS: 2/); assert.match(text,/P02_02\.jpg/); assert.ok(!text.includes('[P01]'));
+  assert.match(pack.buildPrompt(q),/Sin grabación/);
+});
+test('paquete respeta orden, cortes y duración máxima de cinco segundos', () => {
+  const Layout=require('../renderer/direct-layout.js');
+  const section={...sections[0],take:{duration:13},cuts:[{start:4,end:6}],imageIds:['c','a','b']};
+  const q={sections:[section],images:[{id:'a',name:'P01_01.jpg'},{id:'b',name:'P01_02.jpg'},{id:'c',name:'P01_03.jpg'}]};
+  const list=pack.packLayouts(q,section), ranges=Layout.kept(section.cuts,13);
+  assert.deepEqual(list.map(x=>x.imageId),['a','b','c']);
+  assert.ok(list.every(x=>Layout.mapTime(ranges,x.end)-Layout.mapTime(ranges,x.start)<=5+1e-8));
+  assert.equal(list.at(-1).end,13);
+  section.imageIds=['a','c']; assert.deepEqual(pack.packLayouts(q,section).map(x=>x.imageId),['a',null,'c']);
+});

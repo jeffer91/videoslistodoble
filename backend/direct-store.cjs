@@ -956,6 +956,35 @@ function removeImage(root, { id, imageId }) {
   return project;
 }
 
+function clearImages(root, { id }) {
+  const project = read(root,id);
+  const removed = project.images.filter(x=>x.kind!=='video');
+  const ids = new Set(removed.map(x=>x.id));
+  project.images = project.images.filter(x=>!ids.has(x.id));
+  for (const s of project.sections) {
+    s.imageIds = s.imageIds.filter(x=>!ids.has(x));
+    s.autoImages = (s.autoImages || []).filter(x=>!ids.has(x.imageId));
+    // Conserva clips; elimina la pista de fotos para permitir recomposición automática.
+    s.layouts = s.layouts.filter(l=>l.imageId && !ids.has(l.imageId));
+    if (ids.has(s.transition?.image)) s.transition.image='auto';
+    s.steps ||= {limpiar:null,imagenes:null,extras:null};
+    s.steps.imagenes=null;
+    syncApproved(s);
+    s.preview=null;
+  }
+  if (ids.has(project.settings.background.imageId)) project.settings.background.imageId=null;
+  if (ids.has(project.settings.cta.endscreenImage)) project.settings.cta.endscreenImage='auto';
+  project.preview=null;
+  write(root,project);
+  const preserved = new Set(project.images.flatMap(x=>[x.file,x.clip]));
+  const errors=[];
+  for (const file of new Set(removed.map(x=>x.file))) {
+    if (!file || preserved.has(file) || !/^Imagenes\\/[^/]+\\.jpg$/i.test(file)) continue;
+    try { fs.rmSync(resolveFile(root,id,file),{force:true}); } catch(e) { errors.push(file+': '+e.message); }
+  }
+  return {project,removed:removed.length,errors};
+}
+
 async function importAudioFile(root, id, file, { kind = 'music', license = '' } = {}, media = require('./media.cjs')) {
   const ext = path.extname(file).toLowerCase();
   if (!AUDIO_EXT.has(ext)) throw Error('Selecciona un archivo de audio (mp3, wav, m4a, aac, ogg o flac)');
@@ -1112,5 +1141,5 @@ module.exports = {
   projectDir, resolveFile, listProjects, createProject, getProject, renameProject, deleteProject, write, read,
   importScript, updateSection, addSection, removeSection, moveSection, saveSettings, normalizeLayouts, normalizeWords, progress, summary,
   storageInfo, ensureSpace, beginTake, appendTake, pendingTakes, inspectTake, discardTake, commitTake, resumePoint, setNarration, joinTake, spliceFile, indexTake, snapToPause, SPLICE_FADE, prepareMaster, takeFile,
-  saveImage, importImageFile, removeImage, importAudioFile, removeAudio, exportBackup, importBackup
+  saveImage, importImageFile, removeImage, clearImages, importAudioFile, removeAudio, exportBackup, importBackup
 };

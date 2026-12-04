@@ -357,6 +357,8 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
     if (force) project = directStore.updateSection(root, { id, sectionId, patch: { layouts: [] } });
     section = project.sections.find(s => s.id === sectionId);
     if (section.layouts.length && section.layouts.some(l => l.source !== 'auto')) { notes.push('Se respetó tu composición manual'); return project; }
+    const named = section.imageIds.some(id => { const image=project.images.find(x=>x.id===id); const m=image && imagePack.matchFile(image.name || '',project.sections); return m?.index===project.sections.indexOf(section) && m.order>0; });
+    if (named && section.take) return directStore.updateSection(root,{id,sectionId,patch:{layouts:imagePack.packLayouts(project,section)}});
     const stats = await statImages(project, section);
     project = stats.project;
     section = project.sections.find(s => s.id === sectionId);
@@ -574,11 +576,18 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
       return { added, errors, project: directStore.read(root, id) };
     },
     // 📦 Imágenes de todo el video: prompt único y subida de una vez (fotos o ZIP).
-    'images.prompt': ({ id }) => {
+    'images.prompt': ({ id, sectionId }) => {
       const project = directStore.read(root, id);
-      const text = imagePack.buildPrompt(project);
+      const plan = imagePack.requirements(project).filter(x => !sectionId || x.sectionId === sectionId);
+      const text = imagePack.buildPrompt(project, { sectionId });
       clipboard.writeText(text);
-      return { text, parts: project.sections.length };
+      return { text, parts: plan.length, count: plan.reduce((n,x)=>n+x.count,0), pending: plan.filter(x=>!x.recorded).length };
+    },
+    'images.clear': async ({ id }) => {
+      if (pilot.current?.id === id || pilot.queue.some(x=>x.id===id)) throw Error('Espera a que termine el procesamiento de este video');
+      const choice = await dialog.showMessageBox(window(), { type:'warning', title:'Eliminar todas las imágenes', message:'¿Eliminar todas las imágenes de este video?', detail:'Se eliminan las fotos y sus asignaciones. Se conservan guion, grabaciones, cortes, audio, clips y biblioteca global.', buttons:['Cancelar','Eliminar todas'], defaultId:0, cancelId:0 });
+      if (choice.response !== 1) return { canceled:true, project:directStore.read(root,id) };
+      return directStore.clearImages(root,{id});
     },
     'images.bulk': async ({ id }) => {
       // Windows no permite elegir archivos y carpetas en el mismo diálogo: se pregunta primero.
@@ -618,10 +627,18 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
       const notes = [];
       for (const part of result.parts) {
         const s = directStore.read(root, id).sections.find(x => x.id === part.sectionId);
-        if (s?.take) await composeSection(id, part.sectionId, notes).catch(error => notes.push(part.code + ': ' + error.message));
+        if (s?.take) {
+          try {
+            const project = directStore.read(root,id);
+            const section = project.sections.find(x=>x.id===part.sectionId);
+            if (section.layouts.some(l=>l.source!=='auto')) notes.push(part.code+': se respetó tu composición manual');
+            else directStore.updateSection(root,{id,sectionId:part.sectionId,patch:{layouts:imagePack.packLayouts(project,section)}});
+          } catch(error) { notes.push(part.code+': '+error.message); }
+        }
       }
       send({ kind: 'images', id, message: 'Imágenes repartidas', percent: 100 });
-      return { ...result, notes, project: directStore.read(root, id) };
+      const project = directStore.read(root,id);
+      return { ...result, notes, plan:imagePack.requirements(project), project };
     },
     'image.paste': async ({ id }) => {
       const picture = clipboard.readImage();

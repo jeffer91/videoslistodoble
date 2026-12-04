@@ -370,13 +370,20 @@
       const autoN = (c.autoImages || []).filter(a => a.imageId).length;
       // Imágenes de TODO el video: un prompt para el asistente y una sola subida (fotos o ZIP).
       // Grande mientras el proyecto no tiene fotos (el momento de añadirlas); luego una línea compacta.
-      const packTips = ['title="Copia las instrucciones para tu asistente: cada parte con su código (P01, P02…) y el nombre exacto de cada archivo"',
-        (R.busy ? 'disabled ' : '') + 'title="Sube de una vez una carpeta completa, fotos sueltas o un ZIP; cada imagen va a su parte por su nombre (P03_01.jpg…)"'];
-      const pack = (p.images || []).length
-        ? '<div class="rv-pack compact"><strong>📦 Todo el video</strong>' + btn('rv-pack-prompt', '📋 Copiar prompt', 'secondary', packTips[0]) + btn('rv-pack-import', '📁 Examinar imágenes', 'secondary', packTips[1]) + '</div>'
-        : '<div class="rv-pack"><strong>📦 Imágenes de todo el video</strong>' +
-          '<div class="rv-pack-row">' + btn('rv-pack-prompt', '📋 Copiar prompt de imágenes', 'rv-pack-btn', packTips[0]) + btn('rv-pack-import', '📁 Examinar imágenes del video', 'rv-pack-btn secondary', packTips[1]) + '</div>' +
-          '<small>1) Copia el prompt y pégalo en tu asistente · 2) Guarda las fotos con los nombres que te dé (P03_01.jpg…) · 3) Examinar: elige la carpeta, las fotos o el ZIP</small></div>';
+      const disabled = R.busy ? 'disabled' : '';
+      const plan = p.sections.map((s,i) => {
+        const need = s.take?.duration > 0 ? Math.ceil(Math.round(DirectLayout.keptDuration(s.cuts || [],s.take.duration)*30)/150) : 0;
+        const have = new Set(s.imageIds.filter(id=>p.images.some(x=>x.id===id && x.kind!=='video'))).size;
+        return { code:'P'+String(i+1).padStart(2,'0'), need, have, recorded:!!s.take };
+      });
+      const missing = plan.reduce((n,x)=>n+Math.max(0,x.need-x.have),0);
+      const total = plan.reduce((n,x)=>n+x.need,0);
+      const pack = '<div class="rv-pack"><strong>Imágenes · '+total+' necesarias · '+missing+' faltantes</strong>' +
+        '<div class="rv-pack-row">' + btn('rv-pack-prompt-part','Copiar prompt de esta parte','rv-pack-btn',disabled) +
+        btn('rv-pack-prompt','Copiar prompt de todo el video','secondary',disabled) +
+        btn('rv-pack-import','Examinar imágenes / ZIP','secondary',disabled) +
+        btn('rv-pack-clear','Eliminar todas las imágenes','danger',R.busy || !p.images.some(x=>x.kind!=='video') ? 'disabled' : '') + '</div>' +
+        '<small>Una imagen cada 5 s de grabación útil · '+plan.map(x=>x.code+' '+(x.recorded ? x.have+'/'+x.need : 'sin grabar')).join(' · ')+'</small></div>';
       return pack + '<div class="rv-smart">' + btn('rv-smart', '🔎 Búsqueda inteligente', 'rv-auto', R.busy ? 'disabled' : 'title="Busca fotos grandes para toda la sección según el guion (quién, club, año) y las pone en la pista"') +
           '<small>' + (autoN ? autoN + ' puestas · 🔄 para cambiar' : 'Llena la sección; tú corriges') + '</small></div>' +
         '<div class="rv-choice">' + btn('rv-img-paste', '📋 Pegar', '', 'title="Pega una imagen copiada (también con Ctrl+V)"') + btn('rv-img-upload', '📁 Examinar…', 'secondary', 'title="Elige fotos de tu PC (varias a la vez)"') +
@@ -780,10 +787,21 @@
       } finally { target.disabled = false; }
       return;
     }
-    if (action === 'rv-pack-prompt') {
-      const r = await api.call('images.prompt', { id: p.id });
-      api.toast('Prompt copiado (' + r.parts + ' partes). Pégalo en tu asistente y guarda las fotos con los nombres que te indique.');
+    if (action === 'rv-pack-prompt' || action === 'rv-pack-prompt-part') {
+      const r = await api.call('images.prompt', { id: p.id, sectionId: action === 'rv-pack-prompt-part' ? c.id : null });
+      api.toast('Prompt copiado: '+r.count+' imágenes · '+r.parts+' partes'+(r.pending?' · '+r.pending+' sin grabar':'')+'. Trabaja una parte a la vez.');
       return;
+    }
+    if (action === 'rv-pack-clear') {
+      if (R.busy) return;
+      target.disabled=true;
+      try {
+        const r=await api.call('images.clear',{id:p.id});
+        if (r.canceled) return;
+        S.project=r.project; R.summary=null; R.search=null;
+        api.toast(r.removed+' imágenes eliminadas. Puedes importar de nuevo.'+(r.errors.length?' '+r.errors.length+' archivos no se pudieron borrar.':''),!!r.errors.length);
+        return api.render();
+      } finally { target.disabled=false; }
     }
     if (action === 'rv-pack-import') {
       target.disabled = true;
@@ -796,6 +814,7 @@
           (r.errors.length ? ' · ' + r.errors.length + ' con error: ' + r.errors.slice(0, 2).join('; ') : '');
         api.toast(r.added ? r.added + ' imágenes repartidas: ' + summary + extra : 'No se reconoció ningún nombre de parte (usa P01_01.jpg…)' + extra, !r.added);
         R.summary = null;
+        if (r.plan) api.toast('Faltan '+r.plan.reduce((n,x)=>n+x.missing,0)+' imágenes para completar el video. '+(r.notes||[]).join(' '),r.plan.some(x=>x.missing>0));
       } finally { target.disabled = false; }
       return api.render();
     }

@@ -24,18 +24,53 @@ function describePart(section) {
   return 'SECCIÓN ' + number + ' · ' + section.title;
 }
 
-function buildPrompt(project, { perPart = '3 a 5' } = {}) {
-  const parts = project.sections.map((s, i) => {
-    const words = clean(s.text);
-    const excerpt = words.length > 900 ? words.slice(0, 900) + '…' : words;
-    return '[' + codeOf(i) + '] ' + describePart(s) + '\nNarración: ' + (excerpt || '(sin texto)');
+function requirements(project) {
+  const Layout = require('../renderer/direct-layout.js');
+  return project.sections.map((s, i) => {
+    const recorded = Number(s.take?.duration) > 0;
+    const duration = recorded ? Layout.keptDuration(s.cuts || [], s.take.duration) : 0;
+    const count = recorded ? Math.ceil(Math.round(duration * 30) / 150) : 0;
+    const have = new Set((s.imageIds || []).filter(id => (project.images || []).some(x => x.id === id && x.kind !== 'video'))).size;
+    return { sectionId: s.id, code: codeOf(i), name: describePart(s), recorded, duration, count, have, missing: Math.max(0, count - have) };
+  });
+}
+
+// Un recurso distinto por intervalo, en orden del nombre; se respeta el tiempo final sin cortes.
+function packLayouts(project, section) {
+  const Layout = require('../renderer/direct-layout.js');
+  const ranges = Layout.kept(section.cuts || [], section.take?.duration || 0);
+  const info = requirements(project).find(x => x.sectionId === section.id);
+  if (!info?.count) return [];
+  const index = project.sections.indexOf(section);
+  const pool = (section.imageIds || []).map(id => project.images.find(x => x.id === id)).filter(Boolean)
+    .map(image => ({ image, match: matchFile(image.name || '', project.sections) }))
+    .filter(x => x.image.kind !== 'video' && x.match?.index === index && x.match.order > 0)
+    .sort((a,b) => a.match.order - b.match.order);
+  const byOrder = new Map(pool.map(x => [x.match.order, x.image]));
+  const toSource = t => { let at = 0; for (const r of ranges) { const len = r.end-r.start; if (t <= at+len+1e-7) return r.start + Math.max(0, Math.min(len,t-at)); at+=len; } return ranges.at(-1).end; };
+  const frames = Math.round(info.duration * 30);
+  // Reparte el último intervalo corto entre los demás para no perderlo al normalizar.
+  const boundaries = Array.from({length:info.count+1}, (_,i) => Math.round(frames*i/info.count)/30);
+  return boundaries.slice(0,-1).map((t,i) => {
+    const image = byOrder.get(i+1);
+    return { start: toSource(t), end: toSource(boundaries[i+1]), layout: image ? ['B','C','D'][i%3] : 'A', imageId: image?.id || null, source: 'auto', side: i%2 ? 'right' : 'left', effect: i%2 ? 'out' : 'in', punch: image ? 1 : i%2 ? 1.2 : 1, reason: image ? 'Paquete · imagen '+(i+1) : 'Falta imagen '+info.code+'_'+pad(i+1) };
+  });
+}
+
+function buildPrompt(project, { sectionId = null } = {}) {
+  const plan = requirements(project).filter(x => !sectionId || x.sectionId === sectionId);
+  const parts = plan.map(x => {
+    const s = project.sections.find(s => s.id === x.sectionId);
+    return '[' + x.code + '] ' + x.name + '\n' + (x.recorded ? 'Duración real útil: ' + x.duration.toFixed(2) + ' s. Imágenes EXACTAS: ' + x.count + '. Ya asignadas: ' + x.have + '. Nombres: ' + Array.from({length:x.count}, (_,i) => x.code+'_'+pad(i+1)+'.jpg').join(', ') : 'Sin grabación: no generar imágenes todavía.') + '\nNarración: ' + (clean(s.text) || '(sin texto)');
   });
   return [
     'Eres mi asistente de imágenes para un video de fútbol de YouTube en horizontal (1920x1080) del canal 11 Récords.',
     'Título del video: «' + clean(project.title) + '».',
     '',
     'El guion está dividido en partes. Cada parte tiene un CÓDIGO entre corchetes (P01, P02…).',
-    'Para cada parte, propón ' + perPart + ' imágenes en el orden en que se mencionan en la narración.',
+    'Trabaja UNA parte por respuesta, en orden, y entrega su ZIP antes de pasar a la siguiente. No cambies los códigos globales.',
+    'Genera exactamente la cantidad indicada por parte (una imagen nueva cada 5 segundos de grabación útil, redondeando hacia arriba). No inventes cantidades para partes sin grabación.',
+    'Total de imágenes requeridas en este prompt: ' + plan.reduce((n,x)=>n+x.count,0) + '. Distribuye los temas en orden cronológico de narración, sin repetir imágenes.',
     '',
     'Para cada imagen indícame:',
     '  1. Nombre de archivo EXACTO: CÓDIGO_NÚMERO_palabras-clave.jpg, por ejemplo P03_01_uruguay-campeon.jpg.',
@@ -45,7 +80,7 @@ function buildPrompt(project, { perPart = '3 a 5' } = {}) {
     '  2. Qué debe mostrar (persona, club, año, partido o momento concreto).',
     '  3. Frase de la narración donde debe aparecer.',
     '  4. Término de búsqueda preciso para encontrarla (nombre + año + evento).',
-    '  5. Alternativa si no hay foto real (escudo, marcador, estadística, mapa o tarjeta).',
+    '  5. Si no encuentras foto real histórica adecuada, crea una ilustración anime fiel a la época y rotúlala RECREACIÓN. Para conceptos complejos crea una infografía minimalista, con poco texto, flechas o tablas.',
     '',
     'Reglas:',
     '  - Fotos reales y grandes (lado mayor de 1600 px o más), sin marcas de agua.',
@@ -53,7 +88,7 @@ function buildPrompt(project, { perPart = '3 a 5' } = {}) {
     '    composiciones para cada una y nunca deforma la foto: elige la imagen que mejor muestre',
     '    el momento, no la que tenga cierta forma. Indica la forma de cada una (H, C o V).',
     '  - La persona, el equipo y la época deben coincidir con lo que se narra; nunca otro equipo o persona parecida.',
-    '  - Una imagen por mención: si la frase habla de Uruguay campeón, la foto es de Uruguay, no del rival.',
+    '  - Cada intervalo debe tener una imagen distinta y relevante. No omitas acontecimientos históricos; si la frase habla de Uruguay campeón, la foto es de Uruguay, no del rival.',
     '  - Prioriza imágenes con licencia libre (Wikimedia Commons) e indica la fuente y la licencia.',
     '  - Si generas imágenes tú mismo, usa exactamente los mismos nombres de archivo.',
     '  - Al final, dame la lista completa de nombres agrupada por código para guardar los archivos',
@@ -219,4 +254,4 @@ async function importPack(project, inputs, deps) {
   }
 }
 
-module.exports = { buildPrompt, matchFile, nameParts, importPack, extractZip, walkFolder, codeOf, describePart, IMAGE_EXT };
+module.exports = { requirements, packLayouts, buildPrompt, matchFile, nameParts, importPack, extractZip, walkFolder, codeOf, describePart, IMAGE_EXT };
