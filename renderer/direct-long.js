@@ -495,9 +495,10 @@
     const select = role => '<label class="dl-ie"><span>' + (role === 'intro' ? '🎬 Intro (al principio)' : '🏁 Ending (al final)') + '</span><select id="dl-exp-' + role + '">' +
       '<option value="">' + (role === 'intro' ? 'Sin intro' : 'Pantalla final generada') + '</option>' +
       lib.filter(x => x.kind === role).map(x => '<option value="' + esc(x.id) + '"' + (chosen[role]?.id === x.id ? ' selected' : '') + '>' + esc(x.name) + ' · ' + clock(x.duration) + '</option>').join('') + '</select></label>';
-    const empty = !lib.some(x => x.kind === 'intro' || x.kind === 'ending');
     return '<div class="dl-ie-box"><h3>Intro y ending del canal</h3>' + select('intro') + select('ending') +
-      '<p class="dl-note">' + (empty ? 'Aún no tienes intros ni endings: añádelos en 3 · Edición › ☰ › 📚 Biblioteca de clips (máx. 60 s; se ajustan solos a 1920 × 1080).' : 'Se guardan una vez y sirven para todos tus videos. Añade más en 3 · Edición › ☰ › 📚 Biblioteca de clips.') + '</p></div>';
+      btn('ie-upload', S.ieBusy === 'intro' ? 'Subiendo…' : '＋ Subir intro', 'secondary', 'data-kind="intro"' + (S.ieBusy ? ' disabled' : '')) +
+      btn('ie-upload', S.ieBusy === 'ending' ? 'Subiendo…' : '＋ Subir ending', 'secondary', 'data-kind="ending"' + (S.ieBusy ? ' disabled' : '')) +
+      '<p class="dl-note">Videos de hasta 60 s (MP4, MOV, WEBM…). Se ajustan solos a 1920 × 1080 y quedan guardados para todos tus videos.</p></div>';
   }
 
   function exportTab() {
@@ -1101,6 +1102,21 @@
       await call('ai.key', { provider: p, key });
       if (key) { toast('Probando…'); try { const t = await call('ai.test', { provider: p }); toast(t.ok ? '✔ ' + p + ' funciona' + (t.model ? ' (' + t.model + ')' : '') : 'La IA respondió algo raro', !t.ok); } catch (e) { toast(e.message, true); } }
       S.ai = await call('ai.status'); return render();
+    }
+    if (action === 'ie-upload') {
+      const kind = target.dataset.kind;
+      S.ieBusy = kind; render();
+      try {
+        const r = await call('clips.add', { id: S.project.id, kind });
+        if (r) {
+          S.clipList = r.items;
+          const fresh = r.items.filter(x => x.kind === kind).at(-1);
+          if (r.added && fresh) setProject(await call('clips.use', { id: S.project.id, role: kind, clipId: fresh.id }));
+          toast(r.added ? (kind === 'intro' ? 'Intro' : 'Ending') + ' subido y elegido para este video' : (r.errors?.[0] || 'No se añadió nada'), !r.added);
+          if (S.review) S.review = await call('review.check', { id: S.project.id }).catch(() => S.review);
+        }
+      } finally { S.ieBusy = null; }
+      return render();
     }
     if (action === 'review-check') { S.review = await call('review.check', { id: S.project.id }); return render(); }
     if (action === 'review-go') { S.sectionId = target.dataset.section; S.tab = 'edicion'; return render(); }

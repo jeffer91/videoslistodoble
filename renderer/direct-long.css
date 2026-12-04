@@ -667,3 +667,4 @@ details.dl-panel video,.dl-export video{width:100%;border-radius:12px;background
 .dl-ie-box{margin:12px 0;padding:12px 14px;border:1px solid #2f4d3a;border-radius:12px;background:#0f1d15;display:grid;grid-template-columns:1fr 1fr;gap:10px}
 .dl-ie-box h3{grid-column:1/-1;margin:0;font-size:14px}.dl-ie-box .dl-note{grid-column:1/-1;margin:0}
 .dl-ie{display:grid;gap:5px;font-size:12.5px;font-weight:650}.dl-ie select{width:100%;padding:8px;border-radius:8px;border:1px solid #375741;background:#0b160f;color:var(--text)}
+.dl-ie-box>button{justify-self:start}
