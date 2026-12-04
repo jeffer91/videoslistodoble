@@ -9,6 +9,34 @@
 #main:has(#dl-prompter-host) #studio-updatebar{position:relative}
 #studio-update-status{color:#a7bbac;font-size:11px;text-align:right}
 #studio-update{padding:5px 13px;border:1px solid #55a972;background:#1b6237;border-radius:7px;font-size:13px;white-space:nowrap}
+/* Menú lateral: un icono por sección, alineado y sin cambiar el nombre accesible */
+#sidebar nav{gap:2px}
+#sidebar .nav{display:flex;align-items:center;gap:9px;padding:8px 10px;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#sidebar .nav::before{content:var(--ico) / '';display:inline-grid;place-items:center;width:18px;height:auto;flex:none;margin:0;font-size:14px;line-height:1;background:none;box-shadow:none;border-radius:0;color:#6f9b7d}
+#sidebar .nav.active::before,#sidebar .nav:hover::before{color:#e6c16d}
+.nav[data-action="dashboard"]{--ico:'⌂'}.nav[data-action="home"]{--ico:'▦'}.nav[data-action="weeks"]{--ico:'▣'}
+.nav[data-action="direct-long"]{--ico:'●'}#sidebar .nav[data-action="direct-long"]::before{color:#e04452;width:18px;height:auto;background:none;box-shadow:none;text-shadow:0 0 8px #e0445299;font-size:11px}
+.nav[data-action="partidos"]{--ico:'◎'}.nav[data-action="statistics"]{--ico:'↗'}.nav[data-action="autopublish"]{--ico:'⇪'}
+.nav[data-action="calendar"]{--ico:'◷'}.nav[data-action="ideas"]{--ico:'✦'}.nav[data-action="global-library"]{--ico:'▧'}
+.nav[data-action="publication"]{--ico:'✉'}.nav[data-action="settings"]{--ico:'⚙'}
+.nav[data-action="record-card"],.nav[data-action="project-library"],.nav[data-action="open-current-project"]{--ico:'›'}
+#sidebar nav details{margin-top:10px;padding-top:8px;border-top:1px solid #1d3125}
+#sidebar nav details summary{list-style:none;cursor:pointer;padding:8px 12px;font-size:11px;font-weight:700;letter-spacing:1.2px;text-transform:uppercase;color:#6f8f7a}
+#sidebar nav details summary::-webkit-details-marker{display:none}
+#sidebar nav details summary::after{content:' ▸';font-size:10px}#sidebar nav details[open] summary::after{content:' ▾'}
+#sidebar nav details summary:hover{color:#c9dccd}
+/* Inicio: una tarjeta por tipo de video */
+.home-flows{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:14px;margin-bottom:22px}
+.home-flow{display:grid;gap:8px;align-content:start;text-align:left;padding:20px;border-radius:15px;background:var(--panel);border:1px solid var(--line);color:var(--text);font-weight:400;transition:border-color .15s,transform .15s}
+.home-flow:hover{filter:none;border-color:#4b9762;transform:translateY(-2px)}
+.home-flow b{font-size:16px}.home-flow small{font-size:12.5px;line-height:1.5}
+.home-flow i{font-style:normal;font-size:20px;color:#e6c16d}.home-flow.rec i{color:#e04452}
+.home-flow em{font-style:normal;margin-top:6px;font-size:12px;font-weight:700;color:#7ee2a3}
+/* Tarjetas de lista: el estado va debajo del título y los botones no se parten */
+.asset>div>small{display:block;margin-top:3px}
+.asset>div:first-child{min-width:0}
+.asset>.row,.asset>.buttons{flex:none}
+.asset button,.row>button{white-space:nowrap}
 #studio-update.update-ready{background:#d8b766;color:#142018;border-color:#e9ce88}
 </style>
 </head><body>
@@ -17,18 +45,18 @@
  <div class="brand"><span class="brand-mark">11</span><div><strong>11 RÉCORDS</strong><small>STUDIO DESKTOP</small></div></div>
  <nav>
   <button data-action="dashboard" class="nav active">Inicio</button>
-  <button data-action="home" class="nav">▦ &nbsp; Mis récords</button>
-  <button data-action="weeks" class="nav">▣ &nbsp; Videos largos</button>
+  <button data-action="home" class="nav">Mis récords</button>
+  <button data-action="weeks" class="nav">Videos largos</button>
   <button data-action="direct-long" class="nav">Videos largos directos</button>
-  <button data-action="partidos" class="nav">⚽ Partidos</button>
+  <button data-action="partidos" class="nav">Partidos</button>
   <button data-action="statistics" class="nav">Estadísticas</button>
   <button data-action="autopublish" class="nav">Publicación automática</button>
   <details><summary>Más herramientas</summary>
   <button data-action="calendar" class="nav">Calendario de producción</button>
   <button data-action="ideas" class="nav">Ideas</button>
-  <button data-action="global-library" class="nav">▧ &nbsp; Biblioteca general</button>
+  <button data-action="global-library" class="nav">Biblioteca general</button>
   <button data-action="publication" class="nav">Publicación</button>
-  <button data-action="settings" class="nav">⚙ &nbsp; Configuración</button>
+  <button data-action="settings" class="nav">Configuración</button>
   </details>
  </nav>
  <div id="sidebar-project" class="sidebar-project" hidden><small>PROYECTO ACTUAL</small><strong id="sidebar-project-title"></strong><button data-action="record-card" class="nav">▤ &nbsp; Ficha y guion</button><button data-action="project-library" class="nav">▦ &nbsp; Biblioteca del proyecto</button><button data-action="open-current-project" class="nav">▣ &nbsp; Volver al editor</button></div>

@@ -126,7 +126,7 @@ function installWorkflow({ app, shell, dialog, safeStorage, root, window, regist
   }
 
   const handlers = {
-    'home': () => ({ ...production.compilationReadiness(root), outputs: homeOutputs() }),
+    'home': async () => ({ ...(await production.compilationReadiness(root)), outputs: homeOutputs() }),
     'idea.list': () => production.listIdeas(root),
     'idea.add': ({ value }) => production.addIdeas(root, value),
     'idea.import': async () => {

@@ -38,9 +38,21 @@ const Guided = (() => {
       }).join('') + '</div></section>';
   }
 
+  document.addEventListener('click', event => {
+    const go = event.target.closest('.home-flow[data-go]');
+    if (go) document.querySelector('#sidebar .nav[data-action="' + go.dataset.go + '"]')?.click();
+  });
+
   function dashboard() {
-    return titlebar('Estudio de videos', '') + '<section class="panel"><div class="row wrap">' +
-      btn('new','Crear un Short') + btn('weeks','Crear o continuar un video largo','secondary') + '</div></section>' + inProgress() + finished();
+    // Una tarjeta por tipo de video: qué es y qué pasa al pulsarla.
+    // «go:x» abre la sección del menú lateral (Directos y Partidos tienen su propia navegación).
+    const flow = (action, icon, title, text, cta, cls = '') => '<button ' + (action.startsWith('go:') ? 'data-go="' + action.slice(3) + '"' : 'data-action="' + action + '"') + ' class="home-flow ' + cls + '" aria-label="' + cta + '"><i aria-hidden="true">' + icon + '</i><b>' + title + '</b><small>' + text + '</small><em>' + cta + ' →</em></button>';
+    return titlebar('Estudio de videos', '¿Qué quieres crear hoy?') + '<section class="home-flows">' +
+      flow('new', '▦', 'Short', 'Gancho, desarrollo y cierre en vertical 1080×1920.', 'Crear un Short') +
+      flow('go:direct-long', '●', 'Video largo directo', 'Guion por secciones, teleprompter y video horizontal para YouTube.', 'Abrir proyectos', 'rec') +
+      flow('go:weeks', '▣', 'Compilación', 'Video semanal o por categoría con Shorts ya exportados.', 'Crear o continuar un video largo') +
+      flow('go:partidos', '◎', 'Partido', 'Análisis y directo post-partido con pizarra y estadísticas.', 'Abrir partidos') +
+      '</section>' + inProgress() + finished();
   }
 
   async function open(id, scene, week = null) {

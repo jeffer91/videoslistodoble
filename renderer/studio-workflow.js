@@ -125,7 +125,7 @@
     if (!status) return '';
     const entries = [
       ...(status.weekly >= 480 ? [{ text: 'Semanal · ' + fmt(status.weekly), action: btn('new-week', 'Crear video semanal') }] : []),
-      ...status.categories.slice(0, 5).map(item => ({
+      ...(status.categories || []).slice(0, 5).map(item => ({
         text: item.value + ' · ' + fmt(item.seconds),
         action: btn('quick-category', 'Crear video por categoría', 'secondary',
           'data-field="' + esc(item.field) + '" data-value="' + esc(item.value) + '"')

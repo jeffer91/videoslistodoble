@@ -341,7 +341,8 @@ async function run() {
           layouts: await layOf(), images: await page.evaluate(() => window.DirectLong.state.project.images.map(i => [i.width, i.height])) }) + ' · ' + e.message);
       });
     }
-    await page.locator('#rv-wave .rv-blkbar').waitFor();
+    // La barra de la foto elegida (no el aviso «Arrastra una foto…») ya con sus composiciones.
+    await page.locator('#rv-wave .rv-blkbar:not(.rv-blk-hint) .rv-pg').first().waitFor();
     const picked = await page.evaluate(() => window.DirectWave.state.blk[window.DirectLong.state.project.sections[1].id]);
     // Todo a la vista sin bajar: bandeja, video y pista de fotos a la vez.
     const fits = await page.evaluate(() => ['#rv-stage', '#rv-panel .rv-tray', '#rv-wave [data-track="img"]', '#rv-wave .rv-blkbar'].map(q => { const r = document.querySelector(q).getBoundingClientRect(); return [q, Math.round(r.top), Math.round(r.bottom), innerHeight]; }));
