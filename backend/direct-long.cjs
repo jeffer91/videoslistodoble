@@ -42,6 +42,7 @@ const imagePack = require('./direct-image-pack.cjs');
 const memePack = require('./direct-meme-pack.cjs');
 const memeSuggest = require('./direct-meme-suggest.cjs');
 const memeSplit = require('./direct-meme-split.cjs');
+const align = require('./direct-align.cjs');
 
 const TYPES = { '.webm': 'video/webm', '.mp4': 'video/mp4', '.m4a': 'audio/mp4', '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.ogg': 'audio/ogg', '.flac': 'audio/flac', '.aac': 'audio/aac',
   '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.srt': 'text/plain; charset=utf-8', '.txt': 'text/plain; charset=utf-8' };
@@ -132,7 +133,7 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
   const transcriberFor = id => async part => {
     if (!intel.whisperConfig(root).ready) return null;
     const file = directStore.resolveFile(root, id, part.take.master || part.take.original);
-    const words = await intel.transcribeFile(root, file, new AbortController().signal, media);
+    const words = await intel.transcribeFile(root, file, new AbortController().signal, media, { prompt: align.promptOf(part.text) });
     const latest = directStore.read(root, id);
     const current = latest.sections.find(s => s.id === part.id);
     if (current?.take?.id !== part.take.id) return words;
@@ -143,6 +144,7 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
   let exportJob = null;
   let transcribeJob = null;
   let packJob = null;
+  const lastAlign = new Map();
   const masters = { queue: [], running: false };
 
   function queueMaster(id, sectionId) {
@@ -191,7 +193,7 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
     const section = project.sections.find(s => s.id === sectionId);
     if (!section?.take) return false;
     const file = directStore.resolveFile(root, id, section.take.master || section.take.original);
-    const words = await intel.transcribeFile(root, file, new AbortController().signal, media);
+    const words = await intel.transcribeFile(root, file, new AbortController().signal, media, { prompt: align.promptOf(section.text) });
     const latest = directStore.read(root, id);
     const current = latest.sections.find(s => s.id === sectionId);
     if (current?.take?.id !== section.take.id) return false;
@@ -312,6 +314,30 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
       const cfg = learner.MODES[silenceMode] || learner.MODES.normal;
       pad = { before: profile.pad.before ?? cfg.before, after: profile.pad.after ?? cfg.after, start: profile.pad.start ?? cfg.before, end: profile.pad.end ?? cfg.after };
       cuts = learner.detect(levels, 100, section.take.duration, { mode: silenceMode, profile });
+      // Lees el guion: con la voz alineada al texto se quitan los errores de lectura y ningún corte toca una palabra.
+      let words = section.transcript?.takeId === section.take.id ? section.transcript.words : null;
+      if (!words?.length && intel.whisperConfig(root).ready) {
+        send({ kind: 'whisper', id, sectionId, message: 'Comparando tu voz con el guion…' });
+        if (await transcribeSection(id, sectionId).catch(() => false)) {
+          section = directStore.read(root, id).sections.find(s => s.id === sectionId);
+          words = section.transcript?.words || null;
+        }
+      }
+      if (words?.length) {
+        const an = learner.analyse(levels, 100, section.take.duration);
+        const refined = align.refineCuts(cuts, { text: section.text, words, duration: section.take.duration, pad, measure: (a, b) => learner.measure(an, a, b, section.take.duration) });
+        cuts = refined.cuts;
+        lastAlign.set(sectionId, refined.stats);
+      } else if (section.take.prompter?.length >= 3) {
+        // Sin Whisper: las relecturas se ven en el teleprompter (cuando vuelves atrás para leer otra vez).
+        const an = learner.analyse(levels, 100, section.take.duration);
+        for (const r of align.prompterRepeats(section.take.prompter, { duration: section.take.duration, pauses: cuts.filter(c => c.kind === 'pausa') })) {
+          if (cuts.some(c => c.kind === 'repeticion' && Math.min(c.end, r.end) - Math.max(c.start, r.start) > 0.3)) continue;
+          cuts.push({ start: r.start, end: r.end, kind: 'repeticion', reason: 'Volviste atrás en el teleprompter: posible relectura (' + r.words + ' palabras)', f: { ...learner.measure(an, r.start, r.end, section.take.duration), sim: 0.75 },
+            p: 0.48, auto: true, enabled: false, suggested: true });
+        }
+        cuts.sort((a, b) => a.start - b.start);
+      }
     } else cuts = auto.voiceCuts(levels, 100, section.take.duration, { mode: silenceMode });
     // Lo que dejaste a mano («Dejarlo») se respeta al volver a detectar.
     const kept = section.cuts.filter(c => c.auto && c.enabled === false && !c.suggested);
@@ -1295,8 +1321,8 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
       const project = directStore.read(root, id);
       const section = project.sections.find(s => s.id === sectionId);
       if (!section?.take) throw Error('Graba la sección primero');
-      // Sin transcripción se detectan las pausas por el sonido (las repeticiones necesitan Whisper).
-      if (!section.transcript || section.transcript.takeId !== section.take.id) return silenceCuts(id, sectionId, mode);
+      // Corte inteligente (aprende de ti) + voz alineada con el guion cuando hay Whisper.
+      if (learner.readAll(root).enabled !== false || !section.transcript || section.transcript.takeId !== section.take.id) return silenceCuts(id, sectionId, mode);
       return directStore.updateSection(root, { id, sectionId, patch: { cuts: [...section.cuts.filter(c => !c.auto), ...auto.autocut(section)] } });
     },
     'cta.plan': ({ id }) => {

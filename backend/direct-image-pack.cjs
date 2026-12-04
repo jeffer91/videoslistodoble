@@ -60,11 +60,42 @@ function packLayouts(project, section) {
   });
 }
 
+/**
+ * Lo que se dice en cada intervalo de 5 s del video final (con la voz alineada al guion si hay
+ * transcripción, o estimado con el teleprompter/la duración). Así el asistente elige cada foto
+ * según lo que de verdad suena en ese intervalo, no adivinando.
+ */
+function intervalTexts(section, count, duration) {
+  if (!count || !section.take) return [];
+  const Layout = require('../renderer/direct-layout.js');
+  const auto = require('./direct-auto.cjs');
+  const text = Layout.stripMarks(section.text || '');
+  const tokens = Layout.tokens(section.text || '');
+  if (!tokens.length) return [];
+  const times = auto.wordTimes(section);
+  const ranges = Layout.kept(section.cuts || [], section.take.duration);
+  const frames = Math.round(duration * 30), remainder = frames % 150, balance = remainder > 0 && remainder < 15;
+  const bounds = Array.from({ length: count + 1 }, (_, i) => (balance ? Math.round(frames * i / count) : Math.min(frames, i * 150)) / 30);
+  const out = Array.from({ length: count }, () => []);
+  tokens.forEach((t, i) => {
+    const at = Layout.mapTime(ranges, times[i] ?? 0);
+    let k = bounds.findIndex((b, j) => j < count && at >= b && at < bounds[j + 1]);
+    if (k < 0) k = at < 0 ? 0 : count - 1;
+    out[k].push(text.slice(t.index, t.index + t.length));
+  });
+  return out.map((words, i) => ({ from: bounds[i], to: bounds[i + 1], text: words.join(' ') }));
+}
+const mmss = s => Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0');
+
 function buildPrompt(project, { sectionId = null } = {}) {
   const plan = requirements(project).filter(x => !sectionId || x.sectionId === sectionId);
   const parts = plan.map(x => {
     const s = project.sections.find(s => s.id === x.sectionId);
-    return '[' + x.code + '] ' + x.name + '\n' + (x.recorded ? 'Duración real útil: ' + x.duration.toFixed(2) + ' s. Imágenes EXACTAS: ' + x.count + '. Ya asignadas: ' + x.have + '. Nombres: ' + Array.from({length:x.count}, (_,i) => x.code+'_'+pad(i+1)+'.jpg').join(', ') : 'Sin grabación: no generar imágenes todavía.') + '\nNarración: ' + (clean(s.text) || '(sin texto)');
+    const slots = x.recorded ? intervalTexts(s, x.count, x.duration) : [];
+    const timed = slots.length ? '\nLo que se dice en cada intervalo (una imagen por línea, para ESA frase):\n' +
+      slots.map((t, i) => '  ' + x.code + '_' + pad(i + 1) + '.jpg  [' + mmss(t.from) + '–' + mmss(t.to) + ']  «' + (t.text || '(pausa)') + '»').join('\n') : '';
+    return '[' + x.code + '] ' + x.name + '\n' + (x.recorded ? 'Duración real útil: ' + x.duration.toFixed(2) + ' s. Imágenes EXACTAS: ' + x.count + '. Ya asignadas: ' + x.have + '. Nombres: ' + Array.from({length:x.count}, (_,i) => x.code+'_'+pad(i+1)+'.jpg').join(', ') : 'Sin grabación: no generar imágenes todavía.') +
+      (timed || '\nNarración: ' + (clean(s.text) || '(sin texto)'));
   });
   return [
     'Eres mi asistente de imágenes para un video de fútbol de YouTube en horizontal (1920x1080) del canal 11 Récords.',
@@ -78,7 +109,7 @@ function buildPrompt(project, { sectionId = null } = {}) {
     'Para cada imagen indícame:',
     '  1. Nombre de archivo EXACTO: CÓDIGO_NÚMERO.jpg, por ejemplo P03_01.jpg. Usa la lista de nombres de cada parte.',
     '     · El número marca el orden dentro de la parte. La app admite nombres antiguos como P03_01_uruguay-campeon.jpg, pero usa los nombres exactos solicitados.',
-    '     · Distribuye la narración en intervalos consecutivos de hasta 5 segundos y elige la imagen de cada intervalo según lo que se dice en él.',
+    '     · Cada nombre trae lo que se dice EXACTAMENTE en sus 5 segundos (medido en la grabación): la imagen debe mostrar eso.',
     '  2. Qué debe mostrar (persona, club, año, partido o momento concreto).',
     '  3. Frase de la narración donde debe aparecer.',
     '  4. Término de búsqueda preciso para encontrarla (nombre + año + evento).',

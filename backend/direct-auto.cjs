@@ -15,7 +15,7 @@ const q = value => Math.round(Math.max(0, value) * FPS) / FPS;
 const FILLER = /^(e+h+|e+m+|m{2,}|mmm+|ehm+|uh+|um+|aa+h)$/;
 
 function transcriptOf(section) {
-  return section.take && section.transcript?.takeId === section.take.id ? section.transcript.words || [] : [];
+  return section.take && section.transcript && section.transcript.takeId === section.take.id ? section.transcript.words || [] : [];
 }
 
 /**
@@ -45,6 +45,16 @@ function wordTimes(section) {
   const tokens = Layout.tokens(section.text);
   const spoken = transcriptOf(section);
   if (!spoken.length) {
+    // Sin transcripción: el registro del teleprompter (qué palabra estaba en la línea de lectura y cuándo).
+    const log = (section.take?.prompter || []).filter(p => Array.isArray(p) && p[0] >= 0).sort((a, b) => a[0] - b[0]);
+    if (log.length >= 3) return tokens.map((_t, i) => {
+      if (i <= log[0][1]) return log[0][0];
+      for (let k = 1; k < log.length; k++) {
+        const [t0, w0] = log[k - 1], [t1, w1] = log[k];
+        if (i <= w1 && w1 > w0) return t0 + (t1 - t0) * Math.max(0, Math.min(1, (i - w0) / (w1 - w0)));
+      }
+      return log.at(-1)[0];
+    });
     const estimate = intel.estimateWords({ ...section, text: Layout.stripMarks(section.text) });
     return tokens.map((_t, i) => estimate[i]?.start ?? (section.take?.duration || 0));
   }

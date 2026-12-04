@@ -347,7 +347,7 @@ async function fillSection(deps, { id, groupKey, sectionId }) {
         query: [topic.team, 'vs', topic.opponent, topic.competition || '', topic.year || ''].filter(Boolean).join(' '), importance: 4, events: [], sentence: 'Partido ' + topic.team + ' vs ' + topic.opponent, onTopic: true, aliases: [], places: [] });
     }
     const fromPlan = plan ? await planMoments(plan.moments.filter(x => ['foto', 'tarjeta', 'partido'].includes(x.kind)), { root, fetcher, people, rules, busy, duration, length }) : null;
-    const chosen = fromPlan?.length ? fromPlan : ctx.place(rules, { duration, kept, busy, length });
+    const chosen = fromPlan?.length ? fromPlan : ctx.place(rules, { duration, kept, busy, length, exact: Boolean(exact) || (part.take.prompter?.length >= 3) });
     if (plan) planned.push({ part: part.id, moments: plan.moments });
     if (!chosen.length) { notes.push('Sin momentos con foto en «' + (part.title || '') + '»'); continue; }
     const autoList = [];

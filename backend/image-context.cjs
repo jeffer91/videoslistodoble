@@ -466,18 +466,21 @@ function linesFromWords(words) {
  * Elige y ubica las fotos de una parte: ~6 s cada una, entra `lead` s antes de la
  * mención (3 s en los dibujos), al menos `min` por sección y siempre con aire entre fotos.
  */
-function place(list, { duration, kept = null, length = 6, gap = 2.5, min = 3, busy = [] } = {}) {
+function place(list, { duration, kept = null, length = 6, gap = 2.5, min = 3, busy = [], exact = false } = {}) {
   const chosen = [];
   const free = (a, b) => [...busy, ...chosen].every(x => b <= x.start - 0.3 || a >= x.end + gap);
   const byImportance = [...list].filter(m => !m.opinion).sort((a, b) => b.importance - a.importance || a.at - b.at);
+  // Entra en la palabra que la nombra (con tiempos exactos, 0,3 s antes; estimados, 0,9 s) y dura lo que la idea:
+  // hasta el final de su frase, entre 2,5 y 7 s (o lo que sueles dejar, si es más).
+  const lead = exact ? 0.3 : 0.9, cap = Math.min(8, Math.max(7, length));
+  const span = m => Math.max(2.5, Math.min(cap, (m.sentenceEnd ?? m.at + length) + 0.4 - Math.max(0, m.at - lead)));
   for (const m of byImportance) {
-    const lead = 1.2;
     let start = Math.max(0, m.at - lead);
-    let end = Math.min(duration, start + length);
+    let end = Math.min(duration, start + span(m));
     if (end - start < 2.5) continue;
     if (kept) { // si empieza en un corte, pasa a donde sigue la voz
       const r = kept.find(k => start < k.end);
-      if (r && start < r.start) { start = r.start; end = Math.min(duration, start + length); }
+      if (r && start < r.start) { start = r.start; end = Math.min(duration, start + span(m)); }
     }
     if (!free(start, end)) {
       // Momento importante pegado a otra foto: la anterior se acorta (mín. 4 s) y van seguidas.
@@ -492,7 +495,7 @@ function place(list, { duration, kept = null, length = 6, gap = 2.5, min = 3, bu
   for (const m of byImportance) {
     if (chosen.length >= Math.min(min, byImportance.length)) break;
     if (chosen.includes(m) || chosen.some(c => c.query === m.query && Math.abs(c.at - m.at) < 1)) continue;
-    const start = Math.max(0, m.at - 1.2), end = Math.min(duration, start + 4);
+    const start = Math.max(0, m.at - lead), end = Math.min(duration, start + Math.min(4, span(m)));
     if ([...busy, ...chosen].every(x => end <= x.start || start >= x.end)) chosen.push({ ...m, start, end });
   }
   return chosen.sort((a, b) => a.start - b.start);
