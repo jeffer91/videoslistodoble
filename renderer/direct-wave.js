@@ -73,6 +73,14 @@
   const segments = p => L.fill(p.layouts || [], p.take.duration);
   const clean = list => list.filter(l => !l.filler).map(({ filler, startFrame, frames, ...rest }) => rest);
   const pickedBlock = p => { const at = W.blk[p.id]; return at === undefined ? null : segments(p).find(x => Math.abs(x.start - at) < 0.02) || null; };
+  /** Bloque que se edita: el que tocaste o, si no tocaste ninguno, la primera foto de la parte (así las composiciones siempre están a la vista). */
+  function selectedBlock(p) {
+    const picked = pickedBlock(p);
+    if (picked) return picked;
+    const first = segments(p).find(x => !x.filler && withImage(x) && imageOf(x.imageId));
+    if (first) W.blk[p.id] = first.start;
+    return first || null;
+  }
 
   function ticks(duration, width) {
     const pps = width / Math.max(0.01, duration);
@@ -194,14 +202,15 @@
 
   /** Pista única de imágenes (mismo eje que la onda). Donde no hay nada, se ve solo al presentador. */
   function tracksHtml(p) {
-    const v = tl(p), at = W.blk[p.id];
+    const v = tl(p), at = selectedBlock(p)?.start;
     const blocks = segments(p).map((x, i) => {
       if (x.filler || x.layout === 'A') return '';
       const left = v.X(x.start), wid = v.X(x.end) - left;
       if (wid <= 0.0005) return ''; // quedó entera dentro de un corte
       const image = withImage(x) ? imageOf(x.imageId) : null;
       const on = at !== undefined && Math.abs(x.start - at) < 0.02;
-      const inner = image ? '<img src="' + D().fileUrl(image.file) + '" alt="" draggable="false"><small>' + (isClip(image) ? '🎞 ' : '') + '<b>' + s1(wid * v.out) + ' s</b></small>'
+      const lay = '<i class="rv-blk-lay" title="' + (x.source === 'manual' ? 'Composición elegida por ti' : 'Composición automática') + '">' + (x.source === 'manual' ? '✋ ' : '') + esc(LAY_NAME[x.layout] || x.layout) + '</i>';
+      const inner = image ? lay + '<img src="' + D().fileUrl(image.file) + '" alt="" draggable="false"><small>' + (isClip(image) ? '🎞 ' : '') + '<b>' + s1(wid * v.out) + ' s</b></small>'
         : '<small>' + esc(LAY_NAME[x.layout] || x.layout) + '</small>';
       return '<div class="rv-blk ' + (image ? 'rv-blk-img' : 'rv-blk-plain') + (on ? ' rv-blk-on' : '') + (image && x.end - x.start > 5 ? ' rv-blk-long' : '') + '" data-blk="' + i + '" style="left:' + (100 * left) + '%;width:' + (100 * wid) + '%" title="' + esc((image?.name || LAY_NAME[x.layout] || '') + ' · ' + dec(x.start) + '–' + dec(x.end)) + '">' + inner +
         '<span class="rv-blk-edge" data-edge="start"></span><span class="rv-blk-edge" data-edge="end"></span>' + (on ? '<button class="rv-blk-x" data-dl="wv-del" title="Quitar (Supr)" aria-label="Quitar imagen">✕</button>' : '') + '</div>';
@@ -222,7 +231,7 @@
 
   /** Herramientas de la foto elegida, justo encima de la pista: composición, efecto, recortar, quitar. */
   function blockBar(p) {
-    const b = pickedBlock(p);
+    const b = selectedBlock(p);
     const image = b && withImage(b) ? imageOf(b.imageId) : null;
     if (!b || b.filler || !image) return '<div class="rv-blkbar rv-blk-hint">' + (b && !b.filler && b.layout !== 'A' ? esc(LAY_NAME[b.layout] || '') + ' · ' + btn('wv-del', '🗑 Quitar', 'secondary') :
       'Arrastra una foto de la bandeja a la pista · toca una foto de la pista para elegir composición y efecto · estírala por los bordes') + '</div>';
@@ -237,7 +246,9 @@
       '<label>Termina <input id="wv-b-end" type="number" step=".1" min="0" value="' + b.end.toFixed(1) + '"></label>' + btn('wv-nudge', '−0,5', 'secondary', 'data-edge="end" data-d="-0.5"') + btn('wv-nudge', '+0,5', 'secondary', 'data-edge="end" data-d="0.5"') + btn('wv-b-here', '⤓ aquí', 'secondary', 'data-edge="end" title="Termina donde está el video"') +
       '<label>Dura <input id="wv-b-len" type="number" step=".1" min="0.5" value="' + len.toFixed(1) + '"> s</label>' + btn('wv-split', '✂ Partir en el cursor', 'secondary') +
       btn('wv-mute', b.mute ? '🔇 Sin sonido' : '🔊 Con sonido', 'secondary', 'title="Sonido del efecto (lápiz rayando, tijera, cámara…)"') + '</div>' : '';
-    return '<div class="rv-blkbar"><span class="rv-pgs">' + thumbs + '</span>' +
+    const manual = (p.layouts || []).some(l => l.source === 'manual');
+    return '<div class="rv-blkbar"><span class="rv-blk-tip">Composición de la foto elegida · toca otra foto de la pista para cambiarla</span><span class="rv-pgs">' + thumbs + '</span>' +
+      (manual ? btn('rv-recompose', '↺ Automático', 'secondary', 'title="Vuelve a colocar fotos y composiciones de esta parte automáticamente (se pierden tus cambios a mano)"') : '') +
       '<select id="wv-effect" title="Efecto">' + EFFECT_GROUPS.map(([g, list]) => '<optgroup label="' + g + '">' + list.map(([k, t]) => '<option value="' + k + '"' + (b.effect === k ? ' selected' : '') + '>' + t + '</option>').join('') + '</optgroup>').join('') + '</select>' +
       (b.effect === 'anime' ? '<select id="wv-emotion" title="Emoción">' + EMOTIONS.map(([k, t]) => '<option value="' + k + '"' + ((b.emotion || 'sorpresa') === k ? ' selected' : '') + '>' + t + '</option>').join('') + '</select>' : '') +
       (b.effect === 'duotono' ? '<label class="rv-duo" title="Colores del club">🎨 <input type="color" id="wv-duo1" value="' + esc(b.duo1 || '#0a1c5a') + '"><input type="color" id="wv-duo2" value="' + esc(b.duo2 || '#f5c83c') + '"></label>' : '') +

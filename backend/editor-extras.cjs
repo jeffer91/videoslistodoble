@@ -35,7 +35,7 @@ function review(project, { photoFxVolume = null } = {}) {
   }
   if (photoFxVolume != null && photoFxVolume > 1.4) out.push({ level: 'warn', text: 'Los sonidos de las fotos están altos (' + Math.round(photoFxVolume * 100) + '%): pueden tapar tu voz' });
   const clips = project.settings.clips || {};
-  if (!clips.intro) out.push({ level: 'info', text: 'Sin intro: puedes subir la tuya en Música y efectos → Intro y cierre' });
+  if (!clips.intro) out.push({ level: 'info', text: 'Sin intro: elígela arriba, en «Intro y ending del canal»' });
   if (!clips.ending) out.push({ level: 'info', text: 'Sin cierre propio: se usa la pantalla final con los huecos para los elementos de YouTube (suscribirse y videos sugeridos)' });
   if (!project.youtube?.title) out.push({ level: 'info', text: 'Falta el título de YouTube' });
   return { ok: !out.some(x => x.level === 'warn'), items: out };

@@ -488,6 +488,18 @@
       btn('thumbs-make', th ? '↻ Otras miniaturas' : 'Crear 3 miniaturas (foto fuerte + tu cara + texto)', 'secondary') + '</div>';
   }
 
+  /** 🎬 Intro (al principio) y ending (al final) del canal, elegidos aquí mismo antes de exportar. */
+  function introEndingHtml() {
+    const lib = S.clipList || [];
+    const chosen = S.project.settings.clips || {};
+    const select = role => '<label class="dl-ie"><span>' + (role === 'intro' ? '🎬 Intro (al principio)' : '🏁 Ending (al final)') + '</span><select id="dl-exp-' + role + '">' +
+      '<option value="">' + (role === 'intro' ? 'Sin intro' : 'Pantalla final generada') + '</option>' +
+      lib.filter(x => x.kind === role).map(x => '<option value="' + esc(x.id) + '"' + (chosen[role]?.id === x.id ? ' selected' : '') + '>' + esc(x.name) + ' · ' + clock(x.duration) + '</option>').join('') + '</select></label>';
+    const empty = !lib.some(x => x.kind === 'intro' || x.kind === 'ending');
+    return '<div class="dl-ie-box"><h3>Intro y ending del canal</h3>' + select('intro') + select('ending') +
+      '<p class="dl-note">' + (empty ? 'Aún no tienes intros ni endings: añádelos en 3 · Edición › ☰ › 📚 Biblioteca de clips (máx. 60 s; se ajustan solos a 1920 × 1080).' : 'Se guardan una vez y sirven para todos tus videos. Añade más en 3 · Edición › ☰ › 📚 Biblioteca de clips.') + '</p></div>';
+  }
+
   function exportTab() {
     const p = S.project;
     const missing = p.sections.filter(s => !s.take);
@@ -498,6 +510,7 @@
     return '<div class="dl-two"><section class="dl-panel"><h2>Exportar el video</h2>' +
       '<ul class="dl-specs"><li>16:9 · 1920 × 1080 · 30 FPS</li><li>MP4 H.264 + AAC 48 kHz</li><li>Secciones, composiciones, imágenes, títulos y transiciones</li><li>Música con ducking, efectos y subtítulos ' + (p.settings.subtitles.burn ? 'integrados' : 'en .srt') + '</li></ul>' +
       (missing.length ? '<p class="dl-warn">Sin grabar: ' + missing.map(s => esc(fullName(s))).join(', ') + '. Se exportarán solo las secciones grabadas.</p>' : '') +
+      introEndingHtml() +
       '<div class="dl-row wrap">' + btn('export', 'Vista previa rápida (960 × 540)', 'secondary', 'data-quality="draft"') + btn('export', 'Exportar MP4 final', '', 'data-quality="final"') + '</div>' +
       finishHtml() +
       (last ? '<div class="dl-export"><h3>' + (last.quality === 'final' ? 'Último MP4 final' : 'Última vista previa') + ' · ' + clock(last.duration) + ' · ' + last.width + '×' + last.height + '</h3>' +
@@ -1109,7 +1122,10 @@
       if (S.tab === 'audio' && !S.catalog) S.catalog = await call('audio.catalog');
       if (S.tab === 'grabacion') S.pending = await call('take.pending', { id: S.project.id }).catch(() => []);
       if (S.tab === 'ia') { S.ai = null; call('ai.status').then(a => { S.ai = a; if (S.tab === 'ia') render(); }).catch(e => toast(e.message, true)); }
-      if (S.tab === 'exportar') { S.youtube = null; call('youtube.status').then(y => { S.youtube = y; if (S.tab === 'exportar') render(); }).catch(() => {}); }
+      if (S.tab === 'exportar') {
+        S.youtube = null; call('youtube.status').then(y => { S.youtube = y; if (S.tab === 'exportar') render(); }).catch(() => {});
+        call('clips.list').then(list => { S.clipList = list; if (S.tab === 'exportar') render(); }).catch(() => {});
+      }
       return render();
     }
     if (action === 'select') {
@@ -1430,6 +1446,12 @@
   });
 
   document.addEventListener('change', event => {
+    const ie = event.target?.id;
+    if (S.active && S.project && (ie === 'dl-exp-intro' || ie === 'dl-exp-ending')) {
+      const role = ie === 'dl-exp-intro' ? 'intro' : 'ending', t = event.target;
+      call('clips.use', { id: S.project.id, role, clipId: t.value || null }).then(async p => { setProject(p); if (S.review) S.review = await call('review.check', { id: p.id }).catch(() => S.review); toast(t.value ? (role === 'intro' ? 'Intro: ' : 'Ending: ') + t.selectedOptions[0].textContent : role === 'intro' ? 'Sin intro' : 'Con la pantalla final generada'); render(); }).catch(e => toast(e.message, true));
+      return;
+    }
     if (!S.active || !view().contains(event.target)) return;
     const t = event.target;
     const run = promise => promise.catch(error => toast(error.message, true));

@@ -959,6 +959,9 @@
       return api.render();
     }
     if (action === 'rv-recompose') {
+      if (!g) return;
+      const touched = project().sections.filter(x => x.id === g.id || (g.part && x.part?.group === g.part.group)).some(x => (x.layouts || []).some(l => l.source === 'manual'));
+      if (touched && !confirm('¿Volver a colocar automáticamente las fotos y composiciones de esta parte? Se pierden los cambios que hiciste a mano.')) return;
       target.disabled = true;
       const r = await api.call('section.recompose', { id: p.id, sectionId: g.id });
       S.project = r.project; R.summary = null;

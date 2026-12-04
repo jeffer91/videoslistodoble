@@ -658,3 +658,12 @@ details.dl-panel video,.dl-export video{width:100%;border-radius:12px;background
 .rv-sadj{display:flex;align-items:center;gap:3px;font-size:11px;color:#8fb09c}
 .rv-sadj span{margin:0 2px 0 4px}.rv-sadj span:first-child{margin-left:0}
 .rv-sadj button{padding:1px 8px;font-size:12px;min-width:24px}
+
+/* Composición visible en cada bloque de foto */
+#rv-wave .rv-blk .rv-blk-lay{position:absolute;left:4px;top:3px;z-index:2;font-style:normal;font-size:10px;line-height:1.2;padding:1px 5px;border-radius:5px;background:#000b;color:#e6f2e8;white-space:nowrap;max-width:calc(100% - 26px);overflow:hidden;text-overflow:ellipsis;pointer-events:none}
+#rv-wave .rv-blkbar .rv-blk-tip{flex-basis:100%;font-size:11px;color:#9fc4ae}
+
+/* Intro y ending en Exportar */
+.dl-ie-box{margin:12px 0;padding:12px 14px;border:1px solid #2f4d3a;border-radius:12px;background:#0f1d15;display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.dl-ie-box h3{grid-column:1/-1;margin:0;font-size:14px}.dl-ie-box .dl-note{grid-column:1/-1;margin:0}
+.dl-ie{display:grid;gap:5px;font-size:12.5px;font-weight:650}.dl-ie select{width:100%;padding:8px;border-radius:8px;border:1px solid #375741;background:#0b160f;color:var(--text)}
