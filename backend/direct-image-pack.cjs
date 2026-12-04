@@ -126,8 +126,30 @@ function extractZip(zipFile, outDir) {
   });
 }
 
+/** Imágenes y ZIP de una carpeta (con subcarpetas P02/, 1.2/…), con su ruta relativa. */
+function walkFolder(folder, max = LIMITS.entries) {
+  const found = [], base = path.basename(folder);
+  const visit = (dir, rel, depth) => {
+    if (depth > 5 || found.length >= max) return;
+    let names;
+    try { names = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
+    names.sort((a, b) => a.name.localeCompare(b.name, 'es', { numeric: true }));
+    for (const d of names) {
+      if (found.length >= max || d.name.startsWith('.') || d.isSymbolicLink()) continue;
+      const full = path.join(dir, d.name), r = rel ? rel + '/' + d.name : d.name;
+      if (d.isDirectory()) visit(full, r, depth + 1);
+      else if (d.isFile()) {
+        const ext = path.extname(d.name).toLowerCase();
+        if (IMAGE_EXT.has(ext) || ext === '.zip') found.push({ file: full, relative: base + '/' + r });
+      }
+    }
+  };
+  visit(folder, '', 0);
+  return found;
+}
+
 /**
- * Importa archivos (imágenes o ZIP) y los reparte por partes.
+ * Importa archivos (imágenes, ZIP o entradas { file, relative } de una carpeta) y los reparte por partes.
  * deps: { saveImage(file, name) → image, assign(sectionId, imageIds) }
  */
 async function importPack(project, inputs, deps) {
@@ -135,15 +157,18 @@ async function importPack(project, inputs, deps) {
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), '11records-pack-'));
   const pending = [], errors = [], unmatched = [];
   try {
-    for (const input of inputs) {
+    for (const entry of inputs) {
+      const input = typeof entry === 'string' ? entry : entry.file;
+      const relative = typeof entry === 'string' ? path.basename(input) : entry.relative;
       const ext = path.extname(input).toLowerCase();
       if (ext === '.zip') {
         try {
           const { files, skipped } = await extractZip(input, temp);
-          files.forEach(f => pending.push({ ...f, relative: path.basename(input, ext) + '/' + f.relative }));
+          const prefix = relative.slice(0, -ext.length);
+          files.forEach(f => pending.push({ ...f, relative: prefix + '/' + f.relative }));
           errors.push(...skipped.map(s => path.basename(input) + ' › ' + s));
         } catch (error) { errors.push(path.basename(input) + ': ' + error.message); }
-      } else if (IMAGE_EXT.has(ext)) pending.push({ file: input, relative: path.basename(input) });
+      } else if (IMAGE_EXT.has(ext)) pending.push({ file: input, relative });
       else errors.push(path.basename(input) + ': formato no admitido');
     }
     const bySection = new Map();
@@ -170,4 +195,4 @@ async function importPack(project, inputs, deps) {
   }
 }
 
-module.exports = { buildPrompt, matchFile, importPack, extractZip, codeOf, describePart, IMAGE_EXT };
+module.exports = { buildPrompt, matchFile, importPack, extractZip, walkFolder, codeOf, describePart, IMAGE_EXT };

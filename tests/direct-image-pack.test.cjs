@@ -99,3 +99,23 @@ test('un ZIP dañado se informa sin detener el resto', async () => {
     assert.ok(result.errors.some(e => e.startsWith('roto.zip')));
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('una carpeta completa con subcarpetas y ZIP dentro se reparte por partes', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pack-folder-'));
+  try {
+    const folder = path.join(dir, 'Imagenes video');
+    fs.mkdirSync(path.join(folder, 'P02'), { recursive: true });
+    fs.mkdirSync(path.join(folder, '1.2'), { recursive: true });
+    fs.writeFileSync(path.join(folder, 'P02', 'estadio.jpg'), 'b');
+    fs.writeFileSync(path.join(folder, '1.2', 'copa_02.png'), 'c2');
+    fs.writeFileSync(path.join(folder, '1.2', 'copa_01.png'), 'c1');
+    fs.writeFileSync(path.join(folder, 'notas.txt'), 'x');
+    fs.writeFileSync(path.join(folder, 'final.zip'), makeZip([['P04_01.jpg', 'd']]));
+    const entries = pack.walkFolder(folder);
+    assert.equal(entries.length, 4, 'Solo imágenes y ZIP');
+    const assigned = {};
+    const result = await pack.importPack(project, entries, { saveImage: async (f, name) => ({ id: name }), assign: async (s, ids) => { assigned[s] = ids; } });
+    assert.deepEqual(assigned, { b: ['estadio.jpg'], c: ['copa_01.png', 'copa_02.png'], d: ['P04_01.jpg'] });
+    assert.equal(result.added, 4);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});

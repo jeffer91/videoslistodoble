@@ -371,12 +371,12 @@
       // Imágenes de TODO el video: un prompt para el asistente y una sola subida (fotos o ZIP).
       // Grande mientras el proyecto no tiene fotos (el momento de añadirlas); luego una línea compacta.
       const packTips = ['title="Copia las instrucciones para tu asistente: cada parte con su código (P01, P02…) y el nombre exacto de cada archivo"',
-        (R.busy ? 'disabled ' : '') + 'title="Sube de una vez fotos sueltas, una carpeta en ZIP o ambas; cada imagen va a su parte por su nombre (P03_01.jpg…)"'];
+        (R.busy ? 'disabled ' : '') + 'title="Sube de una vez una carpeta completa, fotos sueltas o un ZIP; cada imagen va a su parte por su nombre (P03_01.jpg…)"'];
       const pack = (p.images || []).length
         ? '<div class="rv-pack compact"><strong>📦 Todo el video</strong>' + btn('rv-pack-prompt', '📋 Copiar prompt', 'secondary', packTips[0]) + btn('rv-pack-import', '📁 Examinar imágenes', 'secondary', packTips[1]) + '</div>'
         : '<div class="rv-pack"><strong>📦 Imágenes de todo el video</strong>' +
           '<div class="rv-pack-row">' + btn('rv-pack-prompt', '📋 Copiar prompt de imágenes', 'rv-pack-btn', packTips[0]) + btn('rv-pack-import', '📁 Examinar imágenes del video', 'rv-pack-btn secondary', packTips[1]) + '</div>' +
-          '<small>1) Copia el prompt y pégalo en tu asistente · 2) Guarda las fotos con los nombres que te dé (P03_01.jpg…) · 3) Examinar: elige las fotos o el ZIP</small></div>';
+          '<small>1) Copia el prompt y pégalo en tu asistente · 2) Guarda las fotos con los nombres que te dé (P03_01.jpg…) · 3) Examinar: elige la carpeta, las fotos o el ZIP</small></div>';
       return pack + '<div class="rv-smart">' + btn('rv-smart', '🔎 Búsqueda inteligente', 'rv-auto', R.busy ? 'disabled' : 'title="Busca fotos grandes para toda la sección según el guion (quién, club, año) y las pone en la pista"') +
           '<small>' + (autoN ? autoN + ' puestas · 🔄 para cambiar' : 'Llena la sección; tú corriges') + '</small></div>' +
         '<div class="rv-choice">' + btn('rv-img-paste', '📋 Pegar', '', 'title="Pega una imagen copiada (también con Ctrl+V)"') + btn('rv-img-upload', '📁 Examinar…', 'secondary', 'title="Elige fotos de tu PC (varias a la vez)"') +

@@ -581,8 +581,20 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
       return { text, parts: project.sections.length };
     },
     'images.bulk': async ({ id }) => {
-      const files = await pick({ title: 'Subir las imágenes de todo el video', properties: ['openFile', 'multiSelections'],
-        filters: [{ name: 'Imágenes o ZIP', extensions: ['zip', 'jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp', 'tif', 'tiff', 'avif'] }] });
+      // Windows no permite elegir archivos y carpetas en el mismo diálogo: se pregunta primero.
+      const choice = (await dialog.showMessageBox(window(), { type: 'question', title: 'Subir las imágenes de todo el video',
+        message: '¿Qué quieres subir?', detail: 'Carpeta completa: incluye sus subcarpetas (P02, P03…) y los ZIP que tenga dentro.\nFotos o ZIP: eliges uno o varios archivos.',
+        buttons: ['Carpeta completa', 'Fotos o ZIP', 'Cancelar'], defaultId: 0, cancelId: 2 })).response;
+      if (choice === 2) return { canceled: true, project: directStore.read(root, id) };
+      let files;
+      if (choice === 0) {
+        const [folder] = await pick({ title: 'Elige la carpeta con las imágenes del video', properties: ['openDirectory'] });
+        files = folder ? imagePack.walkFolder(folder) : [];
+        if (folder && !files.length) throw Error('Esa carpeta no tiene imágenes ni ZIP');
+      } else {
+        files = await pick({ title: 'Subir las imágenes de todo el video', properties: ['openFile', 'multiSelections'],
+          filters: [{ name: 'Imágenes o ZIP', extensions: ['zip', 'jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp', 'tif', 'tiff', 'avif'] }] });
+      }
       if (!files.length) return { canceled: true, project: directStore.read(root, id) };
       send({ kind: 'images', id, message: 'Repartiendo las imágenes por partes…', percent: 10 });
       const result = await imagePack.importPack(directStore.read(root, id), files, {
