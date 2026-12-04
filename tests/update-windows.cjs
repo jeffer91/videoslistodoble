@@ -96,10 +96,18 @@ async function main() {
     assert.ok(requested.includes('latest.yml'), 'No se solicitó el manifiesto real');
     assert.ok(requested.includes(newInstaller), 'No se descargó el instalador real');
     await until(() => first.process().exitCode !== null || first.process().signalCode !== null, 90000, 'cierre de la aplicación anterior');
-    const restarted = await until(() => processes(exe).find(pid => pid !== oldPid), 120000, 'reapertura automática de la aplicación');
+    const restartLog = path.join(root, 'Configuracion', 'instalacion-actualizacion.log');
+    let restarted;
+    try {
+      restarted = await until(() => processes(exe).find(pid => pid !== oldPid), 300000, 'reapertura automática de la aplicación');
+      await until(() => fs.existsSync(logFile) && store.readJSON(logFile).status === 'confirmed', 30000, 'confirmación automática de la versión instalada');
+    } catch (error) {
+      if (fs.existsSync(restartLog)) console.error('Registro del instalador:', fs.readFileSync(restartLog, 'utf8'));
+      throw error;
+    }
     console.log('Windows reabrió automáticamente el ejecutable actualizado: PID ' + restarted);
-    // La reapertura puede heredar el entorno de Explorer en vez del proceso de prueba.
-    // Se comprueba el ejecutable recién instalado con el mismo directorio de proyectos.
+    // La nueva instancia ya confirmó el número de versión; una segunda apertura permite
+    // inspeccionar la interfaz y los proyectos con Playwright.
     for (const pid of processes(exe)) { try { process.kill(pid); } catch {} }
     await until(() => processes(exe).length === 0, 30000, 'cierre de la instancia reabierta');
     reopened = await electron.launch({ executablePath: exe, env, timeout: 30000 });

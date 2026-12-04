@@ -134,3 +134,24 @@ test('la actividad iniciada durante la confirmación bloquea la instalación', a
   assert.equal(counts().installs, 0);
   assert.equal(service.status().busy, false);
 });
+
+test('la instalación independiente recibe únicamente la ruta descargada por el actualizador', async () => {
+  const installed = [];
+  const { service, updater, counts } = fixture({ installDownloaded: async (file, version) => installed.push({ file, version }) });
+  updater.downloadUpdate = async () => {
+    updater.emit('update-downloaded', { version: '0.38.1', downloadedFile: 'C:/cache/update.exe' });
+    return ['C:/cache/update.exe'];
+  };
+  await service.refresh();
+  assert.equal(await service.install(), true);
+  assert.deepEqual(installed, [{ file: 'C:/cache/update.exe', version: '0.38.1' }]);
+  assert.equal(counts().installs, 0);
+});
+test('no ejecuta una actualización sin archivo verificado', async () => {
+  let called = false;
+  const { service } = fixture({ installDownloaded: async () => { called = true; } });
+  await service.refresh();
+  await assert.rejects(service.install(), /instalador verificado/);
+  assert.equal(called, false);
+  assert.equal(service.status().busy, false);
+});

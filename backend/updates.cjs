@@ -1,9 +1,9 @@
 'use strict';
 
 // El proceso principal es el único responsable de comprobar y descargar versiones.
-function createUpdates({ installed, supported, getUpdater, confirmInstall = async () => false, blocked = () => '', previousInstall = null, saveInstall = () => {} }) {
+function createUpdates({ installed, supported, getUpdater, confirmInstall = async () => false, blocked = () => '', previousInstall = null, saveInstall = () => {}, installDownloaded = null }) {
   const state = { installed, available: '', status: supported ? 'sin comprobar' : 'disponible en una instalación publicada', message: '', percent: 0 };
-  let updater, pending = null, installing = false, installTimer = null;
+  let updater, pending = null, installing = false, installTimer = null, downloadedFile = '';
   let lastInstall = previousInstall;
   const remember = record => { saveInstall(record); lastInstall = record; };
   if (lastInstall?.status === 'pending') {
@@ -36,10 +36,10 @@ function createUpdates({ installed, supported, getUpdater, confirmInstall = asyn
     updater.allowPrerelease = false;
     updater.allowDowngrade = false;
     updater.on('checking-for-update', () => Object.assign(state, { status: 'buscando', message: '', percent: 0 }));
-    updater.on('update-available', info => Object.assign(state, { status: 'actualización disponible', available: info.version, message: '' }));
+    updater.on('update-available', info => { downloadedFile = ''; Object.assign(state, { status: 'actualización disponible', available: info.version, message: '' }); });
     updater.on('update-not-available', () => Object.assign(state, { status: 'versión al día', available: '', message: 'Ya tienes la última versión.' }));
     updater.on('download-progress', info => Object.assign(state, { status: 'descargando', percent: Math.round(Math.max(0, Math.min(100, Number(info.percent) || 0))) }));
-    updater.on('update-downloaded', info => Object.assign(state, { status: 'lista para instalar', available: info.version, percent: 100, message: 'Guarda tu trabajo antes de reiniciar.' }));
+    updater.on('update-downloaded', info => { if (info.downloadedFile) downloadedFile = info.downloadedFile; Object.assign(state, { status: 'lista para instalar', available: info.version, percent: 100, message: 'Guarda tu trabajo antes de reiniciar.' }); });
     updater.on('error', fail);
     return updater;
   }
@@ -58,7 +58,8 @@ function createUpdates({ installed, supported, getUpdater, confirmInstall = asyn
         if (check) await u.checkForUpdates();
         if (download && state.status === 'actualización disponible') {
           Object.assign(state, { status: 'descargando', percent: 0 });
-          await u.downloadUpdate();
+          const files = await u.downloadUpdate();
+          if (Array.isArray(files)) downloadedFile = files.find(file => typeof file === 'string' && /\.exe$/i.test(file)) || downloadedFile;
         }
       } catch (error) { fail(error); }
     })();
@@ -80,7 +81,12 @@ function createUpdates({ installed, supported, getUpdater, confirmInstall = asyn
       // Si el instalador no consigue cerrar la app, no bloquear el botón indefinidamente.
       installTimer = setTimeout(() => fail(Error('Windows no cerró la aplicación para instalar la actualización.')), 30000);
       installTimer.unref?.();
-      try { get().quitAndInstall(true, true); } catch (error) { fail(error); }
+      try {
+        if (installDownloaded) {
+          if (!downloadedFile) throw Error('No se encontró el instalador verificado.');
+          await installDownloaded(downloadedFile, state.available);
+        } else get().quitAndInstall(true, true);
+      } catch (error) { fail(error); }
       if (state.status === 'error de instalación') throw Error(state.message);
       return true;
     } finally {

@@ -11,6 +11,7 @@ const { createCloud } = require('./cloud-sync.cjs');
 const { buildCentral } = require('./insights.cjs');
 const { createAutopublish } = require('./autopublish.cjs');
 const { createUpdates } = require('./updates.cjs');
+const { launchWindowsUpdate } = require('./windows-update-install.cjs');
 
 // Páginas oficiales que abre el asistente de conexión de Estadísticas.
 const GUIDES = Object.freeze({
@@ -49,6 +50,10 @@ function installWorkflow({ app, shell, dialog, safeStorage, root, window, regist
       catch { return null; } // Un registro dañado no debe impedir abrir la aplicación.
     })(),
     saveInstall: record => production.writeState(root, 'ultima-actualizacion', record),
+    installDownloaded: async installer => {
+      await launchWindowsUpdate({ installer, executable: process.execPath, logFile: path.join(root, 'Configuracion', 'instalacion-actualizacion.log') });
+      app.quit();
+    },
     blocked: () => mediaBusy() || backupTask || publishing.jobsRaw().some(job => job.status === 'enviando')
       ? 'Espera a que termine el procesamiento, respaldo o publicación antes de reiniciar.' : '',
     confirmInstall: async version => (await dialog.showMessageBox(window(), {
