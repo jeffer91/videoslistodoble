@@ -173,4 +173,26 @@ function composeList(images, layouts) {
   return { layouts: out, changed };
 }
 
-module.exports = { focusMap, parseFocus, choose, composeList, covered, GRID, CANDIDATES };
+/**
+ * Los efectos que agrandan la foto (acercar, alejar, paneos) sacaban de cuadro lo importante.
+ * Se cambian por los suaves, que la dejan entera, alternándolos para que no se repitan seguidos.
+ */
+const ZOOMS = ['in', 'out', 'pan', 'pan-r'];
+const GENTLE = ['aparecer', 'deslizar', 'brillo'];
+function gentleEffects(layouts) {
+  let changed = false, prev = null, k = 0;
+  const out = [...layouts].sort((a, b) => a.start - b.start).map(l => {
+    if (!l.imageId || !L.usesImage(l.layout)) return l;
+    let effect = l.effect;
+    if (ZOOMS.includes(effect) || !effect) {
+      effect = GENTLE[k++ % GENTLE.length];
+      if (effect === prev) effect = GENTLE[k++ % GENTLE.length];
+      changed = true;
+    }
+    prev = effect;
+    return effect === l.effect ? l : { ...l, effect };
+  });
+  return { layouts: out, changed };
+}
+
+module.exports = { ZOOMS, GENTLE, gentleEffects, focusMap, parseFocus, choose, composeList, covered, GRID, CANDIDATES };

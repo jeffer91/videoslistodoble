@@ -13,7 +13,7 @@
 const Layout = require('../renderer/direct-layout.js');
 const auto = require('./direct-auto.cjs');
 
-const SIMPLE = ['in', 'pan', 'out', 'pan-r'];
+const SIMPLE = ['aparecer', 'deslizar', 'brillo']; // efectos suaves: la foto siempre entera
 const ANIMATED = new Set(['lapiz', 'pintura', 'profundidad', 'destacado', 'impacto']);
 const IMAGE_LAYOUTS = new Set(require('../renderer/direct-layout.js').IMAGE_LAYOUTS);
 const PUNCH = 1.28;

@@ -717,3 +717,17 @@ details.dl-panel video,.dl-export video{width:100%;border-radius:12px;background
 .dl-fmt-pubrow>span:first-child{min-width:130px}
 .dl-fmt-pubrow button{padding:5px 11px;font-size:12.5px}
 .dl-fmt-state{font-size:12.5px;color:#cfe3d6}.dl-fmt-state.fallo{color:#ff9b8f}.dl-fmt-state.publicado{color:#8fe3a6}.dl-fmt-state.revisar{color:var(--dl-gold)}
+
+/* Efectos suaves (la foto entera, sin agrandar): el cuadro de la foto entra; el tiempo lo marca el video. */
+.rv-st-img.fxb-aparecer,.rv-st-img.fxb-deslizar,.rv-st-img.fxb-brillo{animation-delay:var(--fxd,0s);animation-play-state:var(--fxps,running);animation-fill-mode:both;animation-iteration-count:1;animation-timing-function:cubic-bezier(.22,1,.36,1)}
+.rv-st-img.fxb-aparecer{animation-name:fxb-aparecer;animation-duration:.7s}
+@keyframes fxb-aparecer{from{opacity:0;transform:translateY(3.3%)}to{opacity:1;transform:none}}
+.rv-st-img.fxb-deslizar{animation-name:fxb-deslizar;animation-duration:.65s}
+.rv-st-img.fxb-deslizar.fxb-left{animation-name:fxb-deslizar-l}
+@keyframes fxb-deslizar{from{opacity:0;transform:translateX(7.3%)}60%{opacity:1}to{opacity:1;transform:none}}
+@keyframes fxb-deslizar-l{from{opacity:0;transform:translateX(-7.3%)}60%{opacity:1}to{opacity:1;transform:none}}
+.rv-st-img.fxb-brillo{animation-name:fxb-fade;animation-duration:.3s;animation-timing-function:linear}
+@keyframes fxb-fade{from{opacity:0}to{opacity:1}}
+.rv-st-img.fxb-brillo::after{content:'';position:absolute;inset:0;z-index:3;pointer-events:none;background:linear-gradient(105deg,transparent 0,rgba(255,255,255,0) 35%,rgba(255,255,255,.55) 50%,rgba(255,255,255,0) 65%,transparent 100%);background-size:250% 100%;background-repeat:no-repeat;
+  animation:fxb-brillo 1.1s linear 1 both;animation-delay:calc(var(--fxd,0s) + .35s);animation-play-state:var(--fxps,running)}
+@keyframes fxb-brillo{from{background-position:130% 0}to{background-position:-30% 0}}

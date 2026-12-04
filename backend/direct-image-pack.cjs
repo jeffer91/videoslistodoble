@@ -56,7 +56,7 @@ function packLayouts(project, section) {
   const boundaries = Array.from({length:info.count+1}, (_,i) => (balance ? Math.round(frames*i/info.count) : Math.min(frames,i*150))/30);
   return boundaries.slice(0,-1).map((t,i) => {
     const image = byOrder.get(i+1);
-    return { start: toSource(t), end: toSource(boundaries[i+1]), layout: image ? ['B','C','D'][i%3] : 'A', imageId: image?.id || null, source: 'auto', side: i%2 ? 'right' : 'left', effect: i%2 ? 'out' : 'in', punch: image ? 1 : i%2 ? 1.2 : 1, reason: image ? 'Paquete · imagen '+(i+1) : 'Falta imagen '+info.code+'_'+pad(i+1) };
+    return { start: toSource(t), end: toSource(boundaries[i+1]), layout: image ? ['B','C','D'][i%3] : 'A', imageId: image?.id || null, source: 'auto', side: i%2 ? 'right' : 'left', effect: ['aparecer','deslizar','brillo'][i%3], punch: image ? 1 : i%2 ? 1.2 : 1, reason: image ? 'Paquete · imagen '+(i+1) : 'Falta imagen '+info.code+'_'+pad(i+1) };
   });
 }
 

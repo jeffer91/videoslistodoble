@@ -22,7 +22,7 @@ const cleanCrop = c => { if (!c || typeof c !== 'object') return null; const r =
 const CORNERS = ['tl', 'tr', 'bl', 'br'];
 const SIDES = ['left', 'right'];
 // Movimiento de cada imagen (nunca quieta): simples con FFmpeg y animados con el motor de Shorts.
-const EFFECTS = ['in', 'out', 'pan', 'pan-r', 'lapiz', 'pintura', 'profundidad', 'destacado', 'impacto',
+const EFFECTS = ['aparecer', 'deslizar', 'brillo', 'in', 'out', 'pan', 'pan-r', 'lapiz', 'pintura', 'profundidad', 'destacado', 'impacto',
   'pegatina', 'foco', 'marcador', 'periodico', 'polaroid', 'cromo', 'var', 'sale', 'duotono', 'pelicula', 'tinta', 'mosaico',
   'cabezon', 'habla', 'anime', 'misterio', 'comic', 'popart', 'acuarela', 'boceto', 'confeti', 'fuego', 'rayos'];
 const EMOTIONS = ['feliz', 'triste', 'enojado', 'sorpresa', 'duda', 'amor'];
@@ -328,7 +328,7 @@ function normalizeLayouts(list, duration) {
     scale: clamp(item.scale, 0.3, 1.25, 1), offsetX: clamp(item.offsetX, -0.5, 0.5, 0), offsetY: clamp(item.offsetY, -0.5, 0.5, 0),
     imageId: store.safeId(item.imageId) ? item.imageId : null, background: pick(item.background, ['', ...BACKGROUNDS], ''),
     zoom: item.zoom === false ? false : true, source: item.source === 'auto' ? 'auto' : 'manual', reason: text(item.reason, 160),
-    effect: pick(item.effect, EFFECTS, 'in'), punch: clamp(item.punch, 1, 1.5, 1),
+    effect: pick(item.effect, EFFECTS, 'aparecer'), punch: clamp(item.punch, 1, 1.5, 1),
     crop: cleanCrop(item.crop), intensity: pick(item.intensity, INTENSITIES, 'normal'), ...(store.safeId(item.autoId) ? { autoId: item.autoId } : {}),
     ...(HEX(item.duo1) ? { duo1: HEX(item.duo1) } : {}), ...(HEX(item.duo2) ? { duo2: HEX(item.duo2) } : {}), ...(item.mute === true ? { mute: true } : {}), ...(item.rhythm === true ? { rhythm: true } : {}),
     ...(EMOTIONS.includes(item.emotion) ? { emotion: item.emotion } : {}), ...(/^[0-9]{1,1500}$/.test(String(item.voice || '')) ? { voice: String(item.voice) } : {}),
@@ -352,7 +352,7 @@ function updateSection(root, { id, sectionId, patch = {} }) {
   if (patch.layouts !== undefined) {
     s.layouts = normalizeLayouts(patch.layouts, s.take?.duration);
     // Cada foto automática recibe su composición según su forma y lo que tiene (sin tapar texto ni caras).
-    s.layouts = compose().composeList(project.images, s.layouts).layouts;
+    s.layouts = compose().gentleEffects(compose().composeList(project.images, s.layouts).layouts).layouts;
   }
   if (patch.imageIds !== undefined) s.imageIds = [...new Set((patch.imageIds || []).filter(x => project.images.some(i => i.id === x)))];
   if (patch.transition) {
@@ -879,7 +879,8 @@ async function refreshFocus(root, id, signal) {
   let changed = Object.keys(maps).length > 0;
   for (const s of project.sections) {
     const r = compose().composeList(project.images, s.layouts || []);
-    if (r.changed) { s.layouts = r.layouts; changed = true; }
+    const g = compose().gentleEffects(r.layouts);
+    if (r.changed || g.changed) { s.layouts = g.layouts; changed = true; }
   }
   if (changed) write(root, project);
   return { analyzed: Object.keys(maps).length, project };
@@ -888,7 +889,7 @@ async function refreshFocus(root, id, signal) {
 /** ¿Hay fotos sin mapa o bloques automáticos sin componer? */
 function needsFocus(project) {
   const ids = new Set(project.images.filter(i => !i.focus && /\.(jpe?g|png|webp)$/i.test(i.file || '')).map(i => i.id));
-  return project.sections.some(s => (s.layouts || []).some(l => l.source === 'auto' && l.imageId && Layout.usesImage(l.layout) && (!l.composed || l.composed === 'aprox' || ids.has(l.imageId))));
+  return project.sections.some(s => (s.layouts || []).some(l => compose().ZOOMS.includes(l.effect) || l.source === 'auto' && l.imageId && Layout.usesImage(l.layout) && (!l.composed || l.composed === 'aprox' || ids.has(l.imageId))));
 }
 
 async function importImageFile(root, id, file) {

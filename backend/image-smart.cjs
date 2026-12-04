@@ -15,7 +15,7 @@ const sources = require('./image-sources.cjs');
 const ctx = require('./image-context.cjs');
 const cards = require('./image-cards.cjs');
 
-const SOFT = ['in', 'out', 'pan', 'pan-r'];
+const SOFT = ['aparecer', 'deslizar', 'brillo']; // suaves: la foto siempre entera (sin agrandarla)
 const FANCY = ['pegatina', 'foco', 'marcador', 'periodico', 'polaroid', 'cromo', 'var', 'sale', 'duotono', 'pelicula', 'tinta', 'mosaico', 'lapiz', 'pintura', 'profundidad', 'destacado', 'impacto'];
 const DRAWN = ['lapiz', 'pintura'];
 const BAD_WORDS = /\b(logo|escudo|crest|badge|vector|clipart|icon|icono|png ?transparent|silhouette|cartoon|drawing|dibujo|fifa ?\d{2}|efootball|pes ?20\d\d|wallpaper ?hd ?4k ?free)\b/i;

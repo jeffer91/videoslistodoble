@@ -15,8 +15,8 @@
 (() => {
   const L = window.DirectLayout;
   const STEPS = [['limpiar', '① Limpiar'], ['imagenes', '② Imágenes'], ['diversion', '③ Diversión'], ['musica', '④ Música'], ['exportar', '⑤ Exportar']];
-  const EFFECT_NAMES = { in: 'Acercar', out: 'Alejar', pan: 'Paneo →', 'pan-r': 'Paneo ←', lapiz: 'Lápiz', pintura: 'Pintura', profundidad: 'Profundidad 2.5D', destacado: 'Jugador destacado', impacto: 'Impacto' };
-  const EFFECT_ORDER = ['in', 'out', 'pan', 'pan-r', 'pintura', 'lapiz', 'profundidad', 'destacado', 'impacto'];
+  const EFFECT_NAMES = { aparecer: 'Aparecer', deslizar: 'Deslizar', brillo: 'Brillo', in: 'Acercar', out: 'Alejar', pan: 'Paneo →', 'pan-r': 'Paneo ←', lapiz: 'Lápiz', pintura: 'Pintura', profundidad: 'Profundidad 2.5D', destacado: 'Jugador destacado', impacto: 'Impacto' };
+  const EFFECT_ORDER = ['aparecer', 'deslizar', 'brillo', 'pintura', 'lapiz', 'profundidad', 'destacado', 'impacto'];
   const SOUND_NAMES = { ding: 'Ding', boing: 'Boing', rasguno: 'Rasguño de disco', trombon: 'Trombón triste', pop: 'Pop', tambor: 'Ba-dum-tss', impacto: 'Impacto', whoosh: 'Whoosh' };
   const SOUND_ORDER = ['ding', 'boing', 'tambor', 'rasguno', 'trombon', 'pop', 'impacto', 'whoosh', 'dato', 'redoble', 'ninguno'];
   const MOODS = [['epica', 'Épica'], ['emotiva', 'Emotiva'], ['tension', 'Tensión'], ['ambiental', 'Ambiental'], ['ninguna', 'Sin música']];

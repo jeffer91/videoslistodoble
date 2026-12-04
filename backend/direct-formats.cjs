@@ -238,11 +238,15 @@ async function renderChunk(ctx, section, chunk, output, { ctas = [], fun = [] } 
     const box = p.fit === 'contain' ? fitInside(p, visual.ratio) : { x: Math.round(p.x), y: Math.round(p.y), w: even(p.w), h: even(p.h) };
     const span = Math.max(0.1, (chunk.part.end ?? chunk.srcStart + length) - (chunk.part.start ?? chunk.srcStart));
     const p0 = Math.min(1, Math.max(0, (chunk.srcStart - (chunk.part.start ?? chunk.srcStart)) / span)), p1 = Math.min(1, p0 + length / span);
-    let src;
+    let src, gentle = null;
     if (visual.clip) {
       const c = visual.crop, into = (p0 * span) % Math.max(0.3, visual.duration || 4);
       src = '[' + add(['-stream_loop', '-1', '-ss', into.toFixed(3), '-t', (length + 0.5).toFixed(3), '-i', visual.clip]) + ':v]fps=' + FPS +
         ',crop=iw*' + c.w.toFixed(4) + ':ih*' + c.h.toFixed(4) + ':iw*' + c.x.toFixed(4) + ':ih*' + c.y.toFixed(4) + ',scale=' + box.w + ':' + box.h + ':force_original_aspect_ratio=increase,crop=' + box.w + ':' + box.h + ',setsar=1';
+    } else if (render.GENTLE.includes(chunk.part.effect)) {
+      gentle = await render.gentleLayer({ effect: chunk.part.effect, w: box.w, h: box.h, x: box.x, y: box.y, offset: p0 * span, fromRight: true, dir: ctx.temp, add, still, tag: String(n) });
+      src = '[' + add(['-i', visual.still]) + ':v]loop=loop=-1:size=1:start=0,setpts=N/' + FPS + '/TB,' + gentle.filter;
+      if (gentle.prefix) { graph.push(src + '[raw' + n + ']', gentle.prefix.shine); src = '[raw' + n + '][sh' + n + ']' + gentle.prefix.over; }
     } else src = '[' + add(['-i', visual.still]) + ':v]' + render.cameraMove(chunk.part.effect, box.w, box.h, p0, p1, chunk.frames, n, chunk.part.intensity);
     let label = 'ph' + n;
     let x = box.x, y = box.y;
@@ -254,7 +258,12 @@ async function renderChunk(ctx, section, chunk, output, { ctas = [], fun = [] } 
       const grow = p.tilt ? Math.round(Math.abs(Math.sin(p.tilt * Math.PI / 180)) * (box.w + box.h) / 2) : 0;
       x -= b + grow; y -= b + grow;
     } else graph.push(src + '[' + label + ']');
-    graph.push('[' + last + '][' + label + ']overlay=' + x + ':' + y + ':shortest=0[l' + n + ']');
+    // Efecto suave: la foto (ya con su forma) entra fundiéndose.
+    if (gentle?.after) { graph.push('[' + label + ']format=yuva420p' + gentle.after + '[' + label + 'f]'); label += 'f'; }
+    // Entrada suave en vertical/cuadrado: misma animación, desplazada con la foto.
+    const gx = gentle && gentle.x !== String(box.x) ? gentle.x.replace(String(box.x), String(x)) : x;
+    const gy = gentle && gentle.y !== String(box.y) ? gentle.y.replace(String(box.y), String(y)) : y;
+    graph.push('[' + last + '][' + label + ']overlay=x=' + gx + ':y=' + gy + ':shortest=0[l' + n + ']');
     last = 'l' + n++;
   };
   const layerPresenter = async () => {

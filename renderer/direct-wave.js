@@ -37,7 +37,8 @@
   const familyFor = (seg, image) => image ? L.familyOf(ratioOf(seg, image)) : null;
   const isClip = image => image?.kind === 'video' && image.clip;
   const EFFECT_GROUPS = [
-    ['Movimiento', [['in', 'Acercar'], ['out', 'Alejar'], ['pan', 'Paneo →'], ['pan-r', 'Paneo ←']]],
+    // Suaves: la foto se ve siempre entera (los antiguos acercar/alejar/paneo la agrandaban y cortaban lo importante).
+    ['Suaves (foto entera)', [['aparecer', '🌅 Aparecer'], ['deslizar', '➡️ Deslizar'], ['brillo', '💡 Brillo']]],
     ['Dibujo', [['lapiz', '✏️ Lápiz dibujando'], ['pintura', '🖍️ Lápices de colores']]],
     ['Llamativos', [['pegatina', '✂️ Pegatina recortada'], ['foco', '🔦 Foco de estadio'], ['marcador', '⭕ Marcador de análisis'], ['periodico', '📰 Recorte de periódico'],
       ['polaroid', '📸 Polaroid que se revela'], ['cromo', '🃏 Cromo de álbum'], ['var', '📺 Repetición VAR'], ['sale', '🧍 Sale del marco (3D)'],
@@ -52,7 +53,7 @@
     'foto:cabezon': '🎈 Cabezón', 'foto:anime': '✨ Anime', 'foto:habla': '🗣️ Cabeza que habla' };
   const EMOTIONS = [['sorpresa', '😮 Sorpresa'], ['feliz', '😄 Feliz'], ['triste', '😢 Triste'], ['enojado', '😠 Enojado'], ['duda', '🤔 Duda'], ['amor', '😍 Amor']];
   const EFFECTS = EFFECT_GROUPS.flatMap(([, list]) => list);
-  const SOFT = ['in', 'out', 'pan', 'pan-r'], DRAWN = ['lapiz', 'pintura'];
+  const SOFT = ['aparecer', 'deslizar', 'brillo'], DRAWN = ['lapiz', 'pintura'];
   const FANCY = EFFECTS.map(([k]) => k).filter(k => !SOFT.includes(k));
   /**
    * Efecto al soltar una foto: va variando solo. No repite los dos anteriores de la parte,
@@ -493,7 +494,13 @@
           if (clipEl.getAttribute('src') !== vsrc) clipEl.setAttribute('src', vsrc);
           clipEl.style.display = ''; img.style.visibility = 'hidden';
         } else { clipEl.removeAttribute('src'); clipEl.style.display = 'none'; img.style.visibility = ''; }
-        for (const el of [img, clipEl]) el.className = el === fxEl ? (EFFECT_CLASS[seg.effect] || 'fx-in') : '';
+        for (const el of [img, clipEl]) el.className = el === fxEl ? (EFFECT_CLASS[seg.effect] || '') : '';
+        // Efectos suaves: se mueve el cuadro entero de la foto (como en el MP4), nunca se agranda la foto.
+        imgBox.classList.remove('fxb-aparecer', 'fxb-deslizar', 'fxb-brillo', 'fxb-left');
+        if (SOFT.includes(seg.effect)) {
+          imgBox.classList.add('fxb-' + seg.effect);
+          if (box.presenter && box.presenter.x > box.image.x) imgBox.classList.add('fxb-left');
+        }
         fxEl.style.animationDuration = Math.max(0.5, seg.end - seg.start) + 's';
         fxEl.style.transformOrigin = (100 * (crop.x + crop.w / 2)) + '% ' + (100 * (crop.y + crop.h / 2)) + '%';
         imgBox.style.setProperty('--z', { suave: 0.08, normal: 0.16, fuerte: 0.3 }[seg.intensity || 'normal']);
@@ -516,6 +523,8 @@
     if (img && imgBox.style.display !== 'none') {
       img.style.animationDelay = (-(t - seg.start)) + 's';
       img.style.animationPlayState = v.paused ? 'paused' : 'running';
+      imgBox.style.setProperty('--fxd', (-(t - seg.start)) + 's');
+      imgBox.style.setProperty('--fxps', v.paused ? 'paused' : 'running');
       if (img.tagName === 'VIDEO') {
         // El clip sigue al video principal (siempre en silencio).
         img.muted = true;

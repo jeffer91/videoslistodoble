@@ -173,8 +173,52 @@ function imageFile(root, project, imageId) {
  * Se amplía al doble antes de zoompan para evitar temblores.
  */
 const AMPLITUDE = { suave: 0.08, normal: 0.16, fuerte: 0.3 };
+/**
+ * Efectos suaves: la foto se ve siempre entera, sin agrandarla (lo importante nunca se sale).
+ *  aparecer · se funde y sube un poco · deslizar · entra desde un lado · brillo · una luz la recorre.
+ */
+const GENTLE = ['aparecer', 'deslizar', 'brillo'];
+const ZOOMS = ['in', 'out', 'pan', 'pan-r'];
+
+/** Banda de luz diagonal (PNG con transparencia) para «brillo». */
+async function shineFile(dir, h) {
+  const w = Math.max(40, Math.round(h * 0.55));
+  const file = path.join(dir, 'brillo-' + h + '.png');
+  if (!fs.existsSync(file)) {
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="' + w + '" height="' + h + '"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="0">' +
+      '<stop offset="0" stop-color="#fff" stop-opacity="0"/><stop offset=".5" stop-color="#fff" stop-opacity=".55"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient></defs>' +
+      '<polygon points="' + Math.round(w * 0.35) + ',0 ' + w + ',0 ' + Math.round(w * 0.65) + ',' + h + ' 0,' + h + '" fill="url(#g)"/></svg>';
+    await require('sharp')(Buffer.from(svg)).png().toFile(file);
+  }
+  return file;
+}
+
+/**
+ * Foto con efecto suave dentro de una composición. `offset`: segundos ya pasados del bloque
+ * (la entrada solo se ve al empezar el bloque). Devuelve el filtro de la foto, lo que va después
+ * de su máscara y la posición (expresiones de FFmpeg) para el overlay.
+ */
+async function gentleLayer({ effect, w, h, x, y, offset = 0, fromRight = true, dir, add, still, tag = '' }) {
+  const fit = 'scale=' + w + ':' + h + ':force_original_aspect_ratio=increase,crop=' + w + ':' + h + ',setsar=1';
+  const fresh = offset < 0.05;
+  const ease = d => 'pow(1-min(1,t/' + d + '),3)';
+  const out = { prefix: null, filter: fit, after: '', x: String(x), y: String(y) };
+  if (!fresh) return out;
+  if (effect === 'aparecer') { out.after = ',fade=t=in:st=0:d=0.6:alpha=1'; out.y = "'" + y + '+36*' + ease(0.7) + "'"; }
+  else if (effect === 'deslizar') { out.after = ',fade=t=in:st=0:d=0.4:alpha=1'; out.x = "'" + x + (fromRight ? '+' : '-') + '140*' + ease(0.65) + "'"; }
+  else if (effect === 'brillo') {
+    out.after = ',fade=t=in:st=0:d=0.3:alpha=1';
+    const shine = await shineFile(dir, h);
+    // La foto y la luz que la cruza una vez (de izquierda a derecha) se unen antes de la máscara.
+    out.prefix = { shine: still(shine) + '[sh' + tag + ']', over: "overlay=x='-overlay_w+(main_w+overlay_w)*min(1,max(0,(t-0.35)/1.1))':y=0:shortest=1" };
+  }
+  return out;
+}
+
 function cameraMove(effect, w, h, p0, p1, frames, index = 0, intensity = 'normal') {
-  const kind = ['in', 'out', 'pan', 'pan-r'].includes(effect) ? effect : (index % 2 ? 'pan' : 'in');
+  // Sin efecto de movimiento conocido: la foto quieta y entera (nunca se agranda por defecto).
+  if (!ZOOMS.includes(effect)) return 'scale=' + w + ':' + h + ':force_original_aspect_ratio=increase,crop=' + w + ':' + h + ',setsar=1,fps=' + FPS;
+  const kind = effect;
   const n = Math.max(1, frames);
   const a = AMPLITUDE[intensity] || AMPLITUDE.normal;
   const p = '(' + p0.toFixed(5) + '+' + (p1 - p0).toFixed(5) + '*on/' + n + ')';
@@ -232,7 +276,7 @@ async function renderSegment(ctx, section, segment, index, output, outStart = nu
     const span = Math.max(0.1, (segment.end ?? start + length) - (segment.start ?? start));
     const p0 = Math.min(1, Math.max(0, (start - (segment.start ?? start)) / span)), p1 = Math.min(1, p0 + length / span);
     const clip = visual.clip ? null : motion.cached(root, image, segment.effect, span, motion.optionsOf(segment));
-    let source;
+    let source, gentle = null;
     if (visual.clip) {
       // Clip de video: siempre sin sonido (solo se toma su imagen) y sin deformar.
       const c = visual.crop, into = (p0 * span) % Math.max(0.3, visual.duration || 4);
@@ -242,9 +286,15 @@ async function renderSegment(ctx, section, segment, index, output, outStart = nu
     } else if (clip) {
       const offset = Math.max(0, Math.min(p0 * span, (await media.probe(clip)).duration - length - 0.05));
       source = '[' + add(['-ss', offset.toFixed(3), '-t', (length + 0.5).toFixed(3), '-i', clip]) + ':v]fps=' + FPS + ',scale=' + w + ':' + h + ':force_original_aspect_ratio=increase,crop=' + w + ':' + h + ',setsar=1';
+    } else if (GENTLE.includes(segment.effect)) {
+      gentle = await gentleLayer({ effect: segment.effect, w, h, x: box.image.x, y: box.image.y, offset: p0 * span,
+        fromRight: !box.presenter || box.presenter.x < box.image.x, dir: temp, add, still });
+      source = '[' + add(['-i', image]) + ':v]loop=loop=-1:size=1:start=0,setpts=N/' + FPS + '/TB,' + gentle.filter;
+      if (gentle.prefix) { graph.push(source + '[raw]', gentle.prefix.shine); source = '[raw][sh]' + gentle.prefix.over; }
     } else source = '[' + add(['-i', image]) + ':v]' + cameraMove(segment.effect, w, h, p0, p1, segment.frames ?? Math.round(length * FPS), index, segment.intensity);
-    graph.push(source + (box.image.radius ? ',format=yuva420p[imgc];' + still(await graphics.mask(root, w, h, box.image.radius), 'format=gray,scale=' + w + ':' + h) + '[imgm];[imgc][imgm]alphamerge[img]' : '[img]'));
-    graph.push('[' + last + '][img]overlay=' + box.image.x + ':' + box.image.y + ':shortest=0[withimg]');
+    const after = gentle?.after || '';
+    graph.push(source + (box.image.radius ? ',format=yuva420p[imgc];' + still(await graphics.mask(root, w, h, box.image.radius), 'format=gray,scale=' + w + ':' + h) + '[imgm];[imgc][imgm]alphamerge' + after + '[img]' : (after ? ',format=yuva420p' + after : '') + '[img]'));
+    graph.push('[' + last + '][img]overlay=x=' + (gentle?.x ?? box.image.x) + ':y=' + (gentle?.y ?? box.image.y) + ':shortest=0[withimg]');
     last = 'withimg';
   }
   if (box.presenter) {
@@ -683,4 +733,4 @@ async function exportProject(root, id, { quality = 'final', signal = new AbortCo
   }
 }
 
-module.exports = { cameraMove, endscreenPhoto, visualFor, backgroundFor, groupKey, exportProject, plan, chapterList, transitionImage, transitionBackground, renderTransition, renderSegment, renderEndscreen, renderAudio, QUALITY, safeName };
+module.exports = { cameraMove, gentleLayer, GENTLE, ZOOMS, endscreenPhoto, visualFor, backgroundFor, groupKey, exportProject, plan, chapterList, transitionImage, transitionBackground, renderTransition, renderSegment, renderEndscreen, renderAudio, QUALITY, safeName };
