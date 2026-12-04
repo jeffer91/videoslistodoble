@@ -296,7 +296,11 @@ async function renderSegment(ctx, section, segment, index, output, outStart = nu
     if (r.kind === 'meme' && meme?.kind === 'video' && fs.existsSync(memeFile)) {
       const offset = Math.max(0, -a);
       const clip = add(['-ss', offset.toFixed(3), '-t', (b - Math.max(0, a) + 0.1).toFixed(3), '-i', memeFile]);
-      graph.push('[' + clip + ':v]fps=' + FPS + ',scale=560:420:force_original_aspect_ratio=decrease,pad=iw+24:ih+24:12:12:white,setpts=PTS-STARTPTS+' + Math.max(0, a).toFixed(3) + '/TB,format=rgba[fun' + n + ']',
+      // Con fondo verde: se quita el verde y el meme queda recortado, sin marco y algo más grande.
+      const look = meme.chroma && /^0x[0-9a-f]{6}$/i.test(meme.chromaKey || '')
+        ? ',format=rgba,chromakey=' + meme.chromaKey + ':0.16:0.08,scale=680:510:force_original_aspect_ratio=decrease'
+        : ',scale=560:420:force_original_aspect_ratio=decrease,pad=iw+24:ih+24:12:12:white';
+      graph.push('[' + clip + ':v]fps=' + FPS + look + ',setpts=PTS-STARTPTS+' + Math.max(0, a).toFixed(3) + '/TB,format=rgba[fun' + n + ']',
         '[' + last + '][fun' + n + ']overlay=x=' + memeX + ':y=90:eof_action=pass' + enable + '[funl' + n + ']');
     } else if (r.kind === 'meme' && meme && fs.existsSync(memeFile)) {
       const framed = await graphics.memeFrame(root, memeFile, 560, 420);

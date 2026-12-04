@@ -39,6 +39,7 @@ const library = require('./direct-library.cjs');
 const rhythm = require('./direct-rhythm.cjs');
 const fun = require('./direct-fun.cjs');
 const imagePack = require('./direct-image-pack.cjs');
+const memePack = require('./direct-meme-pack.cjs');
 
 const TYPES = { '.webm': 'video/webm', '.mp4': 'video/mp4', '.m4a': 'audio/mp4', '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.ogg': 'audio/ogg', '.flac': 'audio/flac', '.aac': 'audio/aac',
   '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.srt': 'text/plain; charset=utf-8', '.txt': 'text/plain; charset=utf-8' };
@@ -139,6 +140,7 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
   };
   let exportJob = null;
   let transcribeJob = null;
+  let packJob = null;
   const masters = { queue: [], running: false };
 
   function queueMaster(id, sectionId) {
@@ -1131,6 +1133,28 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
       if (clipId && (!clip || clip.kind !== role)) throw Error('Ese clip ya no está en la biblioteca');
       return directStore.saveSettings(root, { id, settings: { clips: { [role]: clips.reference(clip) } } });
     },
+    /** 📦 Pack de memes: carpeta completa o ZIP/videos; se analizan y quedan en la biblioteca. */
+    'clips.pack': async ({ id }) => {
+      if (packJob) throw Error('Ya se está importando un pack de memes');
+      const choice = (await dialog.showMessageBox(window(), { type: 'question', title: 'Importar pack de memes',
+        message: '¿Qué quieres importar?', detail: 'Carpeta completa: incluye subcarpetas y los ZIP que tenga dentro.\nZIP o videos: eliges uno o varios archivos.',
+        buttons: ['Carpeta completa', 'ZIP o videos', 'Cancelar'], defaultId: 1, cancelId: 2 })).response;
+      if (choice === 2) return null;
+      const inputs = choice === 0
+        ? await pick({ title: 'Elige la carpeta del pack de memes', properties: ['openDirectory'] })
+        : await pick({ title: 'Elige el ZIP o los memes', properties: ['openFile', 'multiSelections'],
+          filters: [{ name: 'Pack de memes', extensions: ['zip', 'mp4', 'mov', 'm4v', 'webm', 'mkv', 'avi', 'gif', 'png', 'jpg', 'jpeg', 'webp'] }] });
+      if (!inputs?.length) return null;
+      packJob = new AbortController();
+      try {
+        const report = await memePack.importPack(inputs, {
+          root, media, clips, ai: editorAI, whisper: intel.whisperConfig(root), signal: packJob.signal,
+          progress: ({ message, percent }) => send({ kind: 'meme-pack', id, message, percent })
+        });
+        return { ...report, items: clips.list(root), imported: report.items };
+      } finally { packJob = null; }
+    },
+    'clips.pack.cancel': () => { packJob?.abort(); return { canceled: Boolean(packJob) }; },
     /** Usar un meme de la biblioteca en este proyecto (se copia y queda listo para ponerlo en un momento). */
     'clips.meme': async ({ id, clipId }) => {
       const clip = clips.find(root, clipId);
@@ -1140,6 +1164,14 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
       const origin = path.resolve(file) + '|' + fs.statSync(file).size;
       const meme = result.project.memes.find(m => m.origin === origin);
       if (!meme) throw Error('No se pudo usar el meme');
+      // El fondo verde y el nombre analizados viajan con el meme al proyecto.
+      if (clip.chroma || clip.name) {
+        const project = directStore.read(root, id);
+        const own = project.memes.find(m => m.id === meme.id);
+        Object.assign(own, { name: clip.name || own.name, chroma: Boolean(clip.chroma), chromaKey: clip.chromaKey || null, emotions: clip.emotions || [] });
+        directStore.write(root, project);
+        return { project: directStore.read(root, id), memeId: meme.id };
+      }
       return { project: result.project, memeId: meme.id };
     },
     /** Duración del video final tal como está ahora (intro, transiciones, partes sin lo cortado, ending). */

@@ -620,3 +620,11 @@ details.dl-panel video,.dl-export video{width:100%;border-radius:12px;background
   .rv-pack-row button{min-height:30px;font-size:11.5px;padding:4px 6px}
   .rv-pack small{display:none}
 }
+
+/* Pack de memes */
+.rv-mpack{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:6px 0 8px;padding:8px 10px;border:1px solid #2f4d3a;border-radius:10px;background:#0f1d15}
+.rv-mpack>div{display:grid;gap:2px;min-width:0}.rv-mpack strong{font-size:13px}.rv-mpack small{font-size:11px;color:#8fb09c;line-height:1.35}
+.rv-mpack>button{flex:none;white-space:nowrap}
+#rv-mpack-status{font-size:12px;color:#ffd76a;text-align:right;max-width:55%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rv-mchips{display:flex;flex-wrap:wrap;gap:4px;margin:0 0 8px}
+.rv-mchips button{padding:3px 9px;font-size:11.5px;border-radius:20px;text-transform:capitalize}

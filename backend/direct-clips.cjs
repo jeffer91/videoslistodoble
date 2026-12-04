@@ -61,17 +61,19 @@ async function addNow(root, { kind, files }, media = require('./media.cjs'), sig
   const known = new Set(items.map(c => c.origin));
   let added = 0, skipped = 0;
   const errors = [];
-  for (const source of (files || []).slice(0, 60)) {
+  for (const entry of (files || []).slice(0, 60)) {
+    // Cada entrada es una ruta o { file, name, origin, meta } (packs de memes ya analizados).
+    const source = typeof entry === 'string' ? entry : entry.file;
     const ext = path.extname(source).toLowerCase();
     let stat;
     try { stat = fs.statSync(source); } catch { skipped++; continue; }
-    const origin = path.resolve(source) + '|' + stat.size;
+    const origin = (typeof entry === 'object' && entry.origin) || path.resolve(source) + '|' + stat.size;
     if (known.has(origin)) { skipped++; continue; }
     if (!(kind === 'meme' ? MEME : VIDEO).has(ext) || stat.size > 1024 * 1024 * 1024) { skipped++; errors.push(path.basename(source) + ': formato no admitido'); continue; }
     const id = crypto.randomBytes(8).toString('hex');
     const folder = path.join(dir(root), kind);
     fs.mkdirSync(folder, { recursive: true });
-    const name = path.parse(source).name.replace(/[_-]+/g, ' ').trim().slice(0, 80) || 'Clip';
+    const name = String((typeof entry === 'object' && entry.name) || path.parse(source).name.replace(/[_-]+/g, ' ')).trim().slice(0, 80) || 'Clip';
     try {
       const still = ['.png', '.jpg', '.jpeg', '.webp'].includes(ext);
       const info = still ? { duration: 0, width: 0, height: 0, hasAudio: false } : await media.probe(source);
@@ -95,7 +97,8 @@ async function addNow(root, { kind, files }, media = require('./media.cjs'), sig
       const final = still ? info : await media.probe(target);
       const rel = p => path.relative(root, p).split(path.sep).join('/');
       items.push({ id, kind, name, file: rel(target), thumb: fs.existsSync(thumb) ? rel(thumb) : null, duration: Math.round((final.duration || 0) * 1000) / 1000,
-        width: final.width || 0, height: final.height || 0, hasAudio: Boolean(final.hasAudio), still, origin, addedAt: new Date().toISOString() });
+        width: final.width || 0, height: final.height || 0, hasAudio: Boolean(final.hasAudio), still, origin, addedAt: new Date().toISOString(),
+        ...(typeof entry === 'object' && entry.meta ? entry.meta : {}) });
       known.add(origin);
       added++;
     } catch (error) {
@@ -115,6 +118,15 @@ function remove(root, id) {
   for (const f of [clip.file, clip.thumb].filter(Boolean)) fs.rmSync(path.join(root, f), { force: true });
   save(root, items.filter(c => c.id !== id));
   return list(root);
+}
+
+/** Cambia datos de un clip (nombre, etiquetas, fondo verde…). */
+function update(root, id, patch) {
+  const items = list(root);
+  const clip = items.find(c => c.id === id);
+  if (clip) Object.assign(clip, patch, { id: clip.id, kind: clip.kind, file: clip.file });
+  save(root, items);
+  return clip || null;
 }
 
 function rename(root, id, name) {
@@ -141,4 +153,4 @@ function usable(root, project) {
   return warnings;
 }
 
-module.exports = { KINDS, MAX_SECONDS, dir, list, find, fileFor, add, remove, rename, reference, usable };
+module.exports = { KINDS, MAX_SECONDS, MEME, dir, list, find, fileFor, add, addNow, remove, rename, update, reference, usable };

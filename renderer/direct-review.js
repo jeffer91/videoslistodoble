@@ -451,12 +451,21 @@
 
   /** Memes para poner donde está el video: los de tu biblioteca (y los que ya tiene el proyecto). */
   function memesHtml() {
-    const lib = (R.clips || []).filter(x => x.kind === 'meme');
+    const all = (R.clips || []).filter(x => x.kind === 'meme');
+    // Filtro por emoción (las que dejó el análisis del pack).
+    const counts = {};
+    for (const x of all) for (const e of x.emotions || []) counts[e] = (counts[e] || 0) + 1;
+    const lib = R.memeFilter ? all.filter(x => (x.emotions || []).includes(R.memeFilter)) : all;
+    const chips = Object.keys(counts).length ? '<div class="rv-mchips">' + btn('rv-mfilter', 'Todos · ' + all.length, R.memeFilter ? 'secondary' : '', 'data-emo=""') +
+      Object.entries(counts).sort((a, b) => b[1] - a[1]).map(([e, c]) => btn('rv-mfilter', e + ' · ' + c, R.memeFilter === e ? '' : 'secondary', 'data-emo="' + esc(e) + '"')).join('') + '</div>' : '';
+    const packBox = '<div class="rv-mpack"><div><strong>📦 Pack de memes</strong><small>ZIP, carpeta o videos: se renombran, se clasifican por emoción y se detecta el fondo verde.</small></div>' +
+      (R.packing ? '<span id="rv-mpack-status" role="status">' + esc(R.packing) + '</span>' + btn('rv-mpack-stop', 'Detener', 'secondary')
+        : btn('rv-mpack', '📦 Importar pack', '', R.busy ? 'disabled' : '')) + '</div>';
     // Los memes del proyecto que no salieron de la biblioteca (por ejemplo, de «Carpeta de memes»).
     const own = (project().memes || []).filter(m => !lib.some(x => String(m.origin || '').includes(x.id)));
     const card = (thumb, name, attrs) => '<button class="rv-meme" ' + attrs + ' title="Ponerlo donde está el video">' + (thumb ? '<img src="' + thumb + '" alt="">' : '<span>🎞</span>') + '<small>' + esc(name) + '</small><b>＋ Aquí</b></button>';
-    return '<h4 class="rv-sub-h">😂 Memes</h4>' +
-      ((lib.length || own.length) ? '<div class="rv-memes">' + lib.map(x => card(x.thumb ? clipThumb(x) : '', x.name, 'data-dl="rv-meme-lib" data-clip="' + x.id + '"')).join('') +
+    return '<h4 class="rv-sub-h">😂 Memes</h4>' + packBox + chips +
+      ((lib.length || own.length) ? '<div class="rv-memes">' + lib.map(x => card(x.thumb ? clipThumb(x) : '', (x.chroma ? '🟩 ' : '') + x.name, 'data-dl="rv-meme-lib" data-clip="' + x.id + '"' + (x.chroma ? ' data-chroma="1"' : ''))).join('') +
         own.map(m => card(m.kind === 'image' ? D().fileUrl(m.file) : '', m.name || 'Meme', 'data-dl="rv-meme-own" data-meme="' + esc(m.id) + '"')).join('') + '</div>' : '<p class="dl-note">Añade memes a tu biblioteca y aparecen aquí en todos tus videos.</p>') +
       '<div class="rv-choice">' + btn('rv-clip-add', '＋ Añadir memes a la biblioteca', 'secondary', 'data-kind="meme"') + btn('rv-memes', '📁 Carpeta de memes', 'secondary') + '</div>';
   }
@@ -655,6 +664,23 @@
     }
     if (action === 'rv-library') { R.drawer = false; R.library = !R.library; R.libPreview = null; R.clips = await api.call('clips.list').catch(() => R.clips); return api.render(); }
     if (action === 'rv-clip-play') { R.libPreview = target.dataset.clip; return api.render(); }
+    if (action === 'rv-mpack') {
+      R.packing = 'Elige el pack…';
+      api.render();
+      try {
+        const r = await api.call('clips.pack', { id: p.id });
+        if (r) {
+          R.clips = r.items;
+          const parts = [r.added + ' memes nuevos', r.duplicates ? r.duplicates + ' repetidos' : '', r.chroma ? r.chroma + ' con fondo verde' : '', r.trimmed ? r.trimmed + ' recortados a 15 s' : '',
+            r.analyzedAI ? r.analyzedAI + ' analizados con IA' : 'clasificados por nombre' + (r.transcribed ? ' y voz' : '')].filter(Boolean);
+          api.toast(parts.join(' · '), !r.added);
+          if (r.errors?.length) setTimeout(() => api.toast(r.errors.length + ' sin importar: ' + r.errors.slice(0, 2).join(' · '), true), 2500);
+        }
+      } finally { R.packing = null; }
+      return api.render();
+    }
+    if (action === 'rv-mpack-stop') { await api.call('clips.pack.cancel', {}); R.packing = 'Deteniendo…'; const el = document.getElementById('rv-mpack-status'); if (el) el.textContent = R.packing; return; }
+    if (action === 'rv-mfilter') { R.memeFilter = target.dataset.emo || null; return api.render(); }
     if (action === 'rv-clip-add') {
       target.disabled = true;
       try {
@@ -1000,5 +1026,12 @@
     return true;
   }
 
-  window.DirectReview = { html, mount, handles, click, progress, busy: () => R.busy };
+  /** Avance del pack de memes sin redibujar la pantalla. */
+  function packProgress(detail) {
+    R.packing = (detail.message || 'Importando…') + (Number.isFinite(detail.percent) ? ' · ' + Math.round(detail.percent) + ' %' : '');
+    const el = document.getElementById('rv-mpack-status');
+    if (el) el.textContent = R.packing;
+  }
+
+  window.DirectReview = { html, mount, handles, click, progress, packProgress, busy: () => R.busy };
 })();

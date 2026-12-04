@@ -140,7 +140,7 @@ function matchFile(relative, sections) {
 }
 
 /** Extrae solo imágenes de un ZIP a una carpeta temporal, sin rutas fuera de ella. */
-function extractZip(zipFile, outDir) {
+function extractZip(zipFile, outDir, { exts = IMAGE_EXT, limits = LIMITS } = {}) {
   const yauzl = require('yauzl');
   return new Promise((resolve, reject) => {
     yauzl.open(zipFile, { lazyEntries: true, autoClose: true, decodeStrings: false, validateEntrySizes: true }, (error, zip) => {
@@ -159,14 +159,14 @@ function extractZip(zipFile, outDir) {
         const ext = path.extname(name).toLowerCase();
         const unsafe = name.startsWith('/') || /^[a-z]:/i.test(name) || name.split('/').includes('..');
         const isLink = ((entry.externalFileAttributes >>> 16) & 0o170000) === 0o120000;
-        if (unsafe || isLink || !IMAGE_EXT.has(ext) || /(^|\/)(__MACOSX|\.)/.test(name)) {
-          if (!/(^|\/)(__MACOSX\/|\.)/.test(name)) skipped.push(name + (unsafe ? ': ruta no permitida' : ': no es una imagen'));
+        if (unsafe || isLink || !exts.has(ext) || /(^|\/)(__MACOSX|\.)/.test(name)) {
+          if (!/(^|\/)(__MACOSX\/|\.)/.test(name)) skipped.push(name + (unsafe ? ': ruta no permitida' : ': formato no admitido'));
           return zip.readEntry();
         }
-        if (entry.uncompressedSize > LIMITS.file) { skipped.push(name + ': mayor de 60 MB'); return zip.readEntry(); }
-        if (++count > LIMITS.entries) return fail(Error('El ZIP tiene más de ' + LIMITS.entries + ' imágenes'));
+        if (entry.uncompressedSize > limits.file) { skipped.push(name + ': demasiado grande'); return zip.readEntry(); }
+        if (++count > limits.entries) return fail(Error('El ZIP tiene más de ' + limits.entries + ' archivos'));
         total += entry.uncompressedSize;
-        if (total > LIMITS.total) return fail(Error('El ZIP supera 1,5 GB de imágenes'));
+        if (total > limits.total) return fail(Error('El ZIP es demasiado grande'));
         zip.openReadStream(entry, (err, stream) => {
           if (err) { skipped.push(name + ': ' + err.message); return zip.readEntry(); }
           const target = path.join(outDir, crypto.randomUUID() + ext);
