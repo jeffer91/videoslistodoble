@@ -12,8 +12,19 @@
     pending: [], segmentId: null, time: 0, exportBusy: false, uploadBusy: false
   };
   // Sin transcripción (por defecto) no hay pestaña de subtítulos.
+  // Pasos numerados (la IA del editor no es un paso: va aparte, a la derecha).
   const tabs = () => TABS.filter(([id]) => id !== 'subtitulos' || S.project?.settings?.autopilot?.transcribe || S.tab === 'subtitulos')
-    .map(([id, text], i) => [id, (i + 1) + ' · ' + text.replace(/^\d+ · /, '')]);
+    .map(([id, text], i) => [id, id === 'ia' ? text : (i + 1) + ' · ' + text.replace(/^\d+ · /, '')]);
+  /** Estado corto de cada paso («3/3», «MP4 listo»…) y si está completo. */
+  function stepStatus(id) {
+    const p = S.project, all = p.sections.length, rec = p.sections.filter(s => s.take).length;
+    const appr = p.sections.filter(s => s.take && s.steps?.limpiar && s.steps?.imagenes && s.steps?.extras).length;
+    if (id === 'guion') return all ? { text: all + (all === 1 ? ' parte' : ' partes'), done: true } : { text: 'vacío', done: false };
+    if (id === 'grabacion') return { text: rec + '/' + all, done: all > 0 && rec === all };
+    if (id === 'edicion') return { text: appr + '/' + rec + ' ✓', done: rec > 0 && appr === rec };
+    if (id === 'exportar') { const fin = (p.exports || []).some(e => e.quality === 'final'); return { text: fin ? 'MP4 listo' : '', done: fin }; }
+    return { text: '', done: false };
+  }
   const TABS = [['guion', '1 · Guion'], ['grabacion', '2 · Grabación'], ['edicion', '3 · Edición'], ['audio', '4 · Música y efectos'], ['subtitulos', '5 · Subtítulos'], ['exportar', '6 · Exportar y publicar'], ['ia', '🧠 IA del editor']];
   const MOODS = { auto: 'Automática según el contenido', epica: 'Épica', emotiva: 'Emotiva', tension: 'Tensión', ambiental: 'Ambiental deportiva', ninguna: 'Sin música' };
   const SOUND_NAMES = { ninguno: 'Sin sonido', impacto: 'Impacto', whoosh: 'Transición (whoosh)', estadio: 'Sonido de estadio', multitud: 'Multitud que celebra', cinematico: 'Efecto cinematográfico', musica: 'Música deportiva breve' };
@@ -176,8 +187,15 @@
     return '<header class="dl-top"><div class="dl-row">' + btn('home', '← Proyectos', 'secondary') + '<div><span class="dl-kicker">VIDEOS LARGOS DIRECTOS</span><h1>' + esc(p.title) + '</h1></div></div>' +
       '<div class="dl-top-meta"><span>' + p.sections.length + ' secciones · ' + recorded + ' grabadas · ' + clock(p.sections.reduce((n, s) => n + (s.take?.duration || 0), 0)) + '</span>' +
       '<span class="dl-save" id="dl-save">' + esc(S.saving || 'Guardado automáticamente') + '</span></div></header>' +
-      '<nav class="dl-tabs">' + tabs().map(([id, text]) => '<button data-dl="tab" data-tab="' + id + '" class="' + (S.tab === id ? 'active' : '') + '">' + text + '</button>').join('') + '</nav>' + (S.tab === 'edicion' && !S.fine ? '' : pilotBar());
+      '<nav class="dl-tabs" aria-label="Pasos del video">' + tabs().map(([id, text]) => {
+        const st = stepStatus(id);
+        return '<button data-dl="tab" data-tab="' + id + '" class="' + [S.tab === id ? 'active' : '', st.done ? 'done' : '', id === 'ia' ? 'dl-tab-side' : ''].join(' ').trim() + '"' +
+          (st.text ? ' data-status="' + esc(st.text) + '"' : '') + (S.tab === id ? ' aria-current="step"' : '') + '>' + text + '</button>';
+      }).join('') + '</nav>' + (S.tab === 'grabacion' || S.tab === 'guion' ? pilotBar() : '');
   }
+
+  /** Avisos técnicos del piloto, en palabras claras. */
+  const friendly = n => /fetch failed|ENOTFOUND|ECONN|network/i.test(n) ? 'Sin conexión: no se pudieron buscar imágenes en internet' : n;
 
   function pilotBar() {
     const a = S.project.settings.autopilot;
@@ -185,12 +203,11 @@
     if (!a.enabled) return '';
     const done = S.project.sections.filter(s => s.auto?.state === 'listo').length;
     const working = S.project.sections.find(s => s.auto?.state === 'trabajando');
-    const notes = [...new Set(S.project.sections.flatMap(s => s.auto?.notes || []))].slice(0, 3);
-    return '<section class="dl-pilot ' + (a.enabled ? 'on' : '') + '"><div><strong>⚡ Piloto automático ' + (a.enabled ? 'activado' : 'desactivado') + '</strong>' +
-      '<small>' + (a.enabled ? 'Al guardar cada toma: corta silencios, busca imágenes, compone, añade llamados a la acción' + '. El video se une solo al pulsar «Exportar».' : 'Activa el piloto para que el video se arme solo mientras grabas.') +
-      (a.enabled && S.project.sections.length ? ' · ' + done + '/' + S.project.sections.length + ' secciones listas' + (working ? ' · trabajando en «' + esc(working.title) + '»' : '') : '') + '</small>' +
-      notes.map(n => '<small class="dl-warn">' + esc(n) + '</small>').join('') + '</div>' +
-      '<div class="dl-row">' + btn('pilot-run', 'Procesar ahora', 'secondary', S.project.sections.some(s => s.take) ? '' : 'disabled') + btn('pilot-settings', 'Configurar', 'secondary') + '</div></section>';
+    const notes = [...new Set(S.project.sections.flatMap(s => s.auto?.notes || []).map(friendly))].slice(0, 4);
+    return '<section class="dl-pilot on" title="Al guardar cada toma: corta silencios, busca imágenes, compone y añade llamados a la acción. El video se une al pulsar «Exportar».">' +
+      '<strong>⚡ Piloto automático</strong><span>' + done + '/' + S.project.sections.length + ' partes listas' + (working ? ' · trabajando en «' + esc(working.title) + '»' : '') + '</span>' +
+      (notes.length ? '<details class="dl-pilot-notes"><summary>' + notes.length + (notes.length === 1 ? ' aviso' : ' avisos') + '</summary>' + notes.map(n => '<small>' + esc(n) + '</small>').join('') + '</details>' : '') +
+      '<span class="dl-pilot-btns">' + btn('pilot-run', 'Procesar ahora', 'secondary', S.project.sections.some(s => s.take) ? '' : 'disabled') + btn('pilot-settings', 'Configurar', 'secondary') + '</span></section>';
   }
 
   function pilotSettings() {
@@ -509,7 +526,7 @@
     const yt = S.youtube;
     const chapters = last?.chaptersText ? '<pre class="dl-pre">' + esc(last.chaptersText) + '</pre>' + (last.chaptersValid ? '' : '<p class="dl-warn">' + esc(last.chapterProblems.join(' · ')) + '</p>') : '<p class="dl-note">Se calculan al exportar, con la duración real de cada sección y transición.</p>';
     return '<div class="dl-two"><section class="dl-panel"><h2>Exportar el video</h2>' +
-      '<ul class="dl-specs"><li>16:9 · 1920 × 1080 · 30 FPS</li><li>MP4 H.264 + AAC 48 kHz</li><li>Secciones, composiciones, imágenes, títulos y transiciones</li><li>Música con ducking, efectos y subtítulos ' + (p.settings.subtitles.burn ? 'integrados' : 'en .srt') + '</li></ul>' +
+      '<p class="dl-note dl-specline">MP4 1920 × 1080 · 30 fps · H.264 + AAC · música, efectos y subtítulos ' + (p.settings.subtitles.burn ? 'integrados' : 'en .srt') + '</p>' +
       (missing.length ? '<p class="dl-warn">Sin grabar: ' + missing.map(s => esc(fullName(s))).join(', ') + '. Se exportarán solo las secciones grabadas.</p>' : '') +
       introEndingHtml() +
       '<div class="dl-row wrap">' + btn('export', 'Vista previa rápida (960 × 540)', 'secondary', 'data-quality="draft"') + btn('export', 'Exportar MP4 final', '', 'data-quality="final"') + '</div>' +
@@ -520,9 +537,10 @@
       '<h3>Capítulos de YouTube</h3>' + chapters + reviewPanel(finals.at(-1)) + '</section>' +
       '<section class="dl-panel"><h2>Publicar en YouTube</h2>' + (!yt ? '<p class="dl-note">Comprobando la conexión…</p>' : yt.connected ?
         '<p class="dl-ok">Canal conectado: <strong>' + esc(yt.channel.label) + '</strong></p>' :
+        '<details class="dl-yt-setup"><summary>🔌 Conectar tu canal de YouTube (se hace una sola vez)</summary>' +
         '<p class="dl-note">Conecta tu canal con la autorización oficial de Google. Necesitas un proyecto de Google Cloud con YouTube Data API v3 y un cliente OAuth de tipo «App de escritorio». Es la misma conexión de Estadísticas → Conexiones.</p>' +
         '<div class="dl-row wrap">' + btn('yt-guide', 'Abrir Google Cloud', 'secondary', 'data-url="https://console.cloud.google.com/apis/library/youtube.googleapis.com"') + btn('yt-guide', 'Crear cliente OAuth', 'secondary', 'data-url="https://console.cloud.google.com/apis/credentials"') + '</div>' +
-        '<label class="dl-field">ID de cliente OAuth<input id="dl-yt-id" placeholder="…apps.googleusercontent.com"></label><label class="dl-field">Secreto de cliente<input id="dl-yt-secret" type="password" autocomplete="off"></label>' + btn('yt-connect', 'Autorizar en el navegador')) +
+        '<label class="dl-field">ID de cliente OAuth<input id="dl-yt-id" placeholder="…apps.googleusercontent.com"></label><label class="dl-field">Secreto de cliente<input id="dl-yt-secret" type="password" autocomplete="off"></label>' + btn('yt-connect', 'Autorizar en el navegador') + '</details>') +
       '<div class="dl-row between"><h3>Datos del video</h3>' + btn('yt-suggest', 'Rellenar automáticamente', 'secondary') + '</div>' +
       '<label class="dl-field">Título<input id="dl-yt-title" maxlength="100" value="' + esc(p.youtube.title || p.title) + '"></label>' +
       '<label class="dl-field">Descripción<textarea id="dl-yt-desc" rows="5" maxlength="4000">' + esc(p.youtube.description || '') + '</textarea></label>' +
