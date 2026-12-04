@@ -81,6 +81,35 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           npm run test:direct
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      # Camino real del usuario: la versión publicada instala el candidato con su propio
+      # actualizador antiguo. Va al final porque NSIS sustituye la instalación anterior.
+      # Es informativo: el comportamiento de la versión ya publicada no se puede cambiar,
+      # y retener el release dejaría al usuario sin las correcciones.
+      - name: Probar el salto desde la última versión publicada (informativo)
+        continue-on-error: true
+        shell: pwsh
+        timeout-minutes: 15
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $latest = gh release view --repo $env:GITHUB_REPOSITORY --json tagName --jq .tagName
+          if ($LASTEXITCODE -ne 0 -or -not $latest) { throw 'No se pudo consultar la versión publicada' }
+          $version = $latest -replace '^v', ''
+          $folder = Join-Path $env:RUNNER_TEMP 'records-published'
+          New-Item -ItemType Directory -Force -Path $folder | Out-Null
+          gh release download $latest --repo $env:GITHUB_REPOSITORY --pattern "11-Records-Studio-Setup-$version.exe" --dir $folder --clobber
+          if ($LASTEXITCODE -ne 0) { throw 'No se pudo descargar el instalador publicado' }
+          $env:RECORDS_UPDATE_BASELINE = Join-Path $folder "11-Records-Studio-Setup-$version.exe"
+          $env:RECORDS_UPDATE_BASELINE_VERSION = $version
+          node tests/update-windows.cjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Guardar diagnósticos de actualización
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: diagnosticos-actualizacion
+          path: test-results/
+          if-no-files-found: ignore
       - name: Publicar instalador como artefacto
         uses: actions/upload-artifact@v4
         with:

@@ -25,3 +25,4 @@ site/
 /Respaldos/
 
 __pycache__/
+test-results/
