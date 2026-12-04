@@ -38,6 +38,7 @@ const motion = require('./direct-motion.cjs');
 const library = require('./direct-library.cjs');
 const rhythm = require('./direct-rhythm.cjs');
 const fun = require('./direct-fun.cjs');
+const imagePack = require('./direct-image-pack.cjs');
 
 const TYPES = { '.webm': 'video/webm', '.mp4': 'video/mp4', '.m4a': 'audio/mp4', '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.ogg': 'audio/ogg', '.flac': 'audio/flac', '.aac': 'audio/aac',
   '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.srt': 'text/plain; charset=utf-8', '.txt': 'text/plain; charset=utf-8' };
@@ -571,6 +572,34 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
         if (section) directStore.updateSection(root, { id, sectionId, patch: { imageIds: [...section.imageIds, ...added.map(i => i.id)] } });
       }
       return { added, errors, project: directStore.read(root, id) };
+    },
+    // 📦 Imágenes de todo el video: prompt único y subida de una vez (fotos o ZIP).
+    'images.prompt': ({ id }) => {
+      const project = directStore.read(root, id);
+      const text = imagePack.buildPrompt(project);
+      clipboard.writeText(text);
+      return { text, parts: project.sections.length };
+    },
+    'images.bulk': async ({ id }) => {
+      const files = await pick({ title: 'Subir las imágenes de todo el video', properties: ['openFile', 'multiSelections'],
+        filters: [{ name: 'Imágenes o ZIP', extensions: ['zip', 'jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp', 'tif', 'tiff', 'avif'] }] });
+      if (!files.length) return { canceled: true, project: directStore.read(root, id) };
+      send({ kind: 'images', id, message: 'Repartiendo las imágenes por partes…', percent: 10 });
+      const result = await imagePack.importPack(directStore.read(root, id), files, {
+        saveImage: async (file, name) => (await directStore.saveImage(root, id, file, { name })).image,
+        assign: async (sectionId, ids) => {
+          const s = directStore.read(root, id).sections.find(x => x.id === sectionId);
+          if (s) directStore.updateSection(root, { id, sectionId, patch: { imageIds: [...new Set([...s.imageIds, ...ids])] } });
+        }
+      });
+      // Colocar en la pista las partes ya grabadas; una composición manual se respeta.
+      const notes = [];
+      for (const part of result.parts) {
+        const s = directStore.read(root, id).sections.find(x => x.id === part.sectionId);
+        if (s?.take) await composeSection(id, part.sectionId, notes).catch(error => notes.push(part.code + ': ' + error.message));
+      }
+      send({ kind: 'images', id, message: 'Imágenes repartidas', percent: 100 });
+      return { ...result, notes, project: directStore.read(root, id) };
     },
     'image.paste': async ({ id }) => {
       const picture = clipboard.readImage();

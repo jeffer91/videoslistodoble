@@ -1,0 +1,173 @@
+'use strict';
+// Imágenes de todo el video en un solo paso (Videos largos directos):
+//   1. «Copiar prompt»: instrucciones para un asistente externo con un código por parte
+//      (P01, P02…) y el nombre exacto que debe tener cada archivo.
+//   2. «Examinar»: fotos sueltas, una carpeta comprimida en ZIP o varias a la vez; cada
+//      archivo se reparte a su parte por su nombre (P03_01.jpg, 1.2_02.png, carpeta P03/…).
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const crypto = require('node:crypto');
+
+const IMAGE_EXT = new Set(['.jpg', '.jpeg', '.png', '.webp', '.gif', '.bmp', '.tif', '.tiff', '.avif']);
+const LIMITS = { entries: 400, file: 60 * 1024 * 1024, total: 1536 * 1024 * 1024 };
+
+const pad = n => String(n).padStart(2, '0');
+const codeOf = index => 'P' + pad(index + 1);
+const clean = value => String(value || '').replace(/\[[^\]]*\]/g, ' ').replace(/\s+/g, ' ').trim();
+
+/** Nombre visible de cada parte: «SECCIÓN 01 · 1.2 Título» o «Introducción». */
+function describePart(section) {
+  if (section.intro) return 'Introducción (gancho)';
+  const number = pad(section.number);
+  if (section.part) return 'SECCIÓN ' + number + ' · ' + section.part.label + ' ' + (section.part.title || section.title);
+  return 'SECCIÓN ' + number + ' · ' + section.title;
+}
+
+function buildPrompt(project, { perPart = '3 a 5' } = {}) {
+  const parts = project.sections.map((s, i) => {
+    const words = clean(s.text);
+    const excerpt = words.length > 900 ? words.slice(0, 900) + '…' : words;
+    return '[' + codeOf(i) + '] ' + describePart(s) + '\nNarración: ' + (excerpt || '(sin texto)');
+  });
+  return [
+    'Eres mi asistente de imágenes para un video de fútbol de YouTube en horizontal (1920x1080) del canal 11 Récords.',
+    'Título del video: «' + clean(project.title) + '».',
+    '',
+    'El guion está dividido en partes. Cada parte tiene un CÓDIGO entre corchetes (P01, P02…).',
+    'Para cada parte, propón ' + perPart + ' imágenes en el orden en que se mencionan en la narración.',
+    '',
+    'Para cada imagen indícame:',
+    '  1. Nombre de archivo EXACTO: CÓDIGO_NÚMERO.jpg, por ejemplo P03_01.jpg, P03_02.jpg (el número marca el orden).',
+    '  2. Qué debe mostrar (persona, club, año, partido o momento concreto).',
+    '  3. Frase de la narración donde debe aparecer.',
+    '  4. Término de búsqueda preciso para encontrarla (nombre + año + evento).',
+    '  5. Alternativa si no hay foto real (escudo, marcador, estadística, mapa o tarjeta).',
+    '',
+    'Reglas:',
+    '  - Fotos reales, horizontales y grandes (mínimo 1600 px de ancho), sin marcas de agua.',
+    '  - La persona y la época deben coincidir con lo que se narra; nunca otra persona parecida.',
+    '  - Prioriza imágenes con licencia libre (Wikimedia Commons) e indica la fuente y la licencia.',
+    '  - Si generas imágenes tú mismo, usa exactamente los mismos nombres de archivo.',
+    '  - Al final, dame la lista completa de nombres agrupada por código para guardar los archivos',
+    '    en una carpeta (o un ZIP) que luego subiré de una sola vez.',
+    '',
+    'PARTES DEL GUION',
+    '================',
+    parts.join('\n\n')
+  ].join('\n');
+}
+
+/** Parte que corresponde a un archivo según su nombre o su carpeta. Devuelve { index, order } o null. */
+function matchFile(relative, sections) {
+  const segments = String(relative).split(/[\\/]+/).filter(Boolean);
+  const base = segments.pop() || '';
+  const order = Number((/(?:^|[_\-\s.])(\d{1,3})(?=\.[a-z0-9]+$)/i.exec(base) || [])[1]) || 0;
+  for (const name of [base, ...segments.reverse()]) {
+    const code = /^P(\d{1,3})(?!\d)/i.exec(name);
+    if (code) {
+      const index = Number(code[1]) - 1;
+      if (index >= 0 && index < sections.length) return { index, order };
+    }
+    const label = /^(?:S(?:ECCI[OÓ]N)?[_\-\s]*)?(\d{1,3})\.(\d{1,3})(?!\d)/i.exec(name);
+    if (label) {
+      const wanted = Number(label[1]) + '.' + Number(label[2]);
+      const index = sections.findIndex(s => s.part && s.part.label.split('.').map(Number).join('.') === wanted);
+      if (index >= 0) return { index, order };
+    }
+    if (/^intro/i.test(name)) {
+      const index = sections.findIndex(s => s.intro);
+      if (index >= 0) return { index, order };
+    }
+  }
+  return null;
+}
+
+/** Extrae solo imágenes de un ZIP a una carpeta temporal, sin rutas fuera de ella. */
+function extractZip(zipFile, outDir) {
+  const yauzl = require('yauzl');
+  return new Promise((resolve, reject) => {
+    yauzl.open(zipFile, { lazyEntries: true, autoClose: true, decodeStrings: false, validateEntrySizes: true }, (error, zip) => {
+      if (error) return reject(Error('ZIP dañado o ilegible: ' + error.message));
+      const files = [], skipped = [];
+      let total = 0, count = 0, finished = false;
+      const fail = err => { if (finished) return; finished = true; try { zip.close(); } catch {} reject(err); };
+      zip.on('error', fail);
+      zip.on('end', () => { if (!finished) { finished = true; resolve({ files, skipped }); } });
+      zip.on('entry', entry => {
+        // decodeStrings:false evita que yauzl aborte todo el ZIP por un nombre peligroso;
+        // se descarta solo esa entrada.
+        const raw = Buffer.isBuffer(entry.fileName) ? entry.fileName : Buffer.from(String(entry.fileName));
+        const name = (entry.generalPurposeBitFlag & 0x800 ? raw.toString('utf8') : raw.toString('latin1')).replace(/\\/g, '/');
+        if (/\/$/.test(name)) return zip.readEntry();
+        const ext = path.extname(name).toLowerCase();
+        const unsafe = name.startsWith('/') || /^[a-z]:/i.test(name) || name.split('/').includes('..');
+        const isLink = ((entry.externalFileAttributes >>> 16) & 0o170000) === 0o120000;
+        if (unsafe || isLink || !IMAGE_EXT.has(ext) || /(^|\/)(__MACOSX|\.)/.test(name)) {
+          if (!/(^|\/)(__MACOSX\/|\.)/.test(name)) skipped.push(name + (unsafe ? ': ruta no permitida' : ': no es una imagen'));
+          return zip.readEntry();
+        }
+        if (entry.uncompressedSize > LIMITS.file) { skipped.push(name + ': mayor de 60 MB'); return zip.readEntry(); }
+        if (++count > LIMITS.entries) return fail(Error('El ZIP tiene más de ' + LIMITS.entries + ' imágenes'));
+        total += entry.uncompressedSize;
+        if (total > LIMITS.total) return fail(Error('El ZIP supera 1,5 GB de imágenes'));
+        zip.openReadStream(entry, (err, stream) => {
+          if (err) { skipped.push(name + ': ' + err.message); return zip.readEntry(); }
+          const target = path.join(outDir, crypto.randomUUID() + ext);
+          const out = fs.createWriteStream(target, { flags: 'wx' });
+          stream.on('error', e => { out.destroy(); skipped.push(name + ': ' + e.message); zip.readEntry(); });
+          out.on('error', e => { skipped.push(name + ': ' + e.message); zip.readEntry(); });
+          out.on('finish', () => { files.push({ file: target, relative: name }); zip.readEntry(); });
+          stream.pipe(out);
+        });
+      });
+      zip.readEntry();
+    });
+  });
+}
+
+/**
+ * Importa archivos (imágenes o ZIP) y los reparte por partes.
+ * deps: { saveImage(file, name) → image, assign(sectionId, imageIds) }
+ */
+async function importPack(project, inputs, deps) {
+  const sections = project.sections;
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), '11records-pack-'));
+  const pending = [], errors = [], unmatched = [];
+  try {
+    for (const input of inputs) {
+      const ext = path.extname(input).toLowerCase();
+      if (ext === '.zip') {
+        try {
+          const { files, skipped } = await extractZip(input, temp);
+          files.forEach(f => pending.push({ ...f, relative: path.basename(input, ext) + '/' + f.relative }));
+          errors.push(...skipped.map(s => path.basename(input) + ' › ' + s));
+        } catch (error) { errors.push(path.basename(input) + ': ' + error.message); }
+      } else if (IMAGE_EXT.has(ext)) pending.push({ file: input, relative: path.basename(input) });
+      else errors.push(path.basename(input) + ': formato no admitido');
+    }
+    const bySection = new Map();
+    const matched = pending.map(item => ({ ...item, match: matchFile(item.relative, sections) }));
+    matched.sort((a, b) => (a.match?.index ?? 1e9) - (b.match?.index ?? 1e9) || (a.match?.order ?? 0) - (b.match?.order ?? 0) ||
+      a.relative.localeCompare(b.relative, 'es', { numeric: true }));
+    for (const item of matched) {
+      let image;
+      try { image = await deps.saveImage(item.file, path.basename(item.relative)); }
+      catch (error) { errors.push(path.basename(item.relative) + ': ' + error.message); continue; }
+      if (!item.match) { unmatched.push(path.basename(item.relative)); continue; }
+      const id = sections[item.match.index].id;
+      if (!bySection.has(id)) bySection.set(id, []);
+      bySection.get(id).push(image.id);
+    }
+    for (const [sectionId, ids] of bySection) await deps.assign(sectionId, ids);
+    const parts = [...bySection].map(([sectionId, ids]) => {
+      const index = sections.findIndex(s => s.id === sectionId);
+      return { sectionId, code: codeOf(index), name: describePart(sections[index]), count: ids.length };
+    });
+    return { parts, added: parts.reduce((n, p) => n + p.count, 0), unmatched, errors };
+  } finally {
+    fs.rmSync(temp, { recursive: true, force: true });
+  }
+}
+
+module.exports = { buildPrompt, matchFile, importPack, extractZip, codeOf, describePart, IMAGE_EXT };

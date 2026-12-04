@@ -1,0 +1,101 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const zlib = require('node:zlib');
+const pack = require('../backend/direct-image-pack.cjs');
+
+const sections = [
+  { id: 'a', intro: true, number: 0, title: 'Gancho', text: 'Nadie esperaba lo que pasó en 1999. [IMAGEN: Camp Nou]', part: null },
+  { id: 'b', number: 1, title: 'Los inicios', text: 'Primer tema narrable.', part: { group: 'g1', label: '1.1', title: 'Primer tema', index: 0, count: 2 } },
+  { id: 'c', number: 1, title: 'Los inicios', text: 'Segundo tema narrable.', part: { group: 'g1', label: '1.2', title: 'Segundo tema', index: 1, count: 2 } },
+  { id: 'd', number: 2, title: 'La final', text: 'Texto de la final.', part: null }
+];
+const project = { title: 'Récord imposible', sections };
+
+// ZIP mínimo sin compresión para las pruebas (sin dependencias externas).
+function makeZip(entries) {
+  const locals = [], centrals = [];
+  let offset = 0;
+  for (const [name, content] of entries) {
+    const data = Buffer.from(content);
+    const fileName = Buffer.from(name, 'utf8');
+    const crc = zlib.crc32(data);
+    const local = Buffer.alloc(30);
+    local.writeUInt32LE(0x04034b50, 0); local.writeUInt16LE(20, 4); local.writeUInt16LE(0x0800, 6);
+    local.writeUInt32LE(crc, 14); local.writeUInt32LE(data.length, 18); local.writeUInt32LE(data.length, 22); local.writeUInt16LE(fileName.length, 26);
+    const central = Buffer.alloc(46);
+    central.writeUInt32LE(0x02014b50, 0); central.writeUInt16LE(20, 4); central.writeUInt16LE(20, 6); central.writeUInt16LE(0x0800, 8);
+    central.writeUInt32LE(crc, 16); central.writeUInt32LE(data.length, 20); central.writeUInt32LE(data.length, 24); central.writeUInt16LE(fileName.length, 28);
+    central.writeUInt32LE(offset, 42);
+    locals.push(local, fileName, data);
+    centrals.push(central, fileName);
+    offset += 30 + fileName.length + data.length;
+  }
+  const dir = Buffer.concat(centrals);
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(entries.length, 8); end.writeUInt16LE(entries.length, 10);
+  end.writeUInt32LE(dir.length, 12); end.writeUInt32LE(offset, 16);
+  return Buffer.concat([...locals, dir, end]);
+}
+
+test('el prompt da un código por parte, nombres de archivo y narración sin marcas', () => {
+  const text = pack.buildPrompt(project);
+  for (const code of ['[P01] Introducción', '[P02] SECCIÓN 01 · 1.1 Primer tema', '[P03] SECCIÓN 01 · 1.2 Segundo tema', '[P04] SECCIÓN 02 · La final']) assert.ok(text.includes(code), code);
+  assert.match(text, /P03_01\.jpg/);
+  assert.ok(!text.includes('[IMAGEN'), 'Las marcas del guion no se envían como narración');
+});
+
+test('cada nombre de archivo o carpeta encuentra su parte y su orden', () => {
+  const m = name => pack.matchFile(name, sections);
+  assert.deepEqual(m('P03_02.jpg'), { index: 2, order: 2 });
+  assert.deepEqual(m('p4.png'), { index: 3, order: 0 });
+  assert.deepEqual(m('1.2_01.webp'), { index: 2, order: 1 });
+  assert.deepEqual(m('Seccion 1.1 - foto_3.jpg'), { index: 1, order: 3 });
+  assert.deepEqual(m('intro_1.jpg'), { index: 0, order: 1 });
+  assert.equal(m('fotos/P02/estadio.jpg').index, 1);
+  assert.equal(m('P09_01.jpg'), null, 'Un código inexistente no se asigna a otra parte');
+  assert.equal(m('estadio.jpg'), null);
+});
+
+test('subir fotos y ZIP reparte por partes en orden y no extrae rutas peligrosas', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pack-test-'));
+  try {
+    const zip = path.join(dir, 'imagenes.zip');
+    fs.writeFileSync(zip, makeZip([
+      ['P02/P02_02.jpg', 'b2'], ['P02/P02_01.jpg', 'b1'], ['1.2_01.png', 'c1'],
+      ['../fuera.jpg', 'x'], ['C:/Windows/mal.jpg', 'x'], ['virus.exe', 'x'], ['__MACOSX/._P02_01.jpg', 'x'], ['sin-codigo.jpg', 'u']
+    ]));
+    const loose = path.join(dir, 'P04_01.jpg');
+    fs.writeFileSync(loose, 'd1');
+    const saved = [], assigned = {};
+    const result = await pack.importPack(project, [zip, loose, path.join(dir, 'notas.txt')], {
+      saveImage: async (file, name) => { saved.push({ name, content: fs.readFileSync(file, 'utf8') }); return { id: 'img-' + name }; },
+      assign: async (sectionId, ids) => { assigned[sectionId] = ids; }
+    });
+    assert.deepEqual(assigned.b, ['img-P02_01.jpg', 'img-P02_02.jpg']);
+    assert.deepEqual(assigned.c, ['img-1.2_01.png']);
+    assert.deepEqual(assigned.d, ['img-P04_01.jpg']);
+    assert.equal(result.added, 4);
+    assert.deepEqual(result.unmatched, ['sin-codigo.jpg']);
+    assert.ok(!saved.some(s => s.content === 'x'), 'No se importan rutas fuera del ZIP, ejecutables ni archivos ocultos');
+    assert.ok(result.errors.some(e => e.includes('notas.txt')));
+    assert.ok(result.errors.some(e => e.includes('ruta no permitida')));
+    assert.ok(!fs.existsSync(path.join(dir, '..', 'fuera.jpg')));
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('un ZIP dañado se informa sin detener el resto', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pack-test-'));
+  try {
+    const zip = path.join(dir, 'roto.zip');
+    fs.writeFileSync(zip, 'no es un zip');
+    const ok = path.join(dir, 'P01_01.jpg');
+    fs.writeFileSync(ok, 'a');
+    const result = await pack.importPack(project, [zip, ok], { saveImage: async (f, name) => ({ id: name }), assign: async () => {} });
+    assert.equal(result.added, 1);
+    assert.ok(result.errors.some(e => e.startsWith('roto.zip')));
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});

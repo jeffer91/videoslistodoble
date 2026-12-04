@@ -567,6 +567,11 @@ details.dl-panel video,.dl-export video{width:100%;border-radius:12px;background
 #rv-wave .rv-blkbar #wv-effect{max-width:200px}
 @media (max-width:1500px){.rv-topbar .rv-clock>span:nth-child(2){display:none}.rv-topbar .rv-drawer-btn{max-width:190px}.rv-topbar .rv-steps3 button{padding:6px 9px}}
 /* Búsqueda inteligente (v0.31) */
+.rv-pack{display:flex;flex-direction:column;gap:6px;margin:0 0 10px;padding:10px 12px;border:1px solid #d4af37;border-radius:10px;background:rgba(212,175,55,.08)}
+.rv-pack>strong{color:#f3d77a;font-size:14px}
+.rv-pack-row{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.rv-pack-btn{min-height:46px;font-size:15px;font-weight:700;padding:8px 12px;white-space:normal}
+.rv-pack small{color:#9fc4ae;font-size:11px;line-height:1.35}
 .rv-smart{display:flex;align-items:center;gap:8px;margin-bottom:6px;min-width:0}
 .rv-smart button{padding:5px 10px;white-space:nowrap}
 .rv-smart small{color:#9fc4ae;font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}

@@ -368,7 +368,12 @@
     if (R.tab === 'imagenes') {
       const search = R.search ? '<div class="rv-results">' + (R.search.results || []).map(r => '<button class="rv-result" data-dl="rv-search-pick" data-title="' + esc(r.title) + '">' + (r.thumb ? '<img src="' + r.thumb + '" alt="">' : '') + '<small>' + esc(r.license || '') + '</small></button>').join('') + '</div>' : '';
       const autoN = (c.autoImages || []).filter(a => a.imageId).length;
-      return '<div class="rv-smart">' + btn('rv-smart', '🔎 Búsqueda inteligente', 'rv-auto', R.busy ? 'disabled' : 'title="Busca fotos grandes para toda la sección según el guion (quién, club, año) y las pone en la pista"') +
+      // Imágenes de TODO el video: un prompt para el asistente y una sola subida (fotos o ZIP).
+      const pack = '<div class="rv-pack"><strong>📦 Imágenes de todo el video</strong>' +
+        '<div class="rv-pack-row">' + btn('rv-pack-prompt', '📋 Copiar prompt de imágenes', 'rv-pack-btn', 'title="Copia las instrucciones para tu asistente: cada parte con su código (P01, P02…) y el nombre exacto de cada archivo"') +
+        btn('rv-pack-import', '📁 Examinar imágenes del video', 'rv-pack-btn secondary', (R.busy ? 'disabled ' : '') + 'title="Sube de una vez fotos sueltas, una carpeta en ZIP o ambas; cada imagen va a su parte por su nombre"') + '</div>' +
+        '<small>1) Copia el prompt y pégalo en tu asistente · 2) Guarda las fotos con los nombres que te dé (P03_01.jpg…) · 3) Examinar: elige las fotos o el ZIP</small></div>';
+      return pack + '<div class="rv-smart">' + btn('rv-smart', '🔎 Búsqueda inteligente', 'rv-auto', R.busy ? 'disabled' : 'title="Busca fotos grandes para toda la sección según el guion (quién, club, año) y las pone en la pista"') +
           '<small>' + (autoN ? autoN + ' puestas · 🔄 para cambiar' : 'Llena la sección; tú corriges') + '</small></div>' +
         '<div class="rv-choice">' + btn('rv-img-paste', '📋 Pegar', '', 'title="Pega una imagen copiada (también con Ctrl+V)"') + btn('rv-img-upload', '📁 Examinar…', 'secondary', 'title="Elige fotos de tu PC (varias a la vez)"') +
           btn('wv-video', '🎞 Clip', 'secondary', 'title="Saca tramos de hasta 4 s de un video (sin sonido)"') + '</div>' +
@@ -770,6 +775,25 @@
         api.toast('Intro de ' + r.length.toFixed(1).replace('.', ',') + ' s: «' + r.text + '»');
       } finally { target.disabled = false; }
       return;
+    }
+    if (action === 'rv-pack-prompt') {
+      const r = await api.call('images.prompt', { id: p.id });
+      api.toast('Prompt copiado (' + r.parts + ' partes). Pégalo en tu asistente y guarda las fotos con los nombres que te indique.');
+      return;
+    }
+    if (action === 'rv-pack-import') {
+      target.disabled = true;
+      try {
+        const r = await api.call('images.bulk', { id: p.id });
+        S.project = r.project;
+        if (r.canceled) return;
+        const summary = r.parts.map(x => x.code + ' ' + x.count).join(' · ');
+        const extra = (r.unmatched.length ? ' · ' + r.unmatched.length + ' sin código quedaron en la biblioteca (' + r.unmatched.slice(0, 4).join(', ') + (r.unmatched.length > 4 ? '…' : '') + ')' : '') +
+          (r.errors.length ? ' · ' + r.errors.length + ' con error: ' + r.errors.slice(0, 2).join('; ') : '');
+        api.toast(r.added ? r.added + ' imágenes repartidas: ' + summary + extra : 'No se reconoció ningún nombre de parte (usa P01_01.jpg…)' + extra, !r.added);
+        R.summary = null;
+      } finally { target.disabled = false; }
+      return api.render();
     }
     if (action === 'rv-img-upload') {
       const r = await api.call('image.import', { id: p.id, sectionId: c.id });

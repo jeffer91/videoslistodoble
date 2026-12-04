@@ -179,7 +179,9 @@ async function main() {
     assert.ok(requested.includes(newInstaller), 'No se descargó el instalador real');
     const restarted = await until(() => processes(exe).find(pid => pid !== oldPid), 300000, 'reapertura automática de la aplicación');
     console.log('Windows reabrió automáticamente el ejecutable actualizado: PID ' + restarted);
-    if (!legacy) await until(() => fs.existsSync(logFile) && store.readJSON(logFile).status === 'confirmed', 30000, 'confirmación automática de la versión instalada');
+    // NSIS reabre con --force-run a través del shell de Windows (como el usuario), sin
+    // heredar RECORDS_TEST_ROOT: esa instancia usa la biblioteca normal. La confirmación
+    // en la biblioteca de prueba se comprueba en la apertura siguiente, con su entorno.
     // Una segunda apertura bajo Playwright permite inspeccionar versión, interfaz y proyectos.
     for (const pid of processes(exe)) { try { process.kill(pid); } catch {} }
     await until(() => processes(exe).length === 0, 30000, 'cierre de la instancia reabierta');
