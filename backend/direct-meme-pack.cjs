@@ -215,11 +215,11 @@ async function importPack(inputs, deps) {
         const emotions = [...new Set([...aiEmotions, ...emotionsOf([base, transcript, described?.descripcion].join(' '))])].slice(0, 3);
         const phrase = String(described?.nombre || '').trim() || (transcript && transcript.split(/\s+/).length <= 8 ? transcript : '') || base;
         const name = displayName({ emotion: emotions[0], phrase, base, duration: info.duration, still });
-        const C=require('./channel-library.cjs'),visualHash=await C.visualSignature(frames).catch(()=>[]);
-        const duplicateCandidates=clips.list(root).filter(c=>c.kind==='meme'&&C.visuallySimilar(visualHash,c.visualHash)&&Math.abs((c.duration||0)-(info.duration||0))<1).map(c=>c.id);
+        const C=require('./channel-library.cjs'),visualHash=await C.visualSignature(frames).catch(()=>[]),audioHash=info.hasAudio?await C.audioSignature(media,source,temp,deps.signal).catch(()=>[]):[];
+        const duplicateCandidates=clips.list(root).filter(c=>c.kind==='meme'&&(C.visuallySimilar(visualHash,c.visualHash)||C.audioSimilar(audioHash,c.audioHash))&&Math.abs((c.duration||0)-(info.duration||0))<1).map(c=>c.id);
         const meta = {
-          hash, originalHash, visualHash,duplicateCandidates, analysisMethod:described?'visual-ai':transcript?'transcript':'filename', analysisConfidence:described?.confianza||'no verificada', emotions, transcript: transcript.slice(0, 400), description: String(described?.descripcion || '').slice(0, 200),
-          use: String(described?.uso || (emotions.length?'Reacción de '+emotions[0]: '')).slice(0, 120), avoid:String(described?.evitar||'Fallecimientos, lesiones graves, homenajes y momentos solemnes').slice(0,300), qualityWarnings:[...(info.width&&info.width<480?['Resolución baja']:[]),...(duplicateCandidates.length?['Posible duplicado visual; revisar']:[])], chroma: chroma.chroma, chromaKey: chroma.key, source: item.label.slice(0, 160), analyzedAt: new Date().toISOString()
+          hash, originalHash, visualHash,audioHash,duplicateCandidates, analysisMethod:described?'visual-ai':transcript?'transcript':'filename', analysisConfidence:described?.confianza||'no verificada', emotions, transcript: transcript.slice(0, 400), description: String(described?.descripcion || '').slice(0, 200),
+          use: String(described?.uso || (emotions.length?'Reacción de '+emotions[0]: '')).slice(0, 120), avoid:String(described?.evitar||'Fallecimientos, lesiones graves, homenajes y momentos solemnes').slice(0,300), qualityWarnings:[...(info.width&&info.width<480?['Resolución baja']:[]),...(duplicateCandidates.length?['Posible duplicado visual o sonoro; revisar']:[])], chroma: chroma.chroma, chromaKey: chroma.key, source: item.label.slice(0, 160), analyzedAt: new Date().toISOString()
         };
         if(source!==item.file){
           const originalDir=path.join(root,'Recursos','Directos','Clips','Originales');fs.mkdirSync(originalDir,{recursive:true});
@@ -266,4 +266,39 @@ async function transcribe(media, whisper, file, temp, signal) {
   return r.stdout.replace(/\[[^\]]*\]|\([^)]*\)/g, ' ').replace(/\s+/g, ' ').trim();
 }
 
-module.exports = { importPack, emotionsOf, cleanName, displayName, detectChroma, fingerprint, walk, aiPrompt, EMOTIONS, EMOTION_KEYS, MEDIA_EXT, MAX_SECONDS };
+// Reanalizar SIN volver a importar ni cambiar IDs, archivos, favoritos o decisiones del usuario.
+async function reanalyze(deps,{all=false}={}){
+ const {root,media,clips,signal}=deps,C=require('./channel-library.cjs');
+ const base=path.join(root,'Temporales');fs.mkdirSync(base,{recursive:true});
+ const temp=fs.mkdtempSync(path.join(base,'reanalyze-memes-')),report={updated:0,errors:[],pending:0};
+ const items=clips.list(root).filter(c=>c.kind==='meme'&&(all||!c.audioHash||!c.visualHash||!c.emotions?.length||c.analysisMethod!=='visual-ai'));
+ try{
+  for(const [i,c] of items.entries()){
+   if(signal?.aborted)break;
+   deps.progress?.({message:'Reanalizando '+(i+1)+' / '+items.length+': '+c.name,percent:Math.round(i/Math.max(1,items.length)*100)});
+   try{
+    const file=path.join(root,c.file),info=c.still?{duration:0,hasAudio:false}:await media.probe(file);
+    const frames=c.still?[file]:await grabFrames(media,file,info.duration,temp,signal);
+    const visualHash=await C.visualSignature(frames).catch(()=>[]),audioHash=info.hasAudio?await C.audioSignature(media,file,temp,signal).catch(()=>[]):[];
+    let transcript=c.transcript||'';
+    if(!transcript&&deps.whisper?.ready&&info.hasAudio)transcript=await transcribe(media,deps.whisper,file,temp,signal).catch(()=> '');
+    let described=null;
+    if(deps.ai?.available?.())try{const images=await Promise.all(frames.map(f=>require('sharp')(f).resize({width:480,withoutEnlargement:true}).jpeg({quality:70}).toBuffer()));described=(await deps.ai.ask(aiPrompt({base:c.name,transcript}),{images}))?.data;}catch{}
+    const inferred=[...new Set([...(Array.isArray(described?.emociones)?described.emociones.map(fold).filter(e=>EMOTION_KEYS.includes(e)):[]),...emotionsOf([c.name,transcript,described?.descripcion].join(' '))])].slice(0,3);
+    const patch={visualHash,audioHash,contentHash:c.contentHash||C.hash(file),transcript:transcript.slice(0,400),analyzedAt:new Date().toISOString()};
+    if(!c.manualMetadata){patch.emotions=c.emotions?.length&&!described?c.emotions:inferred;patch.use=described?.uso||c.use||'';patch.avoid=described?.evitar||c.avoid||'';patch.description=described?.descripcion||c.description||'';if(described?.nombre)patch.name=displayName({emotion:patch.emotions[0],phrase:described.nombre,base:c.name,duration:info.duration,still:c.still});}
+    if(described){patch.analysisMethod='visual-ai';patch.analysisConfidence=described.confianza||'no verificada';}
+    if(!((patch.emotions||c.emotions)?.length))report.pending++;
+    clips.update(root,c.id,patch);report.updated++;
+   }catch(e){report.errors.push(c.name+': '+e.message);}
+  }
+  // Comparar todos los ya analizados. Marcar solo la copia más reciente y respetar revisiones explícitas.
+  const scanned=clips.list(root).filter(c=>c.kind==='meme');
+  for(let i=0;i<scanned.length;i++){const c=scanned[i];if(c.duplicateReviewed)continue;
+   const duplicateCandidates=scanned.slice(0,i).filter(b=>!b.disabled&&((c.contentHash&&c.contentHash===b.contentHash)||Math.abs((c.duration||0)-(b.duration||0))<1&&(C.visuallySimilar(c.visualHash,b.visualHash)||C.audioSimilar(c.audioHash,b.audioHash)))).map(b=>b.id);
+   clips.update(root,c.id,{duplicateCandidates,qualityWarnings:[...(c.qualityWarnings||[]).filter(w=>!w.includes('duplicado')),...(duplicateCandidates.length?['Posible duplicado visual o sonoro; revisar']:[])]});
+  }
+  deps.progress?.({message:'Reanálisis terminado',percent:100});return report;
+ }finally{fs.rmSync(temp,{recursive:true,force:true,maxRetries:3,retryDelay:200});}
+}
+module.exports = { reanalyze, importPack, emotionsOf, cleanName, displayName, detectChroma, fingerprint, walk, aiPrompt, EMOTIONS, EMOTION_KEYS, MEDIA_EXT, MAX_SECONDS };

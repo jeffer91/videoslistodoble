@@ -1252,6 +1252,12 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
     // Biblioteca de clips del canal (intros, endings y memes de video): se guardan una vez y sirven en todos los proyectos.
     'clips.list': () => clips.list(root),
     'channel.catalog': () => require('./channel-library.cjs').catalog(root,clips.list(root)),
+    'channel.search':({query})=>{const L=require('./meme-learning.cjs');return require('./channel-library.cjs').catalog(root,clips.list(root)).map(c=>({...c,searchScore:L.searchScore(String(query||''),c)})).filter(c=>!query||c.searchScore>0).sort((a,b)=>b.searchScore-a.searchScore);},
+    'channel.reanalyze':async ({all=false})=>{
+      if(packJob)throw Error('Ya se está analizando la biblioteca');
+      packJob=new AbortController();
+      try{return await memePack.reanalyze({root,media,clips,ai:editorAI,whisper:intel.whisperConfig(root),signal:packJob.signal,progress:({message,percent})=>send({kind:'meme-pack',message,percent})},{all});}finally{packJob=null;}
+    },
     'channel.remove':async ({clipId})=>{
       const c=clips.find(root,clipId);if(!c)throw Error('Recurso inexistente');
       const refs=directStore.listProjects(root).filter(summary=>{const project=directStore.read(root,summary.id);return Object.values(project.settings.clips||{}).some(x=>x?.id===clipId);});
@@ -1269,7 +1275,8 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
       if(typeof avoid==='string')patch.avoid=avoid.slice(0,300);
       if(typeof disabled==='boolean')patch.disabled=disabled;
       if(typeof favorite==='boolean')patch.favorite=favorite;
-      if(distinct===true){patch.duplicateCandidates=[];patch.qualityWarnings=(c.qualityWarnings||[]).filter(x=>!x.includes('duplicado'));}
+      if(distinct===true){patch.duplicateReviewed=true;patch.duplicateCandidates=[];patch.qualityWarnings=(c.qualityWarnings||[]).filter(x=>!x.includes('duplicado'));}
+      if(['name','emotions','use','avoid'].some(k=>Object.hasOwn(patch,k)))patch.manualMetadata=true;
       clips.update(root,clipId,patch);return require('./channel-library.cjs').catalog(root,clips.list(root));
     },
     'clips.add': async ({ id, kind }) => {
@@ -1516,7 +1523,9 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
         [thumbnail] = await pick({ title: 'Elegir tu miniatura (JPG o PNG, máx. 2 MB)', properties: ['openFile'], filters: [{ name: 'Miniatura', extensions: ['jpg', 'jpeg', 'png'] }] });
         if (!thumbnail) return null;
       }
-      return youtube.upload({ id, file, thumbnail }, detail => send({ kind: 'youtube', id, ...detail }));
+      const result=await youtube.upload({ id, file, thumbnail }, detail => send({ kind: 'youtube', id, ...detail }));
+      const project=directStore.read(root,id);try{require('./channel-library.cjs').recordPublished(root,project,(project.exports||[]).find(e=>e.file===result?.file),result);}catch{}
+      return result;
     },
     'youtube.check': data => youtube.check(data),
     'youtube.open': ({ url }) => {

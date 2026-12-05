@@ -79,7 +79,7 @@ function suggest(project, library, { sectionIds = null, perPart = 1, spacing = 4
   // Rechazos antiguos sin contexto: solo bloquear su mismo instante, no todo el video.
   const legacyRejects=recorded.flatMap(s=>(s.reactions||[]).filter(r=>r.source==='descartado').map(r=>({sectionId:s.id,...r})));
   const recent=[...new Set(history.filter(e=>e.type==='rendered').reverse().map(e=>e.projectId))].slice(0,5);
-  const allowed=(m,c)=>!legacyRejects.some(r=>r.clipId===m.id&&r.sectionId===c.s.id&&Math.abs(r.start-c.at)<2)&&!learn.feedback(history,m.id,c.context).blocked;
+  const allowed=(m,c)=>!legacyRejects.some(r=>r.clipId===m.id&&r.sectionId===c.s.id&&(!r.alternatives?.length||Math.abs(r.start-c.at)<2))&&!learn.feedback(history,m.id,c.context).blocked;
   const rank=(m,c)=>fit(m,c.key)+(m.favorite?.15:0)+(history.some(e=>e.clipId===m.id&&e.type==='rendered')?0:.12)-(history.some(e=>e.clipId===m.id&&e.type==='rendered'&&recent.includes(e.projectId))?.35:0)+learn.feedback(history,m.id,c.context).boost+Math.min(.25,learn.searchScore(c.sentence.text,m)*.03);
   const busy = recorded.flatMap(s => (s.reactions || []).filter(r => !isSuggestion(r) && r.enabled !== false)
     .map(r => starts[s.id] + Layout.mapTime(Layout.kept(s.cuts, s.take.duration), r.start)));

@@ -7,7 +7,7 @@ function history(root){try{return JSON.parse(fs.readFileSync(ledgerFile(root),'u
 function event(root,e){const rows=history(root);const key=e.key||crypto.randomUUID();if(rows.some(x=>x.key===key))return;rows.push({...e,key,at:new Date().toISOString()});fs.mkdirSync(path.dirname(ledgerFile(root)),{recursive:true});store.atomic(ledgerFile(root),rows);}
 function identity(m){return m?.libraryId||m?.contentHash||String(m?.origin||'').match(/(?:[/\\])([a-f0-9]{16})\.[a-z0-9]+\|/i)?.[1]||m?.id;}
 function duplicates(project){const seen=new Map(),out=[];for(const s of project.sections||[])for(const r of s.reactions||[]){if(r.kind!=='meme'||r.enabled===false||['sugerido','descartado'].includes(r.source))continue;const m=(project.memes||[]).find(x=>x.id===r.memeId);const keys=[identity(m),m?.contentHash,m?.libraryId].filter(Boolean);if(!keys.length)continue;const k=keys.find(x=>seen.has(x));if(k)out.push({key:k,name:m.name,first:seen.get(k),sectionId:s.id,reactionId:r.id});else for(const key of keys)seen.set(key,{sectionId:s.id,reactionId:r.id});}return out;}
-function catalog(root,clips){const rows=history(root);return clips.map(c=>{const events=rows.filter(e=>e.clipId===c.id);const used=events.filter(e=>e.type==='rendered');return {...c,analysis:c.kind==='meme'?(c.emotions?.length?'classified':'pending'):'ready',usage:{accepted:events.filter(e=>e.type==='accepted').length,rejected:events.filter(e=>e.type==='rejected').length,rendered:new Set(used.map(e=>e.projectId)).size,last:used.at(-1)||null,events:events.slice(-30).reverse()}}})}
+function catalog(root,clips){const rows=history(root);return clips.map(c=>{const events=rows.filter(e=>e.clipId===c.id);const used=events.filter(e=>e.type==='rendered');return {...c,analysis:c.kind==='meme'?(c.emotions?.length?'classified':'pending'):'ready',usage:{accepted:events.filter(e=>e.type==='accepted').length,rejected:events.filter(e=>e.type==='rejected').length,rendered:new Set(used.map(e=>e.projectId)).size,published:new Set(events.filter(e=>e.type==='published').map(e=>e.videoId)).size,last:used.at(-1)||null,events:events.slice(-30).reverse()}}})}
 function recordExport(root,project,entry,items){if(entry.quality!=='final')return;for(const m of items){if(!m.clipId)continue;event(root,{...m,type:'rendered',projectId:project.id,projectTitle:project.title,key:project.id+'|'+entry.file+'|'+m.clipId});}}
 // Huella perceptual de tres cuadros: aproxima recodificaciones y cambios de tamaño.
 async function visualSignature(frames){
@@ -24,4 +24,45 @@ function visuallySimilar(a,b){
  if(!a?.length||a.length!==b?.length||a.length<2)return false;
  return a.every((s,i)=>s.length===64&&b[i].length===64&&[...s].reduce((n,v,j)=>n+(v!==b[i][j]),0)<=5);
 }
-module.exports={hash,history,event,identity,duplicates,catalog,recordExport,visualSignature,visuallySimilar};
+// Huella de audio aproximada: bandas de energía relativa en ventanas de 100 ms.
+// No utiliza el volumen absoluto (tolera ajustes de ganancia).
+function audioFeatures(buf){
+ const n=Math.floor(buf.length/2),out=[];
+ if(n<8000)return [];
+ for(let k=0;k+800<=n;k+=800){
+  let energy=0,diff=0,prev=0;
+  for(let i=k;i<k+800;i++){const x=buf.readInt16LE(i*2);energy+=x*x;if(i>k)diff+=(x-prev)**2;prev=x;}
+  out.push([Math.sqrt(energy/800),Math.sqrt(diff/Math.max(1,energy))]);
+ }
+ const max=Math.max(...out.map(a=>a[0]));
+ if(max<100||out.filter(a=>a[0]>max*.06).length<8)return [];
+ const features=out.map(([r,d])=>[Math.round(r/max*31),Math.round(Math.min(2,d)*15)]);
+ // Excluir silencio inicial/final para comparar recortes leves.
+ while(features.length&&features[0][0]<2)features.shift();
+ while(features.length&&features.at(-1)[0]<2)features.pop();
+ return features.length>=10?features:[];
+}
+async function audioSignature(media,file,temp,signal){
+ const raw=path.join(temp,crypto.randomUUID()+'.pcm');
+ try{
+  await media.command(media.toolPath('ffmpeg'),['-hide_banner','-loglevel','error','-y','-i',file,'-t','15','-vn','-ac','1','-ar','8000','-f','s16le',raw],signal,null,null,{hardMs:30000});
+  return audioFeatures(fs.readFileSync(raw));
+ }finally{fs.rmSync(raw,{force:true});}
+}
+function audioSimilar(a,b){
+ if(!a?.length||!b?.length||Math.min(a.length,b.length)<10||Math.abs(a.length-b.length)>6)return false;
+ // Evitar clasificar música continua/tonos simples como duplicados por falta de variación.
+ const variable=x=>Math.max(...x.map(y=>y[0]))-Math.min(...x.map(y=>y[0]))>=12&&new Set(x.map(y=>y[1])).size>=4;
+ if(!variable(a)||!variable(b))return false;
+ for(let shift=-3;shift<=3;shift++){
+  let count=0,error=0;
+  for(let i=0;i<a.length;i++){const j=i+shift;if(!b[j])continue;count++;error+=Math.abs(a[i][0]-b[j][0])+Math.abs(a[i][1]-b[j][1]);}
+  if(count>=Math.max(a.length,b.length)*.9&&error/count<=2.2)return true;
+ }
+ return false;
+}
+function recordPublished(root,project,entry,upload){
+ if(upload?.privacy!=='public'||!upload.id||!entry?.resourceUsage)return;
+ for(const m of entry.resourceUsage)if(m.clipId)event(root,{...m,type:'published',projectId:project.id,projectTitle:project.title,videoId:upload.id,key:'youtube|'+upload.id+'|'+m.clipId});
+}
+module.exports={hash,history,event,identity,duplicates,catalog,recordExport,recordPublished,visualSignature,visuallySimilar,audioSignature,audioFeatures,audioSimilar};
