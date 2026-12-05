@@ -1332,7 +1332,7 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
       try {
         const report = await memePack.importPack(inputs, {
           root, media, clips, ai: editorAI, whisper: intel.whisperConfig(root), signal: packJob.signal,
-          progress: ({ message, percent }) => send({ kind: 'meme-pack', id, message, percent })
+          progress: detail => send({ kind: 'meme-pack', id, ...detail })
         });
         return { ...report, items: clips.list(root), imported: report.items };
       } finally { packJob = null; }

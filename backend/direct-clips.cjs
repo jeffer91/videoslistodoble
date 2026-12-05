@@ -72,7 +72,8 @@ async function addNow(root, { kind, files }, media = require('./media.cjs'), sig
     try { stat = fs.statSync(source); } catch { skipped++; continue; }
     const origin = (typeof entry === 'object' && entry.origin) || path.resolve(source) + '|' + stat.size;
     if (known.has(origin)) { skipped++; continue; }
-    let contentHash;try{contentHash=library.hash(source);}catch{skipped++;continue;}
+    const prepared=kind==='meme'&&typeof entry==='object'?entry.prepared:null;
+    let contentHash;try{contentHash=prepared?.contentHash||library.hash(source);}catch{skipped++;continue;}
     if(hashes.has(contentHash)){skipped++;continue;}
     if (!(kind === 'meme' ? MEME : VIDEO).has(ext) || stat.size > 1024 * 1024 * 1024) { skipped++; errors.push(path.basename(source) + ': formato no admitido'); continue; }
     const id = crypto.randomBytes(8).toString('hex');
@@ -81,7 +82,7 @@ async function addNow(root, { kind, files }, media = require('./media.cjs'), sig
     const name = String((typeof entry === 'object' && entry.name) || path.parse(source).name.replace(/[_-]+/g, ' ')).trim().slice(0, 80) || 'Clip';
     try {
       const still = ['.png', '.jpg', '.jpeg', '.webp'].includes(ext);
-      const info = still ? { duration: 0, width: 0, height: 0, hasAudio: false } : await media.probe(source);
+      const info = prepared?.info || (still ? { duration: 0, width: 0, height: 0, hasAudio: false } : await media.probe(source));
       if (!still && !(info.duration > 0.2)) throw Error('no tiene video');
       if (!still && info.duration > MAX_SECONDS[kind] + 0.5) throw Error('dura ' + Math.round(info.duration) + ' s (máximo ' + MAX_SECONDS[kind] + ' s)');
       let target;
@@ -96,10 +97,11 @@ async function addNow(root, { kind, files }, media = require('./media.cjs'), sig
           '-movflags', '+faststart', target], signal);
       }
       const thumb = path.join(folder, id + '.jpg');
-      if (still) await require('sharp')(source).resize({ width: 320, height: 180, fit: 'inside' }).jpeg({ quality: 80 }).toFile(thumb);
+      if(prepared?.thumbnail)await require('sharp')(prepared.thumbnail).resize({width:320,height:180,fit:'inside'}).jpeg({quality:80}).toFile(thumb);
+      else if (still) await require('sharp')(source).resize({ width: 320, height: 180, fit: 'inside' }).jpeg({ quality: 80 }).toFile(thumb);
       else await media.command(media.toolPath('ffmpeg'), ['-hide_banner', '-loglevel', 'error', '-y', '-ss', String(Math.min(1, info.duration / 2)), '-i', target,
         '-frames:v', '1', '-vf', 'scale=320:180:force_original_aspect_ratio=decrease', thumb], signal).catch(() => null);
-      const final = still ? info : await media.probe(target);
+      const final = still||kind==='meme' ? info : await media.probe(target);
       const rel = p => path.relative(root, p).split(path.sep).join('/');
       items.push({ id, kind, name, file: rel(target), thumb: fs.existsSync(thumb) ? rel(thumb) : null, duration: Math.round((final.duration || 0) * 1000) / 1000,
         width: final.width || 0, height: final.height || 0, hasAudio: Boolean(final.hasAudio), still, origin, addedAt: new Date().toISOString(),

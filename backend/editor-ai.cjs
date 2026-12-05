@@ -66,10 +66,10 @@ function create(root, vault = null, { fetcher = (...a) => fetch(...a) } = {}) {
   const remember = (name, model) => { const c = read(); c.models ||= {}; c.models[name] = model; write(c); };
 
   // ── Elegir modelo gratuito disponible (los nombres cambian: se piden a cada servicio) ──
-  async function geminiModel() {
+  async function geminiModel(signal) {
     const c = read();
     if (c.models?.gemini) return c.models.gemini;
-    const r = await fetcher(GEMINI + '/models?pageSize=200&key=' + encodeURIComponent(keyOf('gemini')));
+    const r = await fetcher(GEMINI + '/models?pageSize=200&key=' + encodeURIComponent(keyOf('gemini')), {signal});
     if (!r.ok) throw Error('Gemini: ' + r.status + ' ' + (await r.text()).slice(0, 160));
     const list = ((await r.json()).models || []).filter(m => (m.supportedGenerationMethods || []).includes('generateContent')).map(m => m.name.replace(/^models\//, ''));
     const rank = n => (/flash/.test(n) ? 100 : 0) + (/lite/.test(n) ? -5 : 0) + (/preview|exp|tts|image|live|audio|embedding|thinking/.test(n) ? -50 : 0) + (Number((/(\d+(?:\.\d+)?)/.exec(n) || [])[1]) || 0) + (/latest/.test(n) ? 3 : 0);
@@ -78,10 +78,10 @@ function create(root, vault = null, { fetcher = (...a) => fetch(...a) } = {}) {
     remember('gemini', best);
     return best;
   }
-  async function groqModels() {
+  async function groqModels(signal) {
     const c = read();
     if (c.models?.groq) return { text: c.models.groq, vision: c.models.groqVision || null };
-    const r = await fetcher(GROQ + '/models', { headers: { Authorization: 'Bearer ' + keyOf('groq') } });
+    const r = await fetcher(GROQ + '/models', { signal,headers: { Authorization: 'Bearer ' + keyOf('groq') } });
     if (!r.ok) throw Error('Groq: ' + r.status + ' ' + (await r.text()).slice(0, 160));
     const ids = ((await r.json()).data || []).map(m => m.id);
     const text = ['openai/gpt-oss-120b', 'llama-3.3-70b-versatile', 'qwen/qwen3.6-27b'].find(x => ids.includes(x)) || ids.find(x => /70b|120b|qwen/.test(x)) || ids[0];
@@ -91,11 +91,11 @@ function create(root, vault = null, { fetcher = (...a) => fetch(...a) } = {}) {
   }
 
   // ── Llamada a cada proveedor (texto + imágenes opcionales en base64 JPEG) ──
-  async function gemini(prompt, images = []) {
-    const model = await geminiModel();
+  async function gemini(prompt, images = [], signal) {
+    const model = await geminiModel(signal);
     const parts = [{ text: prompt }, ...images.map(b => ({ inline_data: { mime_type: 'image/jpeg', data: b.toString('base64') } }))];
     const r = await fetcher(GEMINI + '/models/' + model + ':generateContent?key=' + encodeURIComponent(keyOf('gemini')), {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      signal,method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ contents: [{ role: 'user', parts }], generationConfig: { temperature: 0.2, responseMimeType: 'application/json' } })
     });
     if (r.status === 429) throw Object.assign(Error('Gemini: límite del día'), { limit: true });
@@ -103,24 +103,24 @@ function create(root, vault = null, { fetcher = (...a) => fetch(...a) } = {}) {
     const data = await r.json();
     return (data.candidates?.[0]?.content?.parts || []).map(p => p.text || '').join('');
   }
-  async function groq(prompt, images = []) {
-    const { text, vision } = await groqModels();
+  async function groq(prompt, images = [], signal) {
+    const { text, vision } = await groqModels(signal);
     if (images.length && !vision) throw Error('Groq: sin modelo de visión');
     const content = images.length ? [{ type: 'text', text: prompt }, ...images.slice(0, 3).map(b => ({ type: 'image_url', image_url: { url: 'data:image/jpeg;base64,' + b.toString('base64') } }))] : prompt;
     const r = await fetcher(GROQ + '/chat/completions', {
-      method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + keyOf('groq') },
+      signal,method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + keyOf('groq') },
       body: JSON.stringify({ model: images.length ? vision : text, temperature: 0.2, response_format: { type: 'json_object' }, messages: [{ role: 'user', content }] })
     });
     if (r.status === 429) throw Object.assign(Error('Groq: límite alcanzado'), { limit: true });
     if (!r.ok) throw Error('Groq: ' + r.status + ' ' + (await r.text()).slice(0, 200));
     return (await r.json()).choices?.[0]?.message?.content || '';
   }
-  async function ollama(prompt, images = []) {
+  async function ollama(prompt, images = [], signal) {
     const c = read();
     const model = c.models?.ollama;
     if (!model) throw Error('IA local sin modelo');
     const r = await fetcher((c.ollamaUrl || OLLAMA) + '/api/chat', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      signal,method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ model, stream: false, format: 'json', options: { temperature: 0.2 }, messages: [{ role: 'user', content: prompt, ...(images.length ? { images: images.slice(0, 3).map(b => b.toString('base64')) } : {}) }] })
     });
     if (!r.ok) throw Error('IA local: ' + r.status);
@@ -130,13 +130,16 @@ function create(root, vault = null, { fetcher = (...a) => fetch(...a) } = {}) {
   const usable = name => name === 'ollama' ? Boolean(read().models?.ollama) : Boolean(keyOf(name));
 
   /** Pregunta en JSON con el primer proveedor disponible; pasa al siguiente si uno falla o llega a su límite. */
-  async function ask(prompt, { images = [] } = {}) {
+  async function ask(prompt, { images = [],signal,timeoutMs } = {}) {
+    const stop=timeoutMs?AbortSignal.timeout(timeoutMs):null;
+    const requestSignal=signal&&stop?AbortSignal.any([signal,stop]):signal||stop||undefined;
     if (read().enabled === false) return null;
     const errors = [];
     for (const name of PROVIDERS) {
+      if(requestSignal?.aborted)throw Error('Consulta IA cancelada o sin respuesta');
       if (!usable(name) || (exhausted.get(name) || 0) > Date.now()) continue;
       try {
-        const raw = await CALL[name](prompt, images);
+        const raw = await CALL[name](prompt, images,requestSignal);
         const json = parseJson(raw);
         if (json) return { provider: name, data: json };
         errors.push(name + ': respuesta sin JSON');

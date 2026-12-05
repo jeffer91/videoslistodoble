@@ -114,3 +114,13 @@ test('importa un ZIP y una carpeta: recorta, convierte el GIF, salta repetidos y
     assert.equal(again.duplicates, 3, 'Volver a importar el mismo pack no duplica nada');
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('el pool limita concurrencia y completa cada entrada una sola vez',async()=>{
+ const P=require('../backend/meme-pool.cjs');let active=0,max=0;const seen=[];
+ const r=await P.pool([1,2,3,4,5,6],3,async (v,i,finish)=>{active++;max=Math.max(max,active);await new Promise(r=>setTimeout(r,5));seen.push(v);active--;finish();});
+ assert.equal(max,3);assert.equal(new Set(seen).size,6);assert.equal(r.done,6);
+});
+test('el guardado serializado no solapa escrituras',async()=>{
+ const run=require('../backend/meme-pool.cjs').gate(1);let active=0;
+ await Promise.all([1,2,3].map(()=>run(async()=>{assert.equal(++active,1);await new Promise(r=>setTimeout(r,5));active--;})));
+});

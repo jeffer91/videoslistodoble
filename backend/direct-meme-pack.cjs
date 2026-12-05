@@ -17,6 +17,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const crypto = require('node:crypto');
+const P=require('./meme-pool.cjs');
 
 const VIDEO_EXT = new Set(['.mp4', '.mov', '.m4v', '.webm', '.mkv', '.avi', '.gif']);
 const STILL_EXT = new Set(['.png', '.jpg', '.jpeg', '.webp']);
@@ -162,52 +163,57 @@ async function importPack(inputs, deps) {
     if (!queue.length) throw Error('No se encontraron videos, GIF ni imágenes en lo que elegiste');
 
     // 2. Uno por uno: duplicado → recorte → biblioteca → análisis.
+    const C=require('./channel-library.cjs');
     const existing=clips.list(root).filter(c=>c.kind==='meme');
     const known=new Set(existing.map(c=>c.hash).filter(Boolean));
     const fullKnown=new Set(existing.map(c=>{try{return c.originalHash||c.contentHash||require('./channel-library.cjs').hash(path.join(root,c.file));}catch{return null;}}).filter(Boolean));
     const ai = deps.ai && deps.ai.available?.() ? deps.ai : null;
+    const limit=P.workers(), whisperGate=P.gate(1), aiGate=P.gate(2), saveGate=P.gate(1), started=Date.now();
+    const reserved=new Set(), committed=[...existing];
+    report.workers=limit;report.pendingAI=0;report.processed=0;
     const whisper = deps.whisper?.ready ? deps.whisper : null;
-    for (const [n, item] of queue.entries()) {
-      if (deps.signal?.aborted) { report.errors.push('Importación detenida: el resto quedó sin importar'); break; }
-      const percent = 5 + Math.round(90 * n / queue.length);
-      const base = cleanName(item.label) || 'meme';
-      progress({ message: 'Meme ' + (n + 1) + ' de ' + queue.length + ': ' + base, percent });
+    await P.pool(queue,limit,async (item,n,finish)=>{
+      const base=cleanName(item.label)||'meme';
+      const work=fs.mkdtempSync(path.join(temp,'item-'));
+      let originalHash;
       try {
+        if(deps.signal?.aborted)return;
         const hash = fingerprint(item.file);
-        const originalHash=require('./channel-library.cjs').hash(item.file);
-        if (known.has(hash)||fullKnown.has(originalHash)) { report.duplicates++; continue; }
+        originalHash=C.hash(item.file);
+        if(known.has(hash)||fullKnown.has(originalHash)||reserved.has(originalHash)){report.duplicates++;return;}
+        reserved.add(originalHash);
         const ext = path.extname(item.file).toLowerCase();
         const still = STILL_EXT.has(ext);
         let source = item.file, info = still ? { duration: 0, hasAudio: false } : await media.probe(item.file);
         if (!still && !(info.duration > 0.2)) throw Error('no tiene video');
         if (!still && (info.duration > MAX_SECONDS + 0.3 || ext === '.gif' || ext === '.avi' || ext === '.mkv')) {
           // Recorte (o conversión) a MP4 de 15 s como máximo.
-          source = path.join(temp, crypto.randomUUID() + '.mp4');
+          source = path.join(work, crypto.randomUUID() + '.mp4');
           const audio = info.hasAudio && ext !== '.gif';
           await media.command(media.toolPath('ffmpeg'), ['-hide_banner', '-loglevel', 'error', '-y', '-i', item.file, '-t', String(MAX_SECONDS),
             '-vf', 'scale=w=min(1280\\,iw):h=min(1280\\,ih):force_original_aspect_ratio=decrease,scale=trunc(iw/2)*2:trunc(ih/2)*2,fps=30,format=yuv420p',
-            '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', ...(audio ? ['-c:a', 'aac', '-b:a', '160k', '-ar', '48000', '-ac', '2'] : ['-an']), '-movflags', '+faststart', source], deps.signal);
+            '-threads','2','-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', ...(audio ? ['-c:a', 'aac', '-b:a', '160k', '-ar', '48000', '-ac', '2'] : ['-an']), '-movflags', '+faststart', source], deps.signal,null,null,{hardMs:120000});
           if (info.duration > MAX_SECONDS + 0.3) report.trimmed++;
           info = await media.probe(source);
         }
 
         // Análisis: fotogramas (fondo verde + IA) y voz.
-        const frames = still ? [item.file] : await grabFrames(media, source, info.duration, temp, deps.signal);
+        const frames = still ? [item.file] : await grabFrames(media, source, info.duration, work, deps.signal);
+        // La huella sonora y Whisper comparten el mismo PCM cuando hay transcripción.
+        const audioTask=info.hasAudio&&!still?analyzeAudio(media,whisper,source,work,deps.signal,whisperGate).catch(()=>({transcript:'',audioHash:[]})):Promise.resolve({transcript:'',audioHash:[]});
+        const visualTask=C.visualSignature(frames).catch(()=>[]);
         const pixels = await Promise.all(frames.map(async f => {
           const { data, info: i } = await require('sharp')(f).resize(64, 36, { fit: 'fill' }).removeAlpha().raw().toBuffer({ resolveWithObject: true });
           return { data, width: i.width, height: i.height, channels: i.channels };
         }));
         const chroma = still ? { chroma: false, key: null } : detectChroma(pixels);
-        let transcript = '';
-        if (whisper && info.hasAudio && !still) {
-          transcript = await transcribe(media, whisper, source, temp, deps.signal).catch(() => '');
-          if (transcript) report.transcribed++;
-        }
+        const {transcript,audioHash}=await audioTask;
+        if(transcript)report.transcribed++;
         let described = null;
-        if (ai) {
+        if (ai&&ai.available?.()&&!deps.signal?.aborted) {
           try {
             const jpgs = await Promise.all(frames.map(f => require('sharp')(f).resize({ width: 480, withoutEnlargement: true }).jpeg({ quality: 70 }).toBuffer()));
-            const r = await ai.ask(aiPrompt({ base, transcript }), { images: jpgs });
+            const r = await aiGate(()=>ai.ask(aiPrompt({ base, transcript }), { images: jpgs,signal:deps.signal,timeoutMs:45000 }),deps.signal);
             if (r?.data) { described = r.data; report.analyzedAI++; }
           } catch { /* sin IA: se clasifica por palabras */ }
         }
@@ -215,8 +221,12 @@ async function importPack(inputs, deps) {
         const emotions = [...new Set([...aiEmotions, ...emotionsOf([base, transcript, described?.descripcion].join(' '))])].slice(0, 3);
         const phrase = String(described?.nombre || '').trim() || (transcript && transcript.split(/\s+/).length <= 8 ? transcript : '') || base;
         const name = displayName({ emotion: emotions[0], phrase, base, duration: info.duration, still });
-        const C=require('./channel-library.cjs'),visualHash=await C.visualSignature(frames).catch(()=>[]),audioHash=info.hasAudio?await C.audioSignature(media,source,temp,deps.signal).catch(()=>[]):[];
-        const duplicateCandidates=clips.list(root).filter(c=>c.kind==='meme'&&(C.visuallySimilar(visualHash,c.visualHash)||C.audioSimilar(audioHash,c.audioHash))&&Math.abs((c.duration||0)-(info.duration||0))<1).map(c=>c.id);
+        const visualHash=await visualTask;
+        if(!described)report.pendingAI++;
+        if(deps.signal?.aborted)return;
+        await saveGate(async()=>{
+        if(deps.signal?.aborted)return;
+        const duplicateCandidates=committed.filter(c=>c.kind==='meme'&&(C.visuallySimilar(visualHash,c.visualHash)||C.audioSimilar(audioHash,c.audioHash))&&Math.abs((c.duration||0)-(info.duration||0))<1).map(c=>c.id);
         const meta = {
           hash, originalHash, visualHash,audioHash,duplicateCandidates, analysisMethod:described?'visual-ai':transcript?'transcript':'filename', analysisConfidence:described?.confianza||'no verificada', emotions, transcript: transcript.slice(0, 400), description: String(described?.descripcion || '').slice(0, 200),
           use: String(described?.uso || (emotions.length?'Reacción de '+emotions[0]: '')).slice(0, 120), avoid:String(described?.evitar||'Fallecimientos, lesiones graves, homenajes y momentos solemnes').slice(0,300), qualityWarnings:[...(info.width&&info.width<480?['Resolución baja']:[]),...(duplicateCandidates.length?['Posible duplicado visual o sonoro; revisar']:[])], chroma: chroma.chroma, chromaKey: chroma.key, source: item.label.slice(0, 160), analyzedAt: new Date().toISOString()
@@ -227,18 +237,28 @@ async function importPack(inputs, deps) {
           if(!fs.existsSync(originalFile))fs.copyFileSync(item.file,originalFile);
           meta.originalFile=path.relative(root,originalFile).split(path.sep).join('/');
         }
-        const r = await clips.addNow(root, { kind: 'meme', files: [{ file: source, name, origin: 'hash:' + hash, meta }] }, media, deps.signal);
-        if (!r.added&&!r.errors?.length){report.duplicates++;continue;}
+        const r = await (clips.add||clips.addNow)(root, { kind: 'meme', files: [{ file: source, name, origin: 'hash:' + hash, meta, prepared:{info,thumbnail:frames[1]||frames[0],contentHash:source===item.file?originalHash:C.hash(source)} }] }, media, deps.signal);
+        if (!r.added&&!r.errors?.length){report.duplicates++;return;}
         if (!r.added) throw Error(r.errors?.[0]?.replace(/^[^:]+:\s*/, '') || 'no se pudo guardar');
         known.add(hash);fullKnown.add(originalHash);
+        const saved=r.items.find(c=>c.origin==='hash:'+hash);if(saved)committed.push(saved);
         report.added++;
         if (chroma.chroma) report.chroma++;
         report.items.push({ name, emotions, chroma: chroma.chroma });
+        },deps.signal);
       } catch (error) {
-        report.errors.push(item.label + ': ' + error.message);
+        if(!deps.signal?.aborted)report.errors.push(item.label+': '+error.message);
+      } finally {
+        if(originalHash)reserved.delete(originalHash);
+        try{fs.rmSync(work,{recursive:true,force:true,maxRetries:3,retryDelay:100});}catch{}
+        const done=finish();report.processed=done;
+        const seconds=(Date.now()-started)/1000,remaining=done>0?seconds/done*(queue.length-done):0;
+        progress({message:done+' de '+queue.length+' procesados · '+limit+' en paralelo · '+report.added+' nuevos · '+report.duplicates+' repetidos · '+base+' · Restante aprox. '+P.clock(remaining),percent:5+Math.round(95*done/queue.length),processed:done,total:queue.length,remainingSeconds:remaining,workers:limit});
       }
-    }
-    progress({ message: 'Pack listo', percent: 100 });
+    },deps.signal);
+    report.cancelled=!!deps.signal?.aborted;
+    if(report.cancelled)report.errors.push('Importación detenida. Los memes guardados se conservan; vuelve a importar el mismo ZIP para continuar.');
+    progress({message:report.cancelled?'Importación detenida · '+report.added+' guardados':'Pack listo · '+report.added+' nuevos · '+report.pendingAI+' sin análisis visual IA',percent:report.cancelled?Math.round(100*report.processed/queue.length):100});
     return report;
   } finally {
     try { fs.rmSync(temp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch { /* Windows puede retener un archivo un momento */ }
@@ -251,13 +271,30 @@ async function grabFrames(media, file, duration, temp, signal) {
   for (const at of [0.15, 0.5, 0.85]) {
     const target = path.join(temp, crypto.randomUUID() + '.jpg');
     await media.command(media.toolPath('ffmpeg'), ['-hide_banner', '-loglevel', 'error', '-y', '-ss', Math.max(0, (duration || 0) * at).toFixed(2), '-i', file,
-      '-frames:v', '1', '-vf', 'scale=480:-2', target], signal).catch(() => null);
+      '-frames:v', '1', '-threads','1','-vf', 'scale=480:-2', target], signal,null,null,{hardMs:30000}).catch(() => null);
     if (fs.existsSync(target)) out.push(target);
   }
   if (!out.length) throw Error('no se pudo leer la imagen del video');
   return out;
 }
 
+/** Una sola extracción de audio; reutilizar las muestras a 8 kHz para la huella. */
+async function analyzeAudio(media,whisper,file,temp,signal,whisperGate){
+ const C=require('./channel-library.cjs');
+ if(!whisper)return {transcript:'',audioHash:await C.audioSignature(media,file,temp,signal)};
+ const pcm=path.join(temp,'audio-'+crypto.randomUUID()+'.pcm'),wave=pcm+'.wav';
+ await media.command(media.toolPath('ffmpeg'),['-hide_banner','-loglevel','error','-y','-i',file,'-t','15','-vn','-ac','1','-ar','16000','-f','s16le',pcm],signal,null,null,{hardMs:30000});
+ const samples=fs.readFileSync(pcm),down=Buffer.alloc(Math.floor(samples.length/4)*2);
+ for(let i=0;i<down.length;i+=2)down.writeInt16LE(Math.round((samples.readInt16LE(i*2)+samples.readInt16LE(i*2+2))/2),i);
+ const audioHash=C.audioFeatures(down);
+ // WAV PCM mono, 16 kHz; evita lanzar un segundo FFmpeg.
+ const head=Buffer.alloc(44);head.write('RIFF',0);head.writeUInt32LE(36+samples.length,4);head.write('WAVEfmt ',8);head.writeUInt32LE(16,16);head.writeUInt16LE(1,20);head.writeUInt16LE(1,22);head.writeUInt32LE(16000,24);head.writeUInt32LE(32000,28);head.writeUInt16LE(2,32);head.writeUInt16LE(16,34);head.write('data',36);head.writeUInt32LE(samples.length,40);fs.writeFileSync(wave,Buffer.concat([head,samples]));
+ let transcript='';
+ if(samples.length&&samples.some(x=>x!==0)){
+  try{const r=await whisperGate(()=>media.command(whisper.whisper,['-m',whisper.model,'-f',wave,'-l','auto','-nt','-np','-t','4'],signal,null,null,{hardMs:90000}),signal);transcript=r.stdout.replace(/\[[^\]]*\]|\([^)]*\)/g,' ').replace(/\s+/g,' ').trim();}catch{}
+ }
+ return {transcript,audioHash};
+}
 /** Lo que se dice, en el idioma que sea (los memes suelen estar en inglés). */
 async function transcribe(media, whisper, file, temp, signal) {
   const wave = path.join(temp, crypto.randomUUID() + '.wav');
