@@ -117,10 +117,23 @@ test('importa un ZIP y una carpeta: recorta, convierte el GIF, salta repetidos y
 
 test('el pool limita concurrencia y completa cada entrada una sola vez',async()=>{
  const P=require('../backend/meme-pool.cjs');let active=0,max=0;const seen=[];
- const r=await P.pool([1,2,3,4,5,6],3,async (v,i,finish)=>{active++;max=Math.max(max,active);await new Promise(r=>setTimeout(r,5));seen.push(v);active--;finish();});
- assert.equal(max,3);assert.equal(new Set(seen).size,6);assert.equal(r.done,6);
+ const r=await P.pool(Array.from({length:25},(_,i)=>i),10,async (v,i,finish)=>{active++;max=Math.max(max,active);await new Promise(r=>setTimeout(r,5));seen.push(v);active--;finish();});
+ assert.equal(max,10);assert.equal(new Set(seen).size,25);assert.equal(r.done,25);
 });
 test('el guardado serializado no solapa escrituras',async()=>{
  const run=require('../backend/meme-pool.cjs').gate(1);let active=0;
  await Promise.all([1,2,3].map(()=>run(async()=>{assert.equal(++active,1);await new Promise(r=>setTimeout(r,5));active--;})));
+});
+
+test('diez memes en vuelo con RAM suficiente y límites separados de FFmpeg, Whisper e IA',()=>{
+ const P=require('../backend/meme-pool.cjs'),gb=1024**3;
+ assert.deepEqual(P.limits(12,16*gb),{workers:10,local:4,whisper:2,ai:4});
+ assert.equal(P.workers(3*gb),4);assert.equal(P.workers(gb),2);
+});
+test('el límite multimedia impide lanzar diez FFmpeg a la vez',async()=>{
+ const P=require('../backend/meme-pool.cjs');let active=0,max=0;
+ const fake={command:async()=>{active++;max=Math.max(max,active);await new Promise(r=>setTimeout(r,5));active--;}};
+ const limited=P.limitedMedia(fake,P.gate(4));
+ await Promise.all(Array.from({length:10},()=>limited.command('ffmpeg',[])));
+ assert.equal(max,4);
 });

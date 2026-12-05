@@ -132,7 +132,8 @@ function aiPrompt({ base, transcript }) {
  * }
  */
 async function importPack(inputs, deps) {
-  const { root, media, clips } = deps;
+  const { root, media: rawMedia, clips } = deps;
+  const limits=P.limits(),media=P.limitedMedia(rawMedia,P.gate(limits.local),deps.signal);
   const progress = deps.progress || (() => {});
   const tempRoot=path.join(root,'Temporales');fs.mkdirSync(tempRoot,{recursive:true});
   const temp = fs.mkdtempSync(path.join(tempRoot, '11records-memes-'));
@@ -168,9 +169,9 @@ async function importPack(inputs, deps) {
     const known=new Set(existing.map(c=>c.hash).filter(Boolean));
     const fullKnown=new Set(existing.map(c=>{try{return c.originalHash||c.contentHash||require('./channel-library.cjs').hash(path.join(root,c.file));}catch{return null;}}).filter(Boolean));
     const ai = deps.ai && deps.ai.available?.() ? deps.ai : null;
-    const limit=P.workers(), whisperGate=P.gate(1), aiGate=P.gate(2), saveGate=P.gate(1), started=Date.now();
+    const limit=limits.workers, whisperGate=P.gate(limits.whisper), aiGate=P.gate(limits.ai), saveGate=P.gate(1), started=Date.now();
     const reserved=new Set(), committed=[...existing];
-    report.workers=limit;report.pendingAI=0;report.processed=0;
+    report.workers=limit;report.limits=limits;report.pendingAI=0;report.processed=0;
     const whisper = deps.whisper?.ready ? deps.whisper : null;
     await P.pool(queue,limit,async (item,n,finish)=>{
       const base=cleanName(item.label)||'meme';
