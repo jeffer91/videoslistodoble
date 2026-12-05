@@ -126,7 +126,7 @@ function effectiveScene(project, key) {
   return {
     ...scene, cuts: [...(scene.cuts || []), ...(current?.cuts || [])],
     captions: plan?.captions !== false && transcript?.assetId === scene.video ? transcript.words : [],
-    editing: current, voice: plan?.voice || 'locutor'
+    editing: {...(current||{}),memes:[...(current?.memes||[]),...(project.channelMemes?.accepted||[]).filter(m=>m.sectionId===key&&m.sourceAsset===scene.video&&project.assets.some(a=>a.id===m.assetId)).map(m=>({at:m.start,duration:m.length,assetId:m.assetId,clipId:m.clipId,layout:m.layout,memeAudio:m.memeAudio}))]}, voice: plan?.voice || 'locutor'
   };
 }
 
@@ -286,6 +286,21 @@ async function overlayScene(library, root, project, scene, segments, ranges, rat
     const assetPath = store.resolveAsset(library, project.id, meme.assetId);
     const moment = Math.round(30 * Math.max(.06, Math.min(info.duration + added - .06, meme.at + added))) / 30;
     const duration = meme.duration;
+    if(meme.clipId){
+      const W=info.width,H=info.height,split=meme.layout==='split',portrait=H>W,w=split&&!portrait?Math.floor(W/4)*2:W,h=split&&portrait?Math.floor(H/4)*2:H;
+      const end=Math.min(info.duration+added,moment+duration),span=end-moment;if(span<.05)continue;
+      const enable=":enable='gte(t,"+moment+")*lt(t,"+end+")'";
+      const fit=(w,h)=>'scale='+w+':'+h+':force_original_aspect_ratio=decrease,pad='+w+':'+h+':(ow-iw)/2:(oh-ih)/2:black,setsar=1';
+      const graph=['[0:v]split=2[base][face]'];
+      if(split)graph.push('[face]'+fit(w,h)+'[presenter]','[base][presenter]overlay=0:0'+enable+'[left]');
+      else graph.push('[face]nullsink');
+      graph.push('[1:v]fps=30,'+fit(w,h)+',tpad=stop_mode=clone:stop_duration='+span+',trim=duration='+span+',setpts=PTS-STARTPTS+'+moment+'/TB[meme]',(split?'[left]':'[base]')+'[meme]overlay='+(split?(portrait?'0:'+h:w+':0'):'0:0')+':eof_action=pass'+enable+'[v]');
+      const image=project.assets.find(x=>x.id===meme.assetId)?.type==='image',probe=image?{}:await media.probe(assetPath);
+      if(meme.memeAudio&&probe.hasAudio)graph.push('[1:a]aresample=48000,atrim=duration='+span+',volume=0.45,adelay='+Math.round(moment*1000)+':all=1[fx]','[0:a][fx]amix=inputs=2:duration=first:normalize=0,alimiter=limit=0.95[a]');
+      else graph.push('[0:a]anull[a]');
+      await media.command(media.toolPath('ffmpeg'),['-hide_banner','-loglevel','error','-y','-i',last,...(image?['-loop','1','-framerate','30']:[]),'-t',span.toFixed(3),'-i',assetPath,'-filter_complex_threads','2','-filter_complex',graph.join(';'),'-map','[v]','-map','[a]','-t',(info.duration+added).toFixed(3),'-c:v','libx264','-preset','veryfast','-pix_fmt','yuv420p','-ar','48000','-ac','2','-c:a','aac',output],signal);
+      last=output;continue;
+    }
     const maxWidth = Math.floor(info.width * .83 / 2) * 2;
     const maxHeight = Math.floor(info.height * .50 / 2) * 2;
     const graph = [

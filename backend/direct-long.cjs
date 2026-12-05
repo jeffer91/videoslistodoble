@@ -1251,6 +1251,9 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
 
     // Biblioteca de clips del canal (intros, endings y memes de video): se guardan una vez y sirven en todos los proyectos.
     'clips.list': () => clips.list(root),
+    'channel.short.suggest':({id})=>require('./short-memes.cjs').suggest(root,id,media),
+    'channel.short.decide':data=>require('./short-memes.cjs').decide(root,data,media),
+    'channel.short.remove':({id,reactionId})=>require('./short-memes.cjs').remove(root,id,reactionId),
     'channel.catalog': () => require('./channel-library.cjs').catalog(root,clips.list(root)),
     'channel.search':({query})=>{const L=require('./meme-learning.cjs');return require('./channel-library.cjs').catalog(root,clips.list(root)).map(c=>({...c,searchScore:L.searchScore(String(query||''),c)})).filter(c=>!query||c.searchScore>0).sort((a,b)=>b.searchScore-a.searchScore);},
     'channel.reanalyze':async ({all=false})=>{

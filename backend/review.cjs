@@ -54,7 +54,7 @@ async function inspect(root,kind,id){
   const voice=store.resolveAsset(root,p.id,scene.video),info=await media.probe(voice);
   const rate=Math.max(.5,Math.min(2,Number(scene.playbackSpeed)||1))*master.speed;
   const ranges=media.retainedRanges(scene,info.duration).map(r=>({...r,duration:(r.end-r.start)/rate}));
-  const duration=ranges.reduce((sum,r)=>sum+r.duration,0)+editing.plannedMemes(scene,ranges,rate).reduce((sum,meme)=>sum+meme.duration/rate*(Number(scene.playbackSpeed)||1),0);
+  const duration=ranges.reduce((sum,r)=>sum+r.duration,0)+editing.plannedMemes(scene,ranges,rate).filter(m=>!m.clipId).reduce((sum,meme)=>sum+meme.duration/rate*(Number(scene.playbackSpeed)||1),0);
   if(duration*master.speed<.5)missing.push(entry.title+': duración insuficiente');
   const chapter={label:entry.title,scene:entry.scene,projectId:p.id,assetId:scene.video,
    start:elapsed,duration,playbackSpeed:rate,ranges,transition:false,
@@ -87,7 +87,7 @@ async function inspect(root,kind,id){
   for(const s of Object.values(p.scenes)){const file=backgroundPath(root,p,s,format);if(file)files.push(stamp(file))}
  }
  if(settings.logo&&fs.existsSync(settings.logo))files.push(stamp(settings.logo));
- const models=[...projects.values()].map(p=>({title:p.title,style:p.style,backgrounds:p.backgrounds,transitions:p.transitions,effects:p.effects,master:p.master,editingPlan:p.editingPlan,transcripts:p.transcripts,
+ const models=[...projects.values()].map(p=>({title:p.title,style:p.style,backgrounds:p.backgrounds,transitions:p.transitions,effects:p.effects,master:p.master,editingPlan:p.editingPlan,channelMemes:p.channelMemes,transcripts:p.transcripts,
   scenes:Object.fromEntries(Object.entries(p.scenes).map(([k,s])=>[k,{...s,approved:undefined,cutHistory:undefined}]))}));
  const hash=crypto.createHash('sha256').update(JSON.stringify({v:VERSION,kind,id,master,chapters,models,files,
   week:kind==='week'?weekPlan(root,id):null,autoMicrocuts:settings.autoMicrocuts,logo:settings.logo}))
@@ -115,7 +115,7 @@ async function exportApproved(root,kind,id,expectedHash,signal=new AbortControll
  const sequence=sequenceFor(root,kind,id),tmp=media.temporary(root),settings=store.getSettings(root),
   logo=await logos.normalize(root,settings.logo),temporaryPairs=[];
  try{
-  const sceneFiles=[],actualChapters=[];let elapsed=0;
+  const sceneFiles=[],actualChapters=[],resourceUsage=[];let elapsed=0;
   for(const [index,entry] of sequence.entries()){
    if(signal?.aborted)throw Error('Cancelado');
    if(entry.transition){
@@ -126,6 +126,7 @@ async function exportApproved(root,kind,id,expectedHash,signal=new AbortControll
    send({type:'status',message:'Componiendo '+entry.title,percent:Math.round(80*index/sequence.length)});
    const parts=await media.compileScene(root,p,entry.scene,kind==='week',tmp,signal,
     ()=>send({type:'segment',stage:entry.title}),logo,snapshot.chapters[index].photos.map(b=>({...b,file:photos.file(root,kind,id,b.assetId)})));
+   resourceUsage.push(...(parts.resourceUsage||[]));
    const joined=path.join(tmp,'escena-'+sceneFiles.length+'.mp4');
    await media.concat(tmp,parts.segments,joined,signal);
    sceneFiles.push(joined);
@@ -180,8 +181,9 @@ async function exportApproved(root,kind,id,expectedHash,signal=new AbortControll
   fs.renameSync(normalized,output);
   if(kind==='short'){
    const p=store.getProject(root,id);p.status='exported';p.exports=p.exports||[];
-   p.exports.push({at:new Date().toISOString(),mode:'short',file:output,reviewHash:snapshot.hash,duration:quality.duration});
+   p.exports.push({at:new Date().toISOString(),mode:'short',file:output,reviewHash:snapshot.hash,duration:quality.duration,resourceUsage});
    store.atomic(store.projectFile(root,id),p);
+   try{require('./channel-library.cjs').recordExport(root,p,{quality:'final',file:output},resourceUsage);}catch{}
   }else{
    const week=store.getWeek(root,id);week.outputs=week.outputs||[];
    week.outputs.push(output);week.exportedAt=new Date().toISOString();

@@ -464,6 +464,15 @@ async function applyExportSpeed(value,targetMinute=false){
  })();
  try{await savingExportSpeed}finally{savingExportSpeed=null;controls.disabled=false}
 }
+function shortMemePanel(project){
+ const list=project?.channelMemes||{pending:[],accepted:[]};
+ const clips=state.channelClips||[];
+ return '<details class="review-extra" open><summary>Memes inteligentes · Biblioteca general</summary><p class="muted mini">Transcribe primero las tomas. El editor aprende de cada contexto; no inserta memes sin tu aprobación.</p>'+btn('short-meme-suggest','Sugerir ubicaciones','secondary',state.reviewBusy?'disabled':'')+
+ (list.pending||[]).map(r=>{const c=clips.find(x=>x.id===r.clipId);return '<div class="panel short-meme-card" data-id="'+esc(r.id)+'"><strong>'+esc(c?.name||'Meme sugerido')+'</strong>'+(c?'<video controls preload="none" style="width:100%;max-height:150px" src="records://direct/clip/'+c.id+'.'+c.file.split('.').pop()+'"></video>':'')+
+ r.alternatives.map((o,i)=>'<label style="display:block"><input type="radio" name="short-meme-'+esc(r.id)+'" value="'+i+'" '+(!i?'checked':'')+'> '+esc(names[o.sectionId]||o.sectionId)+' · '+fmt(o.start)+' · '+esc(o.quote||'')+'</label>').join('')+
+ '<label>Formato<select class="short-meme-layout"><option value="full">Pantalla completa</option><option value="split">Pantalla dividida</option></select></label><label><input type="checkbox" class="short-meme-audio"> Audio original</label><div class="row wrap">'+btn('short-meme-accept','Aceptar','', 'data-id="'+esc(r.id)+'"')+btn('short-meme-reject','Descartar ubicación','secondary','data-id="'+esc(r.id)+'"')+btn('short-meme-none','Ninguna encaja','secondary','data-id="'+esc(r.id)+'"')+'</div></div>';}).join('')+
+ (list.accepted||[]).map(r=>'<div class="row wrap"><span>'+esc(clips.find(x=>x.id===r.clipId)?.name||project.assets.find(x=>x.id===r.assetId)?.name||'Meme')+' · '+esc(names[r.sectionId])+' '+fmt(r.start)+' · '+(r.layout==='split'?'Dividida':'Completa')+'</span>'+btn('short-meme-remove','Quitar','secondary','data-id="'+esc(r.id)+'"')+'</div>').join('')+'</details>';
+}
 function reviewPage(){
  const short=state.reviewKind==='short',m=state.reviewInfo,busy=state.reviewBusy;
  const project=state.project;
@@ -548,7 +557,7 @@ function reviewPage(){
   btn('delivery-open','Revisar MP4 y preparar publicación','secondary','data-kind="'+state.reviewOutput.target.kind+'" data-id="'+esc(state.reviewOutput.target.id)+'" data-file="'+esc(state.reviewOutput.target.file)+'"'):'')+'</div>':'')+
  '<p class="muted mini">Vista previa sin MP4. La exportación aplica velocidad, transiciones, mezcla y sonido normalizado.</p></section>'+
  '<section class="panel"><h2>Escenas y correcciones</h2><p class="muted mini">Selecciona una escena para verla o regresar a modificarla.</p>'+
- '<div class="review-chapters">'+cards+'</div>'+(short?'<details class="review-extra"><summary>Música y efectos</summary>'+visualBar+masterControls+transitionSettings+'</details>':'')+
+ '<div class="review-chapters">'+cards+'</div>'+(short?shortMemePanel(project):'')+(short?'<details class="review-extra"><summary>Música y efectos</summary>'+visualBar+masterControls+transitionSettings+'</details>':'')+
  ''+
  '</section></div>';
 }
@@ -556,6 +565,7 @@ async function openReview(kind){
  if(kind==='short'){if(!state.project)throw Error('Abre un proyecto');await saveNow()}
  else if(!state.week)throw Error('Abre una compilación');
  const id=kind==='short'?state.project.id:state.week.id;
+ if(kind==='short')state.channelClips=await channelCall('channel.catalog').catch(()=>[]);
  state.reviewKind=kind;state.reviewInfo=null;state.reviewOutput=null;state.reviewRendered=null;
  state.reviewError='';state.reviewBusy=false;state.page='review';
  livePause();render();
@@ -1025,6 +1035,18 @@ document.addEventListener('click',async e=>{
   if(action==='scene'){await saveNow();state.scene=b.dataset.id;resetCutEditor();render();refreshWaveform();return prepareScenePreview()}
   if(action==='open-review')return await openReview('short');
   if(action==='open-week-review')return await openReview('week');
+  if(['short-meme-suggest','short-meme-accept','short-meme-reject','short-meme-none','short-meme-remove'].includes(action)){
+   if(state.reviewKind!=='short'||state.reviewBusy)throw Error('Abre un Short sin exportación en curso');
+   livePause();await saveNow();const id=state.project.id;state.reviewBusy=true;b.disabled=true;
+   try{
+    if(action==='short-meme-suggest'){state.channelClips=await channelCall('channel.catalog');state.project=await channelCall('channel.short.suggest',{id});}
+    else if(action==='short-meme-remove')state.project=await channelCall('channel.short.remove',{id,reactionId:b.dataset.id});
+    else{const card=b.closest('.short-meme-card');state.project=await channelCall('channel.short.decide',{id,reactionId:b.dataset.id,option:Number(card.querySelector('input[type=radio]:checked')?.value||0),decision:action.split('-').at(-1),layout:card.querySelector('.short-meme-layout').value,memeAudio:card.querySelector('.short-meme-audio').checked});}
+    state.reviewRendered=null;state.reviewOutput=null;
+    notice(action==='short-meme-suggest'?'Propuestas preparadas':action==='short-meme-accept'?'Meme aceptado':'Decisión guardada');
+   }finally{state.reviewBusy=false;b.disabled=false;}
+   return buildReview();
+  }
   if(action==='review-back'){livePause();return state.reviewKind==='short'?openProject(state.project.id,state.scene):openWeek(state.week.id)}
   if(action==='review-edit'){
    livePause();if(state.reviewKind==='week')state.editingWeekId=state.week.id;

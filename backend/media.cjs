@@ -476,7 +476,7 @@ async function compileScene(root,p,key,wide,tmp,signal,progress,logo,photos=[]){
  if(!hasOverlays)return {segments,duration:length/rate};
  const directory=fs.mkdtempSync(path.join(tmp,'scene-overlay-'));
  const composite=await editing.overlayScene(root,directory,p,scene,segments,entries,rate,signal);
- return {segments:composite.segments,duration:length/rate+composite.added};
+ return {segments:composite.segments,duration:length/rate+composite.added,resourceUsage:editing.plannedMemes(scene,entries,rate).filter(m=>m.clipId).map(m=>({clipId:m.clipId,sectionId:key,start:m.at,layout:m.layout}))};
 }
 async function concat(tmp,segments,destination,signal){
  if(!segments.length)throw Error('No existen segmentos para exportar');
@@ -487,14 +487,15 @@ async function concat(tmp,segments,destination,signal){
 }
 function temporary(root){const dir=path.join(root,'Temporales');fs.mkdirSync(dir,{recursive:true});return fs.mkdtempSync(path.join(dir,'render-'))}
 async function exportShort(root,id,signal,send){
- const p=store.getProject(root,id),tmp=temporary(root),settings=store.getSettings(root);const pieces=[];
+ const p=store.getProject(root,id),tmp=temporary(root),settings=store.getSettings(root);const pieces=[],resourceUsage=[];
  const cleanLogo=await logoTools.normalize(root,settings.logo);
  try{
   let count=0;const progress=()=>send({type:'segment',done:++count,stage:'Short'});
-  for(const key of ['hook','body','closing']){send({type:'status',message:'Procesando '+key});const r=await compileScene(root,p,key,false,tmp,signal,progress,cleanLogo);pieces.push(...r.segments)}
+  for(const key of ['hook','body','closing']){send({type:'status',message:'Procesando '+key});const r=await compileScene(root,p,key,false,tmp,signal,progress,cleanLogo);pieces.push(...r.segments);resourceUsage.push(...(r.resourceUsage||[]))}
   const output=path.join(root,'Exportaciones','Shorts',p.id+'-'+Date.now()+'.mp4');
   await concat(tmp,pieces,output,signal);
-  const original=store.getProject(root,id);original.status='exported';original.exports.push({at:new Date().toISOString(),mode:'short',file:output});original.updatedAt=new Date().toISOString();store.atomic(store.projectFile(root,id),original);
+  const original=store.getProject(root,id);original.status='exported';original.exports.push({at:new Date().toISOString(),mode:'short',file:output,resourceUsage});original.updatedAt=new Date().toISOString();store.atomic(store.projectFile(root,id),original);
+  try{require('./channel-library.cjs').recordExport(root,original,{quality:'final',file:output},resourceUsage);}catch{}
   send({type:'complete',file:output});return {file:output};
  }finally{fs.rmSync(tmp,{recursive:true,force:true})}
 }

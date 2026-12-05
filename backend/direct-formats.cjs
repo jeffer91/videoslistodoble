@@ -337,15 +337,19 @@ async function renderChunk(ctx, section, chunk, output, { ctas = [], fun = [] } 
     const enable = ':enable=\'between(t,' + a.toFixed(3) + ',' + b.toFixed(3) + ')\'';
     const meme = r.memeId ? project.memes.find(m => m.id === r.memeId) : null;
     const file = meme && directStore.resolveFile(root, project.id, meme.file);
-    if (r.kind === 'meme' && meme?.kind === 'video' && fs.existsSync(file)) {
-      const clip = add(['-ss', Math.max(0, -r.localStart).toFixed(3), '-t', (b - a + 0.1).toFixed(3), '-i', file]);
-      const look = meme.chroma && /^0x[0-9a-f]{6}$/i.test(meme.chromaKey || '')
-        ? ',format=rgba,chromakey=' + meme.chromaKey + ':0.16:0.08,scale=' + Math.round(F.meme.w * 1.15) + ':' + Math.round(F.meme.h * 1.15) + ':force_original_aspect_ratio=decrease'
-        : ',scale=' + F.meme.w + ':' + F.meme.h + ':force_original_aspect_ratio=decrease,pad=iw+20:ih+20:10:10:white';
-      graph.push('[' + clip + ':v]fps=' + FPS + look + ',setpts=PTS-STARTPTS+' + a.toFixed(3) + '/TB,format=rgba[fun' + i + ']', '[' + last + '][fun' + i + ']overlay=x=' + F.meme.x + ':y=' + F.meme.y + ':eof_action=pass' + enable + '[funl' + i + ']');
-    } else if (r.kind === 'meme' && meme && fs.existsSync(file)) {
-      const framed = await graphics.memeFrame(root, file, F.meme.w, F.meme.h);
-      graph.push(still(framed) + ',format=rgba[fun' + i + ']', '[' + last + '][fun' + i + ']overlay=x=' + F.meme.x + ':y=' + F.meme.y + enable + '[funl' + i + ']');
+    if(r.kind==='meme'&&meme&&fs.existsSync(file)){
+      const split=r.layout==='split',stacked=format==='tiktok',w=split&&!stacked?even(W/2):W,h=split&&stacked?even(H/2):H;
+      const fit='scale='+w+':'+h+':force_original_aspect_ratio=decrease,pad='+w+':'+h+':(ow-iw)/2:(oh-ih)/2:black,setsar=1';
+      const duration=Math.max(1/FPS,b-a);
+      if(meme.kind==='video'){
+        const clip=add(['-ss',Math.max(0,-r.localStart).toFixed(3),'-t',(duration+.1).toFixed(3),'-i',file]);
+        graph.push('['+clip+':v]fps='+FPS+','+fit+',tpad=stop_mode=clone:stop_duration='+duration.toFixed(3)+',trim=duration='+duration.toFixed(3)+',setpts=PTS-STARTPTS+'+a.toFixed(3)+'/TB[fun'+i+']');
+      }else graph.push(still(file,fit)+'[fun'+i+']');
+      if(split){
+        graph.push(presenterSource(w,h,false,false)+'[funpres'+i+']',
+          '['+last+'][funpres'+i+']overlay=0:0:eof_action=pass'+enable+'[funleft'+i+']',
+          '[funleft'+i+'][fun'+i+']overlay='+(stacked?'0:'+h:w+':0')+':eof_action=pass'+enable+'[funl'+i+']');
+      }else graph.push('['+last+'][fun'+i+']overlay=0:0:eof_action=pass'+enable+'[funl'+i+']');
     } else if (r.kind === 'texto' && r.text) {
       const card = await graphics.reactionCard(root, { text: r.text, seed: r.seed || 0 });
       graph.push(still(card, 'scale=' + Math.round(W * 0.7) + ':-1') + ',format=rgba[fun' + i + ']', '[' + last + '][fun' + i + ']overlay=x=(W-w)/2:y=' + Math.round(H * (format === 'tiktok' ? 0.42 : 0.55)) + enable + '[funl' + i + ']');
@@ -459,7 +463,7 @@ async function exportFormatsOnce(root, id, { formats = ['tiktok', 'facebook'], q
         throw Error('La verificación del MP4 de ' + F.name + ' falló (' + info.width + '×' + info.height + ', ' + info.duration.toFixed(1) + ' s)');
       }
       fs.renameSync(partial, destination);
-      results.push({ format, file: relative, at: new Date().toISOString(), duration: info.duration, width: info.width, height: info.height, size: fs.statSync(destination).size, from: entry.file });
+      results.push({ format, file: relative, at: new Date().toISOString(), duration: info.duration, width: info.width, height: info.height, size: fs.statSync(destination).size, from: entry.file, quality, resourceUsage:entry.resourceUsage||[] });
     } finally {
       fs.rmSync(temp, { recursive: true, force: true });
     }
