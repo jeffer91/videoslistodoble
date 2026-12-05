@@ -1003,9 +1003,10 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
       const section = project.sections[index];
       const style = intel.resolvedStyles(project)[index];
       const { file: bg, image } = await render.transitionBackground(root, project, section, style);
-      const title = await graphics.titleCard(root, { label: section.intro ? 'Once Records presenta' : 'Sección ' + String(section.number).padStart(2, '0'),
-        title: section.transition.title || (section.intro ? project.title : section.title) });
-      return { style, image: image ? { id: image.id, name: image.name } : null, enabled: !section.intro && !(section.part?.index>0) && project.settings.transitions.enabled && section.transition.enabled,
+      const anime=require('./direct-anime.cjs').resolve(project,section);
+      const title = await graphics.titleCard(root, { label: section.intro ? 'Introducción' : 'Sección ' + String(section.number).padStart(2, '0'),
+        title: section.transition.title || (section.intro ? project.title : section.title),anime });
+      return { style,animeStyle:require('./direct-anime.cjs').NAMES[anime.style], image: image ? { id: image.id, name: image.name } : null, enabled: !section.intro && !(section.part?.index>0) && project.settings.transitions.enabled && section.transition.enabled,
         background: 'records://direct/graphic/' + path.basename(bg), title: 'records://direct/graphic/' + path.basename(title) };
     },
     // Busca una foto para la cartela: primera marca [IMAGEN: …], si no el personaje conocido o el título.

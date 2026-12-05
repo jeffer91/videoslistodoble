@@ -165,7 +165,7 @@ function defaults() {
     photoFx: { volume: 1 },
     subtitles: { enabled: true, burn: false, style: 'impacto', size: 58, position: 'bottom', highlight: true },
     music: { enabled: true, volume: 0.22, ducking: true, defaultMood: 'epica' },
-    transitions: { enabled: true, duration: 4, narrator: true, tone: 'grave' },
+    transitions: { enabled: true, duration: 4, narrator: true, tone: 'trailer', cardStyle:'auto',cardIntensity:75,cardPhoto:true },
     voice: { gain: 1, profile: 'natural', enhance: true },
     autopilot: { enabled: false, export: false, publish: false, images: true, cuts: true, transcribe: false },
     cta: { enabled: true, reminders: true, endscreen: true, endscreenDuration: 20, every: 3, endscreenImage: 'auto' },
@@ -449,7 +449,7 @@ function saveSettings(root, { id, settings = {}, youtube }) {
   }
   if (settings.transitions) {
     const t = { ...s.transitions, ...settings.transitions };
-    s.transitions = { enabled: t.enabled !== false, duration: clamp(t.duration, 2, 10, 4), narrator: t.narrator !== false, tone: pick(t.tone, ['grave', 'documental', 'trailer'], 'grave') };
+    s.transitions = { enabled: t.enabled !== false, duration: clamp(t.duration, 2, 10, 4), narrator: t.narrator !== false, tone: pick(t.tone, ['grave', 'documental', 'trailer'], 'grave'), cardStyle:pick(t.cardStyle,['auto','electric','manga','epic','neon'],'auto'),cardIntensity:clamp(t.cardIntensity,0,100,75),cardPhoto:t.cardPhoto!==false };
   }
   if (settings.voice) { const x = { ...s.voice, ...settings.voice }; s.voice = { gain: clamp(x.gain, 0.3, 3, 1), profile: pick(x.profile, ['original', 'natural', 'locutor', 'limpia', 'podcast', 'exterior'], 'natural'), enhance: x.enhance !== false }; }
   if (settings.autopilot) { const x = { ...s.autopilot, ...settings.autopilot }; s.autopilot = { enabled: x.enabled === true, export: x.export !== false, publish: x.publish === true, images: x.images !== false, cuts: x.cuts !== false, transcribe: x.transcribe === true }; }

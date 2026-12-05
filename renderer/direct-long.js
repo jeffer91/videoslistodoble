@@ -374,7 +374,17 @@
       (photos.length ? '<optgroup label="Fotos del proyecto">' + photos.map(i => '<option value="' + esc(i.id) + '"' + (selected === i.id ? ' selected' : '') + '>' + esc(String(i.name || 'Foto').slice(0, 70)) + '</option>').join('') + '</optgroup>' : '');
   }
 
+  function animeSettings(p){
+    const t=p.settings.transitions||{},disabled=S.exportBusy?' disabled':'';
+    const choices=[['auto','Automático · alternar estilos'],['electric','Energía eléctrica'],['manga','Impacto manga'],['epic','Épico cinematográfico'],['neon','Neón juvenil']];
+    return '<div class="dl-panel"><h3>Cartelas · anime deportivo</h3><label class="dl-field">Estilo<select id="dl-card-style"'+disabled+'>'+choices.map(([k,v])=>'<option value="'+k+'"'+((t.cardStyle||'auto')===k?' selected':'')+'>'+v+'</option>').join('')+'</select></label>'+
+      '<label class="dl-field">Intensidad de efectos <output>'+Number(t.cardIntensity??75)+'%</output><input type="range" id="dl-card-intensity" min="0" max="100" step="5" value="'+Number(t.cardIntensity??75)+'"'+disabled+'></label>'+
+      '<label class="dl-check"><input type="checkbox" id="dl-card-photo" '+(t.cardPhoto!==false?'checked':'')+disabled+'> Fotografía real de fondo</label>'+
+      '<label class="dl-check"><input type="checkbox" id="dl-card-voice" '+(t.narrator!==false?'checked':'')+disabled+'> Narrador en los títulos</label>'+
+      '<p class="dl-note">La intro de marca y las grabaciones se conservan. Los estilos solo afectan a las cartelas de sección.</p></div>';
+  }
   function cardBlock(s) {
+    if(s.intro||s.part?.index>0)return '';
     const id = esc(s.id);
     return '<div class="dl-tcard"><div class="dl-card-thumb" data-card="' + id + '"><span class="dl-card-wait">Preparando cartela…</span></div>' +
       '<div class="dl-card-side"><strong>Cartela de transición</strong><small class="dl-card-info" data-card-info="' + id + '"></small>' +
@@ -386,12 +396,13 @@
   const cardCache = new Map();
   function cardKey(s, index) {
     return JSON.stringify([S.project.title, index, s.title, s.number, s.intro, s.transition, s.imageIds, S.project.images.length,
-      S.project.settings.transitions.enabled, index ? S.project.sections[index - 1].transition.style : '']);
+      S.project.settings.transitions, S.project.sections.filter(x=>!x.intro&&!(x.part?.index>0)).map(x=>x.id), index ? S.project.sections[index - 1].transition.style : '']);
   }
 
   function loadCards(only = null) {
     if (S.tab !== 'guion' || !S.project) return;
     S.project.sections.forEach((s, index) => {
+      if(s.intro||s.part?.index>0)return;
       if (only && s.id !== only) return;
       const key = cardKey(s, index);
       let entry = cardCache.get(s.id);
@@ -410,7 +421,7 @@
     el.innerHTML = '<img alt="" src="' + esc(d.background) + '"><img alt="Cartela" src="' + esc(d.title) + '">';
     el.classList.toggle('off', !d.enabled);
     const info = q('[data-card-info="' + CSS.escape(sectionId) + '"]');
-    if (info) info.textContent = (d.image ? 'Fondo: foto «' + String(d.image.name || '').slice(0, 50) + '»' : 'Fondo: gráfico · ' + (L.BACKGROUND_NAMES[d.style] || d.style)) +
+    if (info) info.textContent = (d.animeStyle?d.animeStyle+' · ':'')+(d.image ? 'Fondo: foto «' + String(d.image.name || '').slice(0, 50) + '»' : 'Fondo: gráfico · ' + (L.BACKGROUND_NAMES[d.style] || d.style)) +
       (d.enabled ? '' : ' · transición desactivada (actívala en Edición)');
   }
 
@@ -455,7 +466,7 @@
         '<textarea data-field="text" rows="5" aria-label="Texto narrable">' + esc(s.text) + '</textarea>' +
         '<small>' + s.text.split(/\s+/).filter(Boolean).length + ' palabras · ≈ ' + clock(s.text.split(/\s+/).filter(Boolean).length / 2.5) + ' de lectura' + partsNote(s.text) + (s.take ? ' · grabada (' + clock(s.take.duration) + ')' : '') + '</small>' + cardBlock(s) + '</article>').join('') :
         '<p class="dl-note">Aún no hay secciones. Importa o pega tu guion.</p>') + '</section>';
-    return '<div class="dl-two">' + importer + list + '</div>';
+    return '<div class="dl-two">' + '<div>'+importer+animeSettings(p)+'</div>' + list + '</div>';
   }
 
   function recordTab() {
@@ -679,7 +690,7 @@
     return '<div class="dl-two"><section class="dl-panel"><h2>Exportar el video</h2>' +
       '<p class="dl-note dl-specline">MP4 1920 × 1080 · 30 fps · H.264 + AAC · música, efectos y subtítulos ' + (p.settings.subtitles.burn ? 'integrados' : 'en .srt') + '</p>' +
       (missing.length ? '<p class="dl-warn">Sin grabar: ' + missing.map(s => esc(fullName(s))).join(', ') + '. Se exportarán solo las secciones grabadas.</p>' : '') +
-      renderResultHtml() + introEndingHtml() +
+      renderResultHtml() + introEndingHtml() + animeSettings(p) +
       '<label class="dl-field">Motor de renderizado<select id="dl-render-mode" ' + (S.exportBusy?'disabled':'') + '>' + [['auto','Automático (recomendado)'],['fast','Máxima velocidad'],['nvidia','NVIDIA NVENC + composición CPU'],['quality','Calidad CPU'],['safe','Modo seguro']].map(([k,v])=>'<option value="'+k+'" '+(renderMode()===k?'selected':'')+'>'+v+'</option>').join('')+'</select></label><p class="dl-note">Full HD · 30 fps · reutilización automática de tramos válidos. El motor prueba los codificadores compatibles.</p>' +
       '<div class="dl-row wrap">' + btn('export', 'Vista previa rápida (960 × 540)', 'secondary', 'data-quality="draft" ' + (S.exportBusy ? 'disabled' : '')) + btn('export', 'Exportar MP4 final', '', 'data-quality="final" ' + (S.exportBusy ? 'disabled' : '')) + '</div>' +
       '<div class="dl-row wrap">'+btn('render-warm-toggle',warmEnabled()?'Preparación anticipada: activada':'Preparación anticipada: desactivada','secondary')+'</div><p class="dl-note">Prepara en caché las partes aprobadas cuando no estás grabando, reproduciendo ni editando activamente. No publica ni exporta automáticamente.'+(warmLabel?' '+esc(warmLabel):'')+'</p>' +
@@ -1718,6 +1729,10 @@
     if (t.id === 'dl-voice') return run(settingsPatch(['voice', 'gain'], Number(t.value)));
     if (t.id === 'dl-ai-on') { call('ai.options', { enabled: t.checked }).then(a => { S.ai = { ...S.ai, ...a }; }).catch(e => toast(e.message, true)); return; }
     if (t.id === 'dl-voice-enhance') return run(settingsPatch(['voice', 'enhance'], t.checked));
+    if(t.id==='dl-card-style')return run(settingsPatch(['transitions','cardStyle'],t.value));
+    if(t.id==='dl-card-intensity')return run(settingsPatch(['transitions','cardIntensity'],Number(t.value)));
+    if(t.id==='dl-card-photo')return run(settingsPatch(['transitions','cardPhoto'],t.checked));
+    if(t.id==='dl-card-voice')return run(settingsPatch(['transitions','narrator'],t.checked));
     if (t.id === 'dl-narrator-tone') return run(settingsPatch(['transitions', 'tone'], t.value));
     if (t.id === 'dl-sub-on') return run(settingsPatch(['subtitles', 'enabled'], t.checked));
     if (t.id === 'dl-sub-burn') return run(settingsPatch(['subtitles', 'burn'], t.checked));

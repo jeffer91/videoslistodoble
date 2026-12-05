@@ -84,6 +84,7 @@ function plan(project) {
  * sección (sin contar los gráficos de datos). null = fondo gráfico.
  */
 function transitionImage(root, project, section) {
+  if(project.settings.transitions?.cardPhoto===false)return null;
   const choice = section.transition?.image || 'auto';
   if (choice === 'none') return null;
   const usable = image => {
@@ -114,15 +115,17 @@ async function renderTransition(ctx, piece, output) {
   const { file: bg } = await transitionBackground(root, ctx.project, section, piece.style);
   const intro = section.intro;
   const title = await graphics.titleCard(root, { label: intro ? 'Once Records presenta' : sectionLabel(section),
-    title: section.transition.title || (intro ? ctx.project.title : section.title) });
+    title: section.transition.title || (intro ? ctx.project.title : section.title), anime:require('./direct-anime.cjs').resolve(ctx.project,section) });
   const sweep = await graphics.sweep(root);
   const still = 'loop=loop=-1:size=1:start=0,setpts=N/' + FPS + '/TB,';
-  const ease = 'if(lt(t,0.35),220,if(lt(t,0.95),220*pow(1-(t-0.35)/0.6,3),0))';
-  const graph = '[0:v]scale=2016:1134,zoompan=z=\'1+0.06*on/' + frames + '\':x=\'iw/2-(iw/zoom/2)\':y=\'ih/2-(ih/zoom/2)\':d=' + (frames + 5) + ':s=1920x1080:fps=' + FPS + '[bg];' +
-    '[1:v]' + still + 'format=rgba,fade=t=in:st=0.35:d=0.5:alpha=1,fade=t=out:st=' + Math.max(0.9, d - 0.85).toFixed(3) + ':d=0.5:alpha=1[title];' +
-    '[2:v]' + still + 'format=rgba[sw];' +
-    '[bg][title]overlay=x=\'' + ease + '\':y=0:eval=frame[t1];' +
-    '[t1][sw]overlay=x=\'-700+(W+1400)*t/' + d.toFixed(3) + '\':y=0:eval=frame[t2];' +
+  const anime=require('./direct-anime.cjs').resolve(ctx.project,section);
+  const move=require('./direct-anime.cjs').motion(anime.style,anime.intensity,d);
+  const ease=move.x;
+  const graph = '[0:v]scale=2016:1134,zoompan=z=\'1+' + move.zoom + '*on/' + frames + '\':x=\'iw/2-(iw/zoom/2)\':y=\'ih/2-(ih/zoom/2)\':d=' + (frames + 5) + ':s=1920x1080:fps=' + FPS + '[bg];' +
+    '[1:v]' + still + 'format=rgba,fade=t=in:st=0.18:d=0.5:alpha=1,fade=t=out:st=' + Math.max(0.9, d - 0.85).toFixed(3) + ':d=0.5:alpha=1[title];' +
+    '[2:v]' + still + 'format=rgba,colorchannelmixer=aa='+(anime.intensity/100).toFixed(2)+'[sw];' +
+    '[bg][title]overlay=x=\'' + ease + '\':y=\'' + move.y + '\':eval=frame[t1];' +
+    '[t1][sw]overlay=x=\''+move.sweep+'\':y=0:eval=frame[t2];' +
     '[t2]fade=t=in:st=0:d=0.3,fade=t=out:st=' + (d - 0.35).toFixed(3) + ':d=0.35[v]' + finish('v', quality);
   await engineLib.encode(ctx, ['-i', bg, '-i', title, '-i', sweep, '-filter_complex', graph, '-map', '[out]', ...videoArgs(quality, frames)], output, frames, quality === 'draft' ? [960,540] : [1920,1080], ctx.pieceProgress, ctx.pieceRetry);
   return frames;

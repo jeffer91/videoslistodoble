@@ -216,7 +216,8 @@ function textLines(value, x, y, size, width, font, color, max = 3, anchor = 'sta
 }
 
 /** Cartela de la transición: número, título y subrayado; con transparencia. */
-function titleCard(root, { label, title }) {
+function titleCard(root, { label, title, anime }) {
+  if(anime) return cached(root,['anime-card-v1',label,title,anime.style,anime.intensity],()=>require('./direct-anime.cjs').svg({label,title,style:anime.style,intensity:anime.intensity}));
   return cached(root, ['title', label, title], () => {
     const size = title.length > 34 ? 92 : title.length > 22 ? 112 : 136;
     const upper = String(title).toUpperCase();
