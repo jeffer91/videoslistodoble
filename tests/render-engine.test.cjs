@@ -46,3 +46,26 @@ test('reutilización real de archivo verificado e invalidación al modificar la 
   assert.equal(runs,2);
  }finally{fs.rmSync(root,{recursive:true,force:true})}
 });
+
+test('fuentes fijas finitas a 30 fps y ruta independiente sin filtro loop',()=>{
+ const args=['-i','fondo.png','-ss','38.4','-i','toma.mp4','-i','foto.png','-filter_complex','[0:v]loop=loop=-1:size=1:start=0,setpts=N/30/TB[b];[2:v]scale=800:800,loop=loop=-1:size=1:start=0,setpts=N/30/TB[p];[b][p]overlay[v]','-map','[v]'];
+ const normal=E.boundedGraph(args,150);
+ assert.ok(normal[normal.indexOf('-filter_complex')+1].includes('loop=loop=180:size=1:start=0,settb=expr=1/30,setpts=N'));
+ assert.ok(!normal.join(' ').includes('loop=loop=-1'));
+ const alt=E.boundedGraph(args,150,true);
+ assert.equal(alt.filter(x=>x==='-loop').length,2);
+ assert.ok(!alt[alt.indexOf('-filter_complex')+1].includes('loop=loop='));
+ assert.equal(alt[alt.indexOf('toma.mp4')-1],'-i');
+ assert.equal(alt[alt.indexOf('toma.mp4')-2],'38.4');
+ assert.ok(!E.verified({width:1920,height:1080,frames:149,duration:5,hasAudio:false},150,[1920,1080]));
+});
+test('bloqueo recupera con entradas finitas, mismo codificador y verifica el resultado',async()=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'render-recovery-'));
+ try{
+  const args=['-i','foto.png','-filter_complex','[0:v]loop=loop=-1:size=1:start=0,setpts=N/30/TB[out]','-map','[out]','-frames:v','30','-c:v','libx264','-preset','veryfast','-crf','20'];
+  const commands=[];let retries=0;
+  const media={toolPath:()=> 'ffmpeg',command:async(exe,a)=>{commands.push(a);if(commands.length===1)throw Object.assign(Error('sin avance'),{code:'MEDIA_STALLED'});fs.writeFileSync(a.at(-1),'resultado');},probe:async()=>({width:1920,height:1080,duration:1,frames:30,hasAudio:false})};
+  await E.encode({root,temp:root,media,signal:new AbortController().signal,quality:'final',engine:E.profile('nvidia','h264_nvenc')},args,path.join(root,'video.mp4'),30,[1920,1080],()=>{},()=>retries++);
+  assert.equal(retries,1);assert.equal(commands.length,2);assert.ok(commands.every(a=>a.includes('h264_nvenc')));assert.ok(commands[1].includes('-loop'));
+ }finally{fs.rmSync(root,{recursive:true,force:true})}
+});

@@ -63,7 +63,7 @@ async function command(exe,args,signal,onLine,cwd,options={}){
 }
 async function probe(file){
  const r=await command(toolPath('ffprobe'),['-v','error','-show_entries',
-  'format=duration:stream=codec_type,duration,width,height','-of','json',file]);
+  'format=duration:stream=codec_type,duration,width,height,nb_frames','-of','json',file],undefined,null,undefined,{hardMs:60000});
  const data=JSON.parse(r.stdout),streams=data.streams||[];
  const numeric=x=>Number.isFinite(Number(x))&&Number(x)>0?Number(x):0;
  let duration=Math.max(numeric(data.format?.duration),...streams.map(s=>numeric(s.duration)),0);
@@ -80,7 +80,7 @@ async function probe(file){
   }
  }
  const video=streams.find(x=>x.codec_type==='video');
- return {duration,hasAudio:streams.some(x=>x.codec_type==='audio'),width:Number(video?.width)||0,height:Number(video?.height)||0};
+ return {duration,hasAudio:streams.some(x=>x.codec_type==='audio'),width:Number(video?.width)||0,height:Number(video?.height)||0,...(numeric(video?.nb_frames)?{frames:numeric(video.nb_frames)}:{})};
 }
 async function detectSilences(file,threshold,signal){
  const sec=Math.max(.5,Math.min(5,Number(threshold)||.5));

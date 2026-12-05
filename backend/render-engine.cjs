@@ -30,7 +30,7 @@ async function select(media,quality,mode='auto',signal,notify=()=>{}) {
     notify({stage:'prepare',percent:0,message:'Motor: '+saved.name,engine:saved.name,workers:saved.workers,diagnostics:saved.diagnostics});
     return {...saved,hits:0,misses:0};
   }
-  const candidates=[cpu,{...cpu,workers:1,filterThreads:2,encodeThreads:4}];
+  const candidates=mode==='nvidia'?[]:[cpu,{...cpu,workers:1,filterThreads:2,encodeThreads:4}];
   const diagnostics=[];
   if(mode!=='quality'&&(quality==='final'||mode==='nvidia')) {
     let encoders='';
@@ -41,25 +41,37 @@ async function select(media,quality,mode='auto',signal,notify=()=>{}) {
       else diagnostics.push(names[codec]+': codificador no incluido en FFmpeg');
     }
   }
-  const measured=[];
+  const measured=[], capable=[];
   for(const p of candidates) {
     if(signal?.aborted)throw Error('Cancelado.');
     notify({stage:'prepare',percent:0,message:'Probando '+p.name+' · '+p.filterThreads+' hilos',engine:p.name,workers:p.workers});
+    // Primero probar la codificación real sin confundir un fallo de filtros con un fallo de hardware.
+    if(p.codec!=='libx264'){
+      try{
+        await media.command(media.toolPath('ffmpeg'),['-hide_banner','-loglevel','error','-f','lavfi','-i','testsrc2=s=1280x720:r=30','-vf','scale=1920:1080','-frames:v','90','-an',...codecs[p.codec](quality),'-profile:v','high','-pix_fmt','yuv420p','-f','null','-'],signal,null,undefined,{hardMs:45000});
+        capable.push(p);diagnostics.push(p.name+': codificación H.264 y escalado CPU verificados.');
+      }catch(e){if(signal?.aborted)throw e;diagnostics.push(p.name+' no pudo codificar: '+String(e.message).replace(/\s+/g,' ').slice(-450));continue;}
+      if(mode==='nvidia'&&p.codec==='h264_nvenc')break;
+    }
     const t=Date.now();
     try {
-      await media.command(media.toolPath('ffmpeg'),['-hide_banner','-loglevel','error','-f','lavfi','-i','testsrc2=s=1920x1080:r=30','-f','lavfi','-i','color=black:s=640x640:r=30','-filter_complex_threads',String(p.filterThreads),'-filter_complex','[0:v][1:v]overlay=100:100,format=yuv420p[v]','-map','[v]','-frames:v','45','-an',...codecs[p.codec](quality),'-threads',String(p.encodeThreads),'-f','null','-'],signal,null,undefined,{hardMs:20000});
+      await media.command(media.toolPath('ffmpeg'),['-hide_banner','-loglevel','error','-f','lavfi','-i','testsrc2=s=1920x1080:r=30:d=4','-f','lavfi','-i','color=black:s=640x640:r=30:d=4','-filter_complex_threads',String(p.filterThreads),'-filter_complex','[0:v][1:v]overlay=100:100,format=yuv420p[v]','-map','[v]','-frames:v','120','-an',...codecs[p.codec](quality),'-profile:v','high','-pix_fmt','yuv420p','-threads',String(p.encodeThreads),'-f','null','-'],signal,null,undefined,{hardMs:60000});
       const ms=Math.max(1,Date.now()-t);
       measured.push({...p,ms});
-      diagnostics.push(p.name+' · '+p.filterThreads+' hilos: '+ms+' ms (45 fotogramas)');
-    }catch(e){if(signal?.aborted)throw e;diagnostics.push(p.name+': '+String(e.message).replace(/\s+/g,' ').slice(-350));}
+      diagnostics.push(p.name+' · '+p.filterThreads+' hilos: '+ms+' ms (120 fotogramas con composición)');
+    }catch(e){if(signal?.aborted)throw e;diagnostics.push(p.name+' · prueba de composición: '+String(e.message).replace(/\s+/g,' ').slice(-350));}
   }
   measured.sort((a,b)=>a.ms-b.ms);
   const bestCpu=measured.find(x=>x.codec==='libx264')||cpu;
   let selected=measured[0]||cpu;
   if(mode==='nvidia') {
-    selected=measured.find(x=>x.codec==='h264_nvenc')||bestCpu;
+    selected=capable.find(x=>x.codec==='h264_nvenc')||bestCpu;
     if(selected.codec!=='h264_nvenc')diagnostics.push('NVIDIA no pudo iniciar; se utiliza CPU.');
-  } else if(mode!=='fast' && selected.codec!=='libx264' && bestCpu.ms && selected.ms>bestCpu.ms*.9)selected=bestCpu;
+  } else if(mode==='auto') {
+    // Evitar que el coste de despertar la GPU o una prueba breve la descarte.
+    const nv=measured.find(x=>x.codec==='h264_nvenc');
+    if(nv&&(!selected.ms||nv.ms<=selected.ms*1.10))selected=nv;
+  }
   diagnostics.push('Seleccionado: '+selected.name+' · '+selected.workers+' procesos');
   selected={...selected,diagnostics,benchmarks:measured.map(x=>({name:x.name,ms:x.ms,filterThreads:x.filterThreads,encodeThreads:x.encodeThreads}))};
   choices.set(key,selected);
@@ -100,7 +112,7 @@ function prune(root,limit=8*GiB,force=false) {
   }
 }
 function cacheLimit(){const n=Number(process.env.RECORDS_RENDER_CACHE_GB);return Number.isFinite(n)&&n>0?Math.min(100,Math.max(1,n))*GiB:8*GiB;}
-function verified(info,frames,dimensions){return info.width===dimensions[0]&&info.height===dimensions[1]&&!info.hasAudio&&Math.abs(info.duration-frames/30)<0.12;}
+function verified(info,frames,dimensions){return info.width===dimensions[0]&&info.height===dimensions[1]&&!info.hasAudio&&(!info.frames||info.frames===frames)&&Math.abs(info.duration-frames/30)<0.12;}
 function link(from,to){try{fs.linkSync(from,to)}catch{fs.copyFileSync(from,to)}}
 function getCached(file,output,frames,dimensions){
   try{
@@ -109,6 +121,34 @@ function getCached(file,output,frames,dimensions){
     link(file,output);
     return true;
   }catch{return false;}
+}
+// Mantener la duración finita de cada entrada fija y una base de tiempo exacta de 30 fps.
+function boundedGraph(args,frames,alternative=false) {
+  const out=args.slice(), gi=out.indexOf('-filter_complex');
+  if(gi<0)return out;
+  const pattern=/loop=loop=-1:size=1:start=0,setpts=N\/30\/TB/g;
+  let graph=out[gi+1], imageInputs=new Set();
+  if(alternative){
+    // Una ruta independiente para evitar el filtro loop cuando la sincronización de capas se atasca.
+    const sources=out.flatMap((v,i)=>v==='-i'?[out[i+1]]:[]);
+    graph=graph.split(';').map(branch=>{
+      const match=/^\[(\d+):v\]/.exec(branch);
+      if(!match||! /loop=loop=-1:size=1:start=0,setpts=N\/30\/TB/.test(branch))return branch;
+      const index=Number(match[1]);
+      if(!/\.(png|jpe?g|webp|bmp|tiff?)$/i.test(sources[index]||''))return branch;
+      imageInputs.add(index);
+      return branch.replace(pattern,'settb=expr=1/30,setpts=N');
+    }).join(';');
+  }
+  graph=graph.replace(pattern,'loop=loop='+Math.max(1,frames+30)+':size=1:start=0,settb=expr=1/30,setpts=N');
+  out[gi+1]=graph;
+  if(!imageInputs.size)return out;
+  const result=[];let n=0;
+  for(let i=0;i<out.length;i++){
+    if(out[i]==='-i'&&imageInputs.has(n++))result.push('-loop','1','-framerate','30','-t',((frames+30)/30).toFixed(4));
+    result.push(out[i]);
+  }
+  return result;
 }
 function encoderArgs(args,p,quality,safe=false){
   const i=args.indexOf('-c:v');
@@ -138,22 +178,43 @@ async function encode(ctx,args,output,frames,dimensions,progress=()=>{},retry=()
     }catch{key=null;file=null;}
   }
   p.misses++;
-  const run=safe=>media.command(media.toolPath('ffmpeg'),['-hide_banner','-loglevel','error','-nostats','-progress','pipe:2','-y',...encoderArgs(args,p,quality,safe),output],signal,null,temp,{
-    idleMs:120000,hardMs:Math.max(600000,frames/30*30000),onProgress:n=>progress(Math.min(frames,n),false)
-  });
-  try{await run(false);}
+  let info;
+  const run=async(safe,alternative)=>{
+    const bounded=boundedGraph(args,frames,alternative);
+    await media.command(media.toolPath('ffmpeg'),['-hide_banner','-loglevel','error','-nostats','-progress','pipe:2','-y',...encoderArgs(bounded,p,quality,safe),output],signal,null,temp,{
+      idleMs:120000,hardMs:Math.max(600000,frames/30*30000),onProgress:n=>progress(Math.min(frames,n),false)
+    });
+    if(signal?.aborted)throw Error('Cancelado.');
+    info=await media.probe(output);
+    if(!verified(info,frames,dimensions))throw Object.assign(Error('Tramo incompleto: '+info.duration+' s, '+(info.frames||'?')+' fotogramas; se esperaban '+frames),{code:'MEDIA_INCOMPLETE'});
+  };
+  try{await run(false,false);}
   catch(error){
     if(signal?.aborted)throw error;
-    if(p.codec!=='libx264'){error.code='RENDER_HARDWARE_FAILED';throw error;}
-    if(error.code!=='MEDIA_STALLED')throw error;
-    fs.rmSync(output,{force:true});retry();await run(true);
+    const recoverable=['MEDIA_STALLED','MEDIA_INCOMPLETE'].includes(error.code);
+    if(!recoverable){
+      if(p.codec!=='libx264')error.code='RENDER_HARDWARE_FAILED';
+      throw error;
+    }
+    fs.rmSync(output,{force:true});retry();
+    try{await run(true,true);}
+    catch(second){
+      if(signal?.aborted)throw second;
+      const message='Primer intento: '+error.message+' | Recuperación con entradas finitas: '+second.message;
+      const e=Object.assign(Error(message),{code:p.codec!=='libx264'?'RENDER_HARDWARE_FAILED':second.code||'MEDIA_COMPOSITION_FAILED'});
+      try{
+        const dir=path.join(root,'Recursos','Directos','Diagnosticos-render');fs.mkdirSync(dir,{recursive:true});
+        const name='tramo-'+randomUUID()+'.json';
+        fs.writeFileSync(path.join(dir,name),JSON.stringify({at:new Date().toISOString(),engine:p.name,frames,dimensions,args:boundedGraph(args,frames,true),error:message},null,2));
+        e.message+=' | Diagnóstico local: '+name;
+      }catch{}
+      throw e;
+    }
   }
   if(signal?.aborted)throw Error('Cancelado.');
   if(!file)return;
   try{
     if(cacheKey(args,temp,p.codec,quality,dimensions)!==key)return;
-    const info=await media.probe(output);
-    if(!verified(info,frames,dimensions))return;
     prune(root,cacheLimit());
     const free=freeDisk(root);if(free!==null&&free<3*GiB)return;
     fs.mkdirSync(cacheDir(root),{recursive:true});
@@ -181,4 +242,4 @@ async function finalStage(media,args,signal,duration,onProgress=()=>{},cwd){
     idleMs:180000,hardMs:Math.max(600000,Math.ceil(duration*30000)),onTime:us=>onProgress(Math.min(.999,Math.max(0,us/1000000/Math.max(.1,duration))))
   });
 }
-module.exports={select,profile,encode,cacheKey,verified,prune,cacheLimit,batch,monitor,cpuSample,cpuPercent,encoderArgs,freeDisk,finalStage};
+module.exports={select,profile,encode,cacheKey,verified,prune,cacheLimit,batch,monitor,cpuSample,cpuPercent,encoderArgs,freeDisk,finalStage,boundedGraph};
