@@ -1252,7 +1252,7 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
     // Biblioteca de clips del canal (intros, endings y memes de video): se guardan una vez y sirven en todos los proyectos.
     'clips.list': () => clips.list(root),
     'channel.catalog': () => require('./channel-library.cjs').catalog(root,clips.list(root)),
-    'channel.edit': ({clipId,name,emotions,use,avoid,disabled,favorite})=>{
+    'channel.edit': ({clipId,name,emotions,use,avoid,disabled,favorite,distinct})=>{
       const c=clips.find(root,clipId);if(!c)throw Error('Recurso inexistente');
       const patch={};
       if(typeof name==='string'&&name.trim())patch.name=name.trim().slice(0,80);
@@ -1261,6 +1261,7 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
       if(typeof avoid==='string')patch.avoid=avoid.slice(0,300);
       if(typeof disabled==='boolean')patch.disabled=disabled;
       if(typeof favorite==='boolean')patch.favorite=favorite;
+      if(distinct===true){patch.duplicateCandidates=[];patch.qualityWarnings=(c.qualityWarnings||[]).filter(x=>!x.includes('duplicado'));}
       clips.update(root,clipId,patch);return require('./channel-library.cjs').catalog(root,clips.list(root));
     },
     'clips.add': async ({ id, kind }) => {
@@ -1277,7 +1278,7 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
     'clips.use': ({ id, role, clipId }) => {
       if (!['intro', 'ending'].includes(role)) throw Error('Uso de clip desconocido');
       const clip = clipId ? clips.find(root, clipId) : null;
-      if (clipId && (!clip || clip.kind !== role)) throw Error('Ese clip ya no está en la biblioteca');
+      if (clipId && (!clip || clip.kind !== role || clip.disabled)) throw Error('Ese clip ya no está en la biblioteca');
       return directStore.saveSettings(root, { id, settings: { clips: { [role]: clips.reference(clip) } } });
     },
     /** 📦 Pack de memes: carpeta completa o ZIP/videos; se analizan y quedan en la biblioteca. */

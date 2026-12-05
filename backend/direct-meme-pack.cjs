@@ -121,7 +121,7 @@ function aiPrompt({ base, transcript }) {
     'Nombre del archivo: «' + base + '». ' + (transcript ? 'Lo que se dice: «' + transcript.slice(0, 300) + '». ' : 'No tiene voz. ') + '\n' +
     'Responde SOLO JSON: {"nombre":"2 a 5 palabras en español que lo identifiquen (la frase famosa si la hay)",' +
     '"descripcion":"una frase corta de lo que se ve","emociones":["de 1 a 3 de: ' + EMOTION_KEYS.join(', ') + '"],' +
-    '"uso":"en qué momento de un video conviene, en 8 palabras"}';
+    '"uso":"en qué momento de un video conviene, en 8 palabras","evitar":"contextos en los que no encaja","confianza":"alta, media o baja"}';
 }
 
 /**
@@ -133,7 +133,8 @@ function aiPrompt({ base, transcript }) {
 async function importPack(inputs, deps) {
   const { root, media, clips } = deps;
   const progress = deps.progress || (() => {});
-  const temp = fs.mkdtempSync(path.join(os.tmpdir(), '11records-memes-'));
+  const tempRoot=path.join(root,'Temporales');fs.mkdirSync(tempRoot,{recursive:true});
+  const temp = fs.mkdtempSync(path.join(tempRoot, '11records-memes-'));
   const report = { added: 0, duplicates: 0, trimmed: 0, chroma: 0, analyzedAI: 0, transcribed: 0, errors: [], items: [] };
   try {
     // 1. Reunir los archivos (ZIP dentro de carpetas incluidos).
@@ -214,11 +215,14 @@ async function importPack(inputs, deps) {
         const emotions = [...new Set([...aiEmotions, ...emotionsOf([base, transcript, described?.descripcion].join(' '))])].slice(0, 3);
         const phrase = String(described?.nombre || '').trim() || (transcript && transcript.split(/\s+/).length <= 8 ? transcript : '') || base;
         const name = displayName({ emotion: emotions[0], phrase, base, duration: info.duration, still });
+        const C=require('./channel-library.cjs'),visualHash=await C.visualSignature(frames).catch(()=>[]);
+        const duplicateCandidates=clips.list(root).filter(c=>c.kind==='meme'&&C.visuallySimilar(visualHash,c.visualHash)&&Math.abs((c.duration||0)-(info.duration||0))<1).map(c=>c.id);
         const meta = {
-          hash, originalHash, emotions, transcript: transcript.slice(0, 400), description: String(described?.descripcion || '').slice(0, 200),
-          use: String(described?.uso || '').slice(0, 120), chroma: chroma.chroma, chromaKey: chroma.key, source: item.label.slice(0, 160), analyzedAt: new Date().toISOString()
+          hash, originalHash, visualHash,duplicateCandidates, analysisMethod:described?'visual-ai':transcript?'transcript':'filename', analysisConfidence:described?.confianza||'no verificada', emotions, transcript: transcript.slice(0, 400), description: String(described?.descripcion || '').slice(0, 200),
+          use: String(described?.uso || (emotions.length?'Reacción de '+emotions[0]: '')).slice(0, 120), avoid:String(described?.evitar||'Fallecimientos, lesiones graves, homenajes y momentos solemnes').slice(0,300), qualityWarnings:[...(info.width&&info.width<480?['Resolución baja']:[]),...(duplicateCandidates.length?['Posible duplicado visual; revisar']:[])], chroma: chroma.chroma, chromaKey: chroma.key, source: item.label.slice(0, 160), analyzedAt: new Date().toISOString()
         };
         const r = await clips.addNow(root, { kind: 'meme', files: [{ file: source, name, origin: 'hash:' + hash, meta }] }, media, deps.signal);
+        if (!r.added&&!r.errors?.length){report.duplicates++;continue;}
         if (!r.added) throw Error(r.errors?.[0]?.replace(/^[^:]+:\s*/, '') || 'no se pudo guardar');
         known.add(hash);fullKnown.add(originalHash);
         report.added++;

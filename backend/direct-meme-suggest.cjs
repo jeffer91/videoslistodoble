@@ -66,7 +66,7 @@ function usedClipIds(project, library) {
  * con lo que ya tenía la parte y las sugerencias nuevas (las viejas sin aceptar se reemplazan).
  */
 function suggest(project, library, { sectionIds = null, perPart = 1, spacing = 40, history=[] } = {}) {
-  const memes = library.filter(c => c.kind === 'meme' && !c.disabled && (c.emotions || []).some(e => EMOTION_KEYS.includes(e)));
+  const memes = library.filter(c => c.kind === 'meme' && !c.disabled && !c.duplicateCandidates?.length && (c.emotions || []).some(e => EMOTION_KEYS.includes(e)));
   const recorded = project.sections.filter(s => s.take);
   const wanted = new Set(sectionIds || recorded.map(s => s.id));
   // Inicio de cada parte en el video final, para espaciar en todo el video.
@@ -77,7 +77,7 @@ function suggest(project, library, { sectionIds = null, perPart = 1, spacing = 4
   const used = usedClipIds(project, memes);
   const rejectedAll=new Set(recorded.flatMap(s=>(s.reactions||[]).filter(r=>r.source==='descartado').map(r=>r.clipId)));
   const recent=[...new Set(history.filter(e=>e.type==='rendered').reverse().map(e=>e.projectId))].slice(0,5);
-  const rank=(m,key)=>{const events=history.filter(e=>e.clipId===m.id&&e.emotion===key);return fit(m,key)+(m.favorite?.15:0)+(history.some(e=>e.clipId===m.id&&e.type==='rendered')?0:.12)-(history.some(e=>e.clipId===m.id&&e.type==='rendered'&&recent.includes(e.projectId))?.35:0)+Math.max(-.2,Math.min(.2,.04*(events.filter(e=>e.type==='accepted').length-events.filter(e=>e.type==='rejected').length)));};
+  const rank=(m,key)=>{const events=history.filter(e=>e.clipId===m.id&&e.emotion===key);return fit(m,key)+(m.favorite ? .15 : 0)+(history.some(e=>e.clipId===m.id&&e.type==='rendered')?0:.12)-(history.some(e=>e.clipId===m.id&&e.type==='rendered'&&recent.includes(e.projectId)) ? .35 : 0)+Math.max(-.2,Math.min(.2,.04*(events.filter(e=>e.type==='accepted').length-events.filter(e=>e.type==='rejected').length)));};
   const busy = recorded.flatMap(s => (s.reactions || []).filter(r => !isSuggestion(r) && r.enabled !== false)
     .map(r => starts[s.id] + Layout.mapTime(Layout.kept(s.cuts, s.take.duration), r.start)));
   // Las sugerencias que se quedan (partes no pedidas) también ocupan su sitio y su meme.

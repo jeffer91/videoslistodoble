@@ -467,7 +467,7 @@ test('diversión: pocos momentos bien separados, sin reacciones en partes emotiv
   assert.ok(!plan.b.some(r => r.source === 'auto' && Math.abs(r.start - 150) < 75), 'No pisa una manual');
   const memeIds = auto.filter(r => r.kind === 'meme').map(r => r.memeId);
   assert.equal(new Set(memeIds).size, memeIds.length, 'Cada meme una sola vez');
-  assert.ok(memeIds.length >= 1, 'Usa los memes de tu carpeta');
+  assert.equal(memeIds.length,0,'No coloca memes automáticamente sin aprobación');
   assert.ok(auto.some(r => r.kind === 'texto' && /672|INCREÍBLE|RÉCORD|BRUTAL/.test(r.text)), JSON.stringify(auto.map(r => r.text)));
   assert.ok(auto.filter(r => r.kind === 'texto').every(r => r.sound && r.sound !== 'ninguno'), 'Los textos llevan sonido');
   const fail = plan.b.find(r => r.trigger === 'fracaso');

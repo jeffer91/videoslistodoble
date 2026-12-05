@@ -163,18 +163,18 @@
       const memes = p.memes || [];
       const memeOf = id => memes.find(m => m.id === id);
       return '<h2>Diversión</h2><p class="rv-big"><strong>' + fun.length + '</strong> reacciones · ' + memes.length + ' memes en tu carpeta</p>' +
-        '<div class="rv-choice">' + btn('rv-fun-add', '＋ Reacción aquí', '', 'title="Añade un texto con sonido en el segundo que estás viendo"') + btn('rv-memes', '📁 Carpeta de memes', 'secondary') + '</div>' +
+        '<div class="rv-choice">' + btn('rv-fun-add', '＋ Reacción aquí', '', 'title="Añade un texto con sonido en el segundo que estás viendo"') + btn('rv-global-library', 'Biblioteca general', 'secondary') + '</div>' +
         list(fun.map(({ s, r }) => {
           const meme = r.kind === 'meme' ? memeOf(r.memeId) : null;
           const body = r.kind === 'meme' ? (meme?.name || 'Meme') : r.text;
           return '<li class="rv-item"><button class="rv-time" data-dl="rv-seek" data-t="' + (outAt(s, r.start) ?? 0).toFixed(2) + '">' + clock(outAt(s, r.start) ?? 0) + '</button>' +
             (meme ? '<span class="rv-thumb rv-meme">' + (meme.kind === 'image' ? '<img src="' + D().fileUrl(meme.file) + '" alt="">' : '🎞') + '</span>' : '<span class="rv-thumb rv-emoji">💥</span>') +
             '<span class="rv-text">' + (r.kind === 'texto' ? '<input class="rv-fun-text" data-section="' + esc(s.id) + '" data-reaction="' + esc(r.id) + '" value="' + esc(r.text) + '" maxlength="24">' : esc(body)) +
-            '<small>' + (r.sound && r.sound !== 'ninguno' ? '🔊 ' + esc(SOUND_NAMES[r.sound] || r.sound) : 'Sin sonido') + (meme ? ' · ⚠ revisa sus derechos' : '') + ' · ' + esc(nameOf(s)) + '</small></span>' +
+            '<small>' + (r.sound && r.sound !== 'ninguno' ? '🔊 ' + esc(SOUND_NAMES[r.sound] || r.sound) : 'Sin sonido') + ' · ' + esc(nameOf(s)) + '</small></span>' +
             '<span class="rv-actions">' + btn('rv-fun-sound', '🔊', 'secondary', data(s, 'data-reaction="' + esc(r.id) + '" title="Cambiar el sonido"')) +
               btn('rv-fun-del', '✗', 'secondary', data(s, 'data-reaction="' + esc(r.id) + '" title="Quitar"')) + '</span></li>';
         }), 'Sin reacciones. Pulsa «✨ Editar automáticamente» o «＋ Reacción aquí».') +
-        '<p class="dl-note">Los textos y sonidos los crea la app (sin derechos de terceros). Los memes de tu carpeta pueden tener derechos de autor: decide con calma cuáles usar.</p>' +
+        '<p class="dl-note">Los memes se administran en la Biblioteca general.</p>' +
         (memes.length ? '<h3>Tus memes</h3><div class="rv-memes">' + memes.map(m => '<span class="rv-memebox" title="' + esc(m.name) + '">' + (m.kind === 'image' ? '<img src="' + D().fileUrl(m.file) + '" alt="">' : '<video src="' + D().fileUrl(m.file) + '" muted preload="metadata"></video>') +
           btn('rv-meme-del', '✗', 'secondary', 'data-meme="' + esc(m.id) + '" title="Quitar de este proyecto"') + '</span>').join('') + '</div>' : '') +
         '<h3>Zooms a tu cara</h3>' + list(zooms.map(({ s, l }) => row({ at: outAt(s, l.start), text: 'Zoom a la cara', sub: nameOf(s), actions: btn('rv-unzoom', '✗', 'secondary', data(s, 'data-layout="' + esc(l.id) + '" title="Quitar el zoom"')) })), 'Sin zooms.');
