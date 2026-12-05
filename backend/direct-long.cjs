@@ -67,7 +67,7 @@ function streamFile(file, request) {
   return new Response(body, { status, headers });
 }
 
-function install({ app, root, register, dialog, shell, clipboard, safeStorage, window, animation = null, notifyRender = () => {} }) {
+function install({ app, root, register, dialog, shell, clipboard, safeStorage, window, animation = null, notifyRender = () => {}, storageDiagnostics = () => null }) {
   const media = require('./media.cjs');
   const focusJobs = new Set();
   const send = detail => { const win = window(); if (win && !win.isDestroyed()) win.webContents.send('direct:progress', detail); };
@@ -593,7 +593,7 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
 
   const waves = new Map();
   const handlers = {
-    'list': () => ({ projects: directStore.listProjects(root), storage: directStore.storageInfo(root) }),
+    'list': () => ({ projects: directStore.listProjects(root), storage: directStore.storageInfo(root), paths: storageDiagnostics() }),
     'create': data => directStore.createProject(root, data),
     'get': ({ id }) => {
       const project = directStore.read(root, id);

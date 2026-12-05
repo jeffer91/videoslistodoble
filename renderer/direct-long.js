@@ -7,7 +7,7 @@
 (function () {
   const L = window.DirectLayout;
   const S = {
-    active: false, page: 'home', tab: 'guion', projects: [], storage: null, project: null, sectionId: null,
+    active: false, page: 'home', tab: 'guion', projects: [], storage: null, paths: null, project: null, sectionId: null,
     saving: '', progress: null, preview: null, proposal: null, search: null, entities: null, youtube: null, catalog: null, whisper: null,
     pending: [], segmentId: null, time: 0, exportBusy: false, uploadBusy: false, renderHistory: [], renderClock: null
   };
@@ -92,6 +92,7 @@
     const data = await call('list');
     S.projects = data.projects;
     S.storage = data.storage;
+    S.paths = data.paths || null;
     S.library = await call('library.list').catch(() => []);
   }
 
@@ -147,12 +148,21 @@
   }
 
   function storagePanel() {
-    const st = S.storage;
+    const st = S.storage, p = S.paths;
     if (!st) return '';
     const gb = n => (n / 1073741824).toFixed(1).replace('.', ',') + ' GB';
+    const paths = p ? '<details><summary>Rutas internas del sistema</summary><div class="dl-note" style="overflow-wrap:anywhere">' +
+      '<p><b>Datos, caché Chromium y GPU</b><small>' + esc(p.userData || 'No disponible') + '</small></p>' +
+      '<p><b>Temporales y procesos (TEMP/TMP)</b><small>' + esc(p.temp || 'No disponible') + '</small></p>' +
+      '<p><b>Registros y volcados</b><small>' + esc(p.logs || 'No disponible') + ' · ' + esc(p.crashDumps || 'No disponible') + '</small></p></div></details>' +
+      (p.allOnLibrary ? '<p class="dl-ok">✓ Datos de Electron, caché, GPU y temporales dentro de la biblioteca del disco D.</p>' :
+        '<p class="dl-warn">Hay alguna ruta del sistema fuera de la biblioteca. Revisa las rutas anteriores.</p>') +
+      (p.migration?.status === 'copied' ? '<p class="dl-note">La configuración anterior se migró. La carpeta original se conserva.</p>' :
+        p.migration?.status === 'error' ? '<p class="dl-warn">No se pudo migrar la configuración anterior: ' + esc(p.migration.message || 'error de copia') + '. La carpeta original se conserva.</p>' : '') : '';
     return '<section class="dl-panel dl-storage"><div><strong>Almacenamiento local</strong><small>' + esc(st.root) + '</small></div>' +
       (st.free !== null ? '<div class="dl-meter"><span style="width:' + Math.min(100, 100 * (1 - st.free / st.total)).toFixed(1) + '%"></span></div><small>' + gb(st.free) + ' libres de ' + gb(st.total) + '</small>' : '') +
       (st.low ? '<p class="dl-warn">Queda poco espacio. Cada minuto de grabación ocupa unos 50 MB.</p>' : '') +
+      paths +
       '<p class="dl-note">Las grabaciones se guardan en el disco del equipo, no en los datos del navegador. Desinstalar o actualizar la aplicación no las borra; eliminar esa carpeta sí. Usa «Copia de seguridad» para llevar un proyecto a otro disco.</p></section>';
   }
 
@@ -559,8 +569,8 @@
       '<ul class="dl-list">' + p.audio.map(a => '<li><span>' + esc(a.name) + ' · ' + clock(a.duration) + '<small>' + esc(a.license) + '</small></span>' + btn('audio-remove', '✕', 'danger', 'data-id="' + esc(a.id) + '"') + '</li>').join('') + '</ul>' +
       '<h3>Voz</h3><label class="dl-field">Ganancia de la voz <output>' + Math.round(p.settings.voice.gain * 100) + '%</output><input type="range" id="dl-voice" min="0.5" max="2" step="0.05" value="' + p.settings.voice.gain + '"></label>' +
       '<label class="dl-check"><input type="checkbox" id="dl-voice-enhance" ' + (p.settings.voice.enhance !== false ? 'checked' : '') + '> ✨ Mejorar la voz al exportar (quita eses que silban, iguala el volumen y da presencia)</label>' +
-      '<label class="dl-field">Voz del narrador en los títulos<select id="dl-narrator-tone">' + [['grave', 'Grave cinematográfica (natural)'], ['documental', 'Documental'], ['trailer', 'Tráiler épico con reverberación']]
-        .map(([k, v]) => '<option value="' + k + '"' + ((p.settings.transitions.tone || 'grave') === k ? ' selected' : '') + '>' + v + '</option>').join('') + '</select></label></section></div>';
+      '<label class="dl-field">Voz del narrador en los títulos<select id="dl-narrator-tone">' + [['trailer', 'Locutor deportivo profundo · épico'], ['grave', 'Cinematográfico grave'], ['documental', 'Documental natural']]
+        .map(([k, v]) => '<option value="' + k + '"' + ((p.settings.transitions.tone || 'trailer') === k ? ' selected' : '') + '>' + v + '</option>').join('') + '</select></label><small class="dl-note">Voz masculina Claude High en español latino, con más cuerpo, claridad y reverberación.</small></section></div>';
   }
 
   function cueLines(s) {

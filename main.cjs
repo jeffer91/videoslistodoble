@@ -4,6 +4,23 @@ const path = require('node:path');
 const fs = require('node:fs');
 const os = require('node:os');
 const crypto = require('node:crypto');
+const ROOT = process.env.RECORDS_TEST_ROOT || (process.platform === 'win32' ? 'D:\\11-Records-Studio' : path.join(os.homedir(),'11-Records-Studio'));
+const storagePaths = require('./backend/storage-paths.cjs');
+let STORAGE_CONFIG = null;
+let STORAGE_ERROR = null;
+try { STORAGE_CONFIG = storagePaths.configure(app, ROOT); }
+catch (error) { STORAGE_ERROR = error; }
+if (!process.env.RECORDS_TEST_ROOT && !STORAGE_ERROR) {
+  if (!app.requestSingleInstanceLock()) app.quit();
+  else {
+    try { STORAGE_CONFIG.migration = storagePaths.migrateLegacyUserData(STORAGE_CONFIG); }
+    catch (error) { STORAGE_CONFIG.migration = { status: 'error', message: String(error?.message || error).slice(0, 300) }; }
+  }
+} else if (STORAGE_CONFIG && process.env.RECORDS_TEST_ROOT) {
+  STORAGE_CONFIG.migration = { status: 'disabled' };
+}
+// Las rutas quedan fijadas antes de cargar módulos multimedia: os.tmpdir() y los procesos
+// secundarios heredan TEMP/TMP dentro de la biblioteca del disco D.
 const store = require('./backend/store.cjs');
 const media = require('./backend/media.cjs');
 const reviews = require('./backend/review.cjs');
@@ -17,8 +34,6 @@ const mobileRecording = require('./backend/mobile-recording.cjs');
 const directLong = require('./backend/direct-long.cjs');
 let win = null;
 let activeJob = null;
-const ROOT = process.env.RECORDS_TEST_ROOT || (process.platform === 'win32' ? 'D:\\11-Records-Studio' : path.join(os.homedir(),'11-Records-Studio'));
-if(!process.env.RECORDS_TEST_ROOT&&!app.requestSingleInstanceLock())app.quit();
 app.on('second-instance',()=>{if(win){if(win.isMinimized())win.restore();win.focus()}});
 async function runMedia(operation){
  if(activeJob)throw Error('Hay otra operación multimedia en curso');
@@ -42,6 +57,7 @@ function openWindow(){
   win.webContents.on('will-navigate',(e,url)=>{if(!url.startsWith('file://'))e.preventDefault()});
 }
 app.whenReady().then(()=>{
+  if(STORAGE_ERROR){dialog.showErrorBox('No se pudo configurar el almacenamiento','No se pudieron redirigir los datos, la caché y los temporales a '+ROOT+': '+safeError(STORAGE_ERROR)+'\nLa aplicación se cerrará para evitar seguir escribiendo en el disco del sistema.');app.quit();return}
   try{store.ensureRoot(ROOT)}catch(e){dialog.showErrorBox('Disco de proyectos no disponible','No se pudo preparar la biblioteca en '+ROOT+': '+safeError(e)+'\nEn Windows es obligatorio disponer del disco D.');app.quit();return}
   protocol.handle('records',async request=>{
     try{
@@ -270,7 +286,7 @@ app.whenReady().then(()=>{
     : require('./backend/source-animation.cjs').sourceAnimation(__dirname,path.join(app.getPath('userData'),'motor-animacion'),signal);
   app.setAppUserModelId('com.records11.studio');
   const renderNotices = new Set();
-  directLong.install({app,root:ROOT,register,dialog,shell,clipboard,safeStorage,window:()=>win,animation,notifyRender:result=>{
+  directLong.install({app,root:ROOT,register,dialog,shell,clipboard,safeStorage,window:()=>win,animation,storageDiagnostics:()=>storagePaths.diagnostics(app,ROOT,process.env,STORAGE_CONFIG),notifyRender:result=>{
     if (!Notification.isSupported() || process.env.RECORDS_TEST_ROOT) return;
     const title = {completed:'Renderizado completado',error:'Error de renderizado',cancelled:'Renderizado cancelado',interrupted:'Renderizado interrumpido'}[result.status] || 'Renderizado';
     const notice = new Notification({title,body:result.title+' · '+result.format+(result.error?'\n'+result.error.slice(0,180):''),silent:false});

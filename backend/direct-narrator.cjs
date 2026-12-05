@@ -3,8 +3,8 @@
  * Videos largos directos · narrador de las transiciones.
  *
  * Una voz neuronal local (Piper, licencia MIT) dice el título de cada sección
- * mientras corre su cartela de transición. Piper y la voz (es_MX «ald», de
- * dominio público) se descargan una sola vez, verificadas, y después todo
+ * mientras corre su cartela de transición. Se usa Claude High (voz masculina,
+ * español mexicano, calidad alta), descargada y verificada una sola vez. Después todo
  * funciona sin internet y sin coste. La locución se guarda en caché según el
  * texto, así que solo se genera de nuevo cuando cambia el título.
  *
@@ -22,7 +22,7 @@ const { spawn } = require('node:child_process');
 const START = 0.7;
 const TAIL = 1.0;
 const MAX = 10; // Máximo de duración configurada manualmente; la locución puede alargarla.
-const CACHE_VERSION = 2;
+const CACHE_VERSION = 3;
 
 const PIPER_VERSION = '2023.11.14-2';
 const PIPER = {
@@ -31,12 +31,12 @@ const PIPER = {
   linux: { url: 'https://github.com/rhasspy/piper/releases/download/' + PIPER_VERSION + '/piper_linux_x86_64.tar.gz',
     sha256: 'a50cb45f355b7af1f6d758c1b360717877ba0a398cc8cbe6d2a7a3a26e225992', limit: 32 * 1024 * 1024, archive: 'piper.tar.gz', exe: 'piper' }
 };
-// Voz masculina de español de México, dominio público (Unlicense). Verificación MD5 publicada por Piper en voices.json.
+// Voz masculina de español de México, calidad alta. MD5 y tamaños oficiales de Piper voices.json v1.0.0.
 const VOICE = {
-  key: 'es_MX-ald-medium',
-  base: 'https://huggingface.co/rhasspy/piper-voices/resolve/v1.0.0/es/es_MX/ald/medium/',
-  model: { size: 63201294, md5: '86374058e59b41ac3b7fe4181e1daad6' },
-  config: { size: 4889, md5: '31c5463bf001d6e69bf57fc5916c0908' }
+  key: 'es_MX-claude-high',
+  base: 'https://huggingface.co/rhasspy/piper-voices/resolve/v1.0.0/es/es_MX/claude/high/',
+  model: { size: 63122309, md5: 'cb1966e0ff20ca3aa010f6c9a0ce296a' },
+  config: { size: 4963, md5: '36882201922fabb409f18d284af3eddd' }
 };
 
 const dir = root => path.join(root, 'Recursos', 'Piper');
@@ -59,8 +59,8 @@ function wants(project, section) {
 
 // Tono del narrador de los títulos: «documental» (el de siempre), «grave» (más profundo) o «tráiler» (épico, con eco largo).
 const TONES = ['grave', 'documental', 'trailer'];
-const toneOf = project => TONES.includes(project?.settings?.transitions?.tone) ? project.settings.transitions.tone : 'grave';
-const hashOf = (text, tone = 'documental') => createHash('sha256').update(CACHE_VERSION + '|' + VOICE.key + '|' + text + (tone === 'documental' ? '' : '|' + tone)).digest('hex').slice(0, 24);
+const toneOf = project => TONES.includes(project?.settings?.transitions?.tone) ? project.settings.transitions.tone : 'trailer';
+const hashOf = (text, tone = 'trailer') => createHash('sha256').update(CACHE_VERSION + '|' + VOICE.key + '|' + text + (tone === 'documental' ? '' : '|' + tone)).digest('hex').slice(0, 24);
 const fileFor = (root, hash) => path.join(cacheDir(root), hash + '.m4a');
 
 /** Duración de la transición con narrador: la configurada o la que haga falta para que la voz quepa. */
@@ -164,8 +164,8 @@ function install(root, signal, send = () => {}, media = require('./media.cjs')) 
 // ── Locución ─────────────────────────────────────────────────────────────────
 function runPiper(exe, model, text, output, signal) {
   return new Promise((resolve, reject) => {
-    // Un poco más lenta y sin variación excesiva: tono de documental.
-    const child = spawn(exe, ['--model', model, '--output_file', output, '--length_scale', '0.96', '--noise_scale', '0.60', '--noise_w', '0.65', '--sentence_silence', '0.08'],
+    // Articulación más ágil y estable: evita el ritmo perezoso y la entonación artificial.
+    const child = spawn(exe, ['--model', model, '--output_file', output, '--length_scale', '0.93', '--noise_scale', '0.55', '--noise_w', '0.58', '--sentence_silence', '0.12'],
       { cwd: path.dirname(exe), windowsHide: true, signal });
     let errors = '';
     child.stderr.on('data', chunk => { errors = (errors + chunk).slice(-2000); });
@@ -179,14 +179,30 @@ function runPiper(exe, model, text, output, signal) {
 // Voz directa al frente y reflexiones suaves detrás; conservar dicción natural.
 const TRIM='silenceremove=start_periods=1:start_threshold=-50dB,areverse,silenceremove=start_periods=1:start_threshold=-50dB,areverse,aresample=48000';
 const pitch=factor=>',asetrate=48000*'+factor+',aresample=48000,atempo='+(1/factor).toFixed(6);
-const body=',highpass=f=65,equalizer=f=120:t=q:w=1:g=3,equalizer=f=280:t=q:w=1.2:g=-2,equalizer=f=3100:t=q:w=1.2:g=3,acompressor=threshold=-19dB:ratio=3:attack=8:release=110';
-const room=',aecho=0.94:0.86:31|47|73|113|157|211:0.13|0.11|0.085|0.06|0.045|0.03';
-const trailerRoom=',aecho=0.94:0.86:37|59|89|137|191|263|337:0.16|0.12|0.095|0.075|0.055|0.04|0.025';
-const finish=',loudnorm=I=-15:TP=-1.5:LRA=7,aresample=48000';
+const body=',highpass=f=58,equalizer=f=105:t=q:w=0.9:g=3.8,equalizer=f=205:t=q:w=1:g=1.5,equalizer=f=360:t=q:w=1.1:g=-2.4,equalizer=f=2600:t=q:w=1.1:g=2.1,equalizer=f=4400:t=q:w=1.2:g=1,acompressor=threshold=-21dB:ratio=3.4:attack=12:release=150:makeup=2';
+const room=',aecho=0.94:0.86:25|44|67|95|130|175:0.14|0.11|0.085|0.06|0.04|0.025';
+const trailerRoom=',aecho=0.94:0.86:29|49|75|108|150|201|268:0.18|0.14|0.105|0.075|0.05|0.032|0.018';
+const finish=',loudnorm=I=-16:TP=-1.5:LRA=6,alimiter=limit=0.95,aresample=48000';
 const VOICE_FILTER=TRIM+pitch(.98)+body+room+finish;
-const TONE_FILTER={documental:VOICE_FILTER,grave:TRIM+pitch(.94)+body+trailerRoom+finish,trailer:TRIM+pitch(.92)+body+trailerRoom+finish};
+const TONE_FILTER={documental:VOICE_FILTER,grave:TRIM+pitch(.92)+body+room+finish,trailer:TRIM+pitch(.90)+body+trailerRoom+finish};
+const SUB_NUMBERS={20:'veinte',19:'diecinueve',18:'dieciocho',17:'diecisiete',16:'dieciséis',15:'quince',14:'catorce',13:'trece',12:'doce',11:'once',10:'diez'};
+const YEARS={2025:'dos mil veinticinco',2026:'dos mil veintiséis',2027:'dos mil veintisiete',2028:'dos mil veintiocho',2029:'dos mil veintinueve'};
 function spokenText(text){
-  return text.replace(/\bsub[\s-]*(\d+)/gi,'sub $1').replace(/\bFIFA\b/gi,'Fifa').replace(/\bCONMEBOL\b/gi,'Conmebol').replace(/\bVAR\b/gi,'var').trim();
+  let value=String(text||'').normalize('NFC')
+    .replace(/[━─═*#[\]_]+/g,' ')
+    .replace(/\bsub[\s-]*(\d{2})\b/gi,(_,n)=>'Sub '+(SUB_NUMBERS[n]||n))
+    .replace(/\b(202[5-9])\b/g,n=>YEARS[n]||n)
+    .replace(/\bFIFA\b/gi,'Fifa')
+    .replace(/\bCONMEBOL\b/gi,'Conmebol')
+    .replace(/\bVAR\b/gi,'var')
+    .replace(/\s*[–—|]\s*/g,', ')
+    .replace(/\s+-\s+/g,', ')
+    .replace(/\s*:\s*/g,', ')
+    .replace(/\s*;\s*/g,', ')
+    .replace(/\s+/g,' ').trim();
+  value=value.replace(/\b(Sub (?:veinte|diecinueve|dieciocho|diecisiete|dieciséis|quince|catorce|trece|doce|once|diez))\s+(dos mil)/i,'$1, $2');
+  if(value&&!/[.!?…]$/.test(value))value+='.';
+  return value;
 }
 async function validatedSpeech(media,file,signal){
   const info=await media.probe(file);
@@ -199,10 +215,10 @@ async function validatedSpeech(media,file,signal){
 
 const pendingSpeech = new Map();
 /** Genera (o reutiliza) la locución de un texto. Devuelve { text, hash, duration, voice, file }. */
-async function speak(root, text, { signal, send, tone = 'documental' } = {}, media = require('./media.cjs')) {
+async function speak(root, text, { signal, send, tone = 'trailer' } = {}, media = require('./media.cjs')) {
   const clean = String(text || '').trim();
   if (!clean) throw Error('No hay título que leer');
-  if (!TONES.includes(tone)) tone = 'documental';
+  if (!TONES.includes(tone)) tone = 'trailer';
   const hash = hashOf(clean, tone);
   const file = fileFor(root, hash);
   const done = async () => ({ text: clean, hash, voice: VOICE.key, duration: Math.round((await validatedSpeech(media,file,signal)).duration * 1000) / 1000, file });
