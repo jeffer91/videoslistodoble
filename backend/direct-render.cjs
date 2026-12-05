@@ -364,8 +364,26 @@ async function renderSegment(ctx, section, segment, index, output, outStart = nu
     } else continue;
     last = 'funl' + n;
   }
-  await media.command(media.toolPath('ffmpeg'), ['-hide_banner', '-loglevel', 'error', '-y', ...inputs,
-    '-filter_complex', graph.join(';') + finish(last, quality), '-map', '[out]', ...videoArgs(quality, segment.frames), output], signal, null, temp);
+  // Las fuentes fijas son infinitas; limitar tanto la salida como los recursos
+  // del filtro evita que una composición compleja monopolice Windows.
+  const run = (threads) => media.command(media.toolPath('ffmpeg'), [
+    '-hide_banner', '-loglevel', 'error', '-nostats', '-progress', 'pipe:2', '-y',
+    '-filter_complex_threads', String(threads), ...inputs,
+    '-filter_complex', graph.join(';') + finish(last, quality), '-map', '[out]',
+    ...videoArgs(quality, segment.frames), '-threads', String(threads === 1 ? 2 : 4), output
+  ], signal, null, temp, {
+    idleMs: 120000, hardMs: Math.max(600000, Math.ceil(length * 30000)),
+    onProgress: frame => ctx.segmentProgress?.(Math.min(segment.frames, frame), segment.frames)
+  });
+  try {
+    await run(2);
+  } catch (error) {
+    if (signal?.aborted || error.code !== 'MEDIA_STALLED') throw error;
+    fs.rmSync(output, { force: true });
+    ctx.segmentRetry?.();
+    // Reintentar exactamente la misma composición, sin perder imágenes o audio.
+    await run(1);
+  }
 }
 
 /** Construye la pista de audio completa. */
@@ -578,7 +596,7 @@ async function exportProject(root, id, { quality = 'final', signal = new AbortCo
     let frames = 0;
     const work = fresh.reduce((n, p) => n + (p.kind === 'section' ? Layout.pieces(Layout.fill(p.section.layouts, p.section.take.duration), Layout.kept(p.section.cuts, p.section.take.duration)).length : 1), 0);
     let done = 0;
-    const step = message => send({ stage: 'video', percent: Math.round(5 + 75 * done / work), message });
+    const step = (message, fraction = 0) => send({ stage: 'video', percent: Math.round(5 + 75 * (done + fraction) / work), message });
     // Tiempos de salida previstos (para los recordatorios automáticos de los llamados a la acción).
     const outputStarts = {};
     let cursor = 0;
@@ -635,12 +653,22 @@ async function exportProject(root, id, { quality = 'final', signal = new AbortCo
       }
       let local = 0;
       for (const [index, part] of parts.entries()) {
-        step('Sección «' + section.title + '» · tramo ' + (index + 1) + ' de ' + parts.length);
+        const label = 'Sección «' + section.title + '» · tramo ' + (index + 1) + ' de ' + parts.length;
+        step(label);
+        ctx.segmentProgress = (frame, totalFrames) => step(label + ' · ' + frame + '/' + totalFrames + ' fotogramas', Math.min(0.99, frame / Math.max(1, totalFrames)));
+        ctx.segmentRetry = () => step(label + ' · reintentando en modo seguro');
         const file = path.join(temp, 'p' + files.length + '.mp4');
         const length = part.frames / FPS;
         const visible = ctas.filter(c => c.outEnd > local && c.outStart < local + length).map(c => ({ ...c, localStart: c.outStart - local, localEnd: c.outEnd - local }));
         const funVisible = fun.filter(r => r.outEnd > local && r.outStart < local + length).map(r => ({ ...r, localStart: r.outStart - local, localEnd: Math.min(length, r.outEnd - local) }));
-        await renderSegment(ctx, section, part, part.index, file, sectionStart / FPS + local, visible, funVisible);
+        try {
+          await renderSegment(ctx, section, part, part.index, file, sectionStart / FPS + local, visible, funVisible);
+        } catch (error) {
+          throw Error(label + ' (' + Number(part.srcStart ?? part.startFrame / FPS ?? 0).toFixed(2) + ' s, efecto: ' + (part.effect || 'ninguno') + '): ' + error.message);
+        } finally {
+          ctx.segmentProgress = null;
+          ctx.segmentRetry = null;
+        }
         files.push(file);
         frames += part.frames;
         local += length;

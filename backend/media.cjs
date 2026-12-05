@@ -17,19 +17,48 @@ function toolPath(which){
  p=p.replace('app.asar'+path.sep,'app.asar.unpacked'+path.sep);
  return bins[which]=p;
 }
-async function command(exe,args,signal,onLine,cwd){
+async function command(exe,args,signal,onLine,cwd,options={}){
  return new Promise((resolve,reject)=>{
+  if(signal?.aborted)return reject(Error('Cancelado.'));
   const child=spawn(exe,args,{cwd:cwd||undefined,windowsHide:true,stdio:['ignore','pipe','pipe']});
-  let stderr='',stdout='',done=false;
-  const hardLimit=process.env.RECORDS_RENDER_TEST_MODE==='1'?15000:0;
-  const timer=hardLimit?setTimeout(()=>{child.kill('SIGKILL');finish(Error('Proceso multimedia agotó tiempo de prueba: '+args.slice(0,7).join(' ')+' '+stderr.slice(-700)))},hardLimit):null;
-  const onAbort=()=>child.kill('SIGTERM');
-  if(signal){if(signal.aborted)child.kill('SIGTERM');signal.addEventListener('abort',onAbort,{once:true})}
+  let stderr='',stdout='',done=false,stopError=null,progressBuffer='',lastFrame=-1,lastTime=-1,idleTimer=null,killTimer=null;
+  const idleMs=Number(options.idleMs)||0;
+  const testLimit=process.env.RECORDS_RENDER_TEST_MODE==='1'?15000:0;
+  const hardLimit=testLimit||Number(options.hardMs)||0;
+  const terminate=(error)=>{
+   if(done||stopError)return;
+   stopError=error;
+   // Esperar el cierre real antes de reintentar o eliminar el archivo.
+   child.kill('SIGKILL');
+   killTimer=setTimeout(()=>finish(Error(error.message+' No se confirmó el cierre del proceso.')),10000);
+  };
+  const stalled=message=>Object.assign(Error(message),{code:'MEDIA_STALLED'});
+  const armIdle=()=>{
+   if(!idleMs||stopError||done)return;
+   clearTimeout(idleTimer);
+   idleTimer=setTimeout(()=>terminate(stalled('FFmpeg no avanzó durante '+Math.round(idleMs/1000)+' s. '+stderr.slice(-700))),idleMs);
+  };
+  armIdle();
+  const timer=hardLimit?setTimeout(()=>terminate(stalled('Proceso multimedia agotó el tiempo máximo: '+stderr.slice(-700))),hardLimit):null;
+  const onAbort=()=>terminate(Error('Cancelado.'));
+  if(signal){signal.addEventListener('abort',onAbort,{once:true});if(signal.aborted)onAbort()}
   child.stdout.on('data',d=>{stdout+=d.toString();if(stdout.length>250000)stdout=stdout.slice(-250000)});
-  child.stderr.on('data',d=>{const s=d.toString();stderr=(stderr+s).slice(-70000);if(onLine)onLine(s)});
-  child.on('error',e=>finish(e));
-  child.on('close',code=>finish(code===0?null:Error((signal&&signal.aborted?'Cancelado. ':'' )+(stderr.slice(-1800)||'Proceso terminado con código '+code))));
-  function finish(err){if(done)return;done=true;if(timer)clearTimeout(timer);if(signal)signal.removeEventListener('abort',onAbort);if(err)reject(err);else resolve({stdout,stderr})}
+  child.stderr.on('data',d=>{
+   const s=d.toString();stderr=(stderr+s).slice(-70000);if(onLine)onLine(s);
+   if(!idleMs&&!options.onProgress)return;
+   progressBuffer+=s;
+   const lines=progressBuffer.split(/\r?\n/);progressBuffer=lines.pop().slice(-8192);
+   for(const line of lines){
+    const m=/^(frame|out_time_us)=(\d+)\s*$/.exec(line.trim());
+    if(!m)continue;
+    const value=Number(m[2]);
+    if(m[1]==='frame'&&value>lastFrame){lastFrame=value;armIdle();if(options.onProgress)options.onProgress(value)}
+    if(m[1]==='out_time_us'&&value>lastTime){lastTime=value;armIdle()}
+   }
+  });
+  child.on('error',e=>finish(stopError||e));
+  child.on('close',code=>finish(stopError||(code===0?null:Error(stderr.slice(-1800)||'Proceso terminado con código '+code))));
+  function finish(err){if(done)return;done=true;clearTimeout(timer);clearTimeout(idleTimer);clearTimeout(killTimer);if(signal)signal.removeEventListener('abort',onAbort);if(err)reject(err);else resolve({stdout,stderr})}
  });
 }
 async function probe(file){
