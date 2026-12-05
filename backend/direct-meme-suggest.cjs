@@ -13,6 +13,7 @@
 const Layout = require('../renderer/direct-layout.js');
 const intel = require('./direct-intel.cjs');
 const auto = require('./direct-auto.cjs');
+const learn=require('./meme-learning.cjs');
 const { emotionsOf, EMOTION_KEYS } = require('./direct-meme-pack.cjs');
 
 /** Cómo suena cada emoción en una narración de fútbol (además de las palabras de los memes). */
@@ -75,9 +76,11 @@ function suggest(project, library, { sectionIds = null, perPart = 1, spacing = 4
   for (const s of recorded) { starts[s.id] = cursor; cursor += Layout.keptDuration(s.cuts, s.take.duration); }
   const target = Math.max(2, Math.min(12, Math.round(cursor / 75)));
   const used = usedClipIds(project, memes);
-  const rejectedAll=new Set(recorded.flatMap(s=>(s.reactions||[]).filter(r=>r.source==='descartado').map(r=>r.clipId)));
+  // Rechazos antiguos sin contexto: solo bloquear su mismo instante, no todo el video.
+  const legacyRejects=recorded.flatMap(s=>(s.reactions||[]).filter(r=>r.source==='descartado').map(r=>({sectionId:s.id,...r})));
   const recent=[...new Set(history.filter(e=>e.type==='rendered').reverse().map(e=>e.projectId))].slice(0,5);
-  const rank=(m,key)=>{const events=history.filter(e=>e.clipId===m.id&&e.emotion===key);return fit(m,key)+(m.favorite ? .15 : 0)+(history.some(e=>e.clipId===m.id&&e.type==='rendered')?0:.12)-(history.some(e=>e.clipId===m.id&&e.type==='rendered'&&recent.includes(e.projectId)) ? .35 : 0)+Math.max(-.2,Math.min(.2,.04*(events.filter(e=>e.type==='accepted').length-events.filter(e=>e.type==='rejected').length)));};
+  const allowed=(m,c)=>!legacyRejects.some(r=>r.clipId===m.id&&r.sectionId===c.s.id&&Math.abs(r.start-c.at)<2)&&!learn.feedback(history,m.id,c.context).blocked;
+  const rank=(m,c)=>fit(m,c.key)+(m.favorite?.15:0)+(history.some(e=>e.clipId===m.id&&e.type==='rendered')?0:.12)-(history.some(e=>e.clipId===m.id&&e.type==='rendered'&&recent.includes(e.projectId))?.35:0)+learn.feedback(history,m.id,c.context).boost+Math.min(.25,learn.searchScore(c.sentence.text,m)*.03);
   const busy = recorded.flatMap(s => (s.reactions || []).filter(r => !isSuggestion(r) && r.enabled !== false)
     .map(r => starts[s.id] + Layout.mapTime(Layout.kept(s.cuts, s.take.duration), r.start)));
   // Las sugerencias que se quedan (partes no pedidas) también ocupan su sitio y su meme.
@@ -98,7 +101,8 @@ function suggest(project, library, { sectionIds = null, perPart = 1, spacing = 4
       const at = sentence.end + 0.15;
       if (!ranges.some(r => at >= r.start && at < r.end - 0.8)) continue;
       const out = starts[s.id] + Layout.mapTime(ranges, at);
-      candidates.push({ s, sentence, key, score, at, out, rejected });
+      const context=learn.context({quote:sentence.text,title:s.title,emotion:key});
+      candidates.push({ s, sentence, key, score, at, out, rejected,context });
     }
   }
   const result = {};
@@ -108,15 +112,15 @@ function suggest(project, library, { sectionIds = null, perPart = 1, spacing = 4
   for (const c of candidates.sort((a, b) => b.score - a.score)) {
     if (count >= target) break;
     if (c.out < 15 || (perSection[c.s.id] || 0) >= perPart || busy.some(t => Math.abs(t - c.out) < spacing)) continue;
-    const pick = memes.filter(m => !used.has(m.id) && !rejectedAll.has(m.id) && !c.rejected.has(m.id)).filter(m=>fit(m,c.key)>0).map(m => ({ m, f: rank(m,c.key) })).sort((a, b) => b.f - a.f)[0];
+    const pick = memes.filter(m => !used.has(m.id) && allowed(m,c)).filter(m=>fit(m,c.key)>0).map(m => ({ m, f: rank(m,c) })).sort((a, b) => b.f - a.f)[0];
     if (!pick) continue;
     const length = Math.round(Math.min(4, Math.max(.6, pick.m.duration || 2.5)) * 30) / 30;
     const valid=x=>Layout.kept(x.s.cuts,x.s.take.duration).some(r=>x.at>=r.start&&x.at+length<=r.end+0.001);
     if(!valid(c))continue;
-    const options=[c,...candidates.filter(x=>x!==c&&x.key===c.key&&valid(x)&&x.out>=15&&!busy.some(t=>Math.abs(t-x.out)<spacing)&&Math.abs(x.out-c.out)>8&&!x.rejected.has(pick.m.id))];
+    const options=[c,...candidates.filter(x=>x!==c&&x.key===c.key&&valid(x)&&x.out>=15&&!busy.some(t=>Math.abs(t-x.out)<spacing)&&Math.abs(x.out-c.out)>8&&allowed(pick.m,x))];
     const alternatives=[];
     for(const x of options){if(alternatives.length>=3)break;if(alternatives.some(a=>Math.abs(a.out-x.out)<8))continue;
-      alternatives.push({sectionId:x.s.id,start:x.at,length,quote:x.sentence.text,reason:'Coincide con '+x.key+(pick.m.use?' · '+pick.m.use:''),layout:pick.m.chroma?'split':'full',memeAudio:false,out:x.out});}
+      alternatives.push({sectionId:x.s.id,start:x.at,length,quote:x.sentence.text,emotion:x.key,reason:'Coincide con '+x.key+(pick.m.use?' · '+pick.m.use:''),layout:pick.m.chroma?'split':'full',memeAudio:false,out:x.out});}
     const start=c.at;
     result[c.s.id].push({ kind: 'meme', clipId: pick.m.id, start, length, text: '', sound: 'ninguno', source: 'sugerido', enabled: false,layout:alternatives[0].layout,memeAudio:false,alternatives,
       trigger: (c.key + ' · «' + c.sentence.text.replace(/\s+/g, ' ').trim().split(' ').slice(-6).join(' ') + '»').slice(0, 60) });

@@ -407,7 +407,7 @@
           '<p class="dl-note">Elige una de las '+options.length+' ubicaciones válidas. Nada se inserta sin aceptar.</p>'+
           options.map((o,i)=>{const dest=p.sections.find(s=>s.id===o.sectionId);const src=dest?.take?.master||dest?.take?.original;return '<label style="display:block;margin:8px 0"><input type="radio" name="meme-'+esc(r.id)+'" value="'+i+'" '+(i===0?'checked':'')+'> '+clock(o.start)+' · '+esc(dest?.title||'Parte')+(dest?.part?' · '+esc(dest.part.label):'')+'<small style="display:block">'+esc(o.quote||'')+' · '+esc(o.reason||'')+'</small></label>'+(src?'<details><summary>Ver contexto de la toma</summary><video controls preload="none" style="width:240px;max-width:100%" src="'+esc(D().fileUrl(src))+'#t='+Math.max(0,o.start-3).toFixed(2)+','+(o.start+o.length+3).toFixed(2)+'"></video></details>':'');}).join('')+
           '<label>Formato <select id="meme-layout-'+esc(r.id)+'"><option value="full" '+(r.layout!=='split'?'selected':'')+'>Pantalla completa</option><option value="split" '+(r.layout==='split'?'selected':'')+'>Pantalla dividida</option></select></label><label><input id="meme-audio-'+esc(r.id)+'" type="checkbox" '+(r.memeAudio?'checked':'')+'> Audio original del meme</label>'+
-          '<div class="rv-actions">'+btn('rv-msug-ok','Aceptar ubicación','',ref)+btn('rv-msug-no','Descartar meme','secondary',ref)+'</div></li>';
+          '<div class="rv-actions">'+btn('rv-msug-ok','Aceptar ubicación','',ref)+btn('rv-msug-no','Descartar esta ubicación','secondary',ref)+btn('rv-msug-none','Ninguna encaja','secondary',ref)+'</div></li>';
 
       }
       const meme = r.kind === 'meme' ? (p.memes || []).find(m => m.id === r.memeId) : null;
@@ -768,12 +768,12 @@
       } finally { target.disabled = false; }
       return api.render();
     }
-    if (action === 'rv-msug-ok' || action === 'rv-msug-no') {
+    if (action === 'rv-msug-ok' || action === 'rv-msug-no' || action==='rv-msug-none') {
       const sid = target.dataset.section || cur().id;
       target.disabled = true;
-      S.project = await api.call(action === 'rv-msug-ok' ? 'memes.accept' : 'memes.reject', { id: p.id, sectionId: sid, reactionId: target.dataset.reaction,option:Number(document.querySelector('input[name="meme-'+target.dataset.reaction+'"]:checked')?.value||0),layout:document.getElementById('meme-layout-'+target.dataset.reaction)?.value,memeAudio:document.getElementById('meme-audio-'+target.dataset.reaction)?.checked===true });
+      S.project = await api.call(action === 'rv-msug-ok' ? 'memes.accept' : 'memes.reject', { id: p.id, sectionId: sid, reactionId: target.dataset.reaction,all:action==='rv-msug-none',option:Number(document.querySelector('input[name="meme-'+target.dataset.reaction+'"]:checked')?.value||0),layout:document.getElementById('meme-layout-'+target.dataset.reaction)?.value,memeAudio:document.getElementById('meme-audio-'+target.dataset.reaction)?.checked===true });
       R.summary = null;
-      api.toast(action === 'rv-msug-ok' ? '😂 Meme aceptado' : 'Descartado');
+      api.toast(action === 'rv-msug-ok' ? 'Meme aceptado' : 'Contexto descartado; el meme sigue disponible');
       return api.render();
     }
     if (action === 'rv-msug-okall') {

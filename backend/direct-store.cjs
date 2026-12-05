@@ -101,7 +101,7 @@ function normalizeReactions(list, duration = Infinity, project = null) {
     enabled: ['sugerido', 'descartado'].includes(r.source) ? false : r.enabled !== false, trigger: text(r.trigger, 60),
     clipId: /^[a-f0-9]{16}$/.test(String(r.clipId || '')) ? r.clipId : null,
     layout: r.layout==='split'?'split':'full', memeAudio:r.memeAudio!==false,
-    alternatives: r.source==='sugerido'&&Array.isArray(r.alternatives)?r.alternatives.slice(0,3).filter(a=>store.safeId(a.sectionId)&&Number.isFinite(a.start)&&a.start>=0).map(a=>({sectionId:a.sectionId,start:frame(a.start),length:clamp(a.length,.6,8,2.2),quote:text(a.quote,250),reason:text(a.reason,180),layout:a.layout==='split'?'split':'full',memeAudio:a.memeAudio!==false})):[]
+    alternatives: ['sugerido','descartado'].includes(r.source)&&Array.isArray(r.alternatives)?r.alternatives.slice(0,3).filter(a=>store.safeId(a.sectionId)&&Number.isFinite(a.start)&&a.start>=0).map(a=>({sectionId:a.sectionId,start:frame(a.start),length:clamp(a.length,.6,8,2.2),quote:text(a.quote,250),emotion:text(a.emotion,30),reason:text(a.reason,180),layout:a.layout==='split'?'split':'full',memeAudio:a.memeAudio!==false})):[]
   })).filter(r => r.kind !== 'meme' || r.memeId || (r.clipId && ['sugerido', 'descartado'].includes(r.source))).sort((a, b) => a.start - b.start);
 }
 

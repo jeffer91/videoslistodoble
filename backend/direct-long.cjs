@@ -1369,15 +1369,21 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
       const reactions=target.reactions.filter(x=>x.id!==reactionId);
       const updated=directStore.updateSection(root,{id,sectionId:target.id,patch:{reactions:[...reactions,accepted]}});
       if(target.id!==sectionId)directStore.updateSection(root,{id,sectionId,patch:{reactions:updated.sections.find(s=>s.id===sectionId).reactions.filter(x=>x.id!==reactionId)}});
-      C.event(root,{type:'accepted',clipId:r.clipId,projectId:id,projectTitle:latest.title,sectionId:target.id,start:selected.start,emotion:r.trigger.split(' · ')[0],layout:accepted.layout,quote:selected.quote,key:id+'|'+reactionId+'|accepted'});
+      const emotion=selected.emotion||r.trigger.split(' · ')[0];
+      C.event(root,{type:'accepted',clipId:r.clipId,projectId:id,projectTitle:latest.title,sectionId:target.id,start:selected.start,emotion,layout:accepted.layout,quote:selected.quote,context:require('./meme-learning.cjs').context({quote:selected.quote||r.trigger,title:target.title,emotion}),key:id+'|'+reactionId+'|accepted'});
       return directStore.read(root,id);
     },
-    'memes.reject': ({id,sectionId,reactionId})=>{
+    'memes.reject': ({id,sectionId,reactionId,option=0,all=false})=>{
       const project=directStore.read(root,id),section=project.sections.find(s=>s.id===sectionId),r=section?.reactions.find(x=>x.id===reactionId&&x.source==='sugerido');
       if(!r)throw Error('Sugerencia inexistente');
-      const result=directStore.updateSection(root,{id,sectionId,patch:{reactions:section.reactions.map(x=>x.id===reactionId?{...x,source:'descartado',enabled:false}:x)}});
-      require('./channel-library.cjs').event(root,{type:'rejected',clipId:r.clipId,projectId:id,projectTitle:project.title,sectionId,emotion:r.trigger.split(' · ')[0],key:id+'|'+reactionId+'|rejected'});
-      return result;
+      const choices=r.alternatives?.length?r.alternatives:[{sectionId,start:r.start,length:r.length,quote:r.trigger,layout:r.layout}];
+      const selected=choices[Number(option)];if(!selected)throw Error('Ubicación inválida');
+      const denied=all?choices:[selected], remaining=all?[]:choices.filter((_,i)=>i!==Number(option));
+      const C=require('./channel-library.cjs'),L=require('./meme-learning.cjs');
+      for(const x of denied){const dest=project.sections.find(s=>s.id===x.sectionId),emotion=x.emotion||r.trigger.split(' · ')[0];
+        C.event(root,{type:'rejected',clipId:r.clipId,projectId:id,projectTitle:project.title,sectionId:x.sectionId,start:x.start,emotion,quote:x.quote,context:L.context({quote:x.quote||r.trigger,title:dest?.title,emotion}),key:id+'|'+reactionId+'|rejected|'+x.sectionId+'|'+x.start});}
+      const reactions=section.reactions.map(x=>x.id!==reactionId?x:remaining.length?{...x,alternatives:remaining}:{...x,source:'descartado',enabled:false,alternatives:denied});
+      return directStore.updateSection(root,{id,sectionId,patch:{reactions}});
     },
     /** Usar un meme de la biblioteca en este proyecto (se copia y queda listo para ponerlo en un momento). */
     'clips.meme': async ({ id, clipId }) => {
