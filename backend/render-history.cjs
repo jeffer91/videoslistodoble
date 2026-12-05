@@ -46,6 +46,8 @@ function createMetrics(now = Date.now) {
       const t = now();
       const next = Math.max(pct, Math.min(99.9, Number(detail.workPercent ?? detail.percent) || 0));
       const identity = String(detail.progressKey || detail.message || '');
+      // Tras un fallo de GPU comienza otro montaje; no extrapolar el ritmo anterior.
+      if (detail.stage==='prepare' && detail.retrying) { pct=0; samples=[{at:t,pct:0}]; frames=[]; speed=null; eta=null; }
       if (next > pct + 0.00001 || identity !== key || detail.stage !== stage) last = t;
       if (next > pct + 0.00001) {
         pct = next;

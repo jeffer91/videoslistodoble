@@ -441,13 +441,12 @@ async function exportFormatsOnce(root, id, { formats = ['tiktok', 'facebook'], q
       const list = path.join(temp, 'lista.txt');
       fs.writeFileSync(list, files.map(f => "file '" + f.replace(/\\/g, '/').replace(/'/g, "'\\''") + "'").join('\n'), 'utf8');
       const silent = path.join(temp, 'video.mp4');
-      await media.command(media.toolPath('ffmpeg'), ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'concat', '-safe', '0', '-i', list, '-c', 'copy', silent], signal);
+      await engineLib.finalStage(media,['-f','concat','-safe','0','-i',list,'-c','copy',silent],signal,entry.duration,()=>{});
       const relative = entry.file.replace(/\.mp4$/i, '') + '-' + format + '.mp4';
       const destination = directStore.resolveFile(root, id, relative);
       const partial = destination.replace(/\.mp4$/, '.parcial.mp4');
       // El audio es el del MP4 de YouTube, sin tocar: voz, música, efectos y memes idénticos.
-      await media.command(media.toolPath('ffmpeg'), ['-hide_banner', '-loglevel', 'error', '-y', '-i', silent, '-i', source, '-map', '0:v:0', '-map', '1:a:0', '-c', 'copy',
-        '-t', entry.duration.toFixed(4), '-movflags', '+faststart', partial], signal);
+      await engineLib.finalStage(media,['-i',silent,'-i',source,'-map','0:v:0','-map','1:a:0','-c','copy','-t',entry.duration.toFixed(4),'-movflags','+faststart',partial],signal,entry.duration,()=>{});
       const info = await media.probe(partial);
       if (info.width !== F.w || info.height !== F.h || !info.hasAudio || Math.abs(info.duration - entry.duration) > 0.6) {
         throw Error('La verificación del MP4 de ' + F.name + ' falló (' + info.width + '×' + info.height + ', ' + info.duration.toFixed(1) + ' s)');

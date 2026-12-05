@@ -520,8 +520,8 @@ async function renderAudio(ctx, timeline, total, output) {
     ',atrim=0:' + total.toFixed(4) + ',loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000[mix]');
   const script = path.join(temp, 'audio.txt');
   fs.writeFileSync(script, graph.join(';\n'), 'utf8');
-  await media.command(media.toolPath('ffmpeg'), ['-hide_banner', '-loglevel', 'error', '-y', ...inputs, '-filter_complex_script', script,
-    '-map', '[mix]', '-t', total.toFixed(4), '-c:a', 'aac', '-b:a', '192k', '-ar', '48000', '-ac', '2', output], signal);
+  await engineLib.finalStage(media,[...inputs, '-filter_complex_script', script,
+    '-map', '[mix]', '-t', total.toFixed(4), '-c:a', 'aac', '-b:a', '192k', '-ar', '48000', '-ac', '2', output],signal,total,ctx.audioProgress);
 }
 
 function chapterList(timeline, project) {
@@ -666,9 +666,11 @@ async function exportProjectOnce(root, id, { quality = 'final', signal = new Abo
         const {part,index,file,at,visible,funVisible}=job;
         const label='Sección «'+section.title+'» · tramo '+(index+1)+' de '+parts.length;
         const localTemp=path.join(temp,'tramo-'+(files.length+index));fs.mkdirSync(localTemp,{recursive:true});
+        let wasCached=false;
         const report=(frame,cached=false,retrying=false)=>{
+          wasCached ||= cached;
           current.set(index,frame);
-          step(label+' · '+frame+'/'+part.frames+' fotogramas'+(cached?' · reutilizado':retrying?' · modo seguro':''),[...current.values()].reduce((n,x)=>n+x,0),{progressKey:section.id+':'+index,monitored:true,cacheHit:cached,retrying,workers});
+          step(label+' · '+frame+'/'+part.frames+' fotogramas'+(cached?' · reutilizado':retrying?' · modo seguro':''),[...current.values()].reduce((n,x)=>n+x,0),{progressKey:section.id+':'+index,monitored:true,cacheHit:wasCached,retrying,workers});
         };
         report(0);
         const child={...ctx,temp:localTemp,counter:0,segmentProgress:(frame,total,cached)=>report(frame,cached),segmentRetry:()=>report(0,false,true)};
@@ -696,8 +698,10 @@ async function exportProjectOnce(root, id, { quality = 'final', signal = new Abo
     const list = path.join(temp, 'lista.txt');
     fs.writeFileSync(list, files.map(f => "file '" + f.replace(/\\/g, '/').replace(/'/g, "'\\''") + "'").join('\n'), 'utf8');
     const silent = path.join(temp, 'video.mp4');
-    await media.command(media.toolPath('ffmpeg'), ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'concat', '-safe', '0', '-i', list, '-c', 'copy', silent], signal);
+    const phaseProgress=(stage,start,end,message)=>(fraction)=>send({stage,percent:Math.floor(start+(end-start)*fraction),workPercent:start+(end-start)*fraction,message,...engineLib.monitor(root,engine)});
+    await engineLib.finalStage(media,['-f','concat','-safe','0','-i',list,'-c','copy',silent],signal,total,phaseProgress('join',82,88,'Uniendo las piezas del video'));
     send({ stage: 'audio', percent: 88, message: 'Mezclando voz, música y efectos' });
+    ctx.audioProgress=phaseProgress('audio',88,95,'Mezclando voz, música y efectos');
     const mix = path.join(temp, 'audio.m4a');
     await renderAudio(ctx, timeline, total, mix);
     send({ stage: 'mux', percent: 95, message: 'Escribiendo el MP4 final' });
@@ -707,8 +711,7 @@ async function exportProjectOnce(root, id, { quality = 'final', signal = new Abo
     const destination = directStore.resolveFile(root, id, relative);
     fs.mkdirSync(path.dirname(destination), { recursive: true });
     const partial = destination.replace(/\.mp4$/, '.parcial.mp4');
-    await media.command(media.toolPath('ffmpeg'), ['-hide_banner', '-loglevel', 'error', '-y', '-i', silent, '-i', mix, '-map', '0:v:0', '-map', '1:a:0',
-      '-c', 'copy', '-t', total.toFixed(4), '-movflags', '+faststart', partial], signal);
+    await engineLib.finalStage(media,['-i',silent,'-i',mix,'-map','0:v:0','-map','1:a:0','-c','copy','-t',total.toFixed(4),'-movflags','+faststart',partial],signal,total,phaseProgress('mux',95,98,'Escribiendo el MP4 final'));
     const info = await media.probe(partial);
     const expected = QUALITY[quality]?.scale ? [960, 540] : [1920, 1080];
     if (info.width !== expected[0] || info.height !== expected[1] || !info.hasAudio || Math.abs(info.duration - total) > 0.6) {

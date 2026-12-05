@@ -27,3 +27,22 @@ test('lotes conservan orden y esperan procesos activos incluso tras fallo',async
  await assert.rejects(E.batch([1,2],2,async n=>{if(n===1)throw Error('fallo');await new Promise(r=>setTimeout(r,20));ended=true;}),/fallo/);
  assert.equal(ended,true);
 });
+
+test('reutilización real de archivo verificado e invalidación al modificar la fuente',async()=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'render-reuse-'));
+ try{
+  const src=path.join(root,'source.png');fs.writeFileSync(src,'foto original');
+  let runs=0;
+  const media={toolPath:()=> 'ffmpeg',command:async(exe,args)=>{runs++;fs.writeFileSync(args.at(-1),'video'+runs);},probe:async()=>({width:1920,height:1080,duration:1,hasAudio:false})};
+  const ctx={root,temp:root,media,signal:new AbortController().signal,quality:'final',engine:E.profile('safe'),cacheEnabled:true};
+  const args=['-i',src,'-filter_complex','null','-frames:v','30','-c:v','libx264','-preset','veryfast','-crf','20'];
+  // El entorno de pruebas puede tener menos de 3 GiB libres, no forzar que la caché crezca.
+  if(E.freeDisk(root)!==null&&E.freeDisk(root)<3*1024**3)return;
+  await E.encode(ctx,args,path.join(root,'a.mp4'),30,[1920,1080]);
+  await E.encode(ctx,args,path.join(root,'b.mp4'),30,[1920,1080]);
+  assert.equal(runs,1);assert.equal(ctx.engine.hits,1);
+  fs.writeFileSync(src,'foto cambiada');
+  await E.encode(ctx,args,path.join(root,'c.mp4'),30,[1920,1080]);
+  assert.equal(runs,2);
+ }finally{fs.rmSync(root,{recursive:true,force:true})}
+});

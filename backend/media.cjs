@@ -45,7 +45,7 @@ async function command(exe,args,signal,onLine,cwd,options={}){
   child.stdout.on('data',d=>{stdout+=d.toString();if(stdout.length>250000)stdout=stdout.slice(-250000)});
   child.stderr.on('data',d=>{
    const s=d.toString();stderr=(stderr+s).slice(-70000);if(onLine)onLine(s);
-   if(!idleMs&&!options.onProgress)return;
+   if(!idleMs&&!options.onProgress&&!options.onTime)return;
    progressBuffer+=s;
    const lines=progressBuffer.split(/\r?\n/);progressBuffer=lines.pop().slice(-8192);
    for(const line of lines){
@@ -53,7 +53,7 @@ async function command(exe,args,signal,onLine,cwd,options={}){
     if(!m)continue;
     const value=Number(m[2]);
     if(m[1]==='frame'&&value>lastFrame){lastFrame=value;armIdle();if(options.onProgress)options.onProgress(value)}
-    if(m[1]==='out_time_us'&&value>lastTime){lastTime=value;armIdle()}
+    if(m[1]==='out_time_us'&&value>lastTime){lastTime=value;armIdle();if(options.onTime)options.onTime(value)}
    }
   });
   child.on('error',e=>finish(stopError||e));

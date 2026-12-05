@@ -15,9 +15,9 @@ const testing = () => Boolean(process.env.NODE_TEST_CONTEXT || process.env.RECOR
 const count = () => os.availableParallelism?.() || os.cpus().length || 2;
 function profile(mode='auto',codec='libx264', cores=count(),free=os.freemem()) {
   if (!modes.includes(mode)) mode='auto';
-  const safe=mode==='safe'||testing();
-  const workers = !safe && free>=6*GiB && cores>=(codec==='libx264'?12:8) ? 2 : 1;
-  return {mode,codec,name:names[codec],workers,filterThreads:safe?1:Math.max(2,Math.min(4,Math.floor(cores/workers/2))),encodeThreads:safe?2:Math.max(2,Math.min(6,Math.floor(cores/workers/2))),hits:0,misses:0,benchmarks:[]};
+  const safe=mode==='safe', testMode=testing();
+  const workers = !safe && !testMode && free>=6*GiB && cores>=(codec==='libx264'?12:8) ? 2 : 1;
+  return {mode,codec,name:names[codec],workers,filterThreads:safe?1:testMode?2:Math.max(2,Math.min(4,Math.floor(cores/workers/2))),encodeThreads:safe?2:testMode?4:Math.max(2,Math.min(6,Math.floor(cores/workers/2))),hits:0,misses:0,benchmarks:[]};
 }
 const choices=new Map();
 async function select(media,quality,mode='auto',signal,notify=()=>{}) {
@@ -46,7 +46,7 @@ async function select(media,quality,mode='auto',signal,notify=()=>{}) {
   measured.sort((a,b)=>a.ms-b.ms);
   const bestCpu=measured.find(x=>x.codec==='libx264')||cpu;
   let selected=measured[0]||cpu;
-  if(selected.codec!=='libx264' && bestCpu.ms && selected.ms>bestCpu.ms*.9)selected=bestCpu;
+  if(mode!=='fast' && selected.codec!=='libx264' && bestCpu.ms && selected.ms>bestCpu.ms*.9)selected=bestCpu;
   selected={...selected,benchmarks:measured.map(x=>({name:x.name,ms:x.ms,filterThreads:x.filterThreads,encodeThreads:x.encodeThreads}))};
   choices.set(key,selected);
   return {...selected,hits:0,misses:0};
@@ -90,7 +90,7 @@ function link(from,to){try{fs.linkSync(from,to)}catch{fs.copyFileSync(from,to)}}
 function getCached(file,output,frames,dimensions){
   try{
     const stat=fs.statSync(file),meta=JSON.parse(fs.readFileSync(file+'.json','utf8'));
-    if(stat.size!==meta.size||!verified(meta,frames,dimensions))return false;
+    if(stat.size!==meta.size||stat.mtimeMs!==meta.mtimeMs||!verified(meta,frames,dimensions))return false;
     link(file,output);
     return true;
   }catch{return false;}
@@ -114,7 +114,7 @@ function cpuSample(){
 function cpuPercent(a,b){return b.total>a.total?Math.max(0,Math.min(100,Math.round(100*(1-(b.idle-a.idle)/(b.total-a.total))))):null;}
 async function encode(ctx,args,output,frames,dimensions,progress=()=>{},retry=()=>{}) {
   const {root,media,signal,quality,temp}=ctx;
-  const p=ctx.engine||profile('safe'), useCache=Boolean(ctx.engine)&&!testing();
+  const p=ctx.engine||profile('safe'), useCache=Boolean(ctx.engine)&&(ctx.cacheEnabled===true||!testing());
   let key=null,file=null;
   if(signal?.aborted)throw Error('Cancelado.');
   if(useCache){
@@ -146,7 +146,7 @@ async function encode(ctx,args,output,frames,dimensions,progress=()=>{},retry=()
     try{
       link(output,tmp);fs.renameSync(tmp,file);
       const meta=file+'.json',mt=meta+'.'+randomUUID()+'.tmp';
-      try{fs.writeFileSync(mt,JSON.stringify({...info,size:fs.statSync(file).size}));fs.renameSync(mt,meta);}finally{fs.rmSync(mt,{force:true});}
+      try{const stat=fs.statSync(file);fs.writeFileSync(mt,JSON.stringify({...info,size:stat.size,mtimeMs:stat.mtimeMs}));fs.renameSync(mt,meta);}finally{fs.rmSync(mt,{force:true});}
     }finally{fs.rmSync(tmp,{force:true});}
   }catch(e){console.warn('Caché de renderizado:',e.message);}
 }
@@ -161,4 +161,9 @@ async function batch(items,workers,task){
   }
   return results;
 }
-module.exports={select,profile,encode,cacheKey,verified,prune,cacheLimit,batch,monitor,cpuSample,cpuPercent,encoderArgs,freeDisk};
+async function finalStage(media,args,signal,duration,onProgress=()=>{},cwd){
+  return media.command(media.toolPath('ffmpeg'),['-hide_banner','-loglevel','error','-nostats','-progress','pipe:2','-y',...args],signal,null,cwd,{
+    idleMs:180000,hardMs:Math.max(600000,Math.ceil(duration*30000)),onTime:us=>onProgress(Math.min(.999,Math.max(0,us/1000000/Math.max(.1,duration))))
+  });
+}
+module.exports={select,profile,encode,cacheKey,verified,prune,cacheLimit,batch,monitor,cpuSample,cpuPercent,encoderArgs,freeDisk,finalStage};

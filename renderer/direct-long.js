@@ -258,7 +258,15 @@
     return [Math.floor(n / 3600), Math.floor(n / 60) % 60, n % 60].map(x => String(x).padStart(2, '0')).join(':');
   };
   const renderLabels = { completed: 'Renderizado completado', error: 'Error de renderizado', cancelled: 'Renderizado cancelado', interrupted: 'Renderizado interrumpido', running: 'En curso' };
-  const renderMode = () => ['auto','fast','quality','safe'].includes(S.renderMode) ? S.renderMode : 'auto';
+  const renderMode = () => {
+    let mode=S.renderMode;
+    if(!mode)try{mode=localStorage.getItem('records-render-mode')}catch{}
+    return ['auto','fast','quality','safe'].includes(mode)?mode:'auto';
+  };
+  function saveRenderMode(){
+    S.renderMode=q('#dl-render-mode')?.value||renderMode();
+    try{localStorage.setItem('records-render-mode',S.renderMode)}catch{}
+  }
   function startRenderClock(kind) {
     const now = Date.now();
     S.renderClock = { started: now, received: now, elapsedSeconds: 0, lastAdvanceSeconds: 0, etaSeconds: null, speed: null, percent: 0 };
@@ -1279,7 +1287,7 @@
     if (action === 'fmt-export') {
       if (S.exportBusy) return;
       const id = S.project.id;
-      S.renderMode = q('#dl-render-mode')?.value || renderMode();
+      saveRenderMode();
       S.fmt.busy = true; S.exportBusy = true; startRenderClock('formats'); render();
       try {
         const r = await call('formats.export', { id, list: ['tiktok', 'facebook'], mode: renderMode() });
@@ -1438,7 +1446,7 @@
       if (S.exportBusy) return;
       const id = S.project.id;
       S.exportBusy = true;
-      S.renderMode = q('#dl-render-mode')?.value || renderMode();
+      saveRenderMode();
       startRenderClock('export');
       render();
       try {
