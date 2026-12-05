@@ -12,7 +12,8 @@ function gate(limit){
 }
 async function pool(items,limit,task,signal){
  let next=0,done=0;
- await Promise.all(Array.from({length:Math.min(items.length,limit)},async()=>{while(!signal?.aborted&&next<items.length){const i=next++;await task(items[i],i,()=>++done);}}));
+ const results=await Promise.allSettled(Array.from({length:Math.min(items.length,limit)},async()=>{while(!signal?.aborted&&next<items.length){const i=next++;await task(items[i],i,()=>++done);}}));
+ const failed=results.find(x=>x.status==='rejected');if(failed)throw failed.reason;
  return {done,remaining:items.length-done};
 }
 function clock(seconds){const n=Math.max(0,Math.round(seconds));return Math.floor(n/3600)>0?Math.floor(n/3600)+' h '+Math.floor(n%3600/60)+' min':Math.floor(n/60)+' min '+n%60+' s';}

@@ -175,13 +175,13 @@ async function importPack(inputs, deps) {
     await P.pool(queue,limit,async (item,n,finish)=>{
       const base=cleanName(item.label)||'meme';
       const work=fs.mkdtempSync(path.join(temp,'item-'));
-      let originalHash;
+      let originalHash,ownsReservation=false;
       try {
         if(deps.signal?.aborted)return;
         const hash = fingerprint(item.file);
         originalHash=C.hash(item.file);
         if(known.has(hash)||fullKnown.has(originalHash)||reserved.has(originalHash)){report.duplicates++;return;}
-        reserved.add(originalHash);
+        reserved.add(originalHash);ownsReservation=true;
         const ext = path.extname(item.file).toLowerCase();
         const still = STILL_EXT.has(ext);
         let source = item.file, info = still ? { duration: 0, hasAudio: false } : await media.probe(item.file);
@@ -249,7 +249,7 @@ async function importPack(inputs, deps) {
       } catch (error) {
         if(!deps.signal?.aborted)report.errors.push(item.label+': '+error.message);
       } finally {
-        if(originalHash)reserved.delete(originalHash);
+        if(ownsReservation)reserved.delete(originalHash);
         try{fs.rmSync(work,{recursive:true,force:true,maxRetries:3,retryDelay:100});}catch{}
         const done=finish();report.processed=done;
         const seconds=(Date.now()-started)/1000,remaining=done>0?seconds/done*(queue.length-done):0;
