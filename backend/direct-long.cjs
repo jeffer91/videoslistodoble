@@ -145,6 +145,11 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
   };
   let exportJob = null;
   let activeRender = null;
+  let warmJob=null;
+  async function stopWarm(){
+    if(!warmJob)return;
+    const job=warmJob;job.controller.abort();await job.promise.catch(()=>{});
+  }
   const renderHistory = require('./render-history.cjs');
   async function trackedExport(id, kind, format, operation) {
     if (exportJob) throw Error('Ya hay una exportación en curso');
@@ -155,6 +160,7 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
     activeRender = job;
     let result, error, failed = false;
     try {
+      await stopWarm();
       result = await operation(controller.signal, detail => job.update(detail));
     } catch (e) { error = e; failed = true; }
     let terminal;
@@ -1048,6 +1054,19 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
     // Exportación
     'export.start': ({ id, quality, mode }) => trackedExport(id, 'export', quality === 'draft' ? 'Borrador 540p' : 'YouTube 1080p',
       (signal, send) => render.exportProject(root, id, { quality: quality === 'draft' ? 'draft' : 'final', mode, signal, animation, send }, media)),
+    'render.prewarm': async ({id,sectionId,mode})=>{
+      if(exportJob||warmJob||masters.running||pilot.running||transcribeJob||packJob)return {status:'busy'};
+      const project=directStore.read(root,id);
+      if(!project.sections.every(s=>s.take)||!project.sections.find(s=>s.id===sectionId)?.approved)return {status:'skipped'};
+      const controller=new AbortController();
+      const job={controller,promise:null};
+      warmJob=job;
+      job.promise=render.warmSection(root,id,sectionId,{signal:controller.signal,mode,send:d=>send({kind:'render-warm',id,...d})},media);
+      try{return await job.promise;}
+      catch(e){if(controller.signal.aborted)return {status:'cancelled'};return {status:'error',error:String(e.message).slice(0,300)};}
+      finally{if(warmJob===job)warmJob=null;}
+    },
+    'render.prewarm.cancel': async()=>{await stopWarm();return true;},
     'render.history': ({ id }) => renderHistory.list(root, id, activeRender?.id),
     'render.dismiss': ({ id, jobId }) => renderHistory.dismiss(root, id, jobId, activeRender?.id),
     'render.play': async ({ id, file }) => {
@@ -1467,8 +1486,10 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
     }
   };
 
-  register('direct:call', ({ action, data }) => {
+  register('direct:call', async ({ action, data }) => {
     if (!Object.hasOwn(handlers, action)) throw Error('Acción no permitida');
+    // La grabación y las acciones interactivas tienen prioridad sobre el precálculo.
+    if(warmJob&&!['render.prewarm','render.prewarm.cancel','render.history','get','list'].includes(action))await stopWarm();
     return handlers[action](data || {});
   });
 

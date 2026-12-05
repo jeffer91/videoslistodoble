@@ -584,6 +584,7 @@ async function exportProjectOnce(root, id, { quality = 'final', signal = new Abo
   clipsLib.usable(root, project);
   const fresh = plan(project).pieces.filter(inGroup);
   const temp = media.temporary(root);
+  engine.scheduler=engineLib.createScheduler(engine);
   const ctx = { root, project, media, signal, quality, temp, counter: 0, engine,
     subtitles: section => project.settings.subtitles.enabled && project.settings.subtitles.burn && section.transcript?.takeId === section.take.id ? section.transcript.words : null };
   try {
@@ -662,8 +663,7 @@ async function exportProjectOnce(root, id, { quality = 'final', signal = new Abo
         return {part,index,at,visible,funVisible,file:path.join(temp,'p'+(files.length+index)+'.mp4')};
       });
       const current=new Map(), baseFrames=frames;
-      const workers=require('node:os').freemem()<3*1024**3?1:engine.workers;
-      const results=await engineLib.batch(jobs,workers,async job=>{
+      const results=await engineLib.batch(jobs,engine.scheduler,async job=>{
         const {part,index,file,at,visible,funVisible}=job;
         const label='Sección «'+section.title+'» · tramo '+(index+1)+' de '+parts.length;
         const localTemp=path.join(temp,'tramo-'+(files.length+index));fs.mkdirSync(localTemp,{recursive:true});
@@ -671,13 +671,14 @@ async function exportProjectOnce(root, id, { quality = 'final', signal = new Abo
         const report=(frame,cached=false,retrying=false)=>{
           wasCached ||= cached;
           current.set(index,frame);
-          step(label+' · '+frame+'/'+part.frames+' fotogramas'+(cached?' · reutilizado':retrying?' · modo seguro':''),[...current.values()].reduce((n,x)=>n+x,0),{progressKey:section.id+':'+index,monitored:true,cacheHit:wasCached,retrying,workers,sampleKind:'section'});
+          step(label+' · '+frame+'/'+part.frames+' fotogramas'+(cached?' · reutilizado':retrying?' · modo seguro':''),[...current.values()].reduce((n,x)=>n+x,0),{progressKey:section.id+':'+index,monitored:true,cacheHit:wasCached,retrying,sampleKind:'section'});
         };
         report(0);
         const child={...ctx,temp:localTemp,counter:0,segmentProgress:(frame,total,cached)=>report(frame,cached),segmentRetry:()=>report(0,false,true)};
         try {await renderSegment(child,section,part,part.index,file,sectionStart/FPS+at,visible,funVisible);}
         catch(error){const e=Error(label+' ('+Number(part.srcStart??part.startFrame/FPS??0).toFixed(2)+' s, efecto: '+(part.effect||'ninguno')+'): '+error.message);e.code=error.code;throw e;}
         report(part.frames);
+        engine.scheduler.record(part.frames,wasCached);
         return file;
       });
       files.push(...results);
@@ -771,4 +772,49 @@ async function exportProjectOnce(root, id, { quality = 'final', signal = new Abo
   }
 }
 
-module.exports = { cameraMove, gentleLayer, GENTLE, ZOOMS, endscreenPhoto, visualFor, backgroundFor, groupKey, exportProject, plan, chapterList, transitionImage, transitionBackground, renderTransition, renderSegment, renderEndscreen, renderAudio, QUALITY, safeName };
+async function warmSection(root,id,sectionId,{signal,mode='auto',send=()=>{}}={},media=require('./media.cjs')){
+  const project=directStore.read(root,id);
+  const section=project.sections.find(s=>s.id===sectionId);
+  if(!section?.approved||!section.take?.master||project.sections.some(s=>!s.take))return {status:'skipped',reason:'Faltan tomas o aprobación'};
+  if(signal?.aborted)throw Error('Cancelado.');
+  if(require('node:os').freemem()<6*1024**3)return {status:'skipped',reason:'RAM disponible insuficiente'};
+  const engine=await engineLib.select(media,'final',mode,signal);
+  // Una sola tarea de baja concurrencia; usa el mismo codificador y calidad que la exportación.
+  engine.workers=1;engine.maxWorkers=1;
+  const pieces=plan(project).pieces,outputStarts={};let cursor=0,sectionStart=null,actualFrames=0;
+  for(const piece of pieces){
+    if(piece.kind==='section'){
+      outputStarts[piece.section.id]=cursor;
+      if(piece.section.id===sectionId)sectionStart=actualFrames;
+      actualFrames+=Layout.pieces(Layout.fill(piece.section.layouts,piece.section.take.duration),Layout.kept(piece.section.cuts,piece.section.take.duration)).reduce((n,x)=>n+x.frames,0);
+      cursor+=piece.duration;
+    }else{
+      const n=Math.max(1,Math.round(piece.duration*FPS));actualFrames+=n;cursor+=n/FPS;
+    }
+  }
+  if(sectionStart===null)return {status:'skipped'};
+  const ranges=Layout.kept(section.cuts,section.take.duration);
+  const parts=Layout.pieces(Layout.fill(section.layouts,section.take.duration),ranges);
+  const plannedCtas=auto.plannedCtas(project,outputStarts);
+  const ctas=(plannedCtas[section.id]||[]).map(c=>{const startOut=Layout.mapTime(ranges,c.start);return {...c,outStart:startOut,outEnd:startOut+c.end-c.start};});
+  const fun=(section.reactions||[]).filter(r=>r.enabled!==false&&ranges.some(x=>r.start>=x.start&&r.start<x.end)).map((r,i)=>{const startOut=Layout.mapTime(ranges,r.start);return {...r,seed:i+section.number,outStart:startOut,outEnd:startOut+r.length};});
+  const temp=media.temporary(root);
+  const ctx={root,project,media,signal,quality:'final',temp,counter:0,engine,
+    subtitles:s=>project.settings.subtitles.enabled&&project.settings.subtitles.burn&&s.transcript?.takeId===s.take.id?s.transcript.words:null};
+  let local=0;
+  try{
+    for(const [index,part] of parts.entries()){
+      if(signal?.aborted)throw Error('Cancelado.');
+      if(require('node:os').freemem()<4*1024**3)return {status:'skipped',reason:'RAM disponible insuficiente'};
+      const length=part.frames/FPS;
+      const visible=ctas.filter(c=>c.outEnd>local&&c.outStart<local+length).map(c=>({...c,localStart:c.outStart-local,localEnd:c.outEnd-local}));
+      const funVisible=fun.filter(r=>r.outEnd>local&&r.outStart<local+length).map(r=>({...r,localStart:r.outStart-local,localEnd:Math.min(length,r.outEnd-local)}));
+      const file=path.join(temp,'warm-'+index+'.mp4');
+      await renderSegment(ctx,section,part,part.index,file,sectionStart/FPS+local,visible,funVisible);
+      fs.rmSync(file,{force:true});local+=length;
+      send({sectionId,done:index+1,total:parts.length});
+    }
+    return {status:'completed',cached:engine.hits,rendered:engine.misses};
+  }finally{fs.rmSync(temp,{recursive:true,force:true});}
+}
+module.exports = { warmSection, cameraMove, gentleLayer, GENTLE, ZOOMS, endscreenPhoto, visualFor, backgroundFor, groupKey, exportProject, plan, chapterList, transitionImage, transitionBackground, renderTransition, renderSegment, renderEndscreen, renderAudio, QUALITY, safeName };

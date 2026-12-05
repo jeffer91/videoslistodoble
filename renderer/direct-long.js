@@ -79,6 +79,7 @@
 
   function deactivate() {
     if (!S.active) return;
+    stopPrewarm();
     Recorder.close();
     window.DirectEditor?.stop();
     S.active = false;
@@ -267,6 +268,30 @@
     S.renderMode=q('#dl-render-mode')?.value||renderMode();
     try{localStorage.setItem('records-render-mode',S.renderMode)}catch{}
   }
+  function warmEnabled(){try{return localStorage.getItem('records-render-warm')==='1'}catch{return false}}
+  let warmBusy=false,warmSectionId=null,lastInput=Date.now(),warmLabel='',warmSeen=new Set();
+  function stopPrewarm(){
+    lastInput=Date.now();
+    if(warmBusy)call('render.prewarm.cancel').catch(()=>{});
+  }
+  for(const event of ['pointerdown','keydown','input'])document.addEventListener(event,()=>{lastInput=Date.now();if(warmBusy)stopPrewarm();},true);
+  async function idlePrewarm(){
+    if(!warmEnabled()||warmBusy||!S.active||S.page!=='project'||!['edicion','audio'].includes(S.tab)||S.exportBusy||S.uploadBusy||S.progress||Recorder.busy()||Recorder.reviewing()||Date.now()-lastInput<20000)return;
+    if(Array.from(view().querySelectorAll('video,audio')).some(el=>!el.paused&&!el.ended))return;
+    const project=S.project;
+    if(!project?.sections.every(s=>s.take))return;
+    const candidate=project.sections.find(s=>s.approved&&s.take?.master&&!warmSeen.has(project.id+':'+s.id+':'+s.approved.at+':'+renderMode()));
+    if(!candidate)return;
+    const key=project.id+':'+candidate.id+':'+candidate.approved.at+':'+renderMode();
+    warmBusy=true;warmSectionId=candidate.id;warmLabel='Preparando '+candidate.title;
+    try{
+      const r=await call('render.prewarm',{id:project.id,sectionId:candidate.id,mode:renderMode()});
+      if(r.status==='completed'||r.status==='skipped'||r.status==='error')warmSeen.add(key);
+      warmLabel=r.status==='completed'?'Tramos preparados: '+(r.cached+r.rendered):r.status==='error'?'Preparación no completada':r.status==='cancelled'?'Preparación pausada':'';
+    }catch{warmLabel='Preparación no completada';}
+    finally{warmBusy=false;warmSectionId=null;lastInput=Date.now();}
+  }
+  setInterval(()=>idlePrewarm().catch(()=>{}),5000);
   function startRenderClock(kind) {
     const now = Date.now();
     S.renderClock = { started: now, received: now, elapsedSeconds: 0, lastAdvanceSeconds: 0, etaSeconds: null, speed: null, percent: 0 };
@@ -288,8 +313,9 @@
     set('last', renderTime(idle));
     set('percent', Math.floor(c.percent) + '%');
     set('engine', c.engine || 'Detectando…');
+    set('scheduler', c.schedulerNote || 'Cola continua');
     set('diagnostics',(c.diagnostics||[]).join('\n')||'Sin resultados todavía');
-    set('workers', c.workers == null ? '—' : String(c.workers));
+    set('workers', c.workers == null ? '—' : String(c.workers)+(c.targetWorkers!=null?' / '+c.targetWorkers:''));
     set('cached', c.cached == null ? '—' : String(c.cached));
     set('resources', (c.cpuPercent == null ? 'CPU —' : 'CPU '+c.cpuPercent+'%')+' · '+(c.ramPercent == null?'RAM —':'RAM '+c.ramPercent+'%')+' · '+(c.diskFreeBytes == null?'Disco —':(c.diskFreeBytes/1024**3).toFixed(1)+' GB libres'));
     set('state', c.retrying ? 'Reintentando en modo seguro' : stalled ? 'Sin avance confirmado · revisa el proceso' : slow ? 'Renderizado lento · esperando avance' : 'Procesando');
@@ -301,7 +327,7 @@
     if (!pr) return '';
     const exporting = pr.kind === 'export' || pr.kind === 'formats';
     return '<div class="dl-progress-float" role="status"><strong>' + esc(pr.message || 'Procesando…') + '</strong><div class="dl-progress"><span style="width:' + Math.max(0, Math.min(100, Number(pr.percent) || 0)) + '%"></span></div>' +
-      (exporting ? '<div class="dl-render-metrics" data-state="normal"><div class="dl-render-metric-head"><span>Progreso general</span><b data-clock="percent">0%</b></div><div class="dl-render-grid"><div><small>Tiempo transcurrido</small><b data-clock="elapsed">00:00:00</b></div><div><small>Tiempo restante estimado</small><b data-clock="remaining">Calculando…</b></div><div><small>Tiempo total estimado</small><b data-clock="total">—</b></div><div><small>Velocidad de renderizado</small><b data-clock="speed">—</b></div></div><div class="dl-render-engine"><span>Motor: <b data-clock="engine">Detectando…</b></span><span>Procesos: <b data-clock="workers">—</b> · Reutilizados: <b data-clock="cached">—</b></span><small data-clock="resources">CPU — · RAM — · Disco —</small><details><summary>Diagnóstico del motor</summary><pre data-clock="diagnostics" style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:120px;overflow:auto">Sin resultados todavía</pre></details></div><div class="dl-render-state"><span data-clock="state">Procesando</span><small>Último avance: <span data-clock="last">00:00:00</span></small></div></div>' + btn('export-cancel', 'Cancelar renderizado', 'danger') : '') + '</div>';
+      (exporting ? '<div class="dl-render-metrics" data-state="normal"><div class="dl-render-metric-head"><span>Progreso general</span><b data-clock="percent">0%</b></div><div class="dl-render-grid"><div><small>Tiempo transcurrido</small><b data-clock="elapsed">00:00:00</b></div><div><small>Tiempo restante estimado</small><b data-clock="remaining">Calculando…</b></div><div><small>Tiempo total estimado</small><b data-clock="total">—</b></div><div><small>Velocidad de renderizado</small><b data-clock="speed">—</b></div></div><div class="dl-render-engine"><span>Motor: <b data-clock="engine">Detectando…</b></span><span>Procesos: <b data-clock="workers">—</b> · Reutilizados: <b data-clock="cached">—</b></span><small data-clock="scheduler">Cola continua</small><small data-clock="resources">CPU — · RAM — · Disco —</small><details><summary>Diagnóstico del motor</summary><pre data-clock="diagnostics" style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:120px;overflow:auto">Sin resultados todavía</pre></details></div><div class="dl-render-state"><span data-clock="state">Procesando</span><small>Último avance: <span data-clock="last">00:00:00</span></small></div></div>' + btn('export-cancel', 'Cancelar renderizado', 'danger') : '') + '</div>';
   }
   function renderResultHtml() {
     const row = S.renderHistory.find(r => r.status !== 'running' && !r.dismissed);
@@ -655,6 +681,7 @@
       renderResultHtml() + introEndingHtml() +
       '<label class="dl-field">Motor de renderizado<select id="dl-render-mode" ' + (S.exportBusy?'disabled':'') + '>' + [['auto','Automático (recomendado)'],['fast','Máxima velocidad'],['nvidia','NVIDIA NVENC + composición CPU'],['quality','Calidad CPU'],['safe','Modo seguro']].map(([k,v])=>'<option value="'+k+'" '+(renderMode()===k?'selected':'')+'>'+v+'</option>').join('')+'</select></label><p class="dl-note">Full HD · 30 fps · reutilización automática de tramos válidos. El motor prueba los codificadores compatibles.</p>' +
       '<div class="dl-row wrap">' + btn('export', 'Vista previa rápida (960 × 540)', 'secondary', 'data-quality="draft" ' + (S.exportBusy ? 'disabled' : '')) + btn('export', 'Exportar MP4 final', '', 'data-quality="final" ' + (S.exportBusy ? 'disabled' : '')) + '</div>' +
+      '<div class="dl-row wrap">'+btn('render-warm-toggle',warmEnabled()?'Preparación anticipada: activada':'Preparación anticipada: desactivada','secondary')+'</div><p class="dl-note">Prepara en caché las partes aprobadas cuando no estás grabando, reproduciendo ni editando activamente. No publica ni exporta automáticamente.'+(warmLabel?' '+esc(warmLabel):'')+'</p>' +
       renderHistoryHtml() +
       formatsHtml() +
       finishHtml() +
@@ -1459,6 +1486,7 @@
       if (S.project?.id === id && S.tab === 'exportar') loadFormats().catch(() => {});
       return;
     }
+    if (action === 'render-warm-toggle') {try{localStorage.setItem('records-render-warm',warmEnabled()?'0':'1')}catch{};if(!warmEnabled())stopPrewarm();return render();}
     if (action === 'render-dismiss') { S.renderHistory = await call('render.dismiss', { id: S.project.id, jobId: target.dataset.job }); return render(); }
     if (action === 'render-play') return call('render.play', { id: S.project.id, file: target.dataset.file });
     if (action === 'export-cancel') { target.disabled = true; target.textContent = 'Cancelando…'; return call('export.cancel'); }
@@ -1718,6 +1746,7 @@
   });
 
   window.studio?.onDirectProgress?.(detail => {
+    if (detail.kind==='render-warm'){if(warmSectionId===detail.sectionId)warmLabel='Preparación anticipada: '+detail.done+'/'+detail.total+' tramos';return;}
     if (detail.type === 'narrator') return toast(detail.message);
     if (detail.kind === 'render-result') {
       if (S.project?.id === detail.id) {
@@ -1775,7 +1804,7 @@
     if (S.exportBusy && !rendering) return;
     if (rendering && S.renderClock) {
       const c = S.renderClock;
-      S.renderClock = { ...c, received: Date.now(), elapsedSeconds: detail.elapsedSeconds ?? (Date.now() - c.started) / 1000, lastAdvanceSeconds: detail.lastAdvanceSeconds ?? 0, etaSeconds: detail.etaSeconds ?? null, speed: detail.speed ?? null, percent: detail.percent || 0, retrying: Boolean(detail.retrying), engine:detail.engine||c.engine,workers:detail.workers??c.workers,cached:detail.cached??c.cached,cpuPercent:detail.cpuPercent??c.cpuPercent,ramPercent:detail.ramPercent??c.ramPercent,diskFreeBytes:detail.diskFreeBytes??c.diskFreeBytes,diagnostics:detail.diagnostics??c.diagnostics };
+      S.renderClock = { ...c, received: Date.now(), elapsedSeconds: detail.elapsedSeconds ?? (Date.now() - c.started) / 1000, lastAdvanceSeconds: detail.lastAdvanceSeconds ?? 0, etaSeconds: detail.etaSeconds ?? null, speed: detail.speed ?? null, percent: detail.percent || 0, retrying: Boolean(detail.retrying), engine:detail.engine||c.engine,workers:detail.workers??c.workers,cached:detail.cached??c.cached,cpuPercent:detail.cpuPercent??c.cpuPercent,ramPercent:detail.ramPercent??c.ramPercent,diskFreeBytes:detail.diskFreeBytes??c.diskFreeBytes,diagnostics:detail.diagnostics??c.diagnostics,targetWorkers:detail.targetWorkers??c.targetWorkers,schedulerNote:detail.schedulerNote??c.schedulerNote };
     }
     S.progress = { kind: detail.kind, percent: detail.percent || 0, message: detail.message };
     const float = view().querySelector('.dl-progress-float');

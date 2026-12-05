@@ -387,6 +387,7 @@ async function exportFormatsOnce(root, id, { formats = ['tiktok', 'facebook'], q
   const results = [];
   const perFormatFrames = entry.pieces.reduce((n, p) => n + Math.max(1, Math.round(p.duration * FPS)), 0);
   const allFrames = perFormatFrames * formats.length;
+  engine.scheduler=engineLib.createScheduler(engine);
   for (const [fi, format] of formats.entries()) {
     if (!FORMATS[format]) continue;
     const F = FORMATS[format];
@@ -401,18 +402,18 @@ async function exportFormatsOnce(root, id, { formats = ['tiktok', 'facebook'], q
       for (const p of entry.pieces) if (p.kind === 'section') outputStarts[p.sectionId] = p.start;
       const plannedCtas = auto.plannedCtas(project, outputStarts);
       let completedFrames = 0, cpuAt=Date.now(),cpuBase=engineLib.cpuSample(),cpuLoad=null;
-      const progress = (label, key, frame = 0, maximum = 0) => {
+      const progress = (label, key, frame = 0, maximum = 0, cached=false) => {
         if(Date.now()-cpuAt>=1000){const next=engineLib.cpuSample();cpuLoad=engineLib.cpuPercent(cpuBase,next);cpuBase=next;cpuAt=Date.now();}
         const renderedFrames = fi * perFormatFrames + Math.min(perFormatFrames, completedFrames + Math.min(frame, maximum));
         const workPercent = Math.min(94, 94 * renderedFrames / Math.max(1, allFrames));
-        send({ stage: 'formats', format, percent: Math.round(workPercent), workPercent, renderedFrames, totalFrames: allFrames, progressKey: key, monitored: true, message: label, ...engineLib.monitor(root,engine),workers:1,cpuPercent:cpuLoad });
+        send({ stage: 'formats', format, percent: Math.round(workPercent), workPercent, renderedFrames, totalFrames: allFrames, progressKey: key, monitored: true, message: label, ...engineLib.monitor(root,engine),cacheHit:cached,cpuPercent:cpuLoad });
       };
       for (const [pi, piece] of entry.pieces.entries()) {
         if (piece.kind !== 'section') {
           const label = F.name + ' · ' + ({ transition: 'cartela', clip: 'intro/ending', endscreen: 'pantalla final' }[piece.kind] || piece.kind);
           const maximum = Math.max(1, Math.round(piece.duration * FPS)), key = format + ':' + pi;
           progress(label, key);
-          ctx.frameProgress = frame => progress(label + ' · ' + frame + '/' + maximum + ' fotogramas', key, frame, maximum);
+          ctx.frameProgress = (frame,cached) => progress(label + ' · ' + frame + '/' + maximum + ' fotogramas', key, frame, maximum,cached);
           const out = path.join(temp, 'f' + files.length + '.mp4');
           completedFrames += await reframe(ctx, piece, out);
           files.push(out);
@@ -424,17 +425,23 @@ async function exportFormatsOnce(root, id, { formats = ['tiktok', 'facebook'], q
         const ctas = (plannedCtas[section.id] || []).map(c => { const s = Layout.mapTime(ranges, c.start); return { ...c, outStart: s, outEnd: s + (c.end - c.start) }; });
         const fun = (section.reactions || []).filter(r => r.enabled !== false && ranges.some(x => r.start >= x.start && r.start < x.end))
           .map((r, i) => { const s = Layout.mapTime(ranges, r.start); return { ...r, seed: i + section.number, outStart: s, outEnd: s + r.length }; });
-        for (const [ci, chunk] of chunks.entries()) {
-          const label = F.name + ' · «' + section.title + '» ' + (ci + 1) + '/' + chunks.length, key = format + ':' + pi + ':' + ci;
-          progress(label, key);
-          ctx.frameProgress = frame => progress(label + ' · ' + frame + '/' + chunk.frames + ' fotogramas', key, frame, chunk.frames);
-          const out = path.join(temp, 'f' + files.length + '.mp4');
-          const len = chunk.frames / FPS, a = chunk.outStart;
-          const local = list => list.filter(x => x.outEnd > a && x.outStart < a + len).map(x => ({ ...x, localStart: x.outStart - a, localEnd: Math.min(len, x.outEnd - a) }));
-          await renderChunk(ctx, section, chunk, out, { ctas: local(ctas), fun: local(fun) });
-          completedFrames += chunk.frames;
-          files.push(out);
-        }
+        const activeFrames=new Map(),total=chunks.reduce((n,x)=>n+x.frames,0);
+        const outputs=await engineLib.batch(chunks,engine.scheduler,async (chunk,ci)=>{
+          const label=F.name+' · «'+section.title+'» '+(ci+1)+'/'+chunks.length,key=format+':'+pi+':'+ci;
+          const out=path.join(temp,'f'+(files.length+ci)+'.mp4'),localTemp=path.join(temp,'chunk-'+(files.length+ci));
+          fs.mkdirSync(localTemp,{recursive:true});
+          let reused=false;
+          const report=(frame,cached=false)=>{
+            reused ||= cached;activeFrames.set(ci,frame);
+            progress(label+' · '+frame+'/'+chunk.frames+' fotogramas',key,[...activeFrames.values()].reduce((n,x)=>n+x,0),total,reused);
+          };
+          report(0);
+          const len=chunk.frames/FPS,a=chunk.outStart;
+          const local=list=>list.filter(x=>x.outEnd>a&&x.outStart<a+len).map(x=>({...x,localStart:x.outStart-a,localEnd:Math.min(len,x.outEnd-a)}));
+          await renderChunk({...ctx,temp:localTemp,counter:0,frameProgress:report},section,chunk,out,{ctas:local(ctas),fun:local(fun)});
+          report(chunk.frames);engine.scheduler.record(chunk.frames,reused);return out;
+        });
+        files.push(...outputs);completedFrames+=total;
       }
       ctx.frameProgress = null;
       send({ stage: 'mux', format, percent: Math.round((fi + 1) / formats.length * 94), message: F.name + ' · uniendo y poniendo el audio' });

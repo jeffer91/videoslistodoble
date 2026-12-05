@@ -17,7 +17,8 @@ function profile(mode='auto',codec='libx264', cores=count(),free=os.freemem()) {
   if (!modes.includes(mode)) mode='auto';
   const safe=mode==='safe', testMode=testing();
   const workers = !safe && !testMode && free>=6*GiB && cores>=(codec==='libx264'?8:6) ? 2 : 1;
-  return {mode,codec,name:names[codec],workers,filterThreads:safe?1:testMode?2:Math.max(2,Math.min(4,Math.floor(cores/workers/2))),encodeThreads:safe?2:testMode?4:Math.max(2,Math.min(6,Math.floor(cores/workers/2))),hits:0,misses:0,benchmarks:[]};
+  const maxWorkers=safe||testMode?1:codec==='libx264'?(cores>=8&&free>=8*GiB?2:1):free>=10*GiB&&cores>=12?4:free>=8*GiB&&cores>=6?3:workers;
+  return {mode,codec,name:names[codec],workers,maxWorkers,cores,filterThreads:safe?1:testMode?2:Math.max(2,Math.min(4,Math.floor(cores/workers/2))),encodeThreads:safe?2:testMode?4:Math.max(2,Math.min(6,Math.floor(cores/workers/2))),hits:0,misses:0,benchmarks:[]};
 }
 const choices=new Map();
 async function select(media,quality,mode='auto',signal,notify=()=>{}) {
@@ -156,12 +157,15 @@ function encoderArgs(args,p,quality,safe=false){
   const result=args.slice();
   // Todos los segmentos de un montaje usan el mismo códec y perfil.
   result.splice(i,6,...codecs[p.codec](quality));
-  result.splice(0,0,'-filter_complex_threads',String(safe?1:p.filterThreads));
-  result.push('-threads',String(safe?2:p.encodeThreads));
+  const limit=Math.max(1,p.scheduler?.limit()||p.workers||1);
+  const filters=safe?1:Math.max(1,Math.min(p.filterThreads,Math.floor((p.cores||count())/limit/2)||1));
+  const enc=safe?2:Math.max(1,Math.min(p.encodeThreads,Math.floor((p.cores||count())/limit)||1));
+  result.splice(0,0,'-filter_complex_threads',String(filters));
+  result.push('-threads',String(enc));
   return result;
 }
 function monitor(root,p){
-  return {engine:p.name,workers:p.workers,cached:p.hits,rendered:p.misses,diagnostics:p.diagnostics,ramPercent:Math.round(100*(1-os.freemem()/os.totalmem())),diskFreeBytes:freeDisk(root),logicalCores:count()};
+  return {engine:p.name,workers:p.scheduler?.active??p.workers,targetWorkers:p.scheduler?.limit()??p.workers,maxWorkers:p.maxWorkers??p.workers,schedulerNote:p.scheduler?.note,cached:p.hits,rendered:p.misses,diagnostics:p.diagnostics,ramPercent:Math.round(100*(1-os.freemem()/os.totalmem())),diskFreeBytes:freeDisk(root),logicalCores:count()};
 }
 function cpuSample(){
   const c=os.cpus().reduce((a,x)=>{for(const [k,v] of Object.entries(x.times)){a.total+=v;if(k==='idle')a.idle+=v}return a},{total:0,idle:0});return c;
@@ -196,7 +200,7 @@ async function encode(ctx,args,output,frames,dimensions,progress=()=>{},retry=()
       if(p.codec!=='libx264')error.code='RENDER_HARDWARE_FAILED';
       throw error;
     }
-    fs.rmSync(output,{force:true});retry();
+    fs.rmSync(output,{force:true});p.scheduler?.retry();retry();
     try{await run(true,true);}
     catch(second){
       if(signal?.aborted)throw second;
@@ -226,20 +230,65 @@ async function encode(ctx,args,output,frames,dimensions,progress=()=>{},retry=()
     }finally{fs.rmSync(tmp,{force:true});}
   }catch(e){console.warn('Caché de renderizado:',e.message);}
 }
-// Falla un lote: esperar todos los procesos antes de limpiar sus temporales.
+// Medir trabajo real de composición, sin contar tramos recuperados de caché.
+function createScheduler(p,{now=Date.now,free=()=>os.freemem(),cpu=cpuSample}={}){
+  const maximum=Math.max(1,p.maxWorkers||p.workers||1);
+  let desired=Math.min(maximum,p.workers||1), baseline=null, trial=false, stopped=false;
+  let started=null, completed=0, frames=0, previous=cpu();
+  const reset=()=>{started=null;completed=0;frames=0;previous=cpu();};
+  const scheduler={active:0,note:'Cola continua',
+    limit(){
+      const memory=free();
+      if(memory<3*GiB)return 1;
+      if(memory<6*GiB)return Math.min(2,desired);
+      return desired;
+    },
+    begin(){if(started===null){started=now();previous=cpu();}},
+    record(n,cached=false){
+      if(cached||n<15)return;
+      if(started===null)this.begin();
+      frames+=n;completed++;
+      const seconds=(now()-started)/1000;
+      if(seconds<12||completed<4)return;
+      const rate=frames/seconds,load=cpuPercent(previous,cpu());
+      if(free()<6*GiB||(load!==null&&load>=96)){
+        desired=Math.max(1,desired-1);trial=false;baseline=null;stopped=true;this.note='Concurrencia reducida para proteger recursos';
+      }else if(trial){
+        if(rate<baseline*1.05){desired=Math.max(1,desired-1);stopped=true;this.note='Se conserva la concurrencia más eficiente';}
+        else {baseline=rate;this.note='Mayor rendimiento observado';}
+        trial=false;
+      }else if(!stopped&&desired<maximum&&(load===null||load<90)&&free()>=8*GiB){
+        baseline=rate;desired++;trial=true;this.note='Probando '+desired+' procesos con carga real';
+      }
+      reset();
+    },
+    retry(){desired=Math.max(1,desired-1);trial=false;baseline=null;stopped=true;this.note='Concurrencia reducida tras un reintento';reset();}
+  };
+  return scheduler;
+}
+// Cola continua: un hueco libre inicia el siguiente tramo inmediatamente.
+// En caso de error, no iniciar más y esperar a que cierren los activos.
 async function batch(items,workers,task){
-  const results=[];
-  for(let i=0;i<items.length;i+=workers){
-    const settled=await Promise.allSettled(items.slice(i,i+workers).map((item,j)=>task(item,i+j)));
-    const failed=settled.find(x=>x.status==='rejected');
-    if(failed)throw failed.reason;
-    results.push(...settled.map(x=>x.value));
-  }
-  return results;
+  if(!items.length)return [];
+  const scheduler=typeof workers==='object'?workers:null;
+  return new Promise((resolve,reject)=>{
+    const results=new Array(items.length);let next=0,active=0,failed=false,error;
+    const pump=()=>{
+      if(failed){if(!active)reject(error);return;}
+      if(next===items.length&&!active){resolve(results);return;}
+      while(!failed&&next<items.length&&active<Math.max(1,scheduler?scheduler.limit():workers||1)){
+        const i=next++;active++;if(scheduler){scheduler.active=active;scheduler.begin();}
+        Promise.resolve().then(()=>task(items[i],i)).then(value=>{results[i]=value;},e=>{if(!failed){failed=true;error=e;}}).finally(()=>{
+          active--;if(scheduler)scheduler.active=active;pump();
+        });
+      }
+    };
+    pump();
+  });
 }
 async function finalStage(media,args,signal,duration,onProgress=()=>{},cwd){
   return media.command(media.toolPath('ffmpeg'),['-hide_banner','-loglevel','error','-nostats','-progress','pipe:2','-y',...args],signal,null,cwd,{
     idleMs:180000,hardMs:Math.max(600000,Math.ceil(duration*30000)),onTime:us=>onProgress(Math.min(.999,Math.max(0,us/1000000/Math.max(.1,duration))))
   });
 }
-module.exports={select,profile,encode,cacheKey,verified,prune,cacheLimit,batch,monitor,cpuSample,cpuPercent,encoderArgs,freeDisk,finalStage,boundedGraph};
+module.exports={select,profile,encode,cacheKey,verified,prune,cacheLimit,batch,monitor,cpuSample,cpuPercent,encoderArgs,freeDisk,finalStage,boundedGraph,createScheduler};

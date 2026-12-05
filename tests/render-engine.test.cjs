@@ -69,3 +69,27 @@ test('bloqueo recupera con entradas finitas, mismo codificador y verifica el res
   assert.equal(retries,1);assert.equal(commands.length,2);assert.ok(commands.every(a=>a.includes('h264_nvenc')));assert.ok(commands[1].includes('-loop'));
  }finally{fs.rmSync(root,{recursive:true,force:true})}
 });
+
+test('cola continua no espera al tramo más lento para ocupar el hueco',async()=>{
+ const started=[];let release;
+ const slow=new Promise(r=>release=r);
+ const pending=E.batch([0,1,2],2,async n=>{started.push(n);if(n===0)await slow;return n;});
+ await new Promise(r=>setImmediate(r));
+ assert.deepEqual(started,[0,1,2]);
+ release();assert.deepEqual(await pending,[0,1,2]);
+});
+test('concurrencia adaptativa prueba más procesos y retrocede si baja el rendimiento',()=>{
+ let t=0,total=0,idle=0;
+ const cpu=()=>({total,idle});
+ const s=E.createScheduler({workers:2,maxWorkers:4},{now:()=>t,free:()=>16*1024**3,cpu});
+ function window(n){s.begin();for(let i=0;i<4;i++){t+=4000;total+=100;idle+=40;s.record(n,false);}}
+ window(100);assert.equal(s.limit(),3);
+ window(60);assert.equal(s.limit(),2);
+ window(200);assert.equal(s.limit(),2);
+ s.retry();assert.equal(s.limit(),1);
+});
+test('los tramos reutilizados no aumentan automáticamente la concurrencia',()=>{
+ let t=0;
+ const s=E.createScheduler({workers:2,maxWorkers:4},{now:()=>t,free:()=>16*1024**3,cpu:()=>({total:t,idle:t/2})});
+ s.begin();for(let i=0;i<10;i++){t+=3000;s.record(150,true);}assert.equal(s.limit(),2);
+});
