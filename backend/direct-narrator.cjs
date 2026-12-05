@@ -184,7 +184,7 @@ const room=',aecho=0.94:0.86:31|47|73|113|157|211:0.13|0.11|0.085|0.06|0.045|0.0
 const trailerRoom=',aecho=0.94:0.86:37|59|89|137|191|263|337:0.16|0.12|0.095|0.075|0.055|0.04|0.025';
 const finish=',loudnorm=I=-15:TP=-1.5:LRA=7,aresample=48000';
 const VOICE_FILTER=TRIM+pitch(.98)+body+room+finish;
-const TONE_FILTER={documental:VOICE_FILTER,grave:TRIM+pitch(.94)+body+room+finish,trailer:TRIM+pitch(.92)+body+trailerRoom+finish};
+const TONE_FILTER={documental:VOICE_FILTER,grave:TRIM+pitch(.94)+body+trailerRoom+finish,trailer:TRIM+pitch(.92)+body+trailerRoom+finish};
 function spokenText(text){
   return text.replace(/\bsub[\s-]*(\d+)/gi,'sub $1').replace(/\bFIFA\b/gi,'Fifa').replace(/\bCONMEBOL\b/gi,'Conmebol').replace(/\bVAR\b/gi,'var').trim();
 }

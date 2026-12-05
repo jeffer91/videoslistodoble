@@ -79,8 +79,9 @@ async function cleanVoice(root, voice, profile, signal, report = null) {
   const key = createHash('sha256').update([voice, stat.size, stat.mtimeMs, profile, VERSION, 2].join('|')).digest('hex').slice(0, 24);
   const target = path.join(folder, key + '.mkv');
   if (fs.existsSync(target)) {
-    fs.utimesSync(target, new Date(), new Date());
-    return { file: target, fallback: false, cached: true };
+    // mtime identifica la versión del contenido para reutilizar la mezcla.
+    try{const cached=await media.probe(target);if(cached.hasAudio&&Math.abs(cached.duration-info.duration)<0.5)return {file:target,fallback:false,cached:true};}catch{}
+    fs.rmSync(target,{force:true});
   }
   let exe;
   try { exe = await denoiser(root, signal); } catch (error) {

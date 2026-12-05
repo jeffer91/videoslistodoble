@@ -382,6 +382,18 @@ async function renderAudio(ctx, timeline, total, output) {
   const gain = project.settings.voice.gain || 1;
   const voiceItems=timeline.filter(x=>x.kind==='section').length;
   let prepared=0;
+  const preparedVoices=new Map(),voiceJobs=timeline.filter(x=>x.kind==='section');
+  const voiceWorkers=process.env.NODE_TEST_CONTEXT||require('node:os').freemem()<8*1024**3?1:2;
+  const pending=new Map();
+  await engineLib.batch(voiceJobs,voiceWorkers,async item=>{
+    if(signal?.aborted)throw Error('Cancelado.');
+    const profile=item.section.voice&&item.section.voice!=='auto'?item.section.voice:project.settings.voice.profile||'natural';
+    const master=directStore.resolveFile(root,project.id,item.section.take.master),key=master+'|'+profile;
+    if(!pending.has(key))pending.set(key,profile==='original'?Promise.resolve({file:master,fallback:false}):require('./voice-audio.cjs').cleanVoice(root,master,profile,signal).catch(e=>{if(signal?.aborted)throw e;return {file:master,fallback:true};}));
+    preparedVoices.set(item,await pending.get(key));
+    prepared++;
+    ctx.audioPrepare?.('Voces preparadas: '+prepared+'/'+voiceItems,prepared/Math.max(1,voiceItems));
+  });
   for (const item of timeline) {
     if(signal?.aborted)throw Error('Cancelado.');
     if(item.kind==='transition'&&item.narration&&!fs.existsSync(narrator.fileFor(root,item.narration.hash)))throw Error('Falta la locución de «'+item.section.title+'». Reintenta la exportación.');
@@ -409,10 +421,7 @@ async function renderAudio(ctx, timeline, total, output) {
       const own = item.section.voice && item.section.voice !== 'auto' ? item.section.voice : null;
       const profile = own || project.settings.voice.profile || 'natural';
       const master = directStore.resolveFile(root, project.id, item.section.take.master);
-      ctx.audioPrepare?.('Preparando voz '+(prepared+1)+'/'+voiceItems+' · '+item.section.title,prepared/Math.max(1,voiceItems));
-      const cleaned = profile === 'original' ? { file: master, fallback: false } : await require('./voice-audio.cjs').cleanVoice(root, master, profile, signal).catch(error => {if(signal?.aborted)throw error;return {file:master,fallback:true};});
-      prepared++;
-      ctx.audioPrepare?.('Voces preparadas: '+prepared+'/'+voiceItems,prepared/Math.max(1,voiceItems));
+      const cleaned=preparedVoices.get(item);
       const editing = require('./editing.cjs');
       const chain = editing.voiceFilter(profile, cleaned.fallback) + (project.settings.voice.enhance !== false && profile !== 'original' ? editing.ENHANCE : '');
       const index = add(['-i', cleaned.file]);
@@ -463,7 +472,8 @@ async function renderAudio(ctx, timeline, total, output) {
         file = await audio.ensure(root, 'music', mood, media);
       }
       if(signal?.aborted)throw Error('Cancelado.');
-      const begin=group.start,end=Math.min(total,group.end+1.2),len=end-begin;
+      const begin=group.start, nextClip=timeline.find(x=>x.kind==='clip'&&x.start>=group.end-0.001);
+      const end=Math.min(total,group.end+1.2,nextClip?.start??total),len=end-begin;
       if(len<=0)continue;
       const seek=(begin*0.37)%7;
       if(!sources.has(file))sources.set(file,Math.max(0.001,(await media.probe(file)).duration||30));
@@ -526,8 +536,8 @@ async function renderAudio(ctx, timeline, total, output) {
   const script = path.join(temp, 'audio.txt');
   fs.writeFileSync(script, graph.join(';\n'), 'utf8');
   ctx.audioProgress?.(0);
-  await engineLib.finalStage(media,[...inputs, '-filter_complex_script', script,
-    '-map', '[mix]', '-t', total.toFixed(4), '-c:a', 'aac', '-b:a', '192k', '-ar', '48000', '-ac', '2', output],signal,total,ctx.audioProgress);
+  const mixed=await require('./direct-audio-cache.cjs').mix({root,media,signal,inputs,graph:graph.join(';\n'),total,output,script,progress:ctx.audioProgress});
+  return mixed;
 }
 
 function chapterList(timeline, project) {
@@ -715,7 +725,7 @@ async function exportProjectOnce(root, id, { quality = 'final', signal = new Abo
     ctx.audioPrepare=(message,fraction)=>send({stage:'audio-prepare',percent:Math.floor(88+fraction),workPercent:88+fraction,phaseFraction:fraction,message,...engineLib.monitor(root,engine)});
     ctx.audioProgress=phaseProgress('audio',89,95,'Mezclando voz, música y efectos');
     const mix = path.join(temp, 'audio.m4a');
-    await renderAudio(ctx, timeline, total, mix);
+    const audioResult=await renderAudio(ctx,timeline,total,mix);
     send({ stage: 'mux', percent: 95, message: 'Escribiendo el MP4 final' });
     const stamp = new Date().toISOString().replace(/[:T]/g, '-').slice(0, 16);
     const name = safeName(project.title) + (quality === 'draft' ? '-borrador-' : '-') + stamp + '.mp4';
@@ -745,7 +755,7 @@ async function exportProjectOnce(root, id, { quality = 'final', signal = new Abo
     const entry = { file: relative, srt: srtRel, at: new Date().toISOString(), quality, duration: info.duration, width: info.width, height: info.height,
       size: fs.statSync(destination).size, chapters: chapters.chapters.map(({ sectionId, group, ...c }) => c), chaptersText: chapters.text, chaptersValid: chapters.valid,
       chapterProblems: chapters.problems, missing, burnedSubtitles: Boolean(project.settings.subtitles.enabled && project.settings.subtitles.burn),
-      ctas: ctaCount, reactions: funCount, engine: engine.name, reusedSegments: engine.hits, renderedSegments: engine.misses, pieces: timeline.map(t => ({ kind: t.kind, sectionId: t.section.id, start: t.start, duration: t.duration })) };
+      ctas: ctaCount, reactions: funCount, engine: engine.name, reusedAudio: Boolean(audioResult?.cached), reusedSegments: engine.hits, renderedSegments: engine.misses, pieces: timeline.map(t => ({ kind: t.kind, sectionId: t.section.id, start: t.start, duration: t.duration })) };
     if (preview && only) {
       const latest = directStore.read(root, id);
       const first = latest.sections.find(s => groupKey(s) === only);
