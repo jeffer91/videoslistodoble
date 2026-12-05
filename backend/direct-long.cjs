@@ -1005,7 +1005,7 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
       const { file: bg, image } = await render.transitionBackground(root, project, section, style);
       const title = await graphics.titleCard(root, { label: section.intro ? 'Once Records presenta' : 'Sección ' + String(section.number).padStart(2, '0'),
         title: section.transition.title || (section.intro ? project.title : section.title) });
-      return { style, image: image ? { id: image.id, name: image.name } : null, enabled: project.settings.transitions.enabled && section.transition.enabled,
+      return { style, image: image ? { id: image.id, name: image.name } : null, enabled: !section.intro && !(section.part?.index>0) && project.settings.transitions.enabled && section.transition.enabled,
         background: 'records://direct/graphic/' + path.basename(bg), title: 'records://direct/graphic/' + path.basename(title) };
     },
     // Busca una foto para la cartela: primera marca [IMAGEN: …], si no el personaje conocido o el título.
@@ -1031,7 +1031,7 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
       const project = directStore.read(root, id);
       const section = project.sections.find(s => s.id === sectionId);
       if (!section) throw Error('Sección no encontrada');
-      if (section.intro) throw Error('La introducción no lleva narrador');
+      if (section.intro||section.part?.index>0) throw Error('Solo las secciones principales llevan cartela y narrador');
       const n = await narrator.speak(root, narrator.narratorText(section), { tone: narrator.toneOf(project), send: m => send({ type: 'narrator', message: m.message }) }, media);
       const saved = directStore.setNarration(root, { id, sectionId, narration: n });
       const t = saved.sections.find(s => s.id === sectionId).transition;

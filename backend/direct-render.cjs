@@ -420,8 +420,7 @@ async function renderAudio(ctx, timeline, total, output) {
       // Voz por sección (o la del proyecto si la sección usa «auto»).
       const own = item.section.voice && item.section.voice !== 'auto' ? item.section.voice : null;
       const profile = own || project.settings.voice.profile || 'natural';
-      const master = directStore.resolveFile(root, project.id, item.section.take.master);
-      const cleaned=preparedVoices.get(item);
+        const cleaned=preparedVoices.get(item);
       const editing = require('./editing.cjs');
       const chain = editing.voiceFilter(profile, cleaned.fallback) + (project.settings.voice.enhance !== false && profile !== 'original' ? editing.ENHANCE : '');
       const index = add(['-i', cleaned.file]);
@@ -588,16 +587,17 @@ async function exportProjectOnce(root, id, { quality = 'final', signal = new Abo
   if (!pieces.length) throw Error('Graba al menos una sección para exportar');
   directStore.ensureSpace(root, 1.5 * 1024 * 1024 * 1024);
   const recorded = pieces.filter(p => p.kind === 'section');
-  for (const [i, piece] of recorded.entries()) {
-    send({ stage: 'prepare', percent: Math.round(5 * i / recorded.length), message: 'Preparando la toma de «' + piece.section.title + '»' });
-    await directStore.prepareMaster(root, { id, sectionId: piece.section.id }, signal, media);
-  }
-  // Narrador de las transiciones (Piper, local). Sin él se exporta igual y se avisa.
   const narration = await narrator.prepare(root,id,{signal,send,sectionIds:only?recorded.map(p=>p.section.id):null},media);
   if(narration.warning){
     send({stage:'prepare',percent:5,message:narration.warning,warning:narration.warning});
     if(process.env.RECORDS_PIPER!=='off')throw Error(narration.warning+' Reintenta o desactiva expresamente el narrador en la configuración.');
   }
+  for (const [i, piece] of recorded.entries()) {
+    send({ stage: 'prepare', percent: Math.round(5 * i / recorded.length), message: 'Preparando la toma de «' + piece.section.title + '»' });
+    await directStore.prepareMaster(root, { id, sectionId: piece.section.id }, signal, media);
+  }
+  // Narrador de las transiciones (Piper, local). Sin él se exporta igual y se avisa.
+
   project = directStore.read(root, id);
   if (animation) await motion.prepareProject(root, project, async (imageId, layout) => (await visualFor(root, project, layout || { imageId }))?.clip ? null : (await visualFor(root, project, layout || { imageId }))?.still, animation, { signal, send, media });
   clipsLib.usable(root, project);

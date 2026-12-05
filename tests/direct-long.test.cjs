@@ -823,7 +823,7 @@ test('narrador real: Piper dice el título en la transición, que se alarga para
     }
     directStore.saveSettings(root, { id: p.id, settings: { transitions: { duration: 2 }, cta: { endscreen: false, enabled: false } } });
     for (const s of directStore.read(root, p.id).sections) directStore.updateSection(root, { id: p.id, sectionId: s.id, patch: { transition: { duration: 2 } } });
-    const spoken = await narrator.speak(root, 'Padres de la patria', {}, media);
+    const spoken = await narrator.speak(root, 'Padres de la patria', {tone:narrator.toneOf(directStore.read(root,p.id))}, media);
     assert.ok(spoken.duration > 0.6 && spoken.duration < 6, 'Voz de ' + spoken.duration + ' s');
     const events = [];
     const entry = await render.exportProject(root, p.id, { quality: 'draft', send: e => events.push(e) });
@@ -908,25 +908,25 @@ test('exporta un MP4 1920×1080 con transiciones, composiciones, imágenes, mús
     assert.equal(info.width, 1920);
     assert.equal(info.height, 1080);
     assert.ok(info.hasAudio);
-    // 3 transiciones (4, 4 y 3 s) + 3 tomas de 5 s (una con 0,5 s cortado) + pantalla final de 5 s.
-    const expected = 4 + 5 + 4 + 4.5 + 3 + 5 + 5;
+    // 2 cartelas (4 y 3 s), tres tomas y pantalla final; el gancho no lleva cartela.
+    const expected = 5 + 4 + 4.5 + 3 + 5 + 5;
     assert.ok(Math.abs(info.duration - expected) < 0.3, 'Duración ' + info.duration);
-    assert.deepEqual(entry.chapters.map(c => [c.start, c.title]), [[0, 'Introducción'], [9, 'El comienzo'], [17.5, 'El ascenso']]);
+    assert.deepEqual(entry.chapters.map(c => [c.start, c.title]), [[0, 'Introducción'], [5, 'El comienzo'], [13.5, 'El ascenso']]);
     assert.ok(entry.ctas >= 1, 'Llamado a la acción en pantalla');
     assert.equal(entry.pieces.at(-1).kind, 'endscreen');
     assert.ok(entry.review.items.length > 3, 'Revisión final');
     assert.equal(entry.chaptersText.split('\n')[0], '00:00 Introducción');
     assert.deepEqual(entry.missing, ['El punto de inflexión']);
     const srt = fs.readFileSync(directStore.resolveFile(root, p.id, entry.srt), 'utf8').replace(/^\ufeff/, '');
-    assert.match(srt, /^1\r\n00:00:13,000 --> /, 'Los subtítulos empiezan tras la transición de su sección');
+    assert.match(srt, /^1\r\n00:00:09,000 --> /, 'Los subtítulos empiezan tras la transición de su sección');
     assert.ok(events.some(e => e.stage === 'audio') && events.at(-1).percent === 100);
     // La mezcla tiene sonido durante las transiciones (efectos y música) y en las secciones (voz).
     const level = async (start) => {
       const r = await media.command(media.toolPath('ffmpeg'), ['-hide_banner', '-ss', String(start), '-t', '1', '-i', output, '-af', 'volumedetect', '-f', 'null', '-']);
       return Number(/mean_volume: (-?[\d.]+)/.exec(r.stderr)[1]);
     };
-    assert.ok(await level(0.5) > -50, 'Transición con sonido');
-    assert.ok(await level(6) > -35, 'Voz presente');
+    assert.ok(await level(5.1) > -50, 'Transición con sonido');
+    assert.ok(await level(0.5) > -35, 'Voz presente');
     // Los créditos de las imágenes con licencia van a la descripción de YouTube.
     const yt = createYouTube(root, { accounts: () => ({}) });
     assert.match(yt.description(directStore.read(root, p.id), entry), /Créditos de imágenes:\n• Kane · Autora · CC BY 4.0/);
@@ -1025,7 +1025,7 @@ test('biblioteca de clips: intro y ending del canal en el video, meme al proyect
     for (const s of project.sections) directStore.updateSection(root, { id: p.id, sectionId: s.id, patch: { transition: { duration: 2, narrator: false } } });
     project = directStore.read(root, p.id);
     const kinds = render.plan(project).pieces.map(x => x.kind + (x.role ? ':' + x.role : ''));
-    assert.equal(kinds[0], 'clip:intro');
+    assert.deepEqual(kinds.slice(0,3),['section','clip:intro','transition']);
     assert.equal(kinds.at(-1), 'clip:ending');
     assert.ok(!kinds.includes('endscreen'), 'El ending ocupa el lugar de la pantalla final');
     // Un corte acorta la duración prevista.
@@ -1036,7 +1036,7 @@ test('biblioteca de clips: intro y ending del canal en el video, meme al proyect
     const entry = await render.exportProject(root, p.id, { quality: 'draft', send: () => {} });
     const info = await media.probe(directStore.resolveFile(root, p.id, entry.file));
     assert.ok(Math.abs(info.duration - plannedTotal()) < 0.25, 'El video dura lo que dice el contador: ' + info.duration + ' vs ' + plannedTotal());
-    assert.deepEqual([entry.pieces[0].kind, entry.pieces.at(-1).kind], ['clip', 'clip']);
+    assert.deepEqual([entry.pieces[0].kind,entry.pieces[1].kind,entry.pieces.at(-1).kind],['section','clip','clip']);
     // Si el archivo desaparece, se exporta sin él (y se avisa).
     const warnings = clips.usable(root, { settings: { clips: { intro: { ...clips.reference(intro), file: 'Recursos/Directos/Clips/intro/0000000000000000.mp4' }, ending: null } } });
     assert.equal(warnings.length, 1);

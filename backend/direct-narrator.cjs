@@ -12,7 +12,7 @@
  *   0,0 s   impacto + golpe de la música de tráiler
  *   0,7 s   el narrador dice el título (START)
  *   +1,0 s  tras terminar la voz, golpe final y entra la sección (TAIL)
- * La transición se alarga sola si la voz no cabe (hasta MAX segundos).
+ * La transición se alarga sola si la voz no cabe.
  */
 const fs = require('node:fs');
 const path = require('node:path');
@@ -21,7 +21,6 @@ const { spawn } = require('node:child_process');
 
 const START = 0.7;
 const TAIL = 1.0;
-const MAX = 10;
 const CACHE_VERSION = 2;
 
 const PIPER_VERSION = '2023.11.14-2';
