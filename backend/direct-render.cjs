@@ -21,6 +21,7 @@ const captions = require('./direct-captions.cjs');
 const intel = require('./direct-intel.cjs');
 const directStore = require('./direct-store.cjs');
 const auto = require('./direct-auto.cjs');
+const engineLib = require('./render-engine.cjs');
 
 const FPS = Layout.FPS;
 const QUALITY = {
@@ -120,9 +121,7 @@ async function renderTransition(ctx, piece, output) {
     '[bg][title]overlay=x=\'' + ease + '\':y=0:eval=frame[t1];' +
     '[t1][sw]overlay=x=\'-700+(W+1400)*t/' + d.toFixed(3) + '\':y=0:eval=frame[t2];' +
     '[t2]fade=t=in:st=0:d=0.3,fade=t=out:st=' + (d - 0.35).toFixed(3) + ':d=0.35[v]' + finish('v', quality);
-  await media.command(media.toolPath('ffmpeg'), ['-hide_banner', '-loglevel', 'error', '-y',
-    '-i', bg, '-i', title, '-i', sweep,
-    '-filter_complex', graph, '-map', '[out]', ...videoArgs(quality, frames), output], signal);
+  await engineLib.encode(ctx, ['-i', bg, '-i', title, '-i', sweep, '-filter_complex', graph, '-map', '[out]', ...videoArgs(quality, frames)], output, frames, quality === 'draft' ? [960,540] : [1920,1080], ctx.pieceProgress, ctx.pieceRetry);
   return frames;
 }
 
@@ -149,7 +148,7 @@ async function renderEndscreen(ctx, piece, output) {
   const card = await graphics.endscreen(root, { title: project.title });
   const graph = '[0:v]scale=2016:1134,zoompan=z=\'1+0.04*on/' + frames + '\':x=\'iw/2-(iw/zoom/2)\':y=\'ih/2-(ih/zoom/2)\':d=' + (frames + 5) + ':s=1920x1080:fps=' + FPS + '[bg];' +
     '[1:v]loop=loop=-1:size=1:start=0,setpts=N/' + FPS + '/TB,format=rgba,fade=t=in:st=0.2:d=0.6:alpha=1[card];[bg][card]overlay=0:0,fade=t=in:st=0:d=0.4,fade=t=out:st=' + (frames / FPS - 0.6).toFixed(3) + ':d=0.6[v]' + finish('v', quality);
-  await media.command(media.toolPath('ffmpeg'), ['-hide_banner', '-loglevel', 'error', '-y', '-i', bg, '-i', card, '-filter_complex', graph, '-map', '[out]', ...videoArgs(quality, frames), output], signal);
+  await engineLib.encode(ctx, ['-i', bg, '-i', card, '-filter_complex', graph, '-map', '[out]', ...videoArgs(quality, frames)], output, frames, quality === 'draft' ? [960,540] : [1920,1080], ctx.pieceProgress, ctx.pieceRetry);
   return frames;
 }
 
@@ -158,7 +157,7 @@ async function renderClip(ctx, piece, output) {
   const { root, media, signal, quality } = ctx;
   const frames = Math.max(1, Math.round(piece.duration * FPS));
   const graph = '[0:v]scale=1920:1080:force_original_aspect_ratio=decrease,pad=1920:1080:(ow-iw)/2:(oh-ih)/2:color=black,fps=' + FPS + ',tpad=stop_mode=clone:stop_duration=1[v]' + finish('v', quality);
-  await media.command(media.toolPath('ffmpeg'), ['-hide_banner', '-loglevel', 'error', '-y', '-i', path.join(root, piece.clip.file), '-filter_complex', graph, '-map', '[out]', ...videoArgs(quality, frames), output], signal);
+  await engineLib.encode(ctx, ['-i', path.join(root, piece.clip.file), '-filter_complex', graph, '-map', '[out]', ...videoArgs(quality, frames)], output, frames, quality === 'draft' ? [960,540] : [1920,1080], ctx.pieceProgress, ctx.pieceRetry);
   return frames;
 }
 
@@ -262,13 +261,16 @@ async function renderSegment(ctx, section, segment, index, output, outStart = nu
   const add = (args) => { inputs.push(...args); return inputs.filter(x => x === '-i').length - 1; };
   // Las imágenes fijas se decodifican una sola vez y se repiten con el filtro loop.
   const still = (file, before = '') => '[' + add(['-i', file]) + ':v]' + (before ? before + ',' : '') + 'loop=loop=-1:size=1:start=0,setpts=N/' + FPS + '/TB';
-  const bg = await backgroundFor(root, project, segment);
-  // Paneo lento y continuo del fondo (la fase depende del tiempo de la sección).
-  graph.push(still(bg, 'scale=2016:1134') + ',crop=1920:1080:x=\'48+44*sin((t+' + phase.toFixed(3) + ')*0.21)\':y=\'27+24*cos((t+' + phase.toFixed(3) + ')*0.17)\'[base]');
+  const blur = box.blurBack && hasImage ? await graphics.blurFill(root, image) : null;
+  const opaqueBlur = blur && !(await require('sharp')(blur).metadata()).hasAlpha;
   let last = 'base';
-  if (box.blurBack && hasImage) {
-    graph.push(still(await graphics.blurFill(root, image)) + '[blurb]', '[' + last + '][blurb]overlay=0:0[blurred]');
-    last = 'blurred';
+  if (opaqueBlur) {
+    // El fondo desenfocado opaco tapa completamente el estadio: no calcularlo.
+    graph.push(still(blur, 'format=yuv420p') + '[base]');
+  } else {
+    const bg = await backgroundFor(root, project, segment);
+    graph.push(still(bg, 'scale=2016:1134,format=yuv420p') + ',crop=1920:1080:x=\'48+44*sin((t+' + phase.toFixed(3) + ')*0.21)\':y=\'27+24*cos((t+' + phase.toFixed(3) + ')*0.17)\'[base]');
+    if (blur) { graph.push(still(blur) + '[blurb]', '[' + last + '][blurb]overlay=0:0[blurred]'); last = 'blurred'; }
   }
   if (box.image && hasImage) {
     const w = box.image.w, h = box.image.h;
@@ -289,7 +291,7 @@ async function renderSegment(ctx, section, segment, index, output, outStart = nu
     } else if (GENTLE.includes(segment.effect)) {
       gentle = await gentleLayer({ effect: segment.effect, w, h, x: box.image.x, y: box.image.y, offset: p0 * span,
         fromRight: !box.presenter || box.presenter.x < box.image.x, dir: temp, add, still });
-      source = '[' + add(['-i', image]) + ':v]loop=loop=-1:size=1:start=0,setpts=N/' + FPS + '/TB,' + gentle.filter;
+      source = still(image, gentle.filter);
       if (gentle.prefix) { graph.push(source + '[raw]', gentle.prefix.shine); source = '[raw][sh]' + gentle.prefix.over; }
     } else source = '[' + add(['-i', image]) + ':v]' + cameraMove(segment.effect, w, h, p0, p1, segment.frames ?? Math.round(length * FPS), index, segment.intensity);
     const after = gentle?.after || '';
@@ -312,7 +314,7 @@ async function renderSegment(ctx, section, segment, index, output, outStart = nu
   }
   const caption = segment.caption || '';
   const fg = await graphics.foreground(root, segment, hasImage, { sectionLabel: sectionLabel(section), sectionTitle: section.title, caption, ratio: visual?.ratio });
-  graph.push(still(fg) + '[fgl]', '[' + last + '][fgl]overlay=0:0[comp]');
+  graph.push(still(fg, 'format=yuva420p') + '[fgl]', '[' + last + '][fgl]overlay=0:0[comp]');
   last = 'comp';
   const subs = ctx.subtitles(section);
   if (subs) {
@@ -364,26 +366,8 @@ async function renderSegment(ctx, section, segment, index, output, outStart = nu
     } else continue;
     last = 'funl' + n;
   }
-  // Las fuentes fijas son infinitas; limitar tanto la salida como los recursos
-  // del filtro evita que una composición compleja monopolice Windows.
-  const run = (threads) => media.command(media.toolPath('ffmpeg'), [
-    '-hide_banner', '-loglevel', 'error', '-nostats', '-progress', 'pipe:2', '-y',
-    '-filter_complex_threads', String(threads), ...inputs,
-    '-filter_complex', graph.join(';') + finish(last, quality), '-map', '[out]',
-    ...videoArgs(quality, segment.frames), '-threads', String(threads === 1 ? 2 : 4), output
-  ], signal, null, temp, {
-    idleMs: 120000, hardMs: Math.max(600000, Math.ceil(length * 30000)),
-    onProgress: frame => ctx.segmentProgress?.(Math.min(segment.frames, frame), segment.frames)
-  });
-  try {
-    await run(2);
-  } catch (error) {
-    if (signal?.aborted || error.code !== 'MEDIA_STALLED') throw error;
-    fs.rmSync(output, { force: true });
-    ctx.segmentRetry?.();
-    // Reintentar exactamente la misma composición, sin perder imágenes o audio.
-    await run(1);
-  }
+  await engineLib.encode(ctx, [...inputs, '-filter_complex', graph.join(';') + finish(last, quality), '-map', '[out]', ...videoArgs(quality, segment.frames)], output, segment.frames, quality === 'draft' ? [960,540] : [1920,1080],
+    (frame,cached) => ctx.segmentProgress?.(frame, segment.frames, cached), () => ctx.segmentRetry?.());
 }
 
 /** Construye la pista de audio completa. */
@@ -565,7 +549,18 @@ function safeName(title) {
  * edición: no cuenta como exportación ni se publica (se reemplaza cada vez).
  * `animation` es el motor de las imágenes animadas (lápiz, pintura, profundidad…).
  */
-async function exportProject(root, id, { quality = 'final', signal = new AbortController().signal, send = () => {}, animation = null, preview = false, only = null } = {}, media = require('./media.cjs')) {
+async function exportProject(root, id, options = {}, media = require('./media.cjs')) {
+  const signal = options.signal || new AbortController().signal, send = options.send || (()=>{});
+  const quality = options.preview || options.only ? 'draft' : options.quality || 'final';
+  const engine = await engineLib.select(media, quality, options.mode, signal, send);
+  try { return await exportProjectOnce(root,id,{...options,signal,send,engine},media); }
+  catch(error) {
+    if(signal.aborted || error.code !== 'RENDER_HARDWARE_FAILED')throw error;
+    send({stage:'prepare',percent:0,message:'La GPU falló; reiniciando con CPU compatible',retrying:true});
+    return exportProjectOnce(root,id,{...options,signal,send,engine:engineLib.profile('safe')},media);
+  } finally { try { engineLib.prune(root,engineLib.cacheLimit(),true); }catch{} }
+}
+async function exportProjectOnce(root, id, { quality = 'final', signal = new AbortController().signal, send = () => {}, animation = null, preview = false, only = null, engine } = {}, media = require('./media.cjs')) {
   // `only`: vista previa de una sola sección (con sus subsecciones y su intro).
   if (preview || only) { quality = 'draft'; preview = true; }
   let project = directStore.read(root, id);
@@ -588,18 +583,19 @@ async function exportProject(root, id, { quality = 'final', signal = new AbortCo
   clipsLib.usable(root, project);
   const fresh = plan(project).pieces.filter(inGroup);
   const temp = media.temporary(root);
-  const ctx = { root, project, media, signal, quality, temp, counter: 0,
+  const ctx = { root, project, media, signal, quality, temp, counter: 0, engine,
     subtitles: section => project.settings.subtitles.enabled && project.settings.subtitles.burn && section.transcript?.takeId === section.take.id ? section.transcript.words : null };
   try {
     const files = [];
     const timeline = [];
     let frames = 0;
     const totalFrames = fresh.reduce((n, p) => n + (p.kind === 'section' ? Layout.pieces(Layout.fill(p.section.layouts, p.section.take.duration), Layout.kept(p.section.cuts, p.section.take.duration)).reduce((sum, x) => sum + x.frames, 0) : Math.max(1, Math.round(p.duration * FPS))), 0);
-    let done = 0;
+    let done = 0, cpuAt = Date.now(), cpuBase = engineLib.cpuSample(), cpuLoad = null;
     const step = (message, currentFrames = 0, meta = {}) => {
+      if(Date.now()-cpuAt>=1000){const next=engineLib.cpuSample();cpuLoad=engineLib.cpuPercent(cpuBase,next);cpuBase=next;cpuAt=Date.now();}
       const renderedFrames = frames + currentFrames;
       const workPercent = Math.min(80, 5 + 75 * renderedFrames / Math.max(1, totalFrames));
-      send({ stage: 'video', percent: Math.round(workPercent), workPercent, renderedFrames, totalFrames, message, ...meta });
+      send({ stage: 'video', percent: Math.round(workPercent), workPercent, renderedFrames, totalFrames, message, ...engineLib.monitor(root,engine), cpuPercent:cpuLoad, ...meta });
     };
     // Tiempos de salida previstos (para los recordatorios automáticos de los llamados a la acción).
     const outputStarts = {};
@@ -615,9 +611,11 @@ async function exportProject(root, id, { quality = 'final', signal = new AbortCo
     let ctaCount = 0, funCount = 0;
     for (const piece of fresh) {
       if (piece.kind === 'transition' || piece.kind === 'endscreen' || piece.kind === 'clip') {
-        step(piece.kind === 'transition' ? 'Transición · ' + piece.section.title : piece.kind === 'clip' ? (piece.role === 'intro' ? 'Intro del canal' : 'Ending del canal') : 'Pantalla final');
+        const label = piece.kind === 'transition' ? 'Transición · ' + piece.section.title : piece.kind === 'clip' ? (piece.role === 'intro' ? 'Intro del canal' : 'Ending del canal') : 'Pantalla final';
+        step(label);
         const file = path.join(temp, 'p' + files.length + '.mp4');
-        const count = piece.kind === 'transition' ? await renderTransition(ctx, piece, file) : piece.kind === 'clip' ? await renderClip(ctx, piece, file) : await renderEndscreen(ctx, piece, file);
+        const special = {...ctx,pieceProgress:(frame,cached)=>step(label + (cached?' · reutilizado':''),frame,{progressKey:label,cacheHit:cached}),pieceRetry:()=>step(label+' · modo seguro',0,{retrying:true})};
+        const count = piece.kind === 'transition' ? await renderTransition(special, piece, file) : piece.kind === 'clip' ? await renderClip(special, piece, file) : await renderEndscreen(special, piece, file);
         files.push(file);
         timeline.push({ kind: piece.kind, section: piece.section, start: frames / FPS, duration: count / FPS, narration: piece.narration || null, clip: piece.clip || null, role: piece.role || null });
         frames += count;
@@ -656,29 +654,32 @@ async function exportProject(root, id, { quality = 'final', signal = new AbortCo
         ctx.sounds.push({ name, at, length: long ? Math.max(0.5, Math.min(audio.SOUNDS[name].seconds, shown * 0.85)) : Math.min(audio.SOUNDS[name].seconds, Math.max(0.5, shown)), volume: (long ? 0.2 : 0.28) * (project.settings.photoFx?.volume ?? 1), photo: true });
       }
       let local = 0;
-      for (const [index, part] of parts.entries()) {
-        const label = 'Sección «' + section.title + '» · tramo ' + (index + 1) + ' de ' + parts.length;
-        step(label, 0, { progressKey: section.id + ':' + index, monitored: true });
-        const meta = { progressKey: section.id + ':' + index, monitored: true };
-        ctx.segmentProgress = (frame, segmentFrames) => step(label + ' · ' + frame + '/' + segmentFrames + ' fotogramas', Math.min(segmentFrames, frame), meta);
-        ctx.segmentRetry = () => step(label + ' · reintentando en modo seguro', 0, { ...meta, retrying: true, progressKey: meta.progressKey + ':retry' });
-        const file = path.join(temp, 'p' + files.length + '.mp4');
-        const length = part.frames / FPS;
-        const visible = ctas.filter(c => c.outEnd > local && c.outStart < local + length).map(c => ({ ...c, localStart: c.outStart - local, localEnd: c.outEnd - local }));
-        const funVisible = fun.filter(r => r.outEnd > local && r.outStart < local + length).map(r => ({ ...r, localStart: r.outStart - local, localEnd: Math.min(length, r.outEnd - local) }));
-        try {
-          await renderSegment(ctx, section, part, part.index, file, sectionStart / FPS + local, visible, funVisible);
-        } catch (error) {
-          throw Error(label + ' (' + Number(part.srcStart ?? part.startFrame / FPS ?? 0).toFixed(2) + ' s, efecto: ' + (part.effect || 'ninguno') + '): ' + error.message);
-        } finally {
-          ctx.segmentProgress = null;
-          ctx.segmentRetry = null;
-        }
-        files.push(file);
-        frames += part.frames;
-        local += length;
-        done++;
-      }
+      const jobs = parts.map((part,index)=>{
+        const length=part.frames/FPS, at=local; local+=length;
+        const visible=ctas.filter(c=>c.outEnd>at&&c.outStart<at+length).map(c=>({...c,localStart:c.outStart-at,localEnd:c.outEnd-at}));
+        const funVisible=fun.filter(r=>r.outEnd>at&&r.outStart<at+length).map(r=>({...r,localStart:r.outStart-at,localEnd:Math.min(length,r.outEnd-at)}));
+        return {part,index,at,visible,funVisible,file:path.join(temp,'p'+(files.length+index)+'.mp4')};
+      });
+      const current=new Map(), baseFrames=frames;
+      const workers=require('node:os').freemem()<3*1024**3?1:engine.workers;
+      const results=await engineLib.batch(jobs,workers,async job=>{
+        const {part,index,file,at,visible,funVisible}=job;
+        const label='Sección «'+section.title+'» · tramo '+(index+1)+' de '+parts.length;
+        const localTemp=path.join(temp,'tramo-'+(files.length+index));fs.mkdirSync(localTemp,{recursive:true});
+        const report=(frame,cached=false,retrying=false)=>{
+          current.set(index,frame);
+          step(label+' · '+frame+'/'+part.frames+' fotogramas'+(cached?' · reutilizado':retrying?' · modo seguro':''),[...current.values()].reduce((n,x)=>n+x,0),{progressKey:section.id+':'+index,monitored:true,cacheHit:cached,retrying,workers});
+        };
+        report(0);
+        const child={...ctx,temp:localTemp,counter:0,segmentProgress:(frame,total,cached)=>report(frame,cached),segmentRetry:()=>report(0,false,true)};
+        try {await renderSegment(child,section,part,part.index,file,sectionStart/FPS+at,visible,funVisible);}
+        catch(error){const e=Error(label+' ('+Number(part.srcStart??part.startFrame/FPS??0).toFixed(2)+' s, efecto: '+(part.effect||'ninguno')+'): '+error.message);e.code=error.code;throw e;}
+        report(part.frames);
+        return file;
+      });
+      files.push(...results);
+      frames=baseFrames+parts.reduce((n,part)=>n+part.frames,0);
+      done+=parts.length;
       // Rangos de audio con los mismos fotogramas que el video.
       const audioRanges = ranges.map(r => ({ start: r.start, frames: parts.filter(p => p.srcStart >= r.start - 1e-6 && p.srcEnd <= r.end + 1e-6).reduce((n, p) => n + p.frames, 0) })).filter(r => r.frames > 0);
       timeline.push({ kind: 'section', section, start: sectionStart / FPS, duration: (frames - sectionStart) / FPS, ranges: audioRanges });
@@ -729,7 +730,7 @@ async function exportProject(root, id, { quality = 'final', signal = new AbortCo
     const entry = { file: relative, srt: srtRel, at: new Date().toISOString(), quality, duration: info.duration, width: info.width, height: info.height,
       size: fs.statSync(destination).size, chapters: chapters.chapters.map(({ sectionId, group, ...c }) => c), chaptersText: chapters.text, chaptersValid: chapters.valid,
       chapterProblems: chapters.problems, missing, burnedSubtitles: Boolean(project.settings.subtitles.enabled && project.settings.subtitles.burn),
-      ctas: ctaCount, reactions: funCount, pieces: timeline.map(t => ({ kind: t.kind, sectionId: t.section.id, start: t.start, duration: t.duration })) };
+      ctas: ctaCount, reactions: funCount, engine: engine.name, reusedSegments: engine.hits, renderedSegments: engine.misses, pieces: timeline.map(t => ({ kind: t.kind, sectionId: t.section.id, start: t.start, duration: t.duration })) };
     if (preview && only) {
       const latest = directStore.read(root, id);
       const first = latest.sections.find(s => groupKey(s) === only);

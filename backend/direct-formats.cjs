@@ -27,6 +27,7 @@ const render = require('./direct-render.cjs');
 const auto = require('./direct-auto.cjs');
 
 const FPS = Layout.FPS;
+const engineLib = require('./render-engine.cjs');
 const SLOT = 5;
 
 const FORMATS = {
@@ -229,8 +230,7 @@ async function reframe(ctx, piece, output) {
   const graph = '[0:v]fps=' + FPS + ',split=2[a][b];' +
     '[a]scale=' + F.w + ':' + F.h + ':force_original_aspect_ratio=increase,crop=' + F.w + ':' + F.h + ',boxblur=28:2,eq=brightness=-0.18[bg];' +
     '[b]scale=' + F.w + ':' + fitH + '[fg];[bg][fg]overlay=0:' + Math.round((F.h - fitH) / 2 - (format === 'tiktok' ? 120 : 0)) + ',setsar=1,format=yuv420p,tpad=stop_mode=clone:stop_duration=1[out]';
-  await media.command(media.toolPath('ffmpeg'), ['-hide_banner', '-loglevel', 'error', '-nostats', '-progress', 'pipe:2', '-y', '-ss', piece.start.toFixed(4), '-t', (piece.duration + 0.5).toFixed(4), '-i', source,
-    '-filter_complex', graph, '-map', '[out]', ...video(quality, frames), output], signal, null, undefined, ctx.frameProgress ? { idleMs: 120000, hardMs: Math.max(600000, piece.duration * 30000), onProgress: ctx.frameProgress } : {});
+  await engineLib.encode(ctx, ['-ss', piece.start.toFixed(4), '-t', (piece.duration + 0.5).toFixed(4), '-i', source, '-filter_complex', graph, '-map', '[out]', ...video(quality, frames)], output, frames, [F.w,F.h], ctx.frameProgress);
   return frames;
 }
 
@@ -277,7 +277,7 @@ async function renderChunk(ctx, section, chunk, output, { ctas = [], fun = [] } 
         ',crop=iw*' + c.w.toFixed(4) + ':ih*' + c.h.toFixed(4) + ':iw*' + c.x.toFixed(4) + ':ih*' + c.y.toFixed(4) + ',scale=' + box.w + ':' + box.h + ':force_original_aspect_ratio=increase,crop=' + box.w + ':' + box.h + ',setsar=1';
     } else if (render.GENTLE.includes(chunk.part.effect)) {
       gentle = await render.gentleLayer({ effect: chunk.part.effect, w: box.w, h: box.h, x: box.x, y: box.y, offset: p0 * span, fromRight: true, dir: ctx.temp, add, still, tag: String(n) });
-      src = '[' + add(['-i', visual.still]) + ':v]loop=loop=-1:size=1:start=0,setpts=N/' + FPS + '/TB,' + gentle.filter;
+      src = still(visual.still, gentle.filter);
       if (gentle.prefix) { graph.push(src + '[raw' + n + ']', gentle.prefix.shine); src = '[raw' + n + '][sh' + n + ']' + gentle.prefix.over; }
     } else src = '[' + add(['-i', visual.still]) + ':v]' + render.cameraMove(chunk.part.effect, box.w, box.h, p0, p1, chunk.frames, n, chunk.part.intensity);
     let label = 'ph' + n;
@@ -353,7 +353,7 @@ async function renderChunk(ctx, section, chunk, output, { ctas = [], fun = [] } 
     last = 'funl' + i;
   }
   graph.push('[' + last + ']setsar=1,format=yuv420p[out]');
-  await media.command(media.toolPath('ffmpeg'), ['-hide_banner', '-loglevel', 'error', '-nostats', '-progress', 'pipe:2', '-y', ...inputs, '-filter_complex', graph.join(';'), '-map', '[out]', ...video(quality, chunk.frames), output], signal, null, temp, ctx.frameProgress ? { idleMs: 120000, hardMs: Math.max(600000, chunk.frames / FPS * 30000), onProgress: ctx.frameProgress } : {});
+  await engineLib.encode(ctx, [...inputs, '-filter_complex', graph.join(';'), '-map', '[out]', ...video(quality, chunk.frames)], output, chunk.frames, [W,H], ctx.frameProgress);
 }
 
 /** Última exportación final de YouTube y si sigue al día con la edición. */
@@ -371,7 +371,14 @@ function sourceExport(root, project) {
 }
 
 /** Exporta los formatos pedidos (TikTok, Facebook) desde el MP4 final de YouTube. */
-async function exportFormats(root, id, { formats = ['tiktok', 'facebook'], quality = 'final', signal = new AbortController().signal, send = () => {} } = {}, media = require('./media.cjs')) {
+async function exportFormats(root,id,options={},media=require('./media.cjs')){
+  const signal=options.signal||new AbortController().signal,send=options.send||(()=>{});
+  const engine=await engineLib.select(media,options.quality||'final',options.mode,signal,send);
+  try{return await exportFormatsOnce(root,id,{...options,signal,send,engine},media);}
+  catch(error){if(signal.aborted||error.code!=='RENDER_HARDWARE_FAILED')throw error;send({stage:'prepare',percent:0,message:'La GPU falló; reiniciando con CPU compatible',retrying:true});return exportFormatsOnce(root,id,{...options,signal,send,engine:engineLib.profile('safe')},media);}
+  finally{try{engineLib.prune(root,engineLib.cacheLimit(),true)}catch{}}
+}
+async function exportFormatsOnce(root, id, { formats = ['tiktok', 'facebook'], quality = 'final', signal = new AbortController().signal, send = () => {}, engine } = {}, media = require('./media.cjs')) {
   let project = directStore.read(root, id);
   const src = sourceExport(root, project);
   if (src.error) throw Error(src.error);
@@ -384,7 +391,7 @@ async function exportFormats(root, id, { formats = ['tiktok', 'facebook'], quali
     if (!FORMATS[format]) continue;
     const F = FORMATS[format];
     const temp = media.temporary(root);
-    const ctx = { root, project, media, signal, format, temp, quality, source, counter: 0,
+    const ctx = { root, project, media, signal, format, temp, quality, source, counter: 0, engine,
       subtitles: section => project.settings.subtitles.enabled && project.settings.subtitles.burn && section.transcript?.takeId === section.take.id ? section.transcript.words : null };
     try {
       const files = [];
@@ -393,11 +400,12 @@ async function exportFormats(root, id, { formats = ['tiktok', 'facebook'], quali
       const outputStarts = {};
       for (const p of entry.pieces) if (p.kind === 'section') outputStarts[p.sectionId] = p.start;
       const plannedCtas = auto.plannedCtas(project, outputStarts);
-      let completedFrames = 0;
+      let completedFrames = 0, cpuAt=Date.now(),cpuBase=engineLib.cpuSample(),cpuLoad=null;
       const progress = (label, key, frame = 0, maximum = 0) => {
+        if(Date.now()-cpuAt>=1000){const next=engineLib.cpuSample();cpuLoad=engineLib.cpuPercent(cpuBase,next);cpuBase=next;cpuAt=Date.now();}
         const renderedFrames = fi * perFormatFrames + Math.min(perFormatFrames, completedFrames + Math.min(frame, maximum));
         const workPercent = Math.min(94, 94 * renderedFrames / Math.max(1, allFrames));
-        send({ stage: 'formats', format, percent: Math.round(workPercent), workPercent, renderedFrames, totalFrames: allFrames, progressKey: key, monitored: true, message: label });
+        send({ stage: 'formats', format, percent: Math.round(workPercent), workPercent, renderedFrames, totalFrames: allFrames, progressKey: key, monitored: true, message: label, ...engineLib.monitor(root,engine),workers:1,cpuPercent:cpuLoad });
       };
       for (const [pi, piece] of entry.pieces.entries()) {
         if (piece.kind !== 'section') {

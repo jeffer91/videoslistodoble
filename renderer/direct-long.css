@@ -748,3 +748,5 @@ details.dl-panel video,.dl-export video{width:100%;border-radius:12px;background
 .dl-render-history{margin:12px 0}.dl-render-history summary{cursor:pointer;font-weight:700}.dl-render-record{border-top:1px solid #34493a;padding:9px 0;display:grid;gap:5px}
 .dl-render-record [data-result="completed"]{color:#9ee6b5}.dl-render-record [data-result="error"]{color:#ff9292}.dl-render-record [data-result="cancelled"],.dl-render-record [data-result="interrupted"]{color:#f1c27d}
 @media(max-width:480px){.dl-progress-float{right:10px;bottom:10px;width:calc(100vw - 20px)}.dl-render-grid b{font-size:16px}}
+
+.dl-render-engine{display:grid;gap:4px;padding:7px 0;color:#b5c8bc;border-top:1px solid #324b39;font-size:12px}.dl-render-engine b{color:#e2d49b}.dl-render-engine small{font-size:11px}

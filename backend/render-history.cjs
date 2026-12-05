@@ -57,7 +57,8 @@ function createMetrics(now = Date.now) {
           eta = eta === null ? estimate : 0.65 * eta + 0.35 * estimate;
         }
       }
-      if (Number.isFinite(detail.renderedFrames)) {
+      if (detail.cacheHit) { frames = []; speed = null; }
+      else if (Number.isFinite(detail.renderedFrames)) {
         const n = detail.renderedFrames;
         if (frames.length && n < frames.at(-1).n) frames = [];
         if (!frames.length || n > frames.at(-1).n) frames.push({ at: t, n });

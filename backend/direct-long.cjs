@@ -1046,8 +1046,8 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
     'audio.remove': data => directStore.removeAudio(root, data),
 
     // Exportación
-    'export.start': ({ id, quality }) => trackedExport(id, 'export', quality === 'draft' ? 'Borrador 540p' : 'YouTube 1080p',
-      (signal, send) => render.exportProject(root, id, { quality: quality === 'draft' ? 'draft' : 'final', signal, animation, send }, media)),
+    'export.start': ({ id, quality, mode }) => trackedExport(id, 'export', quality === 'draft' ? 'Borrador 540p' : 'YouTube 1080p',
+      (signal, send) => render.exportProject(root, id, { quality: quality === 'draft' ? 'draft' : 'final', mode, signal, animation, send }, media)),
     'render.history': ({ id }) => renderHistory.list(root, id, activeRender?.id),
     'render.dismiss': ({ id, jobId }) => renderHistory.dismiss(root, id, jobId, activeRender?.id),
     'render.play': async ({ id, file }) => {
@@ -1072,11 +1072,11 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
       return handlers['formats.plan']({ id, format });
     },
     'formats.still': ({ id, format, key }) => formats.still(root, id, format, key, media),
-    'formats.export': async ({ id, list }) => {
+    'formats.export': async ({ id, list, mode }) => {
       const chosen = (Array.isArray(list) ? list : ['tiktok', 'facebook']).filter(f => formats.FORMATS[f]);
       if (!chosen.length) throw Error('Selecciona un formato válido');
       const results = await trackedExport(id, 'formats', chosen.map(f => formats.FORMATS[f].name).join(' + '),
-        (signal, send) => formats.exportFormats(root, id, { formats: chosen, signal, send }, media));
+        (signal, send) => formats.exportFormats(root, id, { formats: chosen, mode, signal, send }, media));
       return { results, project: directStore.read(root, id) };
     },
     // Vista previa rápida del video completo para revisar en la edición (no es una exportación).
