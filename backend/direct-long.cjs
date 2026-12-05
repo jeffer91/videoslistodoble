@@ -1252,6 +1252,14 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
     // Biblioteca de clips del canal (intros, endings y memes de video): se guardan una vez y sirven en todos los proyectos.
     'clips.list': () => clips.list(root),
     'channel.catalog': () => require('./channel-library.cjs').catalog(root,clips.list(root)),
+    'channel.remove':async ({clipId})=>{
+      const c=clips.find(root,clipId);if(!c)throw Error('Recurso inexistente');
+      const refs=directStore.listProjects(root).filter(summary=>{const project=directStore.read(root,summary.id);return Object.values(project.settings.clips||{}).some(x=>x?.id===clipId);});
+      if(refs.length)throw Error('Este clip está seleccionado en '+refs.length+' proyectos. Retira primero su asignación o desactívalo.');
+      const response=await dialog.showMessageBox(window(),{type:'warning',message:'¿Quitar «'+c.name+'» de la Biblioteca general?',detail:'No se alterarán las copias de memes ya incorporadas a proyectos. Los recursos originales archivados se conservan.',buttons:['Cancelar','Quitar'],defaultId:0,cancelId:0});
+      if(response.response===1)clips.remove(root,clipId);
+      return require('./channel-library.cjs').catalog(root,clips.list(root));
+    },
     'channel.edit': ({clipId,name,emotions,use,avoid,disabled,favorite,distinct})=>{
       const c=clips.find(root,clipId);if(!c)throw Error('Recurso inexistente');
       const patch={};
@@ -1333,7 +1341,7 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
       const library = clips.list(root);
       if (!library.some(c => c.kind === 'meme' && c.emotions?.length)) throw Error('Importa primero un pack de memes: hacen falta memes clasificados por emoción');
       const approved = new Set(project.sections.filter(s => s.approved).map(s => s.id));
-      const ids = sectionId ? [sectionId] : project.sections.filter(s => s.take && !approved.has(s.id)).map(s => s.id);
+      const ids = project.sections.filter(s=>s.take&&!approved.has(s.id)&&(!sectionId||s.id===sectionId)).map(s=>s.id);
       const plan = memeSuggest.suggest(project, library, { sectionIds: ids,history:require('./channel-library.cjs').history(root) });
       let count = 0;
       for (const [sid, reactions] of Object.entries(plan)) {
@@ -1353,6 +1361,7 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
       if(!dest?.take||dest.intro||dest.approved||!Layout.kept(dest.cuts,dest.take.duration).some(x=>selected.start>=x.start&&selected.start+selected.length<=x.end+.05))throw Error('La ubicación cambió o ya no es válida. Genera nuevas propuestas.');
       const C=require('./channel-library.cjs');
       if(initial.sections.some(s=>(s.reactions||[]).some(x=>x.kind==='meme'&&x.enabled!==false&&C.identity(initial.memes.find(m=>m.id===x.memeId))===r.clipId)))throw Error('Este meme ya está utilizado en el video.');
+      if(dest.reactions.some(x=>x.enabled!==false&&x.kind==='meme'&&x.id!==reactionId&&x.start<selected.start+selected.length&&x.start+x.length>selected.start))throw Error('Ya hay un meme en ese intervalo. Elige otra ubicación.');
       const {memeId}=await handlers['clips.meme']({id,clipId:r.clipId});
       const latest=directStore.read(root,id),target=latest.sections.find(s=>s.id===selected.sectionId),anchor=latest.sections.find(s=>s.id===sectionId);
       if(!anchor?.reactions.some(x=>x.id===reactionId&&x.source==='sugerido'))throw Error('La sugerencia cambió.');

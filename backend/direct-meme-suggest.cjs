@@ -110,7 +110,7 @@ function suggest(project, library, { sectionIds = null, perPart = 1, spacing = 4
     if (c.out < 15 || (perSection[c.s.id] || 0) >= perPart || busy.some(t => Math.abs(t - c.out) < spacing)) continue;
     const pick = memes.filter(m => !used.has(m.id) && !rejectedAll.has(m.id) && !c.rejected.has(m.id)).filter(m=>fit(m,c.key)>0).map(m => ({ m, f: rank(m,c.key) })).sort((a, b) => b.f - a.f)[0];
     if (!pick) continue;
-    const length = Math.round(Math.min(4, Math.max(1.2, pick.m.duration || 2.5)) * 30) / 30;
+    const length = Math.round(Math.min(4, Math.max(.6, pick.m.duration || 2.5)) * 30) / 30;
     const valid=x=>Layout.kept(x.s.cuts,x.s.take.duration).some(r=>x.at>=r.start&&x.at+length<=r.end+0.001);
     if(!valid(c))continue;
     const options=[c,...candidates.filter(x=>x!==c&&x.key===c.key&&valid(x)&&x.out>=15&&!busy.some(t=>Math.abs(t-x.out)<spacing)&&Math.abs(x.out-c.out)>8&&!x.rejected.has(pick.m.id))];

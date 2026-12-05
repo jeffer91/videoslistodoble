@@ -70,3 +70,14 @@ test('una sugerencia se guarda sin meme del proyecto y no se activa sola', () =>
   assert.ok(list.every(r => r.enabled === false));
   assert.deepEqual(list.map(r => r.source), ['sugerido', 'descartado']);
 });
+
+test('un meme recibe hasta tres ubicaciones reales, sin activar varias copias',()=>{
+ const parts=[0,1,2].map(i=>part('s'+i,[...filler(6),'Nadie lo esperaba, fue increíble.',...filler(6)]));
+ const plan=sug.suggest({sections:parts,memes:[]},[lib[0]]);
+ const pending=Object.values(plan).flat().filter(r=>r.source==='sugerido');
+ assert.equal(pending.length,1);assert.equal(pending[0].enabled,false);
+ assert.equal(pending[0].alternatives.length,3);
+ assert.equal(new Set(pending[0].alternatives.map(x=>x.sectionId)).size,3);
+ assert.ok(pending[0].alternatives.every(x=>['full','split'].includes(x.layout)&&x.quote));
+ assert.equal(Object.values(sug.suggest({sections:parts,memes:[]},[{...lib[0],disabled:true}])).flat().length,0);
+});

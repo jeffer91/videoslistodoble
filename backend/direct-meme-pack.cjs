@@ -221,6 +221,12 @@ async function importPack(inputs, deps) {
           hash, originalHash, visualHash,duplicateCandidates, analysisMethod:described?'visual-ai':transcript?'transcript':'filename', analysisConfidence:described?.confianza||'no verificada', emotions, transcript: transcript.slice(0, 400), description: String(described?.descripcion || '').slice(0, 200),
           use: String(described?.uso || (emotions.length?'Reacción de '+emotions[0]: '')).slice(0, 120), avoid:String(described?.evitar||'Fallecimientos, lesiones graves, homenajes y momentos solemnes').slice(0,300), qualityWarnings:[...(info.width&&info.width<480?['Resolución baja']:[]),...(duplicateCandidates.length?['Posible duplicado visual; revisar']:[])], chroma: chroma.chroma, chromaKey: chroma.key, source: item.label.slice(0, 160), analyzedAt: new Date().toISOString()
         };
+        if(source!==item.file){
+          const originalDir=path.join(root,'Recursos','Directos','Clips','Originales');fs.mkdirSync(originalDir,{recursive:true});
+          const originalFile=path.join(originalDir,originalHash+ext);
+          if(!fs.existsSync(originalFile))fs.copyFileSync(item.file,originalFile);
+          meta.originalFile=path.relative(root,originalFile).split(path.sep).join('/');
+        }
         const r = await clips.addNow(root, { kind: 'meme', files: [{ file: source, name, origin: 'hash:' + hash, meta }] }, media, deps.signal);
         if (!r.added&&!r.errors?.length){report.duplicates++;continue;}
         if (!r.added) throw Error(r.errors?.[0]?.replace(/^[^:]+:\s*/, '') || 'no se pudo guardar');
