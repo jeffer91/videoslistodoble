@@ -261,7 +261,7 @@
   const renderMode = () => {
     let mode=S.renderMode;
     if(!mode)try{mode=localStorage.getItem('records-render-mode')}catch{}
-    return ['auto','fast','quality','safe'].includes(mode)?mode:'auto';
+    return ['auto','fast','nvidia','quality','safe'].includes(mode)?mode:'auto';
   };
   function saveRenderMode(){
     S.renderMode=q('#dl-render-mode')?.value||renderMode();
@@ -288,6 +288,7 @@
     set('last', renderTime(idle));
     set('percent', Math.floor(c.percent) + '%');
     set('engine', c.engine || 'Detectando…');
+    set('diagnostics',(c.diagnostics||[]).join('\n')||'Sin resultados todavía');
     set('workers', c.workers == null ? '—' : String(c.workers));
     set('cached', c.cached == null ? '—' : String(c.cached));
     set('resources', (c.cpuPercent == null ? 'CPU —' : 'CPU '+c.cpuPercent+'%')+' · '+(c.ramPercent == null?'RAM —':'RAM '+c.ramPercent+'%')+' · '+(c.diskFreeBytes == null?'Disco —':(c.diskFreeBytes/1024**3).toFixed(1)+' GB libres'));
@@ -300,14 +301,14 @@
     if (!pr) return '';
     const exporting = pr.kind === 'export' || pr.kind === 'formats';
     return '<div class="dl-progress-float" role="status"><strong>' + esc(pr.message || 'Procesando…') + '</strong><div class="dl-progress"><span style="width:' + Math.max(0, Math.min(100, Number(pr.percent) || 0)) + '%"></span></div>' +
-      (exporting ? '<div class="dl-render-metrics" data-state="normal"><div class="dl-render-metric-head"><span>Progreso general</span><b data-clock="percent">0%</b></div><div class="dl-render-grid"><div><small>Tiempo transcurrido</small><b data-clock="elapsed">00:00:00</b></div><div><small>Tiempo restante estimado</small><b data-clock="remaining">Calculando…</b></div><div><small>Tiempo total estimado</small><b data-clock="total">—</b></div><div><small>Velocidad de renderizado</small><b data-clock="speed">—</b></div></div><div class="dl-render-engine"><span>Motor: <b data-clock="engine">Detectando…</b></span><span>Procesos: <b data-clock="workers">—</b> · Reutilizados: <b data-clock="cached">—</b></span><small data-clock="resources">CPU — · RAM — · Disco —</small></div><div class="dl-render-state"><span data-clock="state">Procesando</span><small>Último avance: <span data-clock="last">00:00:00</span></small></div></div>' + btn('export-cancel', 'Cancelar renderizado', 'danger') : '') + '</div>';
+      (exporting ? '<div class="dl-render-metrics" data-state="normal"><div class="dl-render-metric-head"><span>Progreso general</span><b data-clock="percent">0%</b></div><div class="dl-render-grid"><div><small>Tiempo transcurrido</small><b data-clock="elapsed">00:00:00</b></div><div><small>Tiempo restante estimado</small><b data-clock="remaining">Calculando…</b></div><div><small>Tiempo total estimado</small><b data-clock="total">—</b></div><div><small>Velocidad de renderizado</small><b data-clock="speed">—</b></div></div><div class="dl-render-engine"><span>Motor: <b data-clock="engine">Detectando…</b></span><span>Procesos: <b data-clock="workers">—</b> · Reutilizados: <b data-clock="cached">—</b></span><small data-clock="resources">CPU — · RAM — · Disco —</small><details><summary>Diagnóstico del motor</summary><pre data-clock="diagnostics" style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:120px;overflow:auto">Sin resultados todavía</pre></details></div><div class="dl-render-state"><span data-clock="state">Procesando</span><small>Último avance: <span data-clock="last">00:00:00</span></small></div></div>' + btn('export-cancel', 'Cancelar renderizado', 'danger') : '') + '</div>';
   }
   function renderResultHtml() {
     const row = S.renderHistory.find(r => r.status !== 'running' && !r.dismissed);
     if (!row) return '';
     const label = renderLabels[row.status] || 'Resultado de renderizado';
     return '<div class="dl-render-result" data-result="' + esc(row.status) + '" role="alert"><div class="dl-row between"><h3>' + esc(label) + '</h3>' + btn('render-dismiss','Cerrar aviso','secondary','data-job="' + esc(row.id) + '"') + '</div><strong>' + esc(row.title) + ' · ' + esc(row.format) + '</strong><p>Tiempo empleado: ' + renderTime(row.elapsedSeconds) + ' · ' + esc(new Date(row.endedAt || row.updatedAt).toLocaleString('es-EC')) + '</p>' +
-      (row.error ? '<p class="dl-render-error">' + esc(row.error) + '</p>' : '') +
+      (row.error ? '<p class="dl-render-error">' + esc(row.error) + '</p>' : '') + (row.diagnostics?.length ? '<details><summary>Diagnóstico del motor</summary><pre class="dl-render-error">' + esc(row.diagnostics.join('\n')) + '</pre></details>' : '') +
       (row.status === 'completed' ? (row.files || []).map(f => '<div class="dl-row wrap"><small>' + esc(f.format) + ' · ' + (f.width || '') + ' × ' + (f.height || '') + '</small>' + btn('render-play','Reproducir','secondary','data-file="' + esc(f.file) + '"') + btn('export-show','Abrir carpeta','secondary','data-file="' + esc(f.file) + '"') + '</div>').join('') : '<p class="dl-note">Las tomas originales se conservan. Puedes volver a exportar.</p>') + '</div>';
   }
   function renderHistoryHtml() {
@@ -652,7 +653,7 @@
       '<p class="dl-note dl-specline">MP4 1920 × 1080 · 30 fps · H.264 + AAC · música, efectos y subtítulos ' + (p.settings.subtitles.burn ? 'integrados' : 'en .srt') + '</p>' +
       (missing.length ? '<p class="dl-warn">Sin grabar: ' + missing.map(s => esc(fullName(s))).join(', ') + '. Se exportarán solo las secciones grabadas.</p>' : '') +
       renderResultHtml() + introEndingHtml() +
-      '<label class="dl-field">Motor de renderizado<select id="dl-render-mode" ' + (S.exportBusy?'disabled':'') + '>' + [['auto','Automático (recomendado)'],['fast','Máxima velocidad'],['quality','Calidad CPU'],['safe','Modo seguro']].map(([k,v])=>'<option value="'+k+'" '+(renderMode()===k?'selected':'')+'>'+v+'</option>').join('')+'</select></label><p class="dl-note">Full HD · 30 fps · reutilización automática de tramos válidos. El motor prueba los codificadores compatibles.</p>' +
+      '<label class="dl-field">Motor de renderizado<select id="dl-render-mode" ' + (S.exportBusy?'disabled':'') + '>' + [['auto','Automático (recomendado)'],['fast','Máxima velocidad'],['nvidia','NVIDIA NVENC (preferir GPU)'],['quality','Calidad CPU'],['safe','Modo seguro']].map(([k,v])=>'<option value="'+k+'" '+(renderMode()===k?'selected':'')+'>'+v+'</option>').join('')+'</select></label><p class="dl-note">Full HD · 30 fps · reutilización automática de tramos válidos. El motor prueba los codificadores compatibles.</p>' +
       '<div class="dl-row wrap">' + btn('export', 'Vista previa rápida (960 × 540)', 'secondary', 'data-quality="draft" ' + (S.exportBusy ? 'disabled' : '')) + btn('export', 'Exportar MP4 final', '', 'data-quality="final" ' + (S.exportBusy ? 'disabled' : '')) + '</div>' +
       renderHistoryHtml() +
       formatsHtml() +
@@ -1774,7 +1775,7 @@
     if (S.exportBusy && !rendering) return;
     if (rendering && S.renderClock) {
       const c = S.renderClock;
-      S.renderClock = { ...c, received: Date.now(), elapsedSeconds: detail.elapsedSeconds ?? (Date.now() - c.started) / 1000, lastAdvanceSeconds: detail.lastAdvanceSeconds ?? 0, etaSeconds: detail.etaSeconds ?? null, speed: detail.speed ?? null, percent: detail.percent || 0, retrying: Boolean(detail.retrying), engine:detail.engine||c.engine,workers:detail.workers??c.workers,cached:detail.cached??c.cached,cpuPercent:detail.cpuPercent??c.cpuPercent,ramPercent:detail.ramPercent??c.ramPercent,diskFreeBytes:detail.diskFreeBytes??c.diskFreeBytes };
+      S.renderClock = { ...c, received: Date.now(), elapsedSeconds: detail.elapsedSeconds ?? (Date.now() - c.started) / 1000, lastAdvanceSeconds: detail.lastAdvanceSeconds ?? 0, etaSeconds: detail.etaSeconds ?? null, speed: detail.speed ?? null, percent: detail.percent || 0, retrying: Boolean(detail.retrying), engine:detail.engine||c.engine,workers:detail.workers??c.workers,cached:detail.cached??c.cached,cpuPercent:detail.cpuPercent??c.cpuPercent,ramPercent:detail.ramPercent??c.ramPercent,diskFreeBytes:detail.diskFreeBytes??c.diskFreeBytes,diagnostics:detail.diagnostics??c.diagnostics };
     }
     S.progress = { kind: detail.kind, percent: detail.percent || 0, message: detail.message };
     const float = view().querySelector('.dl-progress-float');

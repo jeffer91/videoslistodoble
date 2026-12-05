@@ -40,24 +40,32 @@ function dismiss(root, id, jobId, activeId) {
 // Se suaviza con el ritmo reciente; no se calcula mientras faltan muestras.
 function createMetrics(now = Date.now) {
   const start = now();
-  let last = start, pct = 0, key = '', stage = '', samples = [{ at: start, pct: 0 }], frames = [], speed = null, eta = null;
+  let last = start, pct = 0, key = '', stage = '', samples = [{ at: start, pct: 0 }], frames = [], speed = null, eta = null, sectionStart=null, sectionPct=0, sectionKeys=new Set(), modeled=false;
   return {
     update(detail) {
       const t = now();
-      const next = Math.max(pct, Math.min(99.9, Number(detail.workPercent ?? detail.percent) || 0));
       const identity = String(detail.progressKey || detail.message || '');
       // Tras un fallo de GPU comienza otro montaje; no extrapolar el ritmo anterior.
-      if (detail.stage==='prepare' && detail.retrying) { pct=0; samples=[{at:t,pct:0}]; frames=[]; speed=null; eta=null; }
+      if (detail.stage==='prepare' && detail.retrying) { pct=0; samples=[{at:t,pct:0}]; frames=[]; speed=null; eta=null;sectionStart=null;sectionPct=0;sectionKeys.clear(); }
+      const next = Math.max(pct, Math.min(99.9, Number(detail.workPercent ?? detail.percent) || 0));
+      if (Number.isFinite(detail.totalFrames) && detail.stage==='video') modeled=true;
+      if (detail.sampleKind==='section' && !detail.cacheHit) {
+        if(sectionStart===null){sectionStart=t;sectionPct=pct;samples=[{at:t,pct}];eta=null;}
+        sectionKeys.add(identity);
+      }
       if (next > pct + 0.00001 || identity !== key || detail.stage !== stage) last = t;
       if (next > pct + 0.00001) {
         pct = next;
         samples.push({ at: t, pct });
         while (samples.length > 2 && samples[1].at < t - 90000) samples.shift();
         const first = samples[0], span = (t - first.at) / 1000, delta = pct - first.pct;
-        if (t - start >= 15000 && pct >= 2 && span >= 5 && delta >= 0.2) {
-          const estimate = (100 - pct) * (0.65 * span / delta + 0.35 * (t - start) / 1000 / pct);
-          eta = eta === null ? estimate : 0.65 * eta + 0.35 * estimate;
+        const stable = modeled ? sectionStart!==null && t-sectionStart>=60000 && sectionKeys.size>=3 && pct-sectionPct>=3 : t-start>=15000 && pct>=2;
+        if (stable && span>=5 && delta>=0.2) {
+          const overall=modeled?(t-sectionStart)/1000/Math.max(.1,pct-sectionPct):(t-start)/1000/pct;
+          const estimate = (100 - pct) * (0.65 * span / delta + 0.35 * overall);
+          eta = eta === null ? estimate : 0.8 * eta + 0.2 * estimate;
         }
+        if(modeled&&detail.stage==='video'&&!stable)eta=null;
       }
       if (detail.cacheHit) { frames = []; speed = null; }
       else if (Number.isFinite(detail.renderedFrames)) {
@@ -100,7 +108,7 @@ function begin(root, id, { title, format, emit = () => {}, now = Date.now }) {
     update(detail) {
       if (closed) return;
       const data = metrics.update(detail);
-      row = { ...row, ...data, stage: detail.stage || row.stage, message: detail.message || row.message };
+      row = { ...row, ...data, stage: detail.stage || row.stage, message: detail.message || row.message, engine: detail.engine || row.engine, diagnostics:detail.diagnostics || row.diagnostics };
       checkpoint();
       emit({ ...detail, ...data, jobId: row.id });
     },

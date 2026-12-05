@@ -34,3 +34,5 @@ test('historial: éxito, error, cancelación, recuperación tras cierre y cierre
     assert.equal(direct.read(root,id).title,'Prueba');
   } finally { fs.rmSync(root,{recursive:true,force:true}); }
 });
+
+test('no extrapola la introducción ni un único tramo a todo el video',()=>{let t=0;const m=history.createMetrics(()=>t);t=20000;m.update({stage:'video',totalFrames:6000,workPercent:8});assert.equal(m.snapshot().etaSeconds,null);t=40000;m.update({stage:'video',totalFrames:6000,workPercent:10,sampleKind:'section',progressKey:'1'});t=70000;m.update({stage:'video',totalFrames:6000,workPercent:13,sampleKind:'section',progressKey:'2'});assert.equal(m.snapshot().etaSeconds,null);t=110000;m.update({stage:'video',totalFrames:6000,workPercent:20,sampleKind:'section',progressKey:'3'});assert.ok(m.snapshot().etaSeconds>0);});

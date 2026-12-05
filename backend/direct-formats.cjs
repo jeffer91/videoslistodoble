@@ -375,7 +375,7 @@ async function exportFormats(root,id,options={},media=require('./media.cjs')){
   const signal=options.signal||new AbortController().signal,send=options.send||(()=>{});
   const engine=await engineLib.select(media,options.quality||'final',options.mode,signal,send);
   try{return await exportFormatsOnce(root,id,{...options,signal,send,engine},media);}
-  catch(error){if(signal.aborted||error.code!=='RENDER_HARDWARE_FAILED')throw error;send({stage:'prepare',percent:0,message:'La GPU falló; reiniciando con CPU compatible',retrying:true});return exportFormatsOnce(root,id,{...options,signal,send,engine:engineLib.profile('safe')},media);}
+  catch(error){if(signal.aborted||error.code!=='RENDER_HARDWARE_FAILED')throw error;const diagnostics=[...(engine.diagnostics||[]),'Fallo durante la exportación: '+String(error.message).slice(-350),'Se reinicia con CPU.'];send({stage:'prepare',percent:0,message:'La GPU falló; reiniciando con CPU compatible',retrying:true,diagnostics});return exportFormatsOnce(root,id,{...options,signal,send,engine:{...engineLib.profile('safe'),diagnostics}},media);}
   finally{try{engineLib.prune(root,engineLib.cacheLimit(),true)}catch{}}
 }
 async function exportFormatsOnce(root, id, { formats = ['tiktok', 'facebook'], quality = 'final', signal = new AbortController().signal, send = () => {}, engine } = {}, media = require('./media.cjs')) {

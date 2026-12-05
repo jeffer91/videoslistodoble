@@ -3,7 +3,7 @@ const fs = require('node:fs'), path = require('node:path'), os = require('node:o
 const {createHash,randomUUID} = require('node:crypto');
 const VERSION = 1;
 const GiB = 1024 ** 3;
-const modes = ['auto','fast','quality','safe'];
+const modes = ['auto','fast','nvidia','quality','safe'];
 const codecs = {
   libx264: q => ['-c:v','libx264','-preset',q === 'draft' ? 'ultrafast' : 'veryfast','-crf',q === 'draft' ? '30' : '20'],
   h264_nvenc: q => ['-c:v','h264_nvenc','-preset','p4','-rc','vbr','-cq',q === 'draft' ? '30' : '20','-b:v','0'],
@@ -16,7 +16,7 @@ const count = () => os.availableParallelism?.() || os.cpus().length || 2;
 function profile(mode='auto',codec='libx264', cores=count(),free=os.freemem()) {
   if (!modes.includes(mode)) mode='auto';
   const safe=mode==='safe', testMode=testing();
-  const workers = !safe && !testMode && free>=6*GiB && cores>=(codec==='libx264'?12:8) ? 2 : 1;
+  const workers = !safe && !testMode && free>=6*GiB && cores>=(codec==='libx264'?8:6) ? 2 : 1;
   return {mode,codec,name:names[codec],workers,filterThreads:safe?1:testMode?2:Math.max(2,Math.min(4,Math.floor(cores/workers/2))),encodeThreads:safe?2:testMode?4:Math.max(2,Math.min(6,Math.floor(cores/workers/2))),hits:0,misses:0,benchmarks:[]};
 }
 const choices=new Map();
@@ -25,13 +25,21 @@ async function select(media,quality,mode='auto',signal,notify=()=>{}) {
   const cpu=profile(mode);
   if (mode==='safe'||testing()||process.platform!=='win32') return cpu;
   const key=media.toolPath('ffmpeg')+'|'+quality+'|'+mode;
-  if(choices.has(key))return {...choices.get(key),hits:0,misses:0};
+  if(choices.has(key)) {
+    const saved=choices.get(key);
+    notify({stage:'prepare',percent:0,message:'Motor: '+saved.name,engine:saved.name,workers:saved.workers,diagnostics:saved.diagnostics});
+    return {...saved,hits:0,misses:0};
+  }
   const candidates=[cpu,{...cpu,workers:1,filterThreads:2,encodeThreads:4}];
-  if(mode!=='quality'&&quality==='final') {
+  const diagnostics=[];
+  if(mode!=='quality'&&(quality==='final'||mode==='nvidia')) {
     let encoders='';
     try { encoders=(await media.command(media.toolPath('ffmpeg'),['-hide_banner','-encoders'],signal,null,undefined,{hardMs:15000})).stdout; }
-    catch(e){if(signal?.aborted)throw e;}
-    for(const codec of ['h264_nvenc','h264_qsv','h264_amf'])if(encoders.includes(codec))candidates.push(profile(mode,codec));
+    catch(e){if(signal?.aborted)throw e;diagnostics.push('No se pudo consultar FFmpeg: '+String(e.message).slice(-240));}
+    for(const codec of (mode==='nvidia'?['h264_nvenc']:['h264_nvenc','h264_qsv','h264_amf'])) {
+      if(encoders.includes(codec))candidates.push(profile(mode,codec));
+      else diagnostics.push(names[codec]+': codificador no incluido en FFmpeg');
+    }
   }
   const measured=[];
   for(const p of candidates) {
@@ -40,15 +48,22 @@ async function select(media,quality,mode='auto',signal,notify=()=>{}) {
     const t=Date.now();
     try {
       await media.command(media.toolPath('ffmpeg'),['-hide_banner','-loglevel','error','-f','lavfi','-i','testsrc2=s=1920x1080:r=30','-f','lavfi','-i','color=black:s=640x640:r=30','-filter_complex_threads',String(p.filterThreads),'-filter_complex','[0:v][1:v]overlay=100:100,format=yuv420p[v]','-map','[v]','-frames:v','45','-an',...codecs[p.codec](quality),'-threads',String(p.encodeThreads),'-f','null','-'],signal,null,undefined,{hardMs:20000});
-      measured.push({...p,ms:Math.max(1,Date.now()-t)});
-    }catch(e){if(signal?.aborted)throw e;}
+      const ms=Math.max(1,Date.now()-t);
+      measured.push({...p,ms});
+      diagnostics.push(p.name+' · '+p.filterThreads+' hilos: '+ms+' ms (45 fotogramas)');
+    }catch(e){if(signal?.aborted)throw e;diagnostics.push(p.name+': '+String(e.message).replace(/\s+/g,' ').slice(-350));}
   }
   measured.sort((a,b)=>a.ms-b.ms);
   const bestCpu=measured.find(x=>x.codec==='libx264')||cpu;
   let selected=measured[0]||cpu;
-  if(mode!=='fast' && selected.codec!=='libx264' && bestCpu.ms && selected.ms>bestCpu.ms*.9)selected=bestCpu;
-  selected={...selected,benchmarks:measured.map(x=>({name:x.name,ms:x.ms,filterThreads:x.filterThreads,encodeThreads:x.encodeThreads}))};
+  if(mode==='nvidia') {
+    selected=measured.find(x=>x.codec==='h264_nvenc')||bestCpu;
+    if(selected.codec!=='h264_nvenc')diagnostics.push('NVIDIA no pudo iniciar; se utiliza CPU.');
+  } else if(mode!=='fast' && selected.codec!=='libx264' && bestCpu.ms && selected.ms>bestCpu.ms*.9)selected=bestCpu;
+  diagnostics.push('Seleccionado: '+selected.name+' · '+selected.workers+' procesos');
+  selected={...selected,diagnostics,benchmarks:measured.map(x=>({name:x.name,ms:x.ms,filterThreads:x.filterThreads,encodeThreads:x.encodeThreads}))};
   choices.set(key,selected);
+  notify({stage:'prepare',percent:0,message:'Motor: '+selected.name,engine:selected.name,workers:selected.workers,diagnostics});
   return {...selected,hits:0,misses:0};
 }
 function cacheDir(root){return path.join(root,'Recursos','Directos','Tramos-render-v'+VERSION);}
@@ -106,7 +121,7 @@ function encoderArgs(args,p,quality,safe=false){
   return result;
 }
 function monitor(root,p){
-  return {engine:p.name,workers:p.workers,cached:p.hits,rendered:p.misses,ramPercent:Math.round(100*(1-os.freemem()/os.totalmem())),diskFreeBytes:freeDisk(root),logicalCores:count()};
+  return {engine:p.name,workers:p.workers,cached:p.hits,rendered:p.misses,diagnostics:p.diagnostics,ramPercent:Math.round(100*(1-os.freemem()/os.totalmem())),diskFreeBytes:freeDisk(root),logicalCores:count()};
 }
 function cpuSample(){
   const c=os.cpus().reduce((a,x)=>{for(const [k,v] of Object.entries(x.times)){a.total+=v;if(k==='idle')a.idle+=v}return a},{total:0,idle:0});return c;

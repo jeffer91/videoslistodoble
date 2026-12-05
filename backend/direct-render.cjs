@@ -556,8 +556,9 @@ async function exportProject(root, id, options = {}, media = require('./media.cj
   try { return await exportProjectOnce(root,id,{...options,signal,send,engine},media); }
   catch(error) {
     if(signal.aborted || error.code !== 'RENDER_HARDWARE_FAILED')throw error;
-    send({stage:'prepare',percent:0,message:'La GPU falló; reiniciando con CPU compatible',retrying:true});
-    return exportProjectOnce(root,id,{...options,signal,send,engine:engineLib.profile('safe')},media);
+    const diagnostics=[...(engine.diagnostics||[]),'Fallo durante la exportación: '+String(error.message).slice(-350),'Se reinicia el montaje con CPU para mantener un único codificador.'];
+    send({stage:'prepare',percent:0,message:'La GPU falló; reiniciando con CPU compatible',retrying:true,diagnostics});
+    return exportProjectOnce(root,id,{...options,signal,send,engine:{...engineLib.profile('safe'),diagnostics}},media);
   } finally { try { engineLib.prune(root,engineLib.cacheLimit(),true); }catch{} }
 }
 async function exportProjectOnce(root, id, { quality = 'final', signal = new AbortController().signal, send = () => {}, animation = null, preview = false, only = null, engine } = {}, media = require('./media.cjs')) {
@@ -670,7 +671,7 @@ async function exportProjectOnce(root, id, { quality = 'final', signal = new Abo
         const report=(frame,cached=false,retrying=false)=>{
           wasCached ||= cached;
           current.set(index,frame);
-          step(label+' · '+frame+'/'+part.frames+' fotogramas'+(cached?' · reutilizado':retrying?' · modo seguro':''),[...current.values()].reduce((n,x)=>n+x,0),{progressKey:section.id+':'+index,monitored:true,cacheHit:wasCached,retrying,workers});
+          step(label+' · '+frame+'/'+part.frames+' fotogramas'+(cached?' · reutilizado':retrying?' · modo seguro':''),[...current.values()].reduce((n,x)=>n+x,0),{progressKey:section.id+':'+index,monitored:true,cacheHit:wasCached,retrying,workers,sampleKind:'section'});
         };
         report(0);
         const child={...ctx,temp:localTemp,counter:0,segmentProgress:(frame,total,cached)=>report(frame,cached),segmentRetry:()=>report(0,false,true)};
