@@ -267,11 +267,14 @@ test('sugerencias de Extras, tono del narrador, mejora de voz y foto de la panta
     assert.ok(fun.some(x => x.kind === 'meme' && x.clipId === 'c1'), 'Meme triste en la derrota');
     assert.ok(fun.some(x => x.kind === 'texto' && x.text === '¡GOLAZO!'), 'Reacción de gol');
     for (let i = 1; i < fun.length; i++) assert.ok(fun[i].start > fun[i - 1].start);
-    // Narrador: el tono cambia la voz (y su caché); por defecto grave.
-    assert.equal(project.settings.transitions.tone, 'grave');
+    // Narrador cinematográfico: profundidad moderada, velocidad compensada y reverberación.
+    assert.equal(project.settings.transitions.tone, 'trailer');
     assert.notEqual(narrator.hashOf('Sección 1', 'grave'), narrator.hashOf('Sección 1', 'documental'));
-    assert.equal(narrator.toneOf(project), 'grave');
-    assert.ok(/asetrate=48000\*0\.8[0-9]/.test(narrator.TONE_FILTER.grave));
+    assert.equal(narrator.toneOf(project), 'trailer');
+    assert.ok(/asetrate=48000\*0\.94,aresample=48000,atempo=1\.063830/.test(narrator.TONE_FILTER.grave));
+    assert.ok(/asetrate=48000\*0\.92,aresample=48000,atempo=1\.086957/.test(narrator.TONE_FILTER.trailer));
+    assert.ok(narrator.TONE_FILTER.trailer.includes('aecho='));
+    assert.notEqual(narrator.TONE_FILTER.trailer,narrator.TONE_FILTER.documental);
     // Pantalla final: la foto más grande usada (no las tarjetas).
     const big = await directStore.saveImage(root, p.id, await jpeg(2400, 1600, '#123456'), { name: 'grande', source: { provider: 'bing', license: 'x' } });
     const small = await directStore.saveImage(root, p.id, await jpeg(1000, 800, '#654321'), { name: 'chica', source: { provider: 'bing', license: 'x' } });
