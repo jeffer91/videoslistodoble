@@ -285,9 +285,9 @@
     const lib = R.clips || [];
     const chosen = project().settings.clips || {};
     const select = role => '<select id="rv-clip-' + role + '"><option value="">Sin ' + (role === 'intro' ? 'intro' : 'ending') + '</option>' +
-      lib.filter(x => x.kind === role).map(x => '<option value="' + x.id + '"' + (chosen[role]?.id === x.id ? ' selected' : '') + '>' + esc(x.name) + ' · ' + clock(x.duration) + '</option>').join('') + '</select>';
+      lib.filter(x => x.kind === role && (!x.disabled||chosen[role]?.id===x.id)).map(x => '<option value="' + x.id + '"' + (chosen[role]?.id === x.id ? ' selected' : '') + '>' + esc(x.name) + ' · ' + clock(x.duration) + '</option>').join('') + '</select>';
     return '<div class="rv-clipsbox"><strong>🎬 Intro y ending</strong><label>Intro del canal' + select('intro') + '</label><label>Ending del canal' + select('ending') + '</label>' +
-      btn('rv-library', R.library ? '✕ Cerrar biblioteca' : '📚 Biblioteca de clips', 'secondary', 'title="Tus intros, endings y memes de video: se guardan una vez y los eliges en cualquier video"') + '</div>';
+      btn('rv-global-library', 'Biblioteca general', 'secondary') + '</div>';
   }
   function libraryHtml() {
     const lib = R.clips || [];
@@ -396,20 +396,24 @@
     const hasLib = (R.clips || []).some(x => x.kind === 'meme' && x.emotions?.length);
     // ✨ Sugerencias: la app propone, tú aceptas o descartas (no salen en el video hasta aceptarlas).
     const suggestBar = '<div class="rv-msug">' + btn('rv-msug-part', '✨ Sugerir memes aquí', hasLib ? '' : 'secondary', (hasLib && !R.busy ? '' : 'disabled ') + 'title="' + (hasLib ? 'Busca en tu biblioteca memes con la emoción de cada frase de esta parte' : 'Importa primero un pack de memes') + '"') +
-      btn('rv-msug-all', 'En todo el video', 'secondary', hasLib && !R.busy ? '' : 'disabled') + (pending.length > 1 ? btn('rv-msug-okall', '✓ Aceptar las ' + pending.length, 'secondary') : '') + '</div>';
+      btn('rv-msug-all', 'En todo el video', 'secondary', hasLib && !R.busy ? '' : 'disabled')  + '</div>';
     const clipOf = id => (R.clips || []).find(x => x.id === id);
     return extrasTop(c) + '<h4 class="rv-sub-h">💥 Reacciones y memes</h4><p class="dl-note">«＋ Reacción aquí» la pone donde está el video.</p>' + suggestBar + list(fun.map(r => {
       if (r.source === 'sugerido') {
         const clip = clipOf(r.clipId);
         const ref = data(c, 'data-reaction="' + esc(r.id) + '"');
-        return '<li class="rv-item rv-sug"><button class="rv-time" data-dl="rv-seek-live" data-t="' + r.start.toFixed(2) + '">' + clock(r.start) + '</button><span class="rv-thumb">' +
-          (clip?.thumb ? '<img src="' + clipThumb(clip) + '" alt="">' : '✨') + '</span><span class="rv-text">' + esc(clip?.name || 'Meme sugerido') + '<small>✨ Sugerido · ' + esc(r.trigger || '') + '</small></span>' +
-          '<span class="rv-actions">' + btn('rv-msug-ok', '✓', '', ref + ' title="Aceptar: sale en el video"') + btn('rv-msug-no', '✕', 'secondary', ref + ' title="Descartar: no se vuelve a proponer aquí"') + '</span></li>';
+        const options=r.alternatives?.length?r.alternatives:[{sectionId:c.id,start:r.start,length:r.length,reason:r.trigger,layout:r.layout||'full'}];
+        return '<li class="rv-item rv-sug" style="display:block"><strong>'+esc(clip?.name||'Meme sugerido')+'</strong>'+(clip?'<div>'+(clip.still?'<img style="max-width:220px" src="'+clipFile(clip)+'">':'<video controls preload="none" style="width:220px;max-width:100%" src="'+clipFile(clip)+'"></video>')+'</div>':'')+
+          '<p class="dl-note">Elige una de las '+options.length+' ubicaciones válidas. Nada se inserta sin aceptar.</p>'+
+          options.map((o,i)=>{const dest=p.sections.find(s=>s.id===o.sectionId);const src=dest?.take?.master||dest?.take?.original;return '<label style="display:block;margin:8px 0"><input type="radio" name="meme-'+esc(r.id)+'" value="'+i+'" '+(i===0?'checked':'')+'> '+clock(o.start)+' · '+esc(dest?.title||'Parte')+(dest?.part?' · '+esc(dest.part.label):'')+'<small style="display:block">'+esc(o.quote||'')+' · '+esc(o.reason||'')+'</small></label>'+(src?'<details><summary>Ver contexto de la toma</summary><video controls preload="none" style="width:240px;max-width:100%" src="'+esc(D().fileUrl(src))+'#t='+Math.max(0,o.start-3).toFixed(2)+','+(o.start+o.length+3).toFixed(2)+'"></video></details>':'');}).join('')+
+          '<label>Formato <select id="meme-layout-'+esc(r.id)+'"><option value="full" '+(r.layout!=='split'?'selected':'')+'>Pantalla completa</option><option value="split" '+(r.layout==='split'?'selected':'')+'>Pantalla dividida</option></select></label><label><input id="meme-audio-'+esc(r.id)+'" type="checkbox" '+(r.memeAudio?'checked':'')+'> Audio original del meme</label>'+
+          '<div class="rv-actions">'+btn('rv-msug-ok','Aceptar ubicación','',ref)+btn('rv-msug-no','Descartar meme','secondary',ref)+'</div></li>';
+
       }
       const meme = r.kind === 'meme' ? (p.memes || []).find(m => m.id === r.memeId) : null;
       return '<li class="rv-item"><button class="rv-time" data-dl="rv-seek-live" data-t="' + r.start.toFixed(2) + '">' + clock(r.start) + '</button><span class="rv-thumb rv-emoji">' + (meme ? '🖼' : '💥') + '</span>' +
         '<span class="rv-text">' + (r.kind === 'texto' ? '<input class="rv-fun-text" data-section="' + esc(c.id) + '" data-reaction="' + esc(r.id) + '" value="' + esc(r.text) + '" maxlength="24">' : esc(meme?.name || 'Meme')) +
-        '<small>' + (r.sound && r.sound !== 'ninguno' ? '🔊 ' + esc(SOUND_NAMES[r.sound] || r.sound) : 'Sin sonido') + '</small></span><span class="rv-actions">' + btn('rv-fun-sound', '🔊', 'secondary', data(c, 'data-reaction="' + esc(r.id) + '"')) + btn('rv-fun-del', '✗', 'secondary', data(c, 'data-reaction="' + esc(r.id) + '"')) + '</span></li>';
+        '<small>' + (r.sound && r.sound !== 'ninguno' ? '🔊 ' + esc(SOUND_NAMES[r.sound] || r.sound) : 'Sin sonido') + '</small>'+(meme?'<select class="rv-meme-layout" data-section="'+esc(c.id)+'" data-reaction="'+esc(r.id)+'"><option value="full" '+(r.layout!=='split'?'selected':'')+'>Pantalla completa</option><option value="split" '+(r.layout==='split'?'selected':'')+'>Pantalla dividida</option></select><label><input type="checkbox" class="rv-meme-audio" data-section="'+esc(c.id)+'" data-reaction="'+esc(r.id)+'" '+(r.memeAudio!==false?'checked':'')+'> Audio original</label>':'')+'</span><span class="rv-actions">' + btn('rv-fun-sound', '🔊', 'secondary', data(c, 'data-reaction="' + esc(r.id) + '"')) + btn('rv-fun-del', '✗', 'secondary', data(c, 'data-reaction="' + esc(r.id) + '"')) + '</span></li>';
     }), 'Nada todavía.') + '<div class="rv-choice">' + btn('rv-fun-add', '＋ Reacción aquí', 'secondary') + '</div>' + memesHtml();
   }
 
@@ -464,24 +468,21 @@
 
   /** Memes para poner donde está el video: los de tu biblioteca (y los que ya tiene el proyecto). */
   function memesHtml() {
-    const all = (R.clips || []).filter(x => x.kind === 'meme');
+    const all = (R.clips || []).filter(x => x.kind === 'meme'&&!x.disabled);
     // Filtro por emoción (las que dejó el análisis del pack).
     const counts = {};
     for (const x of all) for (const e of x.emotions || []) counts[e] = (counts[e] || 0) + 1;
     const lib = R.memeFilter ? all.filter(x => (x.emotions || []).includes(R.memeFilter)) : all;
     const chips = Object.keys(counts).length ? '<div class="rv-mchips">' + btn('rv-mfilter', 'Todos · ' + all.length, R.memeFilter ? 'secondary' : '', 'data-emo=""') +
       Object.entries(counts).sort((a, b) => b[1] - a[1]).map(([e, c]) => btn('rv-mfilter', e + ' · ' + c, R.memeFilter === e ? '' : 'secondary', 'data-emo="' + esc(e) + '"')).join('') + '</div>' : '';
-    const packBox = '<div class="rv-mpack"><div><strong>📦 Pack de memes</strong><small>ZIP, carpeta o videos: se renombran, se clasifican por emoción y se detecta el fondo verde.</small></div>' +
-      (R.packing ? '<span id="rv-mpack-status" role="status">' + esc(R.packing) + '</span>' + btn('rv-mpack-stop', 'Detener', 'secondary')
-        : '<span class="rv-mpack-btns">' + btn('rv-mpack', '📦 Importar pack', '', R.busy ? 'disabled' : '') +
-          btn('rv-msplit', '✂ Cortar video de memes', 'secondary', (R.busy ? 'disabled ' : '') + 'title="Un video con muchos memes seguidos: se cortan en clips sueltos y los revisas antes de guardarlos"') + '</span>') + '</div>';
+    const packBox='<div class="rv-choice">'+btn('rv-global-library','Administrar e importar en Biblioteca general','secondary')+'</div>';
     // Los memes del proyecto que no salieron de la biblioteca (por ejemplo, de «Carpeta de memes»).
     const own = (project().memes || []).filter(m => !lib.some(x => String(m.origin || '').includes(x.id)));
     const card = (thumb, name, attrs) => '<button class="rv-meme" ' + attrs + ' title="Ponerlo donde está el video">' + (thumb ? '<img src="' + thumb + '" alt="">' : '<span>🎞</span>') + '<small>' + esc(name) + '</small><b>＋ Aquí</b></button>';
     return '<h4 class="rv-sub-h">😂 Memes</h4>' + packBox + chips +
       ((lib.length || own.length) ? '<div class="rv-memes">' + lib.map(x => card(x.thumb ? clipThumb(x) : '', (x.chroma ? '🟩 ' : '') + x.name, 'data-dl="rv-meme-lib" data-clip="' + x.id + '"' + (x.chroma ? ' data-chroma="1"' : ''))).join('') +
         own.map(m => card(m.kind === 'image' ? D().fileUrl(m.file) : '', m.name || 'Meme', 'data-dl="rv-meme-own" data-meme="' + esc(m.id) + '"')).join('') + '</div>' : '<p class="dl-note">Añade memes a tu biblioteca y aparecen aquí en todos tus videos.</p>') +
-      '<div class="rv-choice">' + btn('rv-clip-add', '＋ Añadir memes a la biblioteca', 'secondary', 'data-kind="meme"') + btn('rv-memes', '📁 Carpeta de memes', 'secondary') + '</div>' + splitHtml();
+      '';
   }
 
   /** ✂ Revisión de un video cortado en memes: marcar, ver y ajustar cada tramo antes de guardar. */
@@ -577,6 +578,7 @@
   document.addEventListener('change', e => {
     const t = e.target;
     if (!S || !t?.closest?.('.rv')) return;
+    if(t.classList.contains('rv-meme-layout')||t.classList.contains('rv-meme-audio')){const s=project().sections.find(x=>x.id===t.dataset.section);if(s)return updateSection(s.id,{reactions:s.reactions.map(r=>r.id===t.dataset.reaction?{...r,...(t.classList.contains('rv-meme-layout')?{layout:t.value}:{memeAudio:t.checked})}:r)}).catch(e=>api.toast(e.message,true));}
     if (t.id === 'rv-clip-intro' || t.id === 'rv-clip-ending') {
       const role = t.id === 'rv-clip-intro' ? 'intro' : 'ending';
       return api.call('clips.use', { id: project().id, role, clipId: t.value || null }).then(p => { S.project = p; R.summary = null; refreshClock(0); api.toast(t.value ? (role === 'intro' ? 'Intro' : 'Ending') + ': ' + t.selectedOptions[0].textContent : 'Sin ' + role); });
@@ -697,6 +699,7 @@
       if (to) { R.sec = to.id; R.search = null; R.view = 'editar'; R.drawer = false; }
       return api.render();
     }
+    if(action==='rv-global-library'){window.DirectLong.deactivate();return navigate('global-library');}
     if (action === 'rv-library') { R.drawer = false; R.library = !R.library; R.libPreview = null; R.clips = await api.call('clips.list').catch(() => R.clips); return api.render(); }
     if (action === 'rv-clip-play') { R.libPreview = target.dataset.clip; return api.render(); }
     if (action === 'rv-mpack') {
@@ -768,7 +771,7 @@
     if (action === 'rv-msug-ok' || action === 'rv-msug-no') {
       const sid = target.dataset.section || cur().id;
       target.disabled = true;
-      S.project = await api.call(action === 'rv-msug-ok' ? 'memes.accept' : 'memes.reject', { id: p.id, sectionId: sid, reactionId: target.dataset.reaction });
+      S.project = await api.call(action === 'rv-msug-ok' ? 'memes.accept' : 'memes.reject', { id: p.id, sectionId: sid, reactionId: target.dataset.reaction,option:Number(document.querySelector('input[name="meme-'+target.dataset.reaction+'"]:checked')?.value||0),layout:document.getElementById('meme-layout-'+target.dataset.reaction)?.value,memeAudio:document.getElementById('meme-audio-'+target.dataset.reaction)?.checked===true });
       R.summary = null;
       api.toast(action === 'rv-msug-ok' ? '😂 Meme aceptado' : 'Descartado');
       return api.render();

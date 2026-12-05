@@ -351,18 +351,19 @@ async function renderSegment(ctx, section, segment, index, output, outStart = nu
     const enable = ':enable=\'between(t,' + Math.max(0, a).toFixed(3) + ',' + b.toFixed(3) + ')\'';
     const meme = r.memeId ? project.memes.find(m => m.id === r.memeId) : null;
     const memeFile = meme && directStore.resolveFile(root, project.id, meme.file);
-    if (r.kind === 'meme' && meme?.kind === 'video' && fs.existsSync(memeFile)) {
-      const offset = Math.max(0, -a);
-      const clip = add(['-ss', offset.toFixed(3), '-t', (b - Math.max(0, a) + 0.1).toFixed(3), '-i', memeFile]);
-      // Con fondo verde: se quita el verde y el meme queda recortado, sin marco y algo más grande.
-      const look = meme.chroma && /^0x[0-9a-f]{6}$/i.test(meme.chromaKey || '')
-        ? ',format=rgba,chromakey=' + meme.chromaKey + ':0.16:0.08,scale=680:510:force_original_aspect_ratio=decrease'
-        : ',scale=560:420:force_original_aspect_ratio=decrease,pad=iw+24:ih+24:12:12:white';
-      graph.push('[' + clip + ':v]fps=' + FPS + look + ',setpts=PTS-STARTPTS+' + Math.max(0, a).toFixed(3) + '/TB,format=rgba[fun' + n + ']',
-        '[' + last + '][fun' + n + ']overlay=x=' + memeX + ':y=90:eof_action=pass' + enable + '[funl' + n + ']');
-    } else if (r.kind === 'meme' && meme && fs.existsSync(memeFile)) {
-      const framed = await graphics.memeFrame(root, memeFile, 560, 420);
-      graph.push(still(framed) + ',format=rgba' + fades + '[fun' + n + ']', '[' + last + '][fun' + n + ']overlay=x=' + memeX + ':y=90' + enable + '[funl' + n + ']');
+    if (r.kind==='meme'&&meme&&fs.existsSync(memeFile)) {
+      const split=r.layout==='split',w=split?960:1920,offset=Math.max(0,-a),from=Math.max(0,a),duration=Math.max(1/FPS,b-from);
+      const fit='scale='+w+':1080:force_original_aspect_ratio=decrease,pad='+w+':1080:(ow-iw)/2:(oh-ih)/2:black,setsar=1';
+      if(meme.kind==='video'){
+        const input=add(['-ss',offset.toFixed(3),'-t',(duration+.1).toFixed(3),'-i',memeFile]);
+        graph.push('['+input+':v]fps='+FPS+','+fit+',tpad=stop_mode=clone:stop_duration='+duration.toFixed(3)+',trim=duration='+duration.toFixed(3)+',setpts=PTS-STARTPTS+'+from.toFixed(3)+'/TB[fun'+n+']');
+      }else graph.push(still(memeFile,fit)+'[fun'+n+']');
+      if(split){
+        const take=add(['-ss',start.toFixed(3),'-t',(length+.1).toFixed(3),'-i',master]);
+        graph.push('['+take+':v]fps='+FPS+',scale=960:1080:force_original_aspect_ratio=increase,crop=960:1080,setsar=1,setpts=PTS-STARTPTS[funpres'+n+']',
+          '['+last+'][funpres'+n+']overlay=0:0:eof_action=pass'+enable+'[funleft'+n+']',
+          '[funleft'+n+'][fun'+n+']overlay=960:0:eof_action=pass'+enable+'[funl'+n+']');
+      }else graph.push('['+last+'][fun'+n+']overlay=0:0:eof_action=pass'+enable+'[funl'+n+']');
     } else if (r.kind === 'texto' && r.text) {
       const card = await graphics.reactionCard(root, { text: r.text, seed: r.seed || 0 });
       // Entra cayendo con un pequeño rebote.
@@ -590,6 +591,7 @@ async function exportProjectOnce(root, id, { quality = 'final', signal = new Abo
   if (!pieces.length) throw Error('Graba al menos una sección para exportar');
   directStore.ensureSpace(root, 1.5 * 1024 * 1024 * 1024);
   const recorded = pieces.filter(p => p.kind === 'section');
+  if(!preview){const duplicate=require('./channel-library.cjs').duplicates(project)[0];if(duplicate)throw Error('Meme repetido: '+duplicate.name+'. Revisa Extras y elimina la repetición antes de exportar.');}
   const narration = await narrator.prepare(root,id,{signal,send,sectionIds:only?recorded.map(p=>p.section.id):null},media);
   if(narration.warning){
     send({stage:'prepare',percent:5,message:narration.warning,warning:narration.warning});
@@ -633,6 +635,7 @@ async function exportProjectOnce(root, id, { quality = 'final', signal = new Abo
     ctx.clicks = [];
     ctx.sounds = [];
     let ctaCount = 0, funCount = 0;
+    const usedResources=[];
     for (const piece of fresh) {
       if (piece.kind === 'transition' || piece.kind === 'endscreen' || piece.kind === 'clip') {
         const label = piece.kind === 'transition' ? 'Transición · ' + piece.section.title : piece.kind === 'clip' ? (piece.role === 'intro' ? 'Intro del canal' : 'Ending del canal') : 'Pantalla final';
@@ -664,7 +667,11 @@ async function exportProjectOnce(root, id, { quality = 'final', signal = new Abo
       });
       for (const r of fun) {
         const meme = r.memeId ? project.memes.find(m => m.id === r.memeId) : null;
-        if (r.kind === 'meme' && meme?.kind === 'video' && meme.hasAudio) ctx.sounds.push({ file: directStore.resolveFile(root, id, meme.file), at: sectionStart / FPS + r.outStart, length: r.length, volume: 0.9 });
+        if(r.kind==='meme'&&meme&&fs.existsSync(directStore.resolveFile(root,id,meme.file))){
+          const clipId=meme.libraryId||r.clipId||String(meme.origin||'').match(/(?:[/\\])([a-f0-9]{16})\.[a-z0-9]+\|/i)?.[1];
+          if(clipId)usedResources.push({clipId,sectionId:section.id,start:sectionStart/FPS+r.outStart,layout:r.layout||'full'});
+          if(meme.kind==='video'&&meme.hasAudio&&r.memeAudio!==false)ctx.sounds.push({file:directStore.resolveFile(root,id,meme.file),at:sectionStart / FPS+r.outStart,length:r.length,volume:.45});
+        }
         if (r.sound && r.sound !== 'ninguno') ctx.sounds.push({ name: r.sound, at: sectionStart / FPS + r.outStart + 0.05, volume: 0.75 });
         funCount++;
       }
@@ -786,8 +793,10 @@ async function exportProjectOnce(root, id, { quality = 'final', signal = new Abo
       entry.review = await auto.review(root, directStore.read(root, id), entry, destination, media).catch(error => ({ ok: true, items: [{ level: 'info', text: 'No se pudo completar la revisión: ' + error.message }] }));
     }
     const latest = directStore.read(root, id);
+    entry.resourceUsage=[...usedResources,...fresh.filter(x=>x.kind==='clip'&&x.clip?.id).map(x=>({clipId:x.clip.id,role:x.role}))];
     latest.exports = [...(latest.exports || []), entry].slice(-20);
     directStore.write(root, latest);
+    try{require('./channel-library.cjs').recordExport(root,project,entry,entry.resourceUsage);}catch(error){send({stage:'review',percent:99,warning:'No se pudo registrar el historial de biblioteca: '+error.message,message:'Video exportado; historial pendiente'});}
     send({ stage: 'done', percent: 100, message: 'Exportación terminada' });
     return entry;
   } finally {
