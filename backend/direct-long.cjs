@@ -1380,6 +1380,16 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
       C.event(root,{type:'accepted',clipId:r.clipId,projectId:id,projectTitle:latest.title,sectionId:target.id,start:selected.start,emotion,layout:accepted.layout,quote:selected.quote,context:require('./meme-learning.cjs').context({quote:selected.quote||r.trigger,title:target.title,emotion}),key:id+'|'+reactionId+'|accepted'});
       return directStore.read(root,id);
     },
+    'memes.preview':async ({id,sectionId,reactionId,option=0,layout,memeAudio})=>{
+      if(exportJob||packJob)throw Error('Hay una exportación o análisis en curso');
+      const project=directStore.read(root,id),r=project.sections.find(s=>s.id===sectionId)?.reactions.find(x=>x.id===reactionId&&x.source==='sugerido');
+      if(!r)throw Error('Sugerencia inexistente');
+      const options=r.alternatives?.length?r.alternatives:[{sectionId,start:r.start,length:r.length}];
+      const x=options[Number(option)],clip=clips.find(root,r.clipId),dest=project.sections.find(s=>s.id===x?.sectionId);
+      if(!x||!dest?.take||!clip||clip.disabled)throw Error('La propuesta ya no está disponible');
+      const take=directStore.resolveFile(root,id,dest.take.master||dest.take.original);
+      return require('./meme-preview.cjs').create(root,{take,meme:path.join(root,clip.file),at:x.start,length:x.length,layout:layout==='split'?'split':'full',memeAudio:memeAudio===true},media);
+    },
     'memes.reject': ({id,sectionId,reactionId,option=0,all=false})=>{
       const project=directStore.read(root,id),section=project.sections.find(s=>s.id===sectionId),r=section?.reactions.find(x=>x.id===reactionId&&x.source==='sugerido');
       if(!r)throw Error('Sugerencia inexistente');
@@ -1527,7 +1537,7 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
       const project=directStore.read(root,id);try{require('./channel-library.cjs').recordPublished(root,project,(project.exports||[]).find(e=>e.file===result?.file),result);}catch{}
       return result;
     },
-    'youtube.check': data => youtube.check(data),
+    'youtube.check': async data=>{const result=await youtube.check(data);const project=directStore.read(root,data.id);try{require('./channel-library.cjs').recordPublished(root,project,(project.exports||[]).find(e=>e.file===result?.file),result);}catch{}return result;},
     'youtube.open': ({ url }) => {
       const parsed = new URL(url);
       if (parsed.protocol !== 'https:' || !['www.youtube.com', 'studio.youtube.com', 'console.cloud.google.com', 'commons.wikimedia.org', 'creativecommons.org', 'www.tiktok.com', 'www.facebook.com', 'business.facebook.com'].includes(parsed.hostname)) throw Error('Enlace no permitido');
@@ -1563,6 +1573,7 @@ function serve(root, request, url) {
   if (kind === 'take' && pieces.length === 2) file = directStore.takeFile(root, pieces[0], pieces[1]);
   else if (kind === 'file' && pieces.length >= 3) file = directStore.resolveFile(root, pieces[0], pieces.slice(1).join('/'));
   else if (kind === 'clip' && pieces.length === 1) file = clips.fileFor(root, pieces[0]);
+  else if(kind==='meme-preview'&&pieces.length===1)file=require('./meme-preview.cjs').fileFor(root,pieces[0]);
   else if (kind === 'crest' && pieces.length === 1) file = require('./match.cjs').crestFile(root, pieces[0]);
   else if (kind === 'graphic' && pieces.length === 1 && /^[a-f0-9]{20}\.png$/.test(pieces[0])) file = path.join(graphics.cacheDir(root), pieces[0]);
   else if (kind === 'photo' && pieces.length === 1 && /^[a-f0-9-]{36}\.jpg$/.test(pieces[0])) file = path.join(library.dir(root), pieces[0]);

@@ -407,7 +407,7 @@
           '<p class="dl-note">Elige una de las '+options.length+' ubicaciones válidas. Nada se inserta sin aceptar.</p>'+
           options.map((o,i)=>{const dest=p.sections.find(s=>s.id===o.sectionId);const src=dest?.take?.master||dest?.take?.original;return '<label style="display:block;margin:8px 0"><input type="radio" name="meme-'+esc(r.id)+'" value="'+i+'" '+(i===0?'checked':'')+'> '+clock(o.start)+' · '+esc(dest?.title||'Parte')+(dest?.part?' · '+esc(dest.part.label):'')+'<small style="display:block">'+esc(o.quote||'')+' · '+esc(o.reason||'')+'</small></label>'+(src?'<details><summary>Ver contexto de la toma</summary><video controls preload="none" style="width:240px;max-width:100%" src="'+esc(D().fileUrl(src))+'#t='+Math.max(0,o.start-3).toFixed(2)+','+(o.start+o.length+3).toFixed(2)+'"></video></details>':'');}).join('')+
           '<label>Formato <select id="meme-layout-'+esc(r.id)+'"><option value="full" '+(r.layout!=='split'?'selected':'')+'>Pantalla completa</option><option value="split" '+(r.layout==='split'?'selected':'')+'>Pantalla dividida</option></select></label><label><input id="meme-audio-'+esc(r.id)+'" type="checkbox" '+(r.memeAudio?'checked':'')+'> Audio original del meme</label>'+
-          '<div class="rv-actions">'+btn('rv-msug-ok','Aceptar ubicación','',ref)+btn('rv-msug-no','Descartar esta ubicación','secondary',ref)+btn('rv-msug-none','Ninguna encaja','secondary',ref)+'</div></li>';
+          '<div class="rv-actions">'+btn('rv-msug-preview','Probar montaje','secondary',ref)+btn('rv-msug-ok','Aceptar ubicación','',ref)+btn('rv-msug-no','Descartar esta ubicación','secondary',ref)+btn('rv-msug-none','Ninguna encaja','secondary',ref)+'</div><div id="meme-preview-'+esc(r.id)+'"></div></li>';
 
       }
       const meme = r.kind === 'meme' ? (p.memes || []).find(m => m.id === r.memeId) : null;
@@ -767,6 +767,12 @@
         api.toast(r.count ? '✨ ' + r.count + ' meme' + (r.count > 1 ? 's' : '') + ' sugerido' + (r.count > 1 ? 's' : '') + ': acéptalos o descártalos' : 'No hay frases con una emoción clara para tus memes', !r.count);
       } finally { target.disabled = false; }
       return api.render();
+    }
+    if(action==='rv-msug-preview'){
+      const rid=target.dataset.reaction,box=document.getElementById('meme-preview-'+rid);
+      target.disabled=true;if(box)box.textContent='Preparando vista previa…';
+      try{const url=await api.call('memes.preview',{id:p.id,sectionId:target.dataset.section||cur().id,reactionId:rid,option:Number(document.querySelector('input[name="meme-'+rid+'"]:checked')?.value||0),layout:document.getElementById('meme-layout-'+rid)?.value,memeAudio:document.getElementById('meme-audio-'+rid)?.checked===true});
+      if(box){const v=document.createElement('video');v.controls=true;v.autoplay=true;v.style.width='100%';v.src=url;box.replaceChildren(v);}}catch(e){if(box)box.textContent=e.message;else api.toast(e.message,true);}finally{target.disabled=false;}return;
     }
     if (action === 'rv-msug-ok' || action === 'rv-msug-no' || action==='rv-msug-none') {
       const sid = target.dataset.section || cur().id;
