@@ -44,8 +44,9 @@ function makeZip(entries) {
 test('el prompt da un código por parte, nombres de archivo y narración sin marcas', () => {
   const text = pack.buildPrompt(project);
   for (const code of ['[P01] Introducción', '[P02] SECCIÓN 01 · 1.1 Primer tema', '[P03] SECCIÓN 01 · 1.2 Segundo tema', '[P04] SECCIÓN 02 · La final']) assert.ok(text.includes(code), code);
-  assert.match(text, /60 % deben ser REALES y el 40 % de IA/);
-  assert.match(text, /Nunca una parte entera solo con imágenes de IA/);
+  assert.match(text, /PRIMERO IMÁGENES REALES/);
+  assert.match(text, /Usa IA solo cuando/);
+  assert.match(text, /minimalistas, sencillas, con muy poco texto y muy didácticas/);
   assert.match(text, /NO las generes/);
   assert.ok(!/Commons|licencia/i.test(text), 'Sin licencias ni Creative Commons: eso lo decide el usuario');
   assert.match(text, /CUADRADA 1:1/); assert.match(text, /VERTICAL 9:16/);
