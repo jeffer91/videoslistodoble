@@ -1254,6 +1254,23 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
     'channel.short.suggest':({id})=>require('./short-memes.cjs').suggest(root,id,media),
     'channel.short.decide':data=>require('./short-memes.cjs').decide(root,data,media),
     'channel.short.remove':({id,reactionId})=>require('./short-memes.cjs').remove(root,id,reactionId),
+    'channel.retention':async ()=>{
+      const R=require('./meme-retention.cjs'),C=require('./channel-library.cjs');
+      if(!youtube.status().connected)throw Error('Conecta YouTube con permiso de Analytics en Estadísticas.');
+      const published=C.history(root).filter(x=>x.type==='published'&&x.network==='youtube'&&x.videoId&&!x.role);
+      const report={measured:0,pending:0,missing:0,errors:[],remaining:0};
+      const unique=[...new Map(published.map(x=>[x.videoId,x])).values()];
+      const candidates=unique.map(x=>{try{const p=directStore.read(root,x.projectId),upload=p.youtube?.lastUpload,entry=(p.exports||[]).find(e=>e.file===(x.exportFile||(upload?.id===x.videoId?upload.file:null)));return {x,entry};}catch{return {x,entry:null};}});
+      const valid=candidates.filter(({entry})=>entry?.resourceUsage?.some(m=>m.length>0&&!m.role));
+      report.missing=candidates.length-valid.length;
+      const prior=R.read(root);valid.sort((a,b)=>String(prior[a.x.videoId]?.checkedAt||'').localeCompare(String(prior[b.x.videoId]?.checkedAt||'')));
+      report.remaining=Math.max(0,valid.length-12);
+      for(const [i,{x,entry}] of valid.slice(0,12).entries()){
+        send({kind:'channel-retention',message:'Consultando retención '+(i+1)+' / '+Math.min(valid.length,12),percent:Math.round(i/Math.max(1,Math.min(valid.length,12))*100)});
+        try{const row=R.save(root,x.videoId,entry,await youtube.retentionReport(x.videoId));if(row.status==='measured')report.measured++;else report.pending++;}catch(e){report.errors.push(x.videoId+': '+e.message);}
+      }
+      return report;
+    },
     'channel.catalog': () => require('./channel-library.cjs').catalog(root,clips.list(root)),
     'channel.search':({query})=>{const L=require('./meme-learning.cjs');return require('./channel-library.cjs').catalog(root,clips.list(root)).map(c=>({...c,searchScore:L.searchScore(String(query||''),c)})).filter(c=>!query||c.searchScore>0).sort((a,b)=>b.searchScore-a.searchScore);},
     'channel.reanalyze':async ({all=false})=>{

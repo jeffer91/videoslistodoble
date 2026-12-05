@@ -1,0 +1,7 @@
+'use strict';
+const test=require('node:test'),assert=require('node:assert/strict'),R=require('../backend/meme-retention.cjs'),fs=require('node:fs'),os=require('node:os'),path=require('node:path');
+const entry={file:'final.mp4',duration:100,resourceUsage:[{clipId:'m',start:40,length:3}]};
+const curve=Array.from({length:100},(_,i)=>[i/100,i<40?.8:.7]);
+test('compara ventanas adyacentes y conserva unidades de retención',()=>{const r=R.analyze(entry,curve,200);assert.equal(r.status,'measured');assert.ok(Math.abs(r.samples[0].delta+10)<.001);});
+test('no inventa observaciones con pocas vistas, marcas incompletas o memes juntos',()=>{assert.equal(R.analyze(entry,curve,99).status,'insufficient-views');assert.equal(R.analyze({...entry,resourceUsage:[{clipId:'m',start:40}]},curve,200).status,'missing-timing');assert.equal(R.analyze({...entry,resourceUsage:[...entry.resourceUsage,{clipId:'n',start:44,length:2}]},curve,200).status,'insufficient-windows');});
+test('actualizar el mismo video no aumenta el tamaño de muestra',()=>{const root=fs.mkdtempSync(path.join(os.tmpdir(),'retention-'));try{R.save(root,'a',entry,{curve,views:200});R.save(root,'a',entry,{curve,views:300});assert.equal(R.summary(root).m.videos,1);assert.equal(R.summary(root).m.ready,false);for(const id of ['b','c'])R.save(root,id,entry,{curve,views:200});assert.equal(R.summary(root).m.ready,true);}finally{fs.rmSync(root,{recursive:true,force:true})}});

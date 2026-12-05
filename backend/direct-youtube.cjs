@@ -241,7 +241,16 @@ function createYouTube(root, publishing, { fetcher = fetch, open = () => {}, oau
     return ((await r.json()).rows || []).map(x => [Number(x[0]), Number(x[1])]).filter(x => x.every(Number.isFinite));
   }
 
-  return { status, connect, upload, check, retention, description: (project, entry) => description(project, entry) };
+  async function retentionReport(videoId){
+    if(!/^[\w-]{11}$/.test(String(videoId)))throw Error('Identificador de YouTube inválido');
+    const today=new Date().toISOString().slice(0,10);
+    const url='https://youtubeanalytics.googleapis.com/v2/reports?ids=channel%3D%3DMINE&startDate=2015-01-01&endDate='+today+'&metrics=views&filters=video%3D%3D'+encodeURIComponent(videoId);
+    const response=await call(url,{headers:{}});
+    if(!response.ok)throw Error('YouTube Analytics: '+response.status+' al consultar vistas');
+    const data=await response.json(),views=data.rows?.length?Number(data.rows[0][0]):null;
+    return {views,curve:await retention(videoId)};
+  }
+  return { status, connect, upload, check, retention, retentionReport, description: (project, entry) => description(project, entry) };
 }
 
 module.exports = { createYouTube, description, CHUNK, SCOPES };

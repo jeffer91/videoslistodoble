@@ -669,7 +669,7 @@ async function exportProjectOnce(root, id, { quality = 'final', signal = new Abo
         const meme = r.memeId ? project.memes.find(m => m.id === r.memeId) : null;
         if(r.kind==='meme'&&meme&&fs.existsSync(directStore.resolveFile(root,id,meme.file))){
           const clipId=meme.libraryId||r.clipId||String(meme.origin||'').match(/(?:[/\\])([a-f0-9]{16})\.[a-z0-9]+\|/i)?.[1];
-          if(clipId)usedResources.push({clipId,sectionId:section.id,start:sectionStart/FPS+r.outStart,layout:r.layout||'full'});
+          if(clipId){const actualLength=Math.min(r.length,Math.max(0,parts.reduce((n,p)=>n+p.frames/FPS,0)-r.outStart));if(actualLength>0)usedResources.push({clipId,sectionId:section.id,start:sectionStart/FPS+r.outStart,length:actualLength,layout:r.layout||'full',context:r.contextQuote?require('./meme-learning.cjs').context({quote:r.contextQuote,title:section.title,emotion:r.contextEmotion}):null});}
           if(meme.kind==='video'&&meme.hasAudio&&r.memeAudio!==false)ctx.sounds.push({file:directStore.resolveFile(root,id,meme.file),at:sectionStart / FPS+r.outStart,length:r.length,volume:.45});
         }
         if (r.sound && r.sound !== 'ninguno') ctx.sounds.push({ name: r.sound, at: sectionStart / FPS + r.outStart + 0.05, volume: 0.75 });
