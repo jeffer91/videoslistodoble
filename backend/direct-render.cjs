@@ -594,9 +594,13 @@ async function exportProject(root, id, { quality = 'final', signal = new AbortCo
     const files = [];
     const timeline = [];
     let frames = 0;
-    const work = fresh.reduce((n, p) => n + (p.kind === 'section' ? Layout.pieces(Layout.fill(p.section.layouts, p.section.take.duration), Layout.kept(p.section.cuts, p.section.take.duration)).length : 1), 0);
+    const totalFrames = fresh.reduce((n, p) => n + (p.kind === 'section' ? Layout.pieces(Layout.fill(p.section.layouts, p.section.take.duration), Layout.kept(p.section.cuts, p.section.take.duration)).reduce((sum, x) => sum + x.frames, 0) : Math.max(1, Math.round(p.duration * FPS))), 0);
     let done = 0;
-    const step = (message, fraction = 0) => send({ stage: 'video', percent: Math.round(5 + 75 * (done + fraction) / work), message });
+    const step = (message, currentFrames = 0, meta = {}) => {
+      const renderedFrames = frames + currentFrames;
+      const workPercent = Math.min(80, 5 + 75 * renderedFrames / Math.max(1, totalFrames));
+      send({ stage: 'video', percent: Math.round(workPercent), workPercent, renderedFrames, totalFrames, message, ...meta });
+    };
     // Tiempos de salida previstos (para los recordatorios automáticos de los llamados a la acción).
     const outputStarts = {};
     let cursor = 0;
@@ -654,9 +658,10 @@ async function exportProject(root, id, { quality = 'final', signal = new AbortCo
       let local = 0;
       for (const [index, part] of parts.entries()) {
         const label = 'Sección «' + section.title + '» · tramo ' + (index + 1) + ' de ' + parts.length;
-        step(label);
-        ctx.segmentProgress = (frame, totalFrames) => step(label + ' · ' + frame + '/' + totalFrames + ' fotogramas', Math.min(0.99, frame / Math.max(1, totalFrames)));
-        ctx.segmentRetry = () => step(label + ' · reintentando en modo seguro');
+        step(label, 0, { progressKey: section.id + ':' + index, monitored: true });
+        const meta = { progressKey: section.id + ':' + index, monitored: true };
+        ctx.segmentProgress = (frame, segmentFrames) => step(label + ' · ' + frame + '/' + segmentFrames + ' fotogramas', Math.min(segmentFrames, frame), meta);
+        ctx.segmentRetry = () => step(label + ' · reintentando en modo seguro', 0, { ...meta, retrying: true, progressKey: meta.progressKey + ':retry' });
         const file = path.join(temp, 'p' + files.length + '.mp4');
         const length = part.frames / FPS;
         const visible = ctas.filter(c => c.outEnd > local && c.outStart < local + length).map(c => ({ ...c, localStart: c.outStart - local, localEnd: c.outEnd - local }));

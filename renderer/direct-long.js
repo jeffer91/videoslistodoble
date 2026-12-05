@@ -9,7 +9,7 @@
   const S = {
     active: false, page: 'home', tab: 'guion', projects: [], storage: null, project: null, sectionId: null,
     saving: '', progress: null, preview: null, proposal: null, search: null, entities: null, youtube: null, catalog: null, whisper: null,
-    pending: [], segmentId: null, time: 0, exportBusy: false, uploadBusy: false
+    pending: [], segmentId: null, time: 0, exportBusy: false, uploadBusy: false, renderHistory: [], renderClock: null
   };
   // Sin transcripción (por defecto) no hay pestaña de subtítulos.
   // Pasos numerados (la IA del editor no es un paso: va aparte, a la derecha).
@@ -96,6 +96,7 @@
 
   async function openProject(id, tab) {
     S.project = await call('get', { id });
+    S.renderHistory = await call('render.history', { id }).catch(e => { toast(e.message, true); return []; });
     S.page = 'project';
     S.tab = tab || (S.project.sections.length ? (S.project.sections.every(s => s.take) ? 'edicion' : 'grabacion') : 'guion');
     S.sectionId = S.project.sections.find(s => !s.take)?.id || S.project.sections[0]?.id || null;
@@ -118,6 +119,7 @@
     if (S.page === 'home') root.innerHTML = homePage();
     else root.innerHTML = projectPage();
     after();
+    if (S.exportBusy) updateRenderClock();
   }
 
   function after() {
@@ -250,11 +252,58 @@
     return '<div class="dl-shell">' + projectHeader() + body + progressPanel() + '</div>';
   }
 
+  const renderTime = seconds => {
+    if (seconds === null || seconds === undefined || !Number.isFinite(Number(seconds))) return 'Calculando…';
+    const n = Math.max(0, Math.floor(Number(seconds)));
+    return [Math.floor(n / 3600), Math.floor(n / 60) % 60, n % 60].map(x => String(x).padStart(2, '0')).join(':');
+  };
+  const renderLabels = { completed: 'Renderizado completado', error: 'Error de renderizado', cancelled: 'Renderizado cancelado', interrupted: 'Renderizado interrumpido', running: 'En curso' };
+  function startRenderClock(kind) {
+    const now = Date.now();
+    S.renderClock = { started: now, received: now, elapsedSeconds: 0, lastAdvanceSeconds: 0, etaSeconds: null, speed: null, percent: 0 };
+    S.progress = { kind, percent: 0, message: 'Preparando la exportación' };
+  }
+  function updateRenderClock() {
+    const c = S.renderClock, panel = q('.dl-render-metrics');
+    if (!c || !panel) return;
+    const drift = Math.max(0, (Date.now() - c.received) / 1000);
+    const elapsed = c.elapsedSeconds + drift, idle = c.lastAdvanceSeconds + drift;
+    const slow = idle >= 30, stalled = idle >= 120;
+    // No descontar tiempo de la estimación si no se confirma avance.
+    const remaining = c.etaSeconds === null || slow || c.retrying ? null : c.etaSeconds;
+    const set = (id, value) => { const el = panel.querySelector('[data-clock="' + id + '"]'); if (el) el.textContent = value; };
+    set('elapsed', renderTime(elapsed));
+    set('remaining', remaining === null ? (slow ? 'Sin avance' : 'Calculando…') : renderTime(remaining));
+    set('total', remaining === null ? '—' : renderTime(elapsed + remaining));
+    set('speed', c.speed === null || slow ? '—' : c.speed.toFixed(2).replace('.', ',') + '×');
+    set('last', renderTime(idle));
+    set('percent', Math.floor(c.percent) + '%');
+    set('state', c.retrying ? 'Reintentando en modo seguro' : stalled ? 'Sin avance confirmado · revisa el proceso' : slow ? 'Renderizado lento · esperando avance' : 'Procesando');
+    panel.dataset.state = stalled ? 'stalled' : slow || c.retrying ? 'slow' : 'normal';
+  }
+  setInterval(() => { if (S.active && S.exportBusy) updateRenderClock(); }, 1000);
   function progressPanel() {
     const pr = S.progress;
     if (!pr) return '';
-    return '<div class="dl-progress-float" role="status"><strong>' + esc(pr.message || 'Procesando…') + '</strong><div class="dl-progress"><span style="width:' + (pr.percent || 0) + '%"></span></div>' +
-      (pr.kind === 'export' || pr.kind === 'formats' ? btn('export-cancel', 'Cancelar', 'danger') : '') + '</div>';
+    const exporting = pr.kind === 'export' || pr.kind === 'formats';
+    return '<div class="dl-progress-float" role="status"><strong>' + esc(pr.message || 'Procesando…') + '</strong><div class="dl-progress"><span style="width:' + Math.max(0, Math.min(100, Number(pr.percent) || 0)) + '%"></span></div>' +
+      (exporting ? '<div class="dl-render-metrics" data-state="normal"><div class="dl-render-metric-head"><span>Progreso general</span><b data-clock="percent">0%</b></div><div class="dl-render-grid"><div><small>Tiempo transcurrido</small><b data-clock="elapsed">00:00:00</b></div><div><small>Tiempo restante estimado</small><b data-clock="remaining">Calculando…</b></div><div><small>Tiempo total estimado</small><b data-clock="total">—</b></div><div><small>Velocidad de renderizado</small><b data-clock="speed">—</b></div></div><div class="dl-render-state"><span data-clock="state">Procesando</span><small>Último avance: <span data-clock="last">00:00:00</span></small></div></div>' + btn('export-cancel', 'Cancelar renderizado', 'danger') : '') + '</div>';
+  }
+  function renderResultHtml() {
+    const row = S.renderHistory.find(r => r.status !== 'running' && !r.dismissed);
+    if (!row) return '';
+    const label = renderLabels[row.status] || 'Resultado de renderizado';
+    return '<div class="dl-render-result" data-result="' + esc(row.status) + '" role="alert"><div class="dl-row between"><h3>' + esc(label) + '</h3>' + btn('render-dismiss','Cerrar aviso','secondary','data-job="' + esc(row.id) + '"') + '</div><strong>' + esc(row.title) + ' · ' + esc(row.format) + '</strong><p>Tiempo empleado: ' + renderTime(row.elapsedSeconds) + ' · ' + esc(new Date(row.endedAt || row.updatedAt).toLocaleString('es-EC')) + '</p>' +
+      (row.error ? '<p class="dl-render-error">' + esc(row.error) + '</p>' : '') +
+      (row.status === 'completed' ? (row.files || []).map(f => '<div class="dl-row wrap"><small>' + esc(f.format) + ' · ' + (f.width || '') + ' × ' + (f.height || '') + '</small>' + btn('render-play','Reproducir','secondary','data-file="' + esc(f.file) + '"') + btn('export-show','Abrir carpeta','secondary','data-file="' + esc(f.file) + '"') + '</div>').join('') : '<p class="dl-note">Las tomas originales se conservan. Puedes volver a exportar.</p>') + '</div>';
+  }
+  function renderHistoryHtml() {
+    const rows = S.renderHistory;
+    return '<details class="dl-panel dl-render-history"><summary>Historial de renderizados (' + rows.length + ')</summary>' + (rows.length ? rows.map(r => '<div class="dl-render-record"><div class="dl-row between"><b>' + esc(r.format) + '</b><span data-result="' + esc(r.status) + '">' + esc(renderLabels[r.status] || r.status) + '</span></div><small>' + esc(new Date(r.startedAt).toLocaleString('es-EC')) + ' · ' + renderTime(r.elapsedSeconds) + '</small>' + (r.error ? '<p class="dl-render-error">' + esc(r.error) + '</p>' : '') + (r.files || []).map(f => '<div class="dl-row wrap">' + btn('render-play','Reproducir','secondary','data-file="' + esc(f.file) + '"') + btn('export-show','Abrir carpeta','secondary','data-file="' + esc(f.file) + '"') + '</div>').join('') + '</div>').join('') : '<p class="dl-note">Aquí aparecerán los nuevos intentos. Las exportaciones anteriores siguen en el reproductor de abajo.</p>') + '</details>';
+  }
+  async function reloadRenderHistory(id) {
+    const rows = await call('render.history', { id });
+    if (S.project?.id === id) S.renderHistory = rows;
   }
 
   function sectionList(selectable = true) {
@@ -589,8 +638,9 @@
     return '<div class="dl-two"><section class="dl-panel"><h2>Exportar el video</h2>' +
       '<p class="dl-note dl-specline">MP4 1920 × 1080 · 30 fps · H.264 + AAC · música, efectos y subtítulos ' + (p.settings.subtitles.burn ? 'integrados' : 'en .srt') + '</p>' +
       (missing.length ? '<p class="dl-warn">Sin grabar: ' + missing.map(s => esc(fullName(s))).join(', ') + '. Se exportarán solo las secciones grabadas.</p>' : '') +
-      introEndingHtml() +
-      '<div class="dl-row wrap">' + btn('export', 'Vista previa rápida (960 × 540)', 'secondary', 'data-quality="draft"') + btn('export', 'Exportar MP4 final', '', 'data-quality="final"') + '</div>' +
+      renderResultHtml() + introEndingHtml() +
+      '<div class="dl-row wrap">' + btn('export', 'Vista previa rápida (960 × 540)', 'secondary', 'data-quality="draft" ' + (S.exportBusy ? 'disabled' : '')) + btn('export', 'Exportar MP4 final', '', 'data-quality="final" ' + (S.exportBusy ? 'disabled' : '')) + '</div>' +
+      renderHistoryHtml() +
       formatsHtml() +
       finishHtml() +
       (last ? '<div class="dl-export"><h3>' + (last.quality === 'final' ? 'Último MP4 final' : 'Última vista previa') + ' · ' + clock(last.duration) + ' · ' + last.width + '×' + last.height + '</h3>' +
@@ -1168,7 +1218,7 @@
   async function onClick(target) {
     const action = target.dataset.dl;
     const id = target.dataset.id;
-    if (action === 'home') { if (Recorder.busy()) throw Error('Detén la grabación antes de salir'); Recorder.close(); window.DirectEditor?.stop(); S.page = 'home'; S.project = null; await loadHome(); return render(); }
+    if (action === 'home') { if (S.exportBusy) throw Error('Espera a que termine o cancela la exportación'); if (Recorder.busy()) throw Error('Detén la grabación antes de salir'); Recorder.close(); window.DirectEditor?.stop(); S.page = 'home'; S.project = null; await loadHome(); return render(); }
     if (action === 'new') { const panel = q('#dl-new'); panel.hidden = false; return q('#dl-new-title').focus(); }
     if (action === 'create') { const p = await call('create', { title: q('#dl-new-title').value }); return openProject(p.id, 'guion'); }
     if (action === 'open') return openProject(id);
@@ -1221,15 +1271,16 @@
       return render();
     }
     if (action === 'fmt-export') {
-      S.fmt.busy = true; S.exportBusy = true; render();
+      if (S.exportBusy) return;
+      const id = S.project.id;
+      S.fmt.busy = true; S.exportBusy = true; startRenderClock('formats'); render();
       try {
-        const r = await call('formats.export', { id: S.project.id, list: ['tiktok', 'facebook'] });
-        setProject(r.project);
-        for (const x of r.results) S.fmt.lasts[x.format] = x;
-        toast('📱 TikTok y Facebook listos · mismo audio que YouTube');
+        const r = await call('formats.export', { id, list: ['tiktok', 'facebook'] });
+        if (S.project?.id === id) { setProject(r.project); for (const x of r.results) S.fmt.lasts[x.format] = x; }
+        toast('TikTok y Facebook listos');
       } catch (e) { toast(e.message, true); }
-      finally { S.fmt.busy = false; S.exportBusy = false; S.progress = null; }
-      return loadFormats();
+      finally { S.fmt.busy = false; S.exportBusy = false; S.progress = null; S.renderClock = null; await reloadRenderHistory(id).catch(e => toast(e.message, true)); render(); }
+      if (S.project?.id === id) return loadFormats();
     }
     if (action === 'ie-upload') {
       const kind = target.dataset.kind;
@@ -1378,19 +1429,22 @@
     // Exportar
     if (action === 'export') {
       if (S.exportBusy) return;
+      const id = S.project.id;
       S.exportBusy = true;
-      S.progress = { kind: 'export', percent: 0, message: 'Preparando la exportación' };
+      startRenderClock('export');
       render();
       try {
-        const entry = await call('export.start', { id: S.project.id, quality: target.dataset.quality });
-        await refresh();
+        const entry = await call('export.start', { id, quality: target.dataset.quality });
+        if (S.project?.id === id) await refresh();
         toast((entry.quality === 'final' ? 'MP4 final listo · ' : 'Vista previa lista · ') + clock(entry.duration));
-      } finally { S.exportBusy = false; S.progress = null; render(); }
-      // El bloque de TikTok/Facebook depende del MP4 final de YouTube: se vuelve a leer su estado.
-      if (S.tab === 'exportar') loadFormats().catch(() => {});
+      } catch (e) { toast(e.message, true); }
+      finally { S.exportBusy = false; S.progress = null; S.renderClock = null; await reloadRenderHistory(id).catch(e => toast(e.message, true)); render(); }
+      if (S.project?.id === id && S.tab === 'exportar') loadFormats().catch(() => {});
       return;
     }
-    if (action === 'export-cancel') return call('export.cancel');
+    if (action === 'render-dismiss') { S.renderHistory = await call('render.dismiss', { id: S.project.id, jobId: target.dataset.job }); return render(); }
+    if (action === 'render-play') return call('render.play', { id: S.project.id, file: target.dataset.file });
+    if (action === 'export-cancel') { target.disabled = true; target.textContent = 'Cancelando…'; return call('export.cancel'); }
     if (action === 'export-show') return call('open.export', { id: S.project.id, file: target.dataset.file });
     if (action === 'yt-guide') return call('youtube.open', { url: target.dataset.url });
     if (action === 'yt-connect') { S.youtube = await call('youtube.connect', { clientId: q('#dl-yt-id').value, clientSecret: q('#dl-yt-secret').value }); toast('YouTube conectado'); return render(); }
@@ -1648,6 +1702,13 @@
 
   window.studio?.onDirectProgress?.(detail => {
     if (detail.type === 'narrator') return toast(detail.message);
+    if (detail.kind === 'render-result') {
+      if (S.project?.id === detail.id) {
+        S.renderHistory = [detail.result, ...S.renderHistory.filter(r => r.id !== detail.result.id)];
+        if (S.active && !S.exportBusy) render();
+      }
+      return;
+    }
     if (!S.active) return;
     if (detail.kind === 'master') {
       const s = S.project?.sections.find(x => x.id === detail.sectionId);
@@ -1693,10 +1754,17 @@
       }
       if (S.tab === 'grabacion') { const bar = view().querySelector('.dl-pilot small'); if (bar) bar.textContent = detail.message; return; }
     }
+    const rendering = detail.kind === 'export' || detail.kind === 'formats';
+    if (S.exportBusy && !rendering) return;
+    if (rendering && S.renderClock) {
+      const c = S.renderClock;
+      S.renderClock = { ...c, received: Date.now(), elapsedSeconds: detail.elapsedSeconds ?? (Date.now() - c.started) / 1000, lastAdvanceSeconds: detail.lastAdvanceSeconds ?? 0, etaSeconds: detail.etaSeconds ?? null, speed: detail.speed ?? null, percent: detail.percent || 0, retrying: Boolean(detail.retrying) };
+    }
     S.progress = { kind: detail.kind, percent: detail.percent || 0, message: detail.message };
     const float = view().querySelector('.dl-progress-float');
-    if (float) { float.querySelector('strong').textContent = detail.message || ''; float.querySelector('.dl-progress span').style.width = (detail.percent || 0) + '%'; }
+    if (float) { float.querySelector('strong').textContent = detail.message || ''; float.querySelector('.dl-progress span').style.width = Math.max(0, Math.min(100, Number(detail.percent) || 0)) + '%'; }
     else if (S.page === 'project') { view().querySelector('.dl-shell')?.insertAdjacentHTML('beforeend', progressPanel()); }
+    if (rendering) updateRenderClock();
   });
 
   window.DirectLong = { activate, deactivate, busy: () => Recorder.busy() || S.exportBusy || S.uploadBusy, state: S, call, render, refresh, section, fileUrl, esc, clock, btn, label, name, fullName, toast };

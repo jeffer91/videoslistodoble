@@ -229,8 +229,8 @@ async function reframe(ctx, piece, output) {
   const graph = '[0:v]fps=' + FPS + ',split=2[a][b];' +
     '[a]scale=' + F.w + ':' + F.h + ':force_original_aspect_ratio=increase,crop=' + F.w + ':' + F.h + ',boxblur=28:2,eq=brightness=-0.18[bg];' +
     '[b]scale=' + F.w + ':' + fitH + '[fg];[bg][fg]overlay=0:' + Math.round((F.h - fitH) / 2 - (format === 'tiktok' ? 120 : 0)) + ',setsar=1,format=yuv420p,tpad=stop_mode=clone:stop_duration=1[out]';
-  await media.command(media.toolPath('ffmpeg'), ['-hide_banner', '-loglevel', 'error', '-y', '-ss', piece.start.toFixed(4), '-t', (piece.duration + 0.5).toFixed(4), '-i', source,
-    '-filter_complex', graph, '-map', '[out]', ...video(quality, frames), output], signal);
+  await media.command(media.toolPath('ffmpeg'), ['-hide_banner', '-loglevel', 'error', '-nostats', '-progress', 'pipe:2', '-y', '-ss', piece.start.toFixed(4), '-t', (piece.duration + 0.5).toFixed(4), '-i', source,
+    '-filter_complex', graph, '-map', '[out]', ...video(quality, frames), output], signal, null, undefined, ctx.frameProgress ? { idleMs: 120000, hardMs: Math.max(600000, piece.duration * 30000), onProgress: ctx.frameProgress } : {});
   return frames;
 }
 
@@ -353,7 +353,7 @@ async function renderChunk(ctx, section, chunk, output, { ctas = [], fun = [] } 
     last = 'funl' + i;
   }
   graph.push('[' + last + ']setsar=1,format=yuv420p[out]');
-  await media.command(media.toolPath('ffmpeg'), ['-hide_banner', '-loglevel', 'error', '-y', ...inputs, '-filter_complex', graph.join(';'), '-map', '[out]', ...video(quality, chunk.frames), output], signal, null, temp);
+  await media.command(media.toolPath('ffmpeg'), ['-hide_banner', '-loglevel', 'error', '-nostats', '-progress', 'pipe:2', '-y', ...inputs, '-filter_complex', graph.join(';'), '-map', '[out]', ...video(quality, chunk.frames), output], signal, null, temp, ctx.frameProgress ? { idleMs: 120000, hardMs: Math.max(600000, chunk.frames / FPS * 30000), onProgress: ctx.frameProgress } : {});
 }
 
 /** Última exportación final de YouTube y si sigue al día con la edición. */
@@ -378,6 +378,8 @@ async function exportFormats(root, id, { formats = ['tiktok', 'facebook'], quali
   directStore.ensureSpace(root, 1.5 * 1024 * 1024 * 1024);
   const { entry, file: source } = src;
   const results = [];
+  const perFormatFrames = entry.pieces.reduce((n, p) => n + Math.max(1, Math.round(p.duration * FPS)), 0);
+  const allFrames = perFormatFrames * formats.length;
   for (const [fi, format] of formats.entries()) {
     if (!FORMATS[format]) continue;
     const F = FORMATS[format];
@@ -391,13 +393,20 @@ async function exportFormats(root, id, { formats = ['tiktok', 'facebook'], quali
       const outputStarts = {};
       for (const p of entry.pieces) if (p.kind === 'section') outputStarts[p.sectionId] = p.start;
       const plannedCtas = auto.plannedCtas(project, outputStarts);
-      const total = entry.pieces.length;
+      let completedFrames = 0;
+      const progress = (label, key, frame = 0, maximum = 0) => {
+        const renderedFrames = fi * perFormatFrames + Math.min(perFormatFrames, completedFrames + Math.min(frame, maximum));
+        const workPercent = Math.min(94, 94 * renderedFrames / Math.max(1, allFrames));
+        send({ stage: 'formats', format, percent: Math.round(workPercent), workPercent, renderedFrames, totalFrames: allFrames, progressKey: key, monitored: true, message: label });
+      };
       for (const [pi, piece] of entry.pieces.entries()) {
-        const base = (fi + pi / total) / formats.length * 90;
         if (piece.kind !== 'section') {
-          send({ stage: 'formats', format, percent: Math.round(base), message: F.name + ' · ' + ({ transition: 'cartela', clip: 'intro/ending', endscreen: 'pantalla final' }[piece.kind] || piece.kind) });
+          const label = F.name + ' · ' + ({ transition: 'cartela', clip: 'intro/ending', endscreen: 'pantalla final' }[piece.kind] || piece.kind);
+          const maximum = Math.max(1, Math.round(piece.duration * FPS)), key = format + ':' + pi;
+          progress(label, key);
+          ctx.frameProgress = frame => progress(label + ' · ' + frame + '/' + maximum + ' fotogramas', key, frame, maximum);
           const out = path.join(temp, 'f' + files.length + '.mp4');
-          await reframe(ctx, piece, out);
+          completedFrames += await reframe(ctx, piece, out);
           files.push(out);
           continue;
         }
@@ -408,15 +417,19 @@ async function exportFormats(root, id, { formats = ['tiktok', 'facebook'], quali
         const fun = (section.reactions || []).filter(r => r.enabled !== false && ranges.some(x => r.start >= x.start && r.start < x.end))
           .map((r, i) => { const s = Layout.mapTime(ranges, r.start); return { ...r, seed: i + section.number, outStart: s, outEnd: s + r.length }; });
         for (const [ci, chunk] of chunks.entries()) {
-          send({ stage: 'formats', format, percent: Math.round(base + (ci / chunks.length) * (90 / formats.length / total)), message: F.name + ' · «' + section.title + '» ' + (ci + 1) + '/' + chunks.length });
+          const label = F.name + ' · «' + section.title + '» ' + (ci + 1) + '/' + chunks.length, key = format + ':' + pi + ':' + ci;
+          progress(label, key);
+          ctx.frameProgress = frame => progress(label + ' · ' + frame + '/' + chunk.frames + ' fotogramas', key, frame, chunk.frames);
           const out = path.join(temp, 'f' + files.length + '.mp4');
           const len = chunk.frames / FPS, a = chunk.outStart;
           const local = list => list.filter(x => x.outEnd > a && x.outStart < a + len).map(x => ({ ...x, localStart: x.outStart - a, localEnd: Math.min(len, x.outEnd - a) }));
           await renderChunk(ctx, section, chunk, out, { ctas: local(ctas), fun: local(fun) });
+          completedFrames += chunk.frames;
           files.push(out);
         }
       }
-      send({ stage: 'formats', format, percent: Math.round((fi + 0.92) / formats.length * 90), message: F.name + ' · uniendo y poniendo el audio' });
+      ctx.frameProgress = null;
+      send({ stage: 'mux', format, percent: Math.round((fi + 1) / formats.length * 94), message: F.name + ' · uniendo y poniendo el audio' });
       const list = path.join(temp, 'lista.txt');
       fs.writeFileSync(list, files.map(f => "file '" + f.replace(/\\/g, '/').replace(/'/g, "'\\''") + "'").join('\n'), 'utf8');
       const silent = path.join(temp, 'video.mp4');

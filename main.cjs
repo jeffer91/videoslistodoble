@@ -1,5 +1,5 @@
 'use strict';
-const {app,BrowserWindow,ipcMain,dialog,shell,protocol,clipboard,safeStorage} = require('electron');
+const {app,BrowserWindow,ipcMain,dialog,shell,protocol,clipboard,safeStorage,Notification} = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -268,7 +268,18 @@ app.whenReady().then(()=>{
   const animation=async signal=>app.isPackaged
     ? {exe:path.join(process.resourcesPath,'animation','records-animation.exe'),args:[]}
     : require('./backend/source-animation.cjs').sourceAnimation(__dirname,path.join(app.getPath('userData'),'motor-animacion'),signal);
-  directLong.install({app,root:ROOT,register,dialog,shell,clipboard,safeStorage,window:()=>win,animation});
+  app.setAppUserModelId('com.records11.studio');
+  const renderNotices = new Set();
+  directLong.install({app,root:ROOT,register,dialog,shell,clipboard,safeStorage,window:()=>win,animation,notifyRender:result=>{
+    if (!Notification.isSupported() || process.env.RECORDS_TEST_ROOT) return;
+    const title = {completed:'Renderizado completado',error:'Error de renderizado',cancelled:'Renderizado cancelado',interrupted:'Renderizado interrumpido'}[result.status] || 'Renderizado';
+    const notice = new Notification({title,body:result.title+' · '+result.format+(result.error?'\n'+result.error.slice(0,180):''),silent:false});
+    renderNotices.add(notice);
+    notice.on('click',()=>{if(win&&!win.isDestroyed()){if(win.isMinimized())win.restore();win.show();win.focus()}});
+    notice.once('close',()=>renderNotices.delete(notice));
+    notice.once('failed',()=>renderNotices.delete(notice));
+    notice.show();
+  }});
   // Apartado ⚽ Partidos (lives de análisis post-partido).
   require('./backend/match.cjs').install({root:ROOT,register,clipboard,dialog,window:()=>win});
   require('./backend/match-studio.cjs').install({root:ROOT,register,clipboard,dialog,shell,safeStorage,window:()=>win});

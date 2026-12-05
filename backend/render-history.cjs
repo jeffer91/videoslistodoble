@@ -1,0 +1,113 @@
+'use strict';
+const fs = require('node:fs');
+const path = require('node:path');
+const { randomUUID } = require('node:crypto');
+const store = require('./store.cjs');
+const direct = require('./direct-store.cjs');
+
+const file = (root, id) => path.join(direct.projectDir(root, id), 'Historial de renderizados.json');
+function read(root, id) {
+  const name = file(root, id);
+  if (!fs.existsSync(name)) return [];
+  const rows = store.readJSON(name);
+  if (!Array.isArray(rows)) throw Error('Historial de renderizados inválido');
+  return rows;
+}
+function save(root, id, row) {
+  const rows = read(root, id).filter(r => r.id !== row.id);
+  const next = [row, ...rows].slice(0, 50);
+  store.atomic(file(root, id), next);
+  return next;
+}
+function list(root, id, activeId = null) {
+  let rows = read(root, id), changed = false;
+  rows = rows.map(r => {
+    if (r.status !== 'running' || r.id === activeId) return r;
+    changed = true;
+    return { ...r, status: 'interrupted', endedAt: r.updatedAt || r.startedAt, error: 'La aplicación se cerró o perdió la ejecución antes de confirmar el MP4.' };
+  });
+  if (changed) store.atomic(file(root, id), rows);
+  return rows;
+}
+function dismiss(root, id, jobId, activeId) {
+  const row = list(root, id, activeId).find(r => r.id === jobId);
+  if (!row || row.status === 'running') return list(root, id, activeId);
+  const rows = read(root, id).map(r => r.id === jobId ? { ...r, dismissed: true } : r);
+  store.atomic(file(root, id), rows);
+  return rows;
+}
+// Un porcentaje de trabajo ponderado (no una promesa de tiempo exacto).
+// Se suaviza con el ritmo reciente; no se calcula mientras faltan muestras.
+function createMetrics(now = Date.now) {
+  const start = now();
+  let last = start, pct = 0, key = '', stage = '', samples = [{ at: start, pct: 0 }], frames = [], speed = null, eta = null;
+  return {
+    update(detail) {
+      const t = now();
+      const next = Math.max(pct, Math.min(99.9, Number(detail.workPercent ?? detail.percent) || 0));
+      const identity = String(detail.progressKey || detail.message || '');
+      if (next > pct + 0.00001 || identity !== key || detail.stage !== stage) last = t;
+      if (next > pct + 0.00001) {
+        pct = next;
+        samples.push({ at: t, pct });
+        while (samples.length > 2 && samples[1].at < t - 90000) samples.shift();
+        const first = samples[0], span = (t - first.at) / 1000, delta = pct - first.pct;
+        if (t - start >= 15000 && pct >= 2 && span >= 5 && delta >= 0.2) {
+          const estimate = (100 - pct) * (0.65 * span / delta + 0.35 * (t - start) / 1000 / pct);
+          eta = eta === null ? estimate : 0.65 * eta + 0.35 * estimate;
+        }
+      }
+      if (Number.isFinite(detail.renderedFrames)) {
+        const n = detail.renderedFrames;
+        if (frames.length && n < frames.at(-1).n) frames = [];
+        if (!frames.length || n > frames.at(-1).n) frames.push({ at: t, n });
+        while (frames.length > 2 && frames[1].at < t - 20000) frames.shift();
+        const first = frames[0], end = frames.at(-1);
+        if (end && first && end.at - first.at >= 1000 && end.n > first.n) speed = (end.n - first.n) / ((end.at - first.at) / 1000) / 30;
+      } else if (detail.stage !== stage) {
+        speed = null; frames = [];
+      }
+      key = identity; stage = detail.stage || '';
+      return this.snapshot();
+    },
+    snapshot() {
+      const t = now();
+      return { elapsedSeconds: Math.max(0, Math.floor((t - start) / 1000)), lastAdvanceSeconds: Math.max(0, Math.floor((t - last) / 1000)),
+        etaSeconds: eta === null ? null : Math.max(1, Math.round(eta)), speed: speed === null ? null : Math.round(speed * 100) / 100, percent: Math.floor(pct) };
+    }
+  };
+}
+
+function begin(root, id, { title, format, emit = () => {}, now = Date.now }) {
+  const metrics = createMetrics(now);
+  const date = () => new Date(now()).toISOString();
+  list(root, id);
+  let row = { id: randomUUID(), projectId: id, title, format, status: 'running', startedAt: date(), updatedAt: date(), message: 'Preparando exportación', percent: 0, elapsedSeconds: 0, dismissed: false, files: [] };
+  save(root, id, row);
+  let lastSaved = now(), closed = false;
+  function checkpoint(force = false) {
+    if (closed || (!force && now() - lastSaved < 10000)) return;
+    row = { ...row, ...metrics.snapshot(), updatedAt: date() };
+    try { save(root, id, row); lastSaved = now(); } catch (e) { console.error('Historial de renderizado:', e.message); }
+  }
+  const timer = setInterval(() => checkpoint(), 1000);
+  timer.unref?.();
+  return {
+    id: row.id,
+    update(detail) {
+      if (closed) return;
+      const data = metrics.update(detail);
+      row = { ...row, ...data, stage: detail.stage || row.stage, message: detail.message || row.message };
+      checkpoint();
+      emit({ ...detail, ...data, jobId: row.id });
+    },
+    finish(status, { files = [], error = '' } = {}) {
+      if (closed) return row;
+      clearInterval(timer); closed = true;
+      row = { ...row, ...metrics.snapshot(), status, files, error: String(error).slice(0, 2000), endedAt: date(), updatedAt: date(), percent: status === 'completed' ? 100 : metrics.snapshot().percent };
+      save(root, id, row);
+      return row;
+    }
+  };
+}
+module.exports = { list, dismiss, begin, createMetrics };

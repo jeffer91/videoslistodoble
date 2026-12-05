@@ -67,7 +67,7 @@ function streamFile(file, request) {
   return new Response(body, { status, headers });
 }
 
-function install({ app, root, register, dialog, shell, clipboard, safeStorage, window, animation = null }) {
+function install({ app, root, register, dialog, shell, clipboard, safeStorage, window, animation = null, notifyRender = () => {} }) {
   const media = require('./media.cjs');
   const focusJobs = new Set();
   const send = detail => { const win = window(); if (win && !win.isDestroyed()) win.webContents.send('direct:progress', detail); };
@@ -144,6 +144,29 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
     return current.transcript.words;
   };
   let exportJob = null;
+  let activeRender = null;
+  const renderHistory = require('./render-history.cjs');
+  async function trackedExport(id, kind, format, operation) {
+    if (exportJob) throw Error('Ya hay una exportación en curso');
+    const project = directStore.read(root, id);
+    const controller = new AbortController();
+    const job = renderHistory.begin(root, id, { title: project.title, format, emit: detail => send({ kind, id, ...detail }) });
+    exportJob = controller;
+    activeRender = job;
+    let result, error, failed = false;
+    try {
+      result = await operation(controller.signal, detail => job.update(detail));
+    } catch (e) { error = e; failed = true; }
+    let terminal;
+    try {
+      const files = failed ? [] : (Array.isArray(result) ? result : [result]).map(r => ({ file: r.file, format: r.format || format, duration: r.duration, width: r.width, height: r.height, size: r.size }));
+      terminal = job.finish(failed ? (controller.signal.aborted ? 'cancelled' : 'error') : 'completed', { files, error: error?.message || '' });
+      send({ kind: 'render-result', id, result: terminal });
+      try { notifyRender(terminal); } catch (e) { console.error('Notificación:', e.message); }
+    } finally { exportJob = null; activeRender = null; }
+    if (failed) throw error;
+    return result;
+  }
   let transcribeJob = null;
   let packJob = null;
   const lastAlign = new Map();
@@ -1023,14 +1046,16 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
     'audio.remove': data => directStore.removeAudio(root, data),
 
     // Exportación
-    'export.start': async ({ id, quality }) => {
-      if (exportJob) throw Error('Ya hay una exportación en curso');
-      const controller = new AbortController();
-      exportJob = controller;
-      try {
-        return await render.exportProject(root, id, { quality: quality === 'draft' ? 'draft' : 'final', signal: controller.signal, animation,
-          send: detail => send({ kind: 'export', id, ...detail }) }, media);
-      } finally { exportJob = null; }
+    'export.start': ({ id, quality }) => trackedExport(id, 'export', quality === 'draft' ? 'Borrador 540p' : 'YouTube 1080p',
+      (signal, send) => render.exportProject(root, id, { quality: quality === 'draft' ? 'draft' : 'final', signal, animation, send }, media)),
+    'render.history': ({ id }) => renderHistory.list(root, id, activeRender?.id),
+    'render.dismiss': ({ id, jobId }) => renderHistory.dismiss(root, id, jobId, activeRender?.id),
+    'render.play': async ({ id, file }) => {
+      const allowed = renderHistory.list(root, id, activeRender?.id).some(r => r.status === 'completed' && r.files.some(f => f.file === file));
+      if (!allowed) throw Error('No se encontró una exportación verificada');
+      const error = await shell.openPath(directStore.resolveFile(root, id, file));
+      if (error) throw Error(error);
+      return true;
     },
     'export.cancel': () => { exportJob?.abort(); return true; },
     /** 📱 TikTok y Facebook: misma edición, otras composiciones (cada 5 s), audio idéntico al de YouTube. */
@@ -1048,13 +1073,11 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
     },
     'formats.still': ({ id, format, key }) => formats.still(root, id, format, key, media),
     'formats.export': async ({ id, list }) => {
-      if (exportJob) throw Error('Ya hay una exportación en marcha');
-      exportJob = new AbortController();
-      try {
-        const chosen = (Array.isArray(list) ? list : ['tiktok', 'facebook']).filter(f => formats.FORMATS[f]);
-        const results = await formats.exportFormats(root, id, { formats: chosen, signal: exportJob.signal, send: d => send({ kind: 'formats', id, ...d }) }, media);
-        return { results, project: directStore.read(root, id) };
-      } finally { exportJob = null; }
+      const chosen = (Array.isArray(list) ? list : ['tiktok', 'facebook']).filter(f => formats.FORMATS[f]);
+      if (!chosen.length) throw Error('Selecciona un formato válido');
+      const results = await trackedExport(id, 'formats', chosen.map(f => formats.FORMATS[f].name).join(' + '),
+        (signal, send) => formats.exportFormats(root, id, { formats: chosen, signal, send }, media));
+      return { results, project: directStore.read(root, id) };
     },
     // Vista previa rápida del video completo para revisar en la edición (no es una exportación).
     'preview.render': async ({ id }) => {

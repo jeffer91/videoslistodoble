@@ -731,3 +731,20 @@ details.dl-panel video,.dl-export video{width:100%;border-radius:12px;background
 .rv-st-img.fxb-brillo::after{content:'';position:absolute;inset:0;z-index:3;pointer-events:none;background:linear-gradient(105deg,transparent 0,rgba(255,255,255,0) 35%,rgba(255,255,255,.55) 50%,rgba(255,255,255,0) 65%,transparent 100%);background-size:250% 100%;background-repeat:no-repeat;
   animation:fxb-brillo 1.1s linear 1 both;animation-delay:calc(var(--fxd,0s) + .35s);animation-play-state:var(--fxps,running)}
 @keyframes fxb-brillo{from{background-position:130% 0}to{background-position:-30% 0}}
+
+/* Seguimiento y resultados de exportaciones: el reloj no reemplaza el estado real. */
+.dl-render-metrics{display:grid;gap:8px;font-size:12px;color:#bfd1c4}
+.dl-render-metric-head,.dl-render-state{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}
+.dl-render-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}
+.dl-render-grid>div{display:grid;gap:3px;background:#1a2e21;border:1px solid #324b39;padding:9px;border-radius:8px}
+.dl-render-grid small{font-size:11px;color:#b5c8bc}.dl-render-grid b{font-size:19px;font-variant-numeric:tabular-nums;color:#f0f4f0}
+.dl-render-grid>div:nth-child(2) b{color:var(--dl-gold)}.dl-render-metric-head b{color:var(--dl-gold)}
+.dl-render-state{border-top:1px solid #324b39;padding-top:8px;color:#9ee6b5}
+.dl-render-metrics[data-state="slow"] .dl-render-state{color:#f1c27d}.dl-render-metrics[data-state="stalled"] .dl-render-state{color:#ff9292}
+.dl-render-result{display:grid;gap:8px;padding:12px;margin:12px 0;border:1px solid #549e70;border-radius:10px;background:#14271b}
+.dl-render-result[data-result="error"]{border-color:#c45e61;background:#301c20}
+.dl-render-result[data-result="cancelled"],.dl-render-result[data-result="interrupted"]{border-color:#b49b62;background:#29271c}
+.dl-render-result h3,.dl-render-result p{margin:0}.dl-render-error{white-space:pre-wrap;overflow-wrap:anywhere;color:#ffb9b9;font-size:12px}
+.dl-render-history{margin:12px 0}.dl-render-history summary{cursor:pointer;font-weight:700}.dl-render-record{border-top:1px solid #34493a;padding:9px 0;display:grid;gap:5px}
+.dl-render-record [data-result="completed"]{color:#9ee6b5}.dl-render-record [data-result="error"]{color:#ff9292}.dl-render-record [data-result="cancelled"],.dl-render-record [data-result="interrupted"]{color:#f1c27d}
+@media(max-width:480px){.dl-progress-float{right:10px;bottom:10px;width:calc(100vw - 20px)}.dl-render-grid b{font-size:16px}}
