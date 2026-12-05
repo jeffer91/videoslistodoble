@@ -59,6 +59,9 @@ async function addNow(root, { kind, files }, media = require('./media.cjs'), sig
   if (!KINDS.includes(kind)) throw Error('Tipo de clip desconocido');
   const items = list(root);
   const known = new Set(items.map(c => c.origin));
+  const hashes=new Set();
+  const library=require('./channel-library.cjs');
+  for(const c of items){if(c.kind!==kind)continue;try{c.contentHash ||= library.hash(path.join(root,c.file));hashes.add(c.contentHash);}catch{}}
   let added = 0, skipped = 0;
   const errors = [];
   for (const entry of (files || []).slice(0, 60)) {
@@ -69,6 +72,8 @@ async function addNow(root, { kind, files }, media = require('./media.cjs'), sig
     try { stat = fs.statSync(source); } catch { skipped++; continue; }
     const origin = (typeof entry === 'object' && entry.origin) || path.resolve(source) + '|' + stat.size;
     if (known.has(origin)) { skipped++; continue; }
+    let contentHash;try{contentHash=library.hash(source);}catch{skipped++;continue;}
+    if(hashes.has(contentHash)){skipped++;continue;}
     if (!(kind === 'meme' ? MEME : VIDEO).has(ext) || stat.size > 1024 * 1024 * 1024) { skipped++; errors.push(path.basename(source) + ': formato no admitido'); continue; }
     const id = crypto.randomBytes(8).toString('hex');
     const folder = path.join(dir(root), kind);
@@ -98,7 +103,8 @@ async function addNow(root, { kind, files }, media = require('./media.cjs'), sig
       const rel = p => path.relative(root, p).split(path.sep).join('/');
       items.push({ id, kind, name, file: rel(target), thumb: fs.existsSync(thumb) ? rel(thumb) : null, duration: Math.round((final.duration || 0) * 1000) / 1000,
         width: final.width || 0, height: final.height || 0, hasAudio: Boolean(final.hasAudio), still, origin, addedAt: new Date().toISOString(),
-        ...(typeof entry === 'object' && entry.meta ? entry.meta : {}) });
+        ...(typeof entry === 'object' && entry.meta ? entry.meta : {}), contentHash });
+      hashes.add(contentHash);
       known.add(origin);
       added++;
     } catch (error) {

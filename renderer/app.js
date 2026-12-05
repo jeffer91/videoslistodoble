@@ -1,6 +1,6 @@
 'use strict';
 const $=s=>document.querySelector(s);
-const state={page:'dashboard',projects:[],weeks:[],project:null,week:null,scene:'hook',orientation:'short',settings:{},templates:[],globalAssets:[],globalTab:'backgrounds',projectFilter:'all',status:'',progress:0,silencesOpen:false,editorPanel:'audio',cutZoom:1,cutSelection:{start:0,end:1},cutMode:'both',cutUndo:[],cutRedo:[],playSelectionOnly:false,recTarget:null,editingWeekId:null,waveforms:{},waveErrors:{},videoDurations:{},showSafe:false,previewIndex:-1,previewUrls:{},previewErrors:{},previewTimelines:{},previewPending:{},reviewKind:'short',reviewInfo:null,reviewBusy:false,reviewError:'',reviewOutput:null,reviewRendered:null,readiness:null};
+const state={page:'dashboard',projects:[],weeks:[],project:null,week:null,scene:'hook',orientation:'short',settings:{},templates:[],globalAssets:[],channelClips:[],channelQuery:'',channelBusy:false,globalTab:'backgrounds',projectFilter:'all',status:'',progress:0,silencesOpen:false,editorPanel:'audio',cutZoom:1,cutSelection:{start:0,end:1},cutMode:'both',cutUndo:[],cutRedo:[],playSelectionOnly:false,recTarget:null,editingWeekId:null,waveforms:{},waveErrors:{},videoDurations:{},showSafe:false,previewIndex:-1,previewUrls:{},previewErrors:{},previewTimelines:{},previewPending:{},reviewKind:'short',reviewInfo:null,reviewBusy:false,reviewError:'',reviewOutput:null,reviewRendered:null,readiness:null};
 const names={hook:'Gancho',body:'Desarrollo',closing:'Cierre'};
 const order=['hook','body','closing'];
 const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -313,9 +313,21 @@ function sceneView(){
 }
 
 function globalMediaUrl(item){return 'records://global-media/'+encodeURIComponent(item.id)}
+async function channelCall(action,data={}){return api('direct:call',{action,data})}
+function channelCards(tab){
+ const q=state.channelQuery.toLowerCase().trim();
+ const items=state.channelClips.filter(c=>tab==='stats'||c.kind===tab).filter(c=>!q||[c.name,c.description,c.use,c.avoid,c.transcript,...(c.emotions||[])].join(' ').toLowerCase().includes(q));
+ const controls='<div class="row wrap">'+(tab==='meme'?btn('channel-pack','Importar ZIP / carpeta / videos','',state.channelBusy?'disabled':''):(tab==='stats'?'':btn('channel-add','Importar '+tab,'secondary','data-kind="'+tab+'"')))+(state.channelBusy?btn('channel-stop','Cancelar','secondary'):'')+'</div>';
+ const stats=tab==='stats'?'<p>Recursos: '+items.length+' · Usados en exportaciones: '+items.filter(c=>c.usage?.rendered).length+' · Pendientes de clasificación: '+items.filter(c=>c.analysis==='pending').length+'</p>':'';
+ return '<div class="panel"><h2>'+({intro:'Intros',ending:'Endings',meme:'Video memes',stats:'Historial y aprendizaje'}[tab])+'</h2>'+controls+'<p id="channel-progress" role="status"></p><div class="row"><input id="channel-query" placeholder="Buscar nombre, emoción o contexto" value="'+esc(state.channelQuery)+'">'+btn('channel-search','Buscar','secondary')+'</div>'+stats+'<div class="library-grid">'+items.map(c=>{
+ const src='records://direct/clip/'+encodeURIComponent(c.id+'.'+c.file.split('.').pop()),u=c.usage||{};
+ return '<article class="library-card">'+(c.still?'<img src="'+src+'">':'<video controls preload="none" style="width:100%;aspect-ratio:16/9" '+(c.thumb?'poster="records://direct/clip/'+c.id+'.jpg"':'')+' src="'+src+'"></video>')+'<strong>'+esc(c.name)+'</strong><small>'+esc((c.emotions||[]).join(' · '))+' · '+(c.duration||0)+' s · '+(c.disabled?'Desactivado':c.analysis==='pending'?'Pendiente de clasificación':'Disponible')+'</small><small>Uso: '+esc(c.use||'Por revisar')+'</small><small>Evitar: '+esc(c.avoid||'Momentos delicados, si no corresponde')+'</small><small>Exportado en '+(u.rendered||0)+' videos · Aceptado '+(u.accepted||0)+' · Rechazado '+(u.rejected||0)+'</small>'+(u.last?'<small>Último: '+esc(u.last.projectTitle)+' · '+esc(u.last.at.slice(0,10))+'</small>':'')+'<details><summary>Historial</summary>'+ (u.events||[]).map(e=>'<small>'+esc(e.type+' · '+(e.projectTitle||'')+' · '+e.at.slice(0,10))+'</small>').join('<br>')+'</details><div class="row wrap">'+btn('channel-edit','Editar','secondary','data-id="'+c.id+'"')+btn('channel-toggle',c.disabled?'Activar':'Desactivar','secondary','data-id="'+c.id+'"')+btn('channel-favorite',c.favorite?'Quitar favorito':'Favorito','secondary','data-id="'+c.id+'"')+'</div></article>';
+ }).join('')+'</div>'+(items.length?'':'<p>No hay recursos en esta categoría.</p>')+'</div>';
+}
+window.studio.onDirectProgress?.(d=>{if(d.kind==='meme-pack'&&state.page==='global-library'){const el=$('#channel-progress');if(el)el.textContent=d.message+' · '+(d.percent||0)+'%';}});
 function globalLibraryPage(){
  const tab=state.globalTab,buttons=btn('global-tab','Fondos',tab==='backgrounds'?'active':'secondary','data-tab="backgrounds"')+
-  btn('global-tab','Fotos y clips',tab==='media'?'active':'secondary','data-tab="media"');
+  btn('global-tab','Fotos y audio',tab==='media'?'active':'secondary','data-tab="media"')+[['intro','Intros'],['ending','Endings'],['meme','Video memes'],['stats','Estadísticas']].map(([k,n])=>btn('global-tab',n,tab===k?'active':'secondary','data-tab="'+k+'"')).join('');
  const current=state.project?'<span class="pill">Proyecto conectado: '+esc(state.project.title)+'</span>':'<span class="muted mini">Abre un proyecto para copiar recursos directamente.</span>';
  const mediaControls='<div class="row wrap">'+btn('global-import','＋ Importar fotos o clips','secondary')+btn('global-paste','▣ Pegar imagen','outline')+'</div>';
  const cards=state.globalAssets.length?'<div class="library-grid">'+state.globalAssets.map(item=>'<article class="library-card">'+
@@ -325,7 +337,7 @@ function globalLibraryPage(){
   btn('global-rename','Renombrar','secondary','data-id="'+item.id+'"')+btn('global-delete','Eliminar','danger','data-id="'+item.id+'"')+'</div></article>').join('')+'</div>':'<div class="empty">No hay fotos ni clips compartidos. Importa tus primeros recursos.</div>';
  return titlebar('Biblioteca general','Fondos y medios disponibles para todos tus proyectos')+
   '<div class="panel"><div class="row wrap">'+buttons+'</div><p class="muted mini">Los fondos y medios se guardan en Recursos del disco D; los proyectos mantienen sus propios originales.</p>'+current+'</div>'+
-  (tab==='backgrounds'?'<div class="panel"><h2>Fondos reutilizables</h2>'+templateGallery('short')+templateGallery('wide')+'</div>':
+  (['intro','ending','meme','stats'].includes(tab)?channelCards(tab):tab==='backgrounds'?'<div class="panel"><h2>Fondos Shorts y horizontales</h2>'+templateGallery('short')+templateGallery('wide')+'</div>':
    '<div class="panel"><div class="row between"><h2>Fotos, videos y audio compartido</h2>'+mediaControls+'</div>'+cards+'</div>');
 }
 function assetUsedInProject(project,item){
@@ -633,7 +645,7 @@ function render(){
  }
  if(current)updateMediaPreview(oldTime);
 }
-async function navigate(page){state.page=page;state.status='';await loadLibrary();render()}
+async function navigate(page){state.page=page;state.status='';await loadLibrary();if(page==='global-library')state.channelClips=await channelCall('channel.catalog').catch(()=>[]);render()}
 
 function mediaKey(project=state.project,scene=state.scene){return project?.id+':'+scene}
 function previewAssetKey(id,asset){return id+':'+asset}
@@ -948,7 +960,11 @@ document.addEventListener('click',async e=>{
   }
   if(['home','weeks','legacy','global-library','project-library'].includes(action))return await navigate(action);
   if(action==='open-current-project'){if(!state.project)throw Error('Abre un proyecto');return openProject(state.project.id,state.scene)}
-  if(action==='global-tab'){state.globalTab=b.dataset.tab;return render()}
+  if(action==='global-tab'){state.globalTab=b.dataset.tab;state.channelQuery='';if(['intro','ending','meme','stats'].includes(state.globalTab))state.channelClips=await channelCall('channel.catalog');return render()}
+  if(action==='channel-search'){state.channelQuery=$('#channel-query')?.value||'';return render()}
+  if(action==='channel-stop'){await channelCall('clips.pack.cancel');return}
+  if(action==='channel-pack'||action==='channel-add'){if(state.channelBusy)return;state.channelBusy=true;render();try{const r=await channelCall(action==='channel-pack'?'clips.pack':'clips.add',{kind:b.dataset.kind});if(r)notice((r.added||0)+' nuevos · '+(r.duplicates||r.skipped||0)+' omitidos'+(r.errors?.length?' · '+r.errors.length+' errores':''));}finally{state.channelBusy=false;state.channelClips=await channelCall('channel.catalog');render()}return}
+  if(['channel-edit','channel-toggle','channel-favorite'].includes(action)){const c=state.channelClips.find(x=>x.id===b.dataset.id);if(!c)return;let patch={clipId:c.id};if(action==='channel-toggle')patch.disabled=!c.disabled;else if(action==='channel-favorite')patch.favorite=!c.favorite;else{const name=prompt('Nombre',c.name);if(name===null)return;patch.name=name;if(c.kind==='meme'){const emotions=prompt('Emociones (separadas por coma): sorpresa, risa, fracaso, celebracion, tension, tristeza, ironia, enfado, duda',(c.emotions||[]).join(', '));if(emotions===null)return;patch.emotions=emotions.split(',').map(x=>x.trim());const use=prompt('Cuándo utilizarlo',c.use||'');if(use===null)return;patch.use=use;const avoid=prompt('Cuándo NO utilizarlo',c.avoid||'');if(avoid===null)return;patch.avoid=avoid;}}state.channelClips=await channelCall('channel.edit',patch);return render()}
   if(action==='project-filter'){state.projectFilter=b.dataset.type;return render()}
   if(action==='global-import'){const result=await api('global:import');state.globalAssets=await api('global:list');render();if(result.errors?.length)notice(result.errors[0].message,true);else if(result.files?.length)notice(result.files.length+' recurso(s) añadidos');return}
   if(action==='global-paste'){await api('global:paste');state.globalAssets=await api('global:list');render();return}

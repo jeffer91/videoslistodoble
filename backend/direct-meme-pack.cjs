@@ -161,7 +161,9 @@ async function importPack(inputs, deps) {
     if (!queue.length) throw Error('No se encontraron videos, GIF ni imágenes en lo que elegiste');
 
     // 2. Uno por uno: duplicado → recorte → biblioteca → análisis.
-    const known = new Set(clips.list(root).filter(c => c.kind === 'meme').map(c => c.hash).filter(Boolean));
+    const existing=clips.list(root).filter(c=>c.kind==='meme');
+    const known=new Set(existing.map(c=>c.hash).filter(Boolean));
+    const fullKnown=new Set(existing.map(c=>{try{return c.originalHash||c.contentHash||require('./channel-library.cjs').hash(path.join(root,c.file));}catch{return null;}}).filter(Boolean));
     const ai = deps.ai && deps.ai.available?.() ? deps.ai : null;
     const whisper = deps.whisper?.ready ? deps.whisper : null;
     for (const [n, item] of queue.entries()) {
@@ -171,7 +173,8 @@ async function importPack(inputs, deps) {
       progress({ message: 'Meme ' + (n + 1) + ' de ' + queue.length + ': ' + base, percent });
       try {
         const hash = fingerprint(item.file);
-        if (known.has(hash)) { report.duplicates++; continue; }
+        const originalHash=require('./channel-library.cjs').hash(item.file);
+        if (known.has(hash)||fullKnown.has(originalHash)) { report.duplicates++; continue; }
         const ext = path.extname(item.file).toLowerCase();
         const still = STILL_EXT.has(ext);
         let source = item.file, info = still ? { duration: 0, hasAudio: false } : await media.probe(item.file);
@@ -212,12 +215,12 @@ async function importPack(inputs, deps) {
         const phrase = String(described?.nombre || '').trim() || (transcript && transcript.split(/\s+/).length <= 8 ? transcript : '') || base;
         const name = displayName({ emotion: emotions[0], phrase, base, duration: info.duration, still });
         const meta = {
-          hash, emotions, transcript: transcript.slice(0, 400), description: String(described?.descripcion || '').slice(0, 200),
+          hash, originalHash, emotions, transcript: transcript.slice(0, 400), description: String(described?.descripcion || '').slice(0, 200),
           use: String(described?.uso || '').slice(0, 120), chroma: chroma.chroma, chromaKey: chroma.key, source: item.label.slice(0, 160), analyzedAt: new Date().toISOString()
         };
         const r = await clips.addNow(root, { kind: 'meme', files: [{ file: source, name, origin: 'hash:' + hash, meta }] }, media, deps.signal);
         if (!r.added) throw Error(r.errors?.[0]?.replace(/^[^:]+:\s*/, '') || 'no se pudo guardar');
-        known.add(hash);
+        known.add(hash);fullKnown.add(originalHash);
         report.added++;
         if (chroma.chroma) report.chroma++;
         report.items.push({ name, emotions, chroma: chroma.chroma });

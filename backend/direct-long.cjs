@@ -1251,6 +1251,18 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
 
     // Biblioteca de clips del canal (intros, endings y memes de video): se guardan una vez y sirven en todos los proyectos.
     'clips.list': () => clips.list(root),
+    'channel.catalog': () => require('./channel-library.cjs').catalog(root,clips.list(root)),
+    'channel.edit': ({clipId,name,emotions,use,avoid,disabled,favorite})=>{
+      const c=clips.find(root,clipId);if(!c)throw Error('Recurso inexistente');
+      const patch={};
+      if(typeof name==='string'&&name.trim())patch.name=name.trim().slice(0,80);
+      if(Array.isArray(emotions))patch.emotions=[...new Set(emotions.filter(e=>memePack.EMOTION_KEYS.includes(e)))].slice(0,3);
+      if(typeof use==='string')patch.use=use.slice(0,300);
+      if(typeof avoid==='string')patch.avoid=avoid.slice(0,300);
+      if(typeof disabled==='boolean')patch.disabled=disabled;
+      if(typeof favorite==='boolean')patch.favorite=favorite;
+      clips.update(root,clipId,patch);return require('./channel-library.cjs').catalog(root,clips.list(root));
+    },
     'clips.add': async ({ id, kind }) => {
       const filters = kind === 'meme' ? [{ name: 'Memes (video, GIF o imagen)', extensions: ['mp4', 'webm', 'mov', 'm4v', 'mkv', 'gif', 'png', 'jpg', 'jpeg', 'webp'] }] : [{ name: 'Video', extensions: ['mp4', 'mov', 'm4v', 'webm', 'mkv', 'avi'] }];
       const files = await pick({ title: kind === 'intro' ? 'Elige tus intros' : kind === 'ending' ? 'Elige tus endings' : 'Elige tus memes', properties: ['openFile', 'multiSelections'], filters });
@@ -1359,7 +1371,7 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
       if (clip.chroma || clip.name) {
         const project = directStore.read(root, id);
         const own = project.memes.find(m => m.id === meme.id);
-        Object.assign(own, { name: clip.name || own.name, chroma: Boolean(clip.chroma), chromaKey: clip.chromaKey || null, emotions: clip.emotions || [] });
+        Object.assign(own, { name: clip.name || own.name, chroma: Boolean(clip.chroma), chromaKey: clip.chromaKey || null, emotions: clip.emotions || [], libraryId:clip.id,contentHash:clip.originalHash||clip.contentHash||clip.hash });
         directStore.write(root, project);
         return { project: directStore.read(root, id), memeId: meme.id };
       }
