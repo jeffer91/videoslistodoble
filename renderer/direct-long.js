@@ -548,7 +548,7 @@
       '<ul class="dl-list">' + p.audio.map(a => '<li><span>' + esc(a.name) + ' · ' + clock(a.duration) + '<small>' + esc(a.license) + '</small></span>' + btn('audio-remove', '✕', 'danger', 'data-id="' + esc(a.id) + '"') + '</li>').join('') + '</ul>' +
       '<h3>Voz</h3><label class="dl-field">Ganancia de la voz <output>' + Math.round(p.settings.voice.gain * 100) + '%</output><input type="range" id="dl-voice" min="0.5" max="2" step="0.05" value="' + p.settings.voice.gain + '"></label>' +
       '<label class="dl-check"><input type="checkbox" id="dl-voice-enhance" ' + (p.settings.voice.enhance !== false ? 'checked' : '') + '> ✨ Mejorar la voz al exportar (quita eses que silban, iguala el volumen y da presencia)</label>' +
-      '<label class="dl-field">Voz del narrador en los títulos<select id="dl-narrator-tone">' + [['grave', 'Grave (más profunda)'], ['documental', 'Documental'], ['trailer', 'Tráiler (muy grave y épica)']]
+      '<label class="dl-field">Voz del narrador en los títulos<select id="dl-narrator-tone">' + [['grave', 'Grave cinematográfica (natural)'], ['documental', 'Documental'], ['trailer', 'Tráiler épico con reverberación']]
         .map(([k, v]) => '<option value="' + k + '"' + ((p.settings.transitions.tone || 'grave') === k ? ' selected' : '') + '>' + v + '</option>').join('') + '</select></label></section></div>';
   }
 
@@ -656,11 +656,11 @@
     if (S.tab === 'exportar') render();
   }
 
-  /** 🎬 Intro (al principio) y ending (al final) del canal, elegidos aquí mismo antes de exportar. */
+  /** 🎬 Intro (después de tu presentación) y ending (al final) del canal, elegidos aquí mismo antes de exportar. */
   function introEndingHtml() {
     const lib = S.clipList || [];
     const chosen = S.project.settings.clips || {};
-    const select = role => '<label class="dl-ie"><span>' + (role === 'intro' ? '🎬 Intro (al principio)' : '🏁 Ending (al final)') + '</span><select id="dl-exp-' + role + '">' +
+    const select = role => '<label class="dl-ie"><span>' + (role === 'intro' ? '🎬 Intro (después de tu presentación)' : '🏁 Ending (al final)') + '</span><select id="dl-exp-' + role + '">' +
       '<option value="">' + (role === 'intro' ? 'Sin intro' : 'Pantalla final generada') + '</option>' +
       lib.filter(x => x.kind === role).map(x => '<option value="' + esc(x.id) + '"' + (chosen[role]?.id === x.id ? ' selected' : '') + '>' + esc(x.name) + ' · ' + clock(x.duration) + '</option>').join('') + '</select></label>';
     return '<div class="dl-ie-box"><h3>Intro y ending del canal</h3>' + select('intro') + select('ending') +

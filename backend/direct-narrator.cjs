@@ -22,7 +22,7 @@ const { spawn } = require('node:child_process');
 const START = 0.7;
 const TAIL = 1.0;
 const MAX = 10;
-const CACHE_VERSION = 1;
+const CACHE_VERSION = 2;
 
 const PIPER_VERSION = '2023.11.14-2';
 const PIPER = {
@@ -53,7 +53,7 @@ function narratorText(section) {
 
 /** ¿Lleva narrador esta transición? Nunca en la introducción. */
 function wants(project, section) {
-  return Boolean(section && !section.intro && !(section.part?.index > 0) && project.settings.transitions?.narrator !== false &&
+  return Boolean(section && !section.intro && !(section.part?.index > 0) && project.settings.transitions?.enabled !== false && project.settings.transitions?.narrator !== false &&
     section.transition?.enabled !== false && section.transition?.narrator !== false && narratorText(section));
 }
 
@@ -66,13 +66,13 @@ const fileFor = (root, hash) => path.join(cacheDir(root), hash + '.m4a');
 /** Duración de la transición con narrador: la configurada o la que haga falta para que la voz quepa. */
 function transitionLength(base, narration) {
   if (!narration?.duration) return base;
-  return Math.min(MAX, Math.max(base, Math.ceil((START + narration.duration + TAIL) * 10) / 10));
+  return Math.max(base, Math.ceil((START + narration.duration + TAIL) * 10) / 10);
 }
 
 /** Locución vigente de una sección (o null si falta o es de otro título). */
 function current(root, project, section) {
   const n = section?.transition?.narration;
-  if (!wants(project, section) || !n || n.text !== narratorText(section) || n.hash !== hashOf(n.text, toneOf(project))) return null;
+  if (!wants(project, section) || !n || !Number.isFinite(n.duration)||n.duration<0.25 || n.text !== narratorText(section) || n.hash !== hashOf(n.text, toneOf(project))) return null;
   return root && !fs.existsSync(fileFor(root, n.hash)) ? null : n;
 }
 
@@ -165,7 +165,7 @@ function install(root, signal, send = () => {}, media = require('./media.cjs')) 
 function runPiper(exe, model, text, output, signal) {
   return new Promise((resolve, reject) => {
     // Un poco más lenta y sin variación excesiva: tono de documental.
-    const child = spawn(exe, ['--model', model, '--output_file', output, '--length_scale', '1.12', '--noise_scale', '0.5', '--noise_w', '0.3', '--sentence_silence', '0'],
+    const child = spawn(exe, ['--model', model, '--output_file', output, '--length_scale', '0.96', '--noise_scale', '0.60', '--noise_w', '0.65', '--sentence_silence', '0.08'],
       { cwd: path.dirname(exe), windowsHide: true, signal });
     let errors = '';
     child.stderr.on('data', chunk => { errors = (errors + chunk).slice(-2000); });
@@ -176,23 +176,26 @@ function runPiper(exe, model, text, output, signal) {
 }
 
 /** Cadena de «voz de documental»: algo más grave, cuerpo, compresión, eco corto y volumen como la voz principal. */
-const VOICE_FILTER = 'silenceremove=start_periods=1:start_threshold=-45dB,areverse,silenceremove=start_periods=1:start_threshold=-45dB,areverse,' +
-  'aresample=48000,asetrate=48000*0.94,aresample=48000,atempo=1.0638,' +
-  'equalizer=f=110:t=q:w=1:g=4,equalizer=f=3200:t=q:w=1.2:g=2.5,highpass=f=70,' +
-  'acompressor=threshold=-20dB:ratio=3:attack=8:release=180,aecho=0.85:0.55:45|95:0.22|0.1,' +
-  'loudnorm=I=-16:TP=-1.5:LRA=7,aresample=48000';
-const TRIM = 'silenceremove=start_periods=1:start_threshold=-45dB,areverse,silenceremove=start_periods=1:start_threshold=-45dB,areverse,';
-const TONE_FILTER = {
-  documental: VOICE_FILTER,
-  // Más profunda: tono más bajo, pecho y algo de aire; el ritmo se mantiene.
-  grave: TRIM + 'aresample=48000,asetrate=48000*0.87,aresample=48000,atempo=1.1494,' +
-    'equalizer=f=95:t=q:w=1:g=6,equalizer=f=250:t=q:w=1.4:g=-2,equalizer=f=3000:t=q:w=1.2:g=2,highpass=f=55,' +
-    'acompressor=threshold=-22dB:ratio=3.5:attack=6:release=200,aecho=0.85:0.5:55|110:0.2|0.1,loudnorm=I=-16:TP=-1.5:LRA=7,aresample=48000',
-  // Voz de tráiler: muy grave, compresión fuerte y eco de sala grande.
-  trailer: TRIM + 'aresample=48000,asetrate=48000*0.82,aresample=48000,atempo=1.2195,' +
-    'equalizer=f=80:t=q:w=1:g=8,equalizer=f=2600:t=q:w=1:g=3,highpass=f=45,' +
-    'acompressor=threshold=-26dB:ratio=5:attack=4:release=250,aecho=0.8:0.6:90|200|340:0.32|0.2|0.12,loudnorm=I=-15:TP=-1.5:LRA=6,aresample=48000'
-};
+// Voz directa al frente y reflexiones suaves detrás; conservar dicción natural.
+const TRIM='silenceremove=start_periods=1:start_threshold=-50dB,areverse,silenceremove=start_periods=1:start_threshold=-50dB,areverse,aresample=48000';
+const pitch=factor=>',asetrate=48000*'+factor+',aresample=48000,atempo='+(1/factor).toFixed(6);
+const body=',highpass=f=65,equalizer=f=120:t=q:w=1:g=3,equalizer=f=280:t=q:w=1.2:g=-2,equalizer=f=3100:t=q:w=1.2:g=3,acompressor=threshold=-19dB:ratio=3:attack=8:release=110';
+const room=',aecho=0.94:0.86:31|47|73|113|157|211:0.13|0.11|0.085|0.06|0.045|0.03';
+const trailerRoom=',aecho=0.94:0.86:37|59|89|137|191|263|337:0.16|0.12|0.095|0.075|0.055|0.04|0.025';
+const finish=',loudnorm=I=-15:TP=-1.5:LRA=7,aresample=48000';
+const VOICE_FILTER=TRIM+pitch(.98)+body+room+finish;
+const TONE_FILTER={documental:VOICE_FILTER,grave:TRIM+pitch(.94)+body+room+finish,trailer:TRIM+pitch(.92)+body+trailerRoom+finish};
+function spokenText(text){
+  return text.replace(/\bsub[\s-]*(\d+)/gi,'sub $1').replace(/\bFIFA\b/gi,'Fifa').replace(/\bCONMEBOL\b/gi,'Conmebol').replace(/\bVAR\b/gi,'var').trim();
+}
+async function validatedSpeech(media,file,signal){
+  const info=await media.probe(file);
+  if(!info.hasAudio||!Number.isFinite(info.duration)||info.duration<.25||info.duration>60)throw Error('La locución no tiene una duración válida');
+  const r=await media.command(media.toolPath('ffmpeg'),['-hide_banner','-nostats','-i',file,'-vn','-af','volumedetect','-f','null','-'],signal,null,undefined,{hardMs:30000});
+  const peak=Number(/max_volume:\s*(-?[\d.]+)\s*dB/.exec(r.stderr)?.[1]);
+  if(!Number.isFinite(peak)||peak< -35)throw Error('La locución está en silencio o tiene volumen insuficiente');
+  return info;
+}
 
 const pendingSpeech = new Map();
 /** Genera (o reutiliza) la locución de un texto. Devuelve { text, hash, duration, voice, file }. */
@@ -202,19 +205,20 @@ async function speak(root, text, { signal, send, tone = 'documental' } = {}, med
   if (!TONES.includes(tone)) tone = 'documental';
   const hash = hashOf(clean, tone);
   const file = fileFor(root, hash);
-  const done = async () => ({ text: clean, hash, voice: VOICE.key, duration: Math.round((await media.probe(file)).duration * 1000) / 1000, file });
-  if (fs.existsSync(file)) return done();
+  const done = async () => ({ text: clean, hash, voice: VOICE.key, duration: Math.round((await validatedSpeech(media,file,signal)).duration * 1000) / 1000, file });
+  if (fs.existsSync(file)) {try{return await done();}catch(error){if(signal?.aborted)throw error;fs.rmSync(file,{force:true});}}
   if (pendingSpeech.has(file)) return pendingSpeech.get(file);
   const task = (async () => {
     await install(root, signal, send, media);
     const p = paths(root);
     const temp = media.temporary(root);
     try {
-      const raw = await runPiper(p.exe, p.model, clean, path.join(temp, 'voz.wav'), signal);
+      const raw = await runPiper(p.exe, p.model, spokenText(clean), path.join(temp, 'voz.wav'), signal);
       fs.mkdirSync(cacheDir(root), { recursive: true });
       const partial = file.replace(/\.m4a$/, '.parcial.m4a');
       await media.command(media.toolPath('ffmpeg'), ['-hide_banner', '-loglevel', 'error', '-y', '-i', raw, '-af', TONE_FILTER[tone],
         '-ac', '2', '-c:a', 'aac', '-b:a', '192k', partial], signal);
+      await validatedSpeech(media,partial,signal);
       fs.renameSync(partial, file);
       return done();
     } finally { fs.rmSync(temp, { recursive: true, force: true }); }
@@ -228,10 +232,15 @@ async function speak(root, text, { signal, send, tone = 'documental' } = {}, med
  * la guarda en el proyecto (texto, duración). Si el narrador no está
  * disponible (sin internet la primera vez) se exporta sin voz y se avisa.
  */
-async function prepare(root, id, { signal, send = () => {} } = {}, media = require('./media.cjs')) {
+async function prepare(root, id, { signal, send = () => {},sectionIds=null } = {}, media = require('./media.cjs')) {
   const store = require('./direct-store.cjs');
   const project = store.read(root, id);
-  const missing = project.sections.filter(s => s.take && wants(project, s) && !current(root, project, s));
+  const missing=[];
+  for(const s of project.sections.filter(s=>s.take&&wants(project,s)&&(!sectionIds||sectionIds.includes(s.id)))){
+    const n=current(root,project,s);
+    if(n){try{await validatedSpeech(media,fileFor(root,n.hash),signal);continue;}catch(e){if(signal?.aborted)throw e;}}
+    missing.push(s);
+  }
   if (!missing.length) return { project, warning: null };
   let warning = null;
   for (const [i, section] of missing.entries()) {
@@ -241,11 +250,11 @@ async function prepare(root, id, { signal, send = () => {} } = {}, media = requi
       store.setNarration(root, { id, sectionId: section.id, narration: { text: n.text, hash: n.hash, voice: n.voice, duration: n.duration } });
     } catch (error) {
       if (signal?.aborted) throw error;
-      warning = 'Narrador no disponible: ' + error.message + '. Se exporta sin la voz en las transiciones.';
+      warning = 'Narrador no disponible para «'+section.title+'»: '+error.message+'. No se pudo verificar la voz del título.';
       break;
     }
   }
   return { project: store.read(root, id), warning };
 }
 
-module.exports = { TONES, toneOf, TONE_FILTER, START, TAIL, MAX, VOICE, PIPER, narratorText, wants, current, transitionLength, status, install, speak, prepare, fileFor, hashOf, VOICE_FILTER };
+module.exports = { TONES, toneOf, TONE_FILTER, START, TAIL, MAX, VOICE, PIPER, narratorText, wants, current, transitionLength, status, install, speak, prepare, fileFor, hashOf, VOICE_FILTER, spokenText, validatedSpeech };

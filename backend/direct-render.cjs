@@ -55,7 +55,7 @@ function plan(project) {
   project.sections.forEach((section, index) => {
     if (!section.take) { missing.push(section.part ? section.title + ' · ' + section.part.label : section.title); return; }
     // Las subsecciones se unen a la anterior sin cartela: la transición es solo la de la primera.
-    const transition = project.settings.transitions.enabled && section.transition.enabled && !(section.part?.index > 0);
+    const transition = !section.intro && project.settings.transitions.enabled && section.transition.enabled && !(section.part?.index > 0);
     if (transition) {
       // Con narrador, la cartela dura lo necesario para que la voz quepa entera.
       const base = section.transition.duration || project.settings.transitions.duration;
@@ -71,8 +71,11 @@ function plan(project) {
   else if (pieces.length && cta.enabled !== false && cta.endscreen !== false) {
     pieces.push({ kind: 'endscreen', section: pieces.at(-1).section, duration: cta.endscreenDuration || 20 });
   }
-  // Intro del canal: antes de todo.
-  if (pieces.length && clips.intro) pieces.unshift({ kind: 'clip', role: 'intro', clip: clips.intro, section: pieces[0].section, duration: clips.intro.duration });
+  // Primero habla el presentador; la intro de marca aparece una sola vez tras el gancho.
+  if (pieces.length && clips.intro) {
+    const lastIntro=pieces.findLastIndex(p=>p.kind==='section'&&p.section.intro);
+    pieces.splice(lastIntro+1,0,{kind:'clip',role:'intro',clip:clips.intro,section:pieces[Math.max(0,lastIntro)].section,duration:clips.intro.duration});
+  }
   return { pieces, missing };
 }
 
@@ -381,11 +384,12 @@ async function renderAudio(ctx, timeline, total, output) {
   let prepared=0;
   for (const item of timeline) {
     if(signal?.aborted)throw Error('Cancelado.');
+    if(item.kind==='transition'&&item.narration&&!fs.existsSync(narrator.fileFor(root,item.narration.hash)))throw Error('Falta la locución de «'+item.section.title+'». Reintenta la exportación.');
     if (item.kind === 'transition' && item.narration && fs.existsSync(narrator.fileFor(root, item.narration.hash))) {
       // El narrador entra tras el golpe inicial y va en la pista de voz: la música baja sola (ducking).
       const index = add(['-i', narrator.fileFor(root, item.narration.hash)]);
       const delay = Math.round(narrator.START * 1000);
-      graph.push('[' + index + ':a]aresample=48000,aformat=channel_layouts=stereo,volume=' + gain + ',adelay=' + delay + '|' + delay +
+      graph.push('[' + index + ':a]aresample=48000,aformat=channel_layouts=stereo,volume=1.25,adelay=' + delay + '|' + delay +
         ',apad=whole_dur=' + item.duration.toFixed(4) + ',atrim=0:' + item.duration.toFixed(4) + ',asetpts=N/SR/TB[nar' + voices.length + ']');
       voices.push('[nar' + voices.length + ']');
     } else if (item.kind === 'transition') {
@@ -423,7 +427,7 @@ async function renderAudio(ctx, timeline, total, output) {
     }
   }
   ctx.audioPrepare?.('Preparando música y efectos',1);
-  const ducking = project.settings.music.enabled && project.settings.music.ducking;
+  const ducking = project.settings.music.enabled && (project.settings.music.ducking || timeline.some(x=>x.kind==='transition'&&x.narration));
   // Los sonidos de los efectos de foto bajan solos cuando hablas (no tapan la narración).
   const photoFx = (ctx.sounds || []).some(x => x.photo);
   const splits = ['[voice]', ...(ducking ? ['[side]'] : []), ...(photoFx ? ['[side2]'] : [])];
@@ -439,7 +443,7 @@ async function renderAudio(ctx, timeline, total, output) {
       const index = add(['-i', file]);
       const offset = Math.round(item.start * 1000);
       const len = item.duration + 1.2;
-      const volume = (item.section.audio.volume ?? project.settings.music.volume) * 1.6;
+      const volume = Math.min(0.32,(item.section.audio.volume ?? project.settings.music.volume) * 1.15);
       graph.push('[' + index + ':a]aresample=48000,aformat=channel_layouts=stereo,atrim=0:' + len.toFixed(4) + ',asetpts=N/SR/TB,afade=t=out:st=' + (len - 1.1).toFixed(3) + ':d=1.1,volume=' + volume.toFixed(3) +
         ',adelay=' + offset + '|' + offset + '[sting' + music.length + ']');
       music.push('[sting' + music.length + ']');
@@ -481,7 +485,7 @@ async function renderAudio(ctx, timeline, total, output) {
     const file = await audio.ensure(root, 'sfx', item.section.transition.sound, media);
     const index = add(['-i', file]);
     const offset = Math.round(item.start * 1000);
-    graph.push('[' + index + ':a]aresample=48000,aformat=channel_layouts=stereo,volume=' + Number(item.section.transition.volume).toFixed(3) + ',adelay=' + offset + '|' + offset + '[fx' + effects.length + ']');
+    graph.push('[' + index + ':a]aresample=48000,aformat=channel_layouts=stereo,volume=' + Number(item.section.transition.volume * (item.narration?0.45:1)).toFixed(3) + ',adelay=' + offset + '|' + offset + '[fx' + effects.length + ']');
     effects.push('[fx' + effects.length + ']');
   }
   for (const click of ctx.clicks || []) {
@@ -529,7 +533,7 @@ async function renderAudio(ctx, timeline, total, output) {
 function chapterList(timeline, project) {
   const chapters = [];
   for (const item of timeline) {
-    if (chapters.some(c => c.group === groupKey(item.section))) continue;
+    if (item.kind==='clip'||item.kind==='endscreen'||chapters.some(c => c.group === groupKey(item.section))) continue;
     chapters.push({ sectionId: item.section.id, group: groupKey(item.section), start: item.start, title: item.section.transition.title || item.section.title });
   }
   if (chapters.length) chapters[0].start = 0;
@@ -579,8 +583,11 @@ async function exportProjectOnce(root, id, { quality = 'final', signal = new Abo
     await directStore.prepareMaster(root, { id, sectionId: piece.section.id }, signal, media);
   }
   // Narrador de las transiciones (Piper, local). Sin él se exporta igual y se avisa.
-  const narration = await narrator.prepare(root, id, { signal, send }, media);
-  if (narration.warning) send({ stage: 'prepare', percent: 5, message: narration.warning, warning: narration.warning });
+  const narration = await narrator.prepare(root,id,{signal,send,sectionIds:only?recorded.map(p=>p.section.id):null},media);
+  if(narration.warning){
+    send({stage:'prepare',percent:5,message:narration.warning,warning:narration.warning});
+    if(process.env.RECORDS_PIPER!=='off')throw Error(narration.warning+' Reintenta o desactiva expresamente el narrador en la configuración.');
+  }
   project = directStore.read(root, id);
   if (animation) await motion.prepareProject(root, project, async (imageId, layout) => (await visualFor(root, project, layout || { imageId }))?.clip ? null : (await visualFor(root, project, layout || { imageId }))?.still, animation, { signal, send, media });
   clipsLib.usable(root, project);

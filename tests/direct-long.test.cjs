@@ -328,7 +328,7 @@ test('cada subsección es una parte propia: se graba, aprueba y edita por separa
     after.sections[0].take = { id: 'y', original: 'y', duration: 2 };
     after.sections[4].take = { id: 'z', original: 'z', duration: 2 };
     const pieces = render.plan(after).pieces.filter(x => x.kind !== 'endscreen').map(x => x.kind + ':' + (x.section.part?.label || x.section.number));
-    assert.deepEqual(pieces, ['transition:0', 'section:0', 'transition:1.1', 'section:1.1', 'section:1.2', 'section:1.3', 'transition:2', 'section:2']);
+    assert.deepEqual(pieces, ['section:0', 'transition:1.1', 'section:1.1', 'section:1.2', 'section:1.3', 'transition:2', 'section:2']);
     let t = 0;
     const timeline = render.plan(after).pieces.map(piece => { const item = { ...piece, start: t }; t += piece.duration; return item; });
     assert.deepEqual(render.chapterList(timeline, after).chapters.map(c => c.title), ['Introducción', 'Rooney', 'Everton']);
@@ -352,9 +352,9 @@ test('exportación: las subsecciones aprobadas se unen solo al final, sin cartel
     for (const s of directStore.read(root, p.id).sections) directStore.updateSection(root, { id: p.id, sectionId: s.id, patch: { transition: { duration: 2 } } });
     const entry = await render.exportProject(root, p.id, { quality: 'draft', send: () => {} });
     const info = await media.probe(directStore.resolveFile(root, p.id, entry.file));
-    assert.ok(Math.abs(info.duration - (2 + 3 + 2 + 3 + 3)) < 0.3, 'Duración ' + info.duration);
-    assert.deepEqual(entry.chapters.map(c => [c.start, c.title]), [[0, 'Introducción'], [5, 'La familia']]);
-    assert.deepEqual(entry.pieces.map(x => x.kind), ['transition', 'section', 'transition', 'section', 'section']);
+    assert.ok(Math.abs(info.duration - (3 + 2 + 3 + 3)) < 0.3, 'Duración ' + info.duration);
+    assert.deepEqual(entry.chapters.map(c => [c.start, c.title]), [[0, 'Introducción'], [3, 'La familia']]);
+    assert.deepEqual(entry.pieces.map(x => x.kind), ['section', 'transition', 'section', 'section']);
     // Las tomas de cada subsección siguen separadas en el proyecto.
     assert.equal(new Set(directStore.read(root, p.id).sections.map(s => s.take.id)).size, 3);
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
@@ -767,7 +767,7 @@ test('narrador: solo el título, nunca en la intro, y la transición se alarga p
     // Tiempos: entra a 0,7 s y deja 1 s al final; nunca más de 10 s.
     assert.equal(narrator.transitionLength(4, { duration: 1.6 }), 4);
     assert.equal(narrator.transitionLength(2, { duration: 1.6 }), 3.3);
-    assert.equal(narrator.transitionLength(3, { duration: 30 }), 10);
+    assert.equal(narrator.transitionLength(3, { duration: 30 }), 31.7);
     assert.equal(narrator.transitionLength(3, null), 3);
     // Una locución guardada solo vale para el mismo texto.
     const hash = narrator.hashOf('Los próceres', narrator.toneOf(directStore.read(root, p.id)));
@@ -835,15 +835,15 @@ test('narrador real: Piper dice el título en la transición, que se alarga para
     assert.ok(length > 2, 'La transición se alarga para la voz: ' + length);
     const output = directStore.resolveFile(root, p.id, entry.file);
     const info = await media.probe(output);
-    assert.ok(Math.abs(info.duration - (2 + 5 + length + 5)) < 0.3, 'Duración ' + info.duration);
-    assert.deepEqual(entry.chapters.map(c => c.start), [0, 7]);
+    assert.ok(Math.abs(info.duration - (5 + length + 5)) < 0.3, 'Duración ' + info.duration);
+    assert.deepEqual(entry.chapters.map(c => c.start), [0, 5]);
     // Volumen medio en una ventana del video final.
     const level = async (start, length = 0.5) => {
       const r = await media.command(media.toolPath('ffmpeg'), ['-hide_banner', '-ss', String(start), '-t', String(length), '-i', output, '-af', 'highpass=f=300,lowpass=f=3400,volumedetect', '-f', 'null', '-']);
       return Number(/mean_volume: (-?[\d.]+)/.exec(r.stderr)[1]);
     };
-    const voice = await level(7 + narrator.START + 0.1, Math.min(0.8, n.duration - 0.2));
-    const before = await level(7 + 0.15, 0.4);
+    const voice = await level(5 + narrator.START + 0.1, Math.min(0.8, n.duration - 0.2));
+    const before = await level(5 + 0.15, 0.4);
     assert.ok(voice > -32, 'Se oye al narrador: ' + voice);
     assert.ok(voice > before + 3, 'La voz entra tras el golpe inicial: ' + before + ' → ' + voice);
     // Mismo texto: la locución se reutiliza, no se genera otra.
@@ -1047,4 +1047,17 @@ test('biblioteca de clips: intro y ending del canal en el video, meme al proyect
     assert.equal(copied.project.memes[0].kind, 'video');
     assert.equal(clips.remove(root, meme.id).some(c => c.id === meme.id), false);
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('montaje: gancho hablado, una intro de marca y cartelas de grupos',()=>{
+ const root=tempRoot();
+ try{
+  const p=directStore.createProject(root,{title:'Orden'});
+  const project=directStore.importScript(root,{id:p.id,text:'Gancho hablado.\n\nSECCIÓN 01 · PRIMERA\nTexto uno.\n\nSECCIÓN 02 · SEGUNDA\nTexto dos.'});
+  for(const s of project.sections)s.take={id:s.id,duration:5};
+  project.settings.clips={intro:{id:'intro',file:'intro.mp4',duration:10},ending:{id:'ending',file:'ending.mp4',duration:10}};
+  const pieces=render.plan(project).pieces;
+  assert.deepEqual(pieces.map(x=>x.kind==='clip'?x.role:x.kind),['section','intro','transition','section','transition','section','ending']);
+  assert.equal(pieces[0].section.intro,true);
+ }finally{fs.rmSync(root,{recursive:true,force:true})}
 });

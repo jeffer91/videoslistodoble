@@ -909,9 +909,9 @@
         const r = await api.call('narrator.preview', { id: p.id, sectionId: g.id });
         S.project = r.project;
         if (g.transition.sound !== 'ninguno') new Audio(await api.call('audio.sample', { kind: 'sfx', name: g.transition.sound })).play().catch(() => {});
-        if (r.sting) { const m = new Audio(r.sting); m.volume = 0.35; m.play().catch(() => {}); }
+        if (r.sting) { const m = new Audio(r.sting); m.volume = 0.15; m.play().catch(() => {}); }
         setTimeout(() => new Audio(r.url).play().catch(() => {}), Math.round(r.start * 1000));
-        api.toast('Intro de ' + r.length.toFixed(1).replace('.', ',') + ' s: «' + r.text + '»');
+        api.toast('Cartela de ' + r.length.toFixed(1).replace('.', ',') + ' s: «' + r.text + '»');
       } finally { target.disabled = false; }
       return;
     }
