@@ -47,7 +47,7 @@ test('el prompt da un código por parte, nombres de archivo y narración sin mar
   assert.match(text, /PRIMERO IMÁGENES REALES/);
   assert.match(text, /Usa IA solo cuando/);
   assert.match(text, /minimalistas, sencillas, con muy poco texto y muy didácticas/);
-  assert.match(text, /NO las generes/);
+  assert.match(text, /NO la generes/);
   assert.ok(!/Commons|licencia/i.test(text), 'Sin licencias ni Creative Commons: eso lo decide el usuario');
   assert.match(text, /CUADRADA 1:1/); assert.match(text, /VERTICAL 9:16/);
   assert.ok(!text.includes('[IMAGEN'), 'Las marcas del guion no se envían como narración');
