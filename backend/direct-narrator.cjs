@@ -21,6 +21,7 @@ const { spawn } = require('node:child_process');
 
 const START = 0.7;
 const TAIL = 1.0;
+const MAX = 10; // Máximo de duración configurada manualmente; la locución puede alargarla.
 const CACHE_VERSION = 2;
 
 const PIPER_VERSION = '2023.11.14-2';
