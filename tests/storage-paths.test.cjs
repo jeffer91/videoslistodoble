@@ -50,6 +50,7 @@ test('mueve Electron, Chromium/GPU y TEMP/TMP a la biblioteca y migra preferenci
     assert.equal(env.TMPDIR, config.temp);
 
     const migrated = storage.migrateLegacyUserData(config);
+    config.migration = migrated; // Igual que main.cjs: el diagnóstico refleja el resultado real.
     assert.equal(migrated.status, 'copied');
     assert.ok(fs.existsSync(path.join(config.userData, 'Preferences')));
     assert.ok(fs.existsSync(path.join(config.userData, 'Local Storage', 'leveldb', 'LOG')));
