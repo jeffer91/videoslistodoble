@@ -69,7 +69,7 @@ function plan(project) {
   // Lo manual se respeta, y las sugerencias de memes (aceptar/descartar) también se conservan.
   for (const s of recorded) result[s.id] = (s.reactions || []).filter(r => r.source === 'manual' || r.source === 'sugerido' || r.source === 'descartado');
   chosen.forEach((c, i) => {
-    const meme = i % 2 === 1 ? memes.shift() : null;
+    const meme = null; // Los video memes se incorporan solo tras aprobación explícita.
     const item = meme
       ? { kind: 'meme', memeId: meme.id, start: c.at, length: meme.kind === 'video' ? Math.min(6, meme.duration || 3) : 2.4, text: '', sound: meme.hasAudio ? 'ninguno' : 'pop', source: 'auto', trigger: c.trigger }
       : { kind: 'texto', text: c.text, sound: c.sounds[i % c.sounds.length], start: c.at, length: 2.2, source: 'auto', trigger: c.trigger };

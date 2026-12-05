@@ -57,7 +57,7 @@ const isSuggestion = r => r.source === 'sugerido' || r.source === 'descartado';
 function usedClipIds(project, library) {
   const used = new Set();
   const live = new Set(project.sections.flatMap(s => (s.reactions || []).filter(r => !isSuggestion(r) && r.memeId).map(r => r.memeId)));
-  for (const m of project.memes || []) if (live.has(m.id)) for (const c of library) if (String(m.origin || '').includes(c.id)) used.add(c.id);
+  for (const m of project.memes || []) if (live.has(m.id)) for (const c of library) if (m.libraryId===c.id||String(m.origin || '').includes(c.id)) used.add(c.id);
   return used;
 }
 
@@ -65,8 +65,8 @@ function usedClipIds(project, library) {
  * Sugerencias para las partes indicadas (o todas). Devuelve { [sectionId]: reactions[] }
  * con lo que ya tenía la parte y las sugerencias nuevas (las viejas sin aceptar se reemplazan).
  */
-function suggest(project, library, { sectionIds = null, perPart = 1, spacing = 40 } = {}) {
-  const memes = library.filter(c => c.kind === 'meme' && (c.emotions || []).some(e => EMOTION_KEYS.includes(e)));
+function suggest(project, library, { sectionIds = null, perPart = 1, spacing = 40, history=[] } = {}) {
+  const memes = library.filter(c => c.kind === 'meme' && !c.disabled && (c.emotions || []).some(e => EMOTION_KEYS.includes(e)));
   const recorded = project.sections.filter(s => s.take);
   const wanted = new Set(sectionIds || recorded.map(s => s.id));
   // Inicio de cada parte en el video final, para espaciar en todo el video.
@@ -75,6 +75,9 @@ function suggest(project, library, { sectionIds = null, perPart = 1, spacing = 4
   for (const s of recorded) { starts[s.id] = cursor; cursor += Layout.keptDuration(s.cuts, s.take.duration); }
   const target = Math.max(2, Math.min(12, Math.round(cursor / 75)));
   const used = usedClipIds(project, memes);
+  const rejectedAll=new Set(recorded.flatMap(s=>(s.reactions||[]).filter(r=>r.source==='descartado').map(r=>r.clipId)));
+  const recent=[...new Set(history.filter(e=>e.type==='rendered').reverse().map(e=>e.projectId))].slice(0,5);
+  const rank=(m,key)=>{const events=history.filter(e=>e.clipId===m.id&&e.emotion===key);return fit(m,key)+(m.favorite?.15:0)+(history.some(e=>e.clipId===m.id&&e.type==='rendered')?0:.12)-(history.some(e=>e.clipId===m.id&&e.type==='rendered'&&recent.includes(e.projectId))?.35:0)+Math.max(-.2,Math.min(.2,.04*(events.filter(e=>e.type==='accepted').length-events.filter(e=>e.type==='rejected').length)));};
   const busy = recorded.flatMap(s => (s.reactions || []).filter(r => !isSuggestion(r) && r.enabled !== false)
     .map(r => starts[s.id] + Layout.mapTime(Layout.kept(s.cuts, s.take.duration), r.start)));
   // Las sugerencias que se quedan (partes no pedidas) también ocupan su sitio y su meme.
@@ -91,7 +94,7 @@ function suggest(project, library, { sectionIds = null, perPart = 1, spacing = 4
     const rejected = new Set((s.reactions || []).filter(r => r.source === 'descartado' && r.clipId).map(r => r.clipId));
     for (const sentence of intel.sentences(s)) {
       const { key, score } = sentenceEmotion(sentence.text);
-      if (!key || score < 1) continue;
+      if (!key || score < 1 || /\b(murio|falleci\w*|tragedia|lesion grave|homenaje|duelo|accidente mortal)\b/.test(fold(sentence.text))) continue;
       const at = sentence.end + 0.15;
       if (!ranges.some(r => at >= r.start && at < r.end - 0.8)) continue;
       const out = starts[s.id] + Layout.mapTime(ranges, at);
@@ -105,11 +108,17 @@ function suggest(project, library, { sectionIds = null, perPart = 1, spacing = 4
   for (const c of candidates.sort((a, b) => b.score - a.score)) {
     if (count >= target) break;
     if (c.out < 15 || (perSection[c.s.id] || 0) >= perPart || busy.some(t => Math.abs(t - c.out) < spacing)) continue;
-    const pick = memes.filter(m => !used.has(m.id) && !c.rejected.has(m.id)).map(m => ({ m, f: fit(m, c.key) })).filter(x => x.f > 0).sort((a, b) => b.f - a.f)[0];
+    const pick = memes.filter(m => !used.has(m.id) && !rejectedAll.has(m.id) && !c.rejected.has(m.id)).filter(m=>fit(m,c.key)>0).map(m => ({ m, f: rank(m,c.key) })).sort((a, b) => b.f - a.f)[0];
     if (!pick) continue;
     const length = Math.round(Math.min(4, Math.max(1.2, pick.m.duration || 2.5)) * 30) / 30;
-    const start = Math.max(0, Math.min(c.at, c.s.take.duration - length));
-    result[c.s.id].push({ kind: 'meme', clipId: pick.m.id, start, length, text: '', sound: 'ninguno', source: 'sugerido', enabled: false,
+    const valid=x=>Layout.kept(x.s.cuts,x.s.take.duration).some(r=>x.at>=r.start&&x.at+length<=r.end+0.001);
+    if(!valid(c))continue;
+    const options=[c,...candidates.filter(x=>x!==c&&x.key===c.key&&valid(x)&&x.out>=15&&!busy.some(t=>Math.abs(t-x.out)<spacing)&&Math.abs(x.out-c.out)>8&&!x.rejected.has(pick.m.id))];
+    const alternatives=[];
+    for(const x of options){if(alternatives.length>=3)break;if(alternatives.some(a=>Math.abs(a.out-x.out)<8))continue;
+      alternatives.push({sectionId:x.s.id,start:x.at,length,quote:x.sentence.text,reason:'Coincide con '+x.key+(pick.m.use?' · '+pick.m.use:''),layout:pick.m.chroma?'split':'full',memeAudio:false,out:x.out});}
+    const start=c.at;
+    result[c.s.id].push({ kind: 'meme', clipId: pick.m.id, start, length, text: '', sound: 'ninguno', source: 'sugerido', enabled: false,layout:alternatives[0].layout,memeAudio:false,alternatives,
       trigger: (c.key + ' · «' + c.sentence.text.replace(/\s+/g, ' ').trim().split(' ').slice(-6).join(' ') + '»').slice(0, 60) });
     used.add(pick.m.id);
     busy.push(c.out);

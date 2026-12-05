@@ -1333,7 +1333,7 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
       if (!library.some(c => c.kind === 'meme' && c.emotions?.length)) throw Error('Importa primero un pack de memes: hacen falta memes clasificados por emoción');
       const approved = new Set(project.sections.filter(s => s.approved).map(s => s.id));
       const ids = sectionId ? [sectionId] : project.sections.filter(s => s.take && !approved.has(s.id)).map(s => s.id);
-      const plan = memeSuggest.suggest(project, library, { sectionIds: ids });
+      const plan = memeSuggest.suggest(project, library, { sectionIds: ids,history:require('./channel-library.cjs').history(root) });
       let count = 0;
       for (const [sid, reactions] of Object.entries(plan)) {
         count += reactions.filter(r => r.source === 'sugerido').length;
@@ -1342,30 +1342,41 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
       return { project: directStore.read(root, id), count };
     },
     /** Aceptar una sugerencia: el meme se copia al proyecto y pasa a ser tuyo (ya sale en el video). */
-    'memes.accept': async ({ id, sectionId, reactionId }) => {
-      const section = directStore.read(root, id).sections.find(s => s.id === sectionId);
-      const r = section?.reactions.find(x => x.id === reactionId);
-      if (!r || r.source !== 'sugerido' || !r.clipId) throw Error('Esa sugerencia ya no existe');
-      const { memeId } = await handlers['clips.meme']({ id, clipId: r.clipId });
-      const latest = directStore.read(root, id).sections.find(s => s.id === sectionId);
-      const reactions = latest.reactions.map(x => x.id === reactionId ? { ...x, memeId, clipId: null, source: 'manual', enabled: true } : x);
-      return directStore.updateSection(root, { id, sectionId, patch: { reactions } });
+    'memes.accept': async ({ id, sectionId, reactionId, option=0, layout, memeAudio }) => {
+      const initial=directStore.read(root,id),section=initial.sections.find(s=>s.id===sectionId),r=section?.reactions.find(x=>x.id===reactionId);
+      if(!r||r.source!=='sugerido'||!r.clipId)throw Error('Esa sugerencia ya no existe');
+      const c=clips.find(root,r.clipId);if(!c||c.disabled)throw Error('Ese meme no está disponible');
+      const choices=r.alternatives?.length?r.alternatives:[{sectionId,start:r.start,length:r.length,layout:r.layout}];
+      const selected=choices[Number(option)];if(!selected)throw Error('Ubicación inválida');
+      const dest=initial.sections.find(s=>s.id===selected.sectionId);
+      if(!dest?.take||dest.intro||dest.approved||!Layout.kept(dest.cuts,dest.take.duration).some(x=>selected.start>=x.start&&selected.start+selected.length<=x.end+.05))throw Error('La ubicación cambió o ya no es válida. Genera nuevas propuestas.');
+      const C=require('./channel-library.cjs');
+      if(initial.sections.some(s=>(s.reactions||[]).some(x=>x.kind==='meme'&&x.enabled!==false&&C.identity(initial.memes.find(m=>m.id===x.memeId))===r.clipId)))throw Error('Este meme ya está utilizado en el video.');
+      const {memeId}=await handlers['clips.meme']({id,clipId:r.clipId});
+      const latest=directStore.read(root,id),target=latest.sections.find(s=>s.id===selected.sectionId),anchor=latest.sections.find(s=>s.id===sectionId);
+      if(!anchor?.reactions.some(x=>x.id===reactionId&&x.source==='sugerido'))throw Error('La sugerencia cambió.');
+      const accepted={...r,start:selected.start,length:selected.length,memeId,clipId:r.clipId,source:'manual',enabled:true,layout:layout==='split'||layout==='full'?layout:selected.layout||'full',memeAudio:memeAudio===true,alternatives:[]};
+      const reactions=target.reactions.filter(x=>x.id!==reactionId);
+      const updated=directStore.updateSection(root,{id,sectionId:target.id,patch:{reactions:[...reactions,accepted]}});
+      if(target.id!==sectionId)directStore.updateSection(root,{id,sectionId,patch:{reactions:updated.sections.find(s=>s.id===sectionId).reactions.filter(x=>x.id!==reactionId)}});
+      C.event(root,{type:'accepted',clipId:r.clipId,projectId:id,projectTitle:latest.title,sectionId:target.id,start:selected.start,emotion:r.trigger.split(' · ')[0],layout:accepted.layout,quote:selected.quote,key:id+'|'+reactionId+'|accepted'});
+      return directStore.read(root,id);
     },
-    /** Descartar: no sale y no se vuelve a proponer ese meme en esta parte. */
-    'memes.reject': ({ id, sectionId, reactionId }) => {
-      const section = directStore.read(root, id).sections.find(s => s.id === sectionId);
-      if (!section) throw Error('Parte no encontrada');
-      const reactions = section.reactions.map(x => x.id === reactionId && x.source === 'sugerido' ? { ...x, source: 'descartado' } : x);
-      return directStore.updateSection(root, { id, sectionId, patch: { reactions } });
+    'memes.reject': ({id,sectionId,reactionId})=>{
+      const project=directStore.read(root,id),section=project.sections.find(s=>s.id===sectionId),r=section?.reactions.find(x=>x.id===reactionId&&x.source==='sugerido');
+      if(!r)throw Error('Sugerencia inexistente');
+      const result=directStore.updateSection(root,{id,sectionId,patch:{reactions:section.reactions.map(x=>x.id===reactionId?{...x,source:'descartado',enabled:false}:x)}});
+      require('./channel-library.cjs').event(root,{type:'rejected',clipId:r.clipId,projectId:id,projectTitle:project.title,sectionId,emotion:r.trigger.split(' · ')[0],key:id+'|'+reactionId+'|rejected'});
+      return result;
     },
     /** Usar un meme de la biblioteca en este proyecto (se copia y queda listo para ponerlo en un momento). */
     'clips.meme': async ({ id, clipId }) => {
       const clip = clips.find(root, clipId);
-      if (!clip || clip.kind !== 'meme') throw Error('Ese meme ya no está en la biblioteca');
+      if (!clip || clip.kind !== 'meme' || clip.disabled) throw Error('Ese meme no está disponible en la biblioteca');
       const file = path.join(root, clip.file);
       const result = await directStore.importMemes(root, { id, files: [file] }, media);
       const origin = path.resolve(file) + '|' + fs.statSync(file).size;
-      const meme = result.project.memes.find(m => m.origin === origin);
+      const meme = result.project.memes.find(m => m.origin === origin || m.libraryId===clip.id || m.contentHash===(clip.contentHash||require('./channel-library.cjs').hash(file)));
       if (!meme) throw Error('No se pudo usar el meme');
       // El fondo verde y el nombre analizados viajan con el meme al proyecto.
       if (clip.chroma || clip.name) {

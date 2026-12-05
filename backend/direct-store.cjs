@@ -99,7 +99,9 @@ function normalizeReactions(list, duration = Infinity, project = null) {
     // «sugerido»: meme propuesto que aún no sale en el video; «descartado»: no volver a proponerlo aquí.
     source: ['auto', 'sugerido', 'descartado'].includes(r.source) ? r.source : 'manual',
     enabled: ['sugerido', 'descartado'].includes(r.source) ? false : r.enabled !== false, trigger: text(r.trigger, 60),
-    clipId: /^[a-f0-9]{16}$/.test(String(r.clipId || '')) ? r.clipId : null
+    clipId: /^[a-f0-9]{16}$/.test(String(r.clipId || '')) ? r.clipId : null,
+    layout: r.layout==='split'?'split':'full', memeAudio:r.memeAudio!==false,
+    alternatives: r.source==='sugerido'&&Array.isArray(r.alternatives)?r.alternatives.slice(0,3).filter(a=>store.safeId(a.sectionId)&&Number.isFinite(a.start)&&a.start>=0).map(a=>({sectionId:a.sectionId,start:frame(a.start),length:clamp(a.length,.6,8,2.2),quote:text(a.quote,250),reason:text(a.reason,180),layout:a.layout==='split'?'split':'full',memeAudio:a.memeAudio!==false})):[]
   })).filter(r => r.kind !== 'meme' || r.memeId || (r.clipId && ['sugerido', 'descartado'].includes(r.source))).sort((a, b) => a.start - b.start);
 }
 
@@ -381,7 +383,12 @@ function updateSection(root, { id, sectionId, patch = {} }) {
   }
   // Voz de esta sección: 'auto' usa la del proyecto.
   if (patch.voice !== undefined) s.voice = pick(patch.voice, ['auto', 'original', 'natural', 'locutor', 'limpia', 'podcast', 'exterior'], 'auto');
-  if (patch.reactions !== undefined) s.reactions = normalizeReactions(patch.reactions, s.take?.duration, project);
+  if (patch.reactions !== undefined) {
+    const C=require('./channel-library.cjs'), beforeDuplicates=C.duplicates(project);
+    s.reactions=normalizeReactions(patch.reactions,s.take?.duration,project);
+    const duplicates=C.duplicates(project);
+    if(duplicates.length>beforeDuplicates.length||duplicates.some(d=>!beforeDuplicates.some(b=>b.key===d.key&&b.sectionId===d.sectionId&&b.reactionId===d.reactionId)))throw Error('Meme repetido en este video: '+(duplicates[0]?.name||'recurso')+'. Elige otro o quita su uso anterior.');
+  }
   if (patch.ctaOff !== undefined) s.ctaOff = (Array.isArray(patch.ctaOff) ? patch.ctaOff : []).map(x => text(x, 120)).slice(0, 200);
   if (patch.transcript !== undefined) {
     if (!s.take || patch.transcript?.takeId !== s.take.id) throw Error('La toma cambió. Vuelve a transcribir.');
@@ -793,6 +800,8 @@ async function importMemes(root, { id, files }, media = require('./media.cjs'), 
   const sharp = require('sharp');
   let project = read(root, id);
   const known = new Set(project.memes.map(m => m.origin));
+  const hash=require('./channel-library.cjs').hash;
+  const knownHashes=new Set(project.memes.map(m=>m.contentHash).filter(Boolean));
   let added = 0, skipped = 0;
   for (const file of (files || []).slice(0, 120)) {
     const ext = path.extname(file).toLowerCase();
@@ -800,6 +809,8 @@ async function importMemes(root, { id, files }, media = require('./media.cjs'), 
     try { stat = fs.statSync(file); } catch { skipped++; continue; }
     const origin = path.resolve(file) + '|' + stat.size;
     if (known.has(origin) || stat.size > 200 * 1024 * 1024) { skipped++; continue; }
+    let contentHash;try{contentHash=hash(file);}catch{skipped++;continue;}
+    if(knownHashes.has(contentHash)){skipped++;continue;}
     const memeId = uid();
     const name = text(path.parse(file).name, 80);
     try {
@@ -823,7 +834,8 @@ async function importMemes(root, { id, files }, media = require('./media.cjs'), 
         item = { id: memeId, file: relative, name, kind: 'video', duration: frame(info.duration), width: info.width, height: info.height, hasAudio: Boolean(info.hasAudio) };
       } else { skipped++; continue; }
       project = read(root, id);
-      project.memes.push({ ...item, origin, addedAt: now() });
+      project.memes.push({ ...item, origin, contentHash, addedAt: now() });
+      knownHashes.add(contentHash);
       write(root, project);
       known.add(origin);
       added++;
