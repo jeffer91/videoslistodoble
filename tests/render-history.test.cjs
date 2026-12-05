@@ -36,3 +36,17 @@ test('historial: éxito, error, cancelación, recuperación tras cierre y cierre
 });
 
 test('no extrapola la introducción ni un único tramo a todo el video',()=>{let t=0;const m=history.createMetrics(()=>t);t=20000;m.update({stage:'video',totalFrames:6000,workPercent:8});assert.equal(m.snapshot().etaSeconds,null);t=40000;m.update({stage:'video',totalFrames:6000,workPercent:10,sampleKind:'section',progressKey:'1'});t=70000;m.update({stage:'video',totalFrames:6000,workPercent:13,sampleKind:'section',progressKey:'2'});assert.equal(m.snapshot().etaSeconds,null);t=110000;m.update({stage:'video',totalFrames:6000,workPercent:20,sampleKind:'section',progressKey:'3'});assert.ok(m.snapshot().etaSeconds>0);});
+
+test('mezcla y escritura tienen estimaciones independientes de la composición',()=>{
+ let t=0;const m=history.createMetrics(()=>t);
+ t=10000;m.update({stage:'video',percent:20});t=20000;m.update({stage:'video',percent:40});
+ assert.ok(m.snapshot().etaSeconds>0);
+ t=600000;m.update({stage:'audio-prepare',percent:88,phaseFraction:0});assert.equal(m.snapshot().etaSeconds,null);
+ t=620000;m.update({stage:'audio-prepare',percent:89,phaseFraction:1});assert.equal(m.snapshot().etaSeconds,null);
+ m.update({stage:'audio',percent:89,phaseFraction:0});
+ t=630000;m.update({stage:'audio',workPercent:92,phaseFraction:.5});
+ assert.equal(m.snapshot().etaSeconds,10);assert.equal(m.snapshot().etaScope,'phase');
+ t=640000;m.update({stage:'mux',percent:95,phaseFraction:0});assert.equal(m.snapshot().etaSeconds,null);
+ t=650000;m.update({stage:'mux',workPercent:96.5,phaseFraction:.5});
+ assert.equal(m.snapshot().etaSeconds,10);assert.equal(m.snapshot().etaScope,'total');
+});

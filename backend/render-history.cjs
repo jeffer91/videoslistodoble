@@ -40,11 +40,17 @@ function dismiss(root, id, jobId, activeId) {
 // Se suaviza con el ritmo reciente; no se calcula mientras faltan muestras.
 function createMetrics(now = Date.now) {
   const start = now();
-  let last = start, pct = 0, key = '', stage = '', samples = [{ at: start, pct: 0 }], frames = [], speed = null, eta = null, sectionStart=null, sectionPct=0, sectionKeys=new Set(), modeled=false;
+  let last = start, pct = 0, key = '', stage = '', samples = [{ at: start, pct: 0 }], frames = [], speed = null, eta = null, sectionStart=null, sectionPct=0, sectionKeys=new Set(), modeled=false, phaseStart=null, phaseFraction=0, etaScope='total';
   return {
     update(detail) {
       const t = now();
       const identity = String(detail.progressKey || detail.message || '');
+      const nextStage=detail.stage||'';
+      const phase=['join','audio-prepare','audio','mux'].includes(nextStage);
+      if(nextStage!==stage){
+        eta=null;speed=null;frames=[];samples=[{at:t,pct}];
+        phaseStart=t;phaseFraction=0;etaScope=phase&&nextStage!=='mux'?'phase':'total';
+      }
       // Tras un fallo de GPU comienza otro montaje; no extrapolar el ritmo anterior.
       if (detail.stage==='prepare' && detail.retrying) { pct=0; samples=[{at:t,pct:0}]; frames=[]; speed=null; eta=null;sectionStart=null;sectionPct=0;sectionKeys.clear(); }
       const next = Math.max(pct, Math.min(99.9, Number(detail.workPercent ?? detail.percent) || 0));
@@ -54,7 +60,19 @@ function createMetrics(now = Date.now) {
         sectionKeys.add(identity);
       }
       if (next > pct + 0.00001 || identity !== key || detail.stage !== stage) last = t;
-      if (next > pct + 0.00001) {
+      if (phase) {
+        const value=Number(detail.phaseFraction);
+        if(Number.isFinite(value)&&value>phaseFraction){
+          phaseFraction=Math.min(1,value);last=t;
+          const elapsed=(t-phaseStart)/1000;
+          if(elapsed>=8&&phaseFraction>=0.08){
+            const estimate=elapsed*(1-phaseFraction)/phaseFraction;
+            eta=eta===null?estimate:eta*.7+estimate*.3;
+          }
+        }
+        pct=next;
+        if(nextStage==='audio-prepare')eta=null;
+      } else if (next > pct + 0.00001) {
         pct = next;
         samples.push({ at: t, pct });
         while (samples.length > 2 && samples[1].at < t - 90000) samples.shift();
@@ -84,7 +102,7 @@ function createMetrics(now = Date.now) {
     snapshot() {
       const t = now();
       return { elapsedSeconds: Math.max(0, Math.floor((t - start) / 1000)), lastAdvanceSeconds: Math.max(0, Math.floor((t - last) / 1000)),
-        etaSeconds: eta === null ? null : Math.max(1, Math.round(eta)), speed: speed === null ? null : Math.round(speed * 100) / 100, percent: Math.floor(pct) };
+        etaSeconds: eta === null ? null : Math.max(1, Math.round(eta)), etaScope, speed: speed === null ? null : Math.round(speed * 100) / 100, percent: Math.floor(pct) };
     }
   };
 }

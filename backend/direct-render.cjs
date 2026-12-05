@@ -377,7 +377,10 @@ async function renderAudio(ctx, timeline, total, output) {
   const add = args => { inputs.push(...args); return inputs.filter(x => x === '-i').length - 1; };
   const voices = [];
   const gain = project.settings.voice.gain || 1;
+  const voiceItems=timeline.filter(x=>x.kind==='section').length;
+  let prepared=0;
   for (const item of timeline) {
+    if(signal?.aborted)throw Error('Cancelado.');
     if (item.kind === 'transition' && item.narration && fs.existsSync(narrator.fileFor(root, item.narration.hash))) {
       // El narrador entra tras el golpe inicial y va en la pista de voz: la música baja sola (ducking).
       const index = add(['-i', narrator.fileFor(root, item.narration.hash)]);
@@ -402,7 +405,10 @@ async function renderAudio(ctx, timeline, total, output) {
       const own = item.section.voice && item.section.voice !== 'auto' ? item.section.voice : null;
       const profile = own || project.settings.voice.profile || 'natural';
       const master = directStore.resolveFile(root, project.id, item.section.take.master);
-      const cleaned = profile === 'original' ? { file: master, fallback: false } : await require('./voice-audio.cjs').cleanVoice(root, master, profile, signal).catch(() => ({ file: master, fallback: true }));
+      ctx.audioPrepare?.('Preparando voz '+(prepared+1)+'/'+voiceItems+' · '+item.section.title,prepared/Math.max(1,voiceItems));
+      const cleaned = profile === 'original' ? { file: master, fallback: false } : await require('./voice-audio.cjs').cleanVoice(root, master, profile, signal).catch(error => {if(signal?.aborted)throw error;return {file:master,fallback:true};});
+      prepared++;
+      ctx.audioPrepare?.('Voces preparadas: '+prepared+'/'+voiceItems,prepared/Math.max(1,voiceItems));
       const editing = require('./editing.cjs');
       const chain = editing.voiceFilter(profile, cleaned.fallback) + (project.settings.voice.enhance !== false && profile !== 'original' ? editing.ENHANCE : '');
       const index = add(['-i', cleaned.file]);
@@ -416,6 +422,7 @@ async function renderAudio(ctx, timeline, total, output) {
       voices.push('[' + label + ']');
     }
   }
+  ctx.audioPrepare?.('Preparando música y efectos',1);
   const ducking = project.settings.music.enabled && project.settings.music.ducking;
   // Los sonidos de los efectos de foto bajan solos cuando hablas (no tapan la narración).
   const photoFx = (ctx.sounds || []).some(x => x.photo);
@@ -451,26 +458,20 @@ async function renderAudio(ctx, timeline, total, output) {
         const mood = sec.audio.mood === 'auto' ? (intel.mood(sec) === 'ambiental' ? project.settings.music.defaultMood || 'ambiental' : intel.mood(sec)) : sec.audio.mood;
         file = await audio.ensure(root, 'music', mood, media);
       }
-      if (!sources.has(file)) {
-        const length = Math.max(1, (await media.probe(file)).duration || 30);
-        sources.set(file, { index: add(['-stream_loop', String(Math.min(500, Math.ceil(total / length) + 2)), '-i', file]), uses: [] });
-      }
-      sources.get(file).uses.push(group);
-    }
-    for (const source of sources.values()) {
-      const labels = source.uses.map((_g, i) => 'm' + source.index + '_' + i);
-      graph.push('[' + source.index + ':a]aresample=48000,aformat=channel_layouts=stereo' + (labels.length > 1 ? ',asplit=' + labels.length : '') + labels.map(l => '[' + l + 'src]').join(''));
-      source.uses.forEach((group, i) => {
-        const volume = group.section.audio.volume ?? project.settings.music.volume;
-        const begin = group.start, end = Math.min(total, group.end + 1.2);
-        const len = end - begin;
-        const offset = Math.round(begin * 1000);
-        const label = labels[i];
-        graph.push('[' + label + 'src]atrim=start=' + ((begin * 0.37) % 7).toFixed(3) + ':duration=' + len.toFixed(4) + ',asetpts=N/SR/TB,' +
-          'afade=t=in:d=' + Math.min(1.5, len / 3).toFixed(3) + ',afade=t=out:st=' + Math.max(0, len - 1.6).toFixed(3) + ':d=' + Math.min(1.6, len / 3).toFixed(3) +
-          ',volume=' + Number(volume).toFixed(3) + ',adelay=' + offset + '|' + offset + '[' + label + ']');
-        music.push('[' + label + ']');
-      });
+      if(signal?.aborted)throw Error('Cancelado.');
+      const begin=group.start,end=Math.min(total,group.end+1.2),len=end-begin;
+      if(len<=0)continue;
+      const seek=(begin*0.37)%7;
+      if(!sources.has(file))sources.set(file,Math.max(0.001,(await media.probe(file)).duration||30));
+      const length=sources.get(file),needed=seek+len;
+      const index=add(['-stream_loop',String(Math.min(500,Math.ceil(needed/length)+1)),'-t',(needed+0.1).toFixed(4),'-i',file]);
+      const label='music'+music.length;
+      const volume=sec.audio.volume??project.settings.music.volume,offset=Math.round(begin*1000);
+      // Entrada independiente y finita: evita el asplit de pistas de larga duración.
+      graph.push('['+index+':a]aresample=48000,aformat=channel_layouts=stereo,atrim=start='+seek.toFixed(3)+':duration='+len.toFixed(4)+',asetpts=N/SR/TB,'+
+        'afade=t=in:d='+Math.min(1.5,len/3).toFixed(3)+',afade=t=out:st='+Math.max(0,len-1.6).toFixed(3)+':d='+Math.min(1.6,len/3).toFixed(3)+
+        ',volume='+Number(volume).toFixed(3)+',adelay='+offset+'|'+offset+'['+label+']');
+      music.push('['+label+']');
     }
   }
   // Efectos de las transiciones.
@@ -520,6 +521,7 @@ async function renderAudio(ctx, timeline, total, output) {
     ',atrim=0:' + total.toFixed(4) + ',loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000[mix]');
   const script = path.join(temp, 'audio.txt');
   fs.writeFileSync(script, graph.join(';\n'), 'utf8');
+  ctx.audioProgress?.(0);
   await engineLib.finalStage(media,[...inputs, '-filter_complex_script', script,
     '-map', '[mix]', '-t', total.toFixed(4), '-c:a', 'aac', '-b:a', '192k', '-ar', '48000', '-ac', '2', output],signal,total,ctx.audioProgress);
 }
@@ -700,10 +702,11 @@ async function exportProjectOnce(root, id, { quality = 'final', signal = new Abo
     const list = path.join(temp, 'lista.txt');
     fs.writeFileSync(list, files.map(f => "file '" + f.replace(/\\/g, '/').replace(/'/g, "'\\''") + "'").join('\n'), 'utf8');
     const silent = path.join(temp, 'video.mp4');
-    const phaseProgress=(stage,start,end,message)=>(fraction)=>send({stage,percent:Math.floor(start+(end-start)*fraction),workPercent:start+(end-start)*fraction,message,...engineLib.monitor(root,engine)});
+    const phaseProgress=(stage,start,end,message)=>(fraction)=>send({stage,percent:Math.floor(start+(end-start)*fraction),workPercent:start+(end-start)*fraction,phaseFraction:fraction,message,...engineLib.monitor(root,engine)});
     await engineLib.finalStage(media,['-f','concat','-safe','0','-i',list,'-c','copy',silent],signal,total,phaseProgress('join',82,88,'Uniendo las piezas del video'));
-    send({ stage: 'audio', percent: 88, message: 'Mezclando voz, música y efectos' });
-    ctx.audioProgress=phaseProgress('audio',88,95,'Mezclando voz, música y efectos');
+    send({ stage: 'audio-prepare', percent: 88, message: 'Preparando voz, música y efectos' });
+    ctx.audioPrepare=(message,fraction)=>send({stage:'audio-prepare',percent:Math.floor(88+fraction),workPercent:88+fraction,phaseFraction:fraction,message,...engineLib.monitor(root,engine)});
+    ctx.audioProgress=phaseProgress('audio',89,95,'Mezclando voz, música y efectos');
     const mix = path.join(temp, 'audio.m4a');
     await renderAudio(ctx, timeline, total, mix);
     send({ stage: 'mux', percent: 95, message: 'Escribiendo el MP4 final' });

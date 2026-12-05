@@ -308,7 +308,8 @@
     const set = (id, value) => { const el = panel.querySelector('[data-clock="' + id + '"]'); if (el) el.textContent = value; };
     set('elapsed', renderTime(elapsed));
     set('remaining', remaining === null ? (slow ? 'Sin avance' : 'Calculando…') : renderTime(remaining));
-    set('total', remaining === null ? '—' : renderTime(elapsed + remaining));
+    set('remaining-label',c.etaScope==='phase'?'Tiempo restante de esta etapa':'Tiempo restante estimado');
+    set('total', remaining === null || c.etaScope==='phase' ? '—' : renderTime(elapsed + remaining));
     set('speed', c.speed === null || slow ? '—' : c.speed.toFixed(2).replace('.', ',') + '×');
     set('last', renderTime(idle));
     set('percent', Math.floor(c.percent) + '%');
@@ -327,7 +328,7 @@
     if (!pr) return '';
     const exporting = pr.kind === 'export' || pr.kind === 'formats';
     return '<div class="dl-progress-float" role="status"><strong>' + esc(pr.message || 'Procesando…') + '</strong><div class="dl-progress"><span style="width:' + Math.max(0, Math.min(100, Number(pr.percent) || 0)) + '%"></span></div>' +
-      (exporting ? '<div class="dl-render-metrics" data-state="normal"><div class="dl-render-metric-head"><span>Progreso general</span><b data-clock="percent">0%</b></div><div class="dl-render-grid"><div><small>Tiempo transcurrido</small><b data-clock="elapsed">00:00:00</b></div><div><small>Tiempo restante estimado</small><b data-clock="remaining">Calculando…</b></div><div><small>Tiempo total estimado</small><b data-clock="total">—</b></div><div><small>Velocidad de renderizado</small><b data-clock="speed">—</b></div></div><div class="dl-render-engine"><span>Motor: <b data-clock="engine">Detectando…</b></span><span>Procesos: <b data-clock="workers">—</b> · Reutilizados: <b data-clock="cached">—</b></span><small data-clock="scheduler">Cola continua</small><small data-clock="resources">CPU — · RAM — · Disco —</small><details><summary>Diagnóstico del motor</summary><pre data-clock="diagnostics" style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:120px;overflow:auto">Sin resultados todavía</pre></details></div><div class="dl-render-state"><span data-clock="state">Procesando</span><small>Último avance: <span data-clock="last">00:00:00</span></small></div></div>' + btn('export-cancel', 'Cancelar renderizado', 'danger') : '') + '</div>';
+      (exporting ? '<div class="dl-render-metrics" data-state="normal"><div class="dl-render-metric-head"><span>Progreso general</span><b data-clock="percent">0%</b></div><div class="dl-render-grid"><div><small>Tiempo transcurrido</small><b data-clock="elapsed">00:00:00</b></div><div><small data-clock="remaining-label">Tiempo restante estimado</small><b data-clock="remaining">Calculando…</b></div><div><small>Tiempo total estimado</small><b data-clock="total">—</b></div><div><small>Velocidad de renderizado</small><b data-clock="speed">—</b></div></div><div class="dl-render-engine"><span>Motor: <b data-clock="engine">Detectando…</b></span><span>Procesos: <b data-clock="workers">—</b> · Reutilizados: <b data-clock="cached">—</b></span><small data-clock="scheduler">Cola continua</small><small data-clock="resources">CPU — · RAM — · Disco —</small><details><summary>Diagnóstico del motor</summary><pre data-clock="diagnostics" style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:120px;overflow:auto">Sin resultados todavía</pre></details></div><div class="dl-render-state"><span data-clock="state">Procesando</span><small>Último avance: <span data-clock="last">00:00:00</span></small></div></div>' + btn('export-cancel', 'Cancelar renderizado', 'danger') : '') + '</div>';
   }
   function renderResultHtml() {
     const row = S.renderHistory.find(r => r.status !== 'running' && !r.dismissed);
@@ -1804,7 +1805,7 @@
     if (S.exportBusy && !rendering) return;
     if (rendering && S.renderClock) {
       const c = S.renderClock;
-      S.renderClock = { ...c, received: Date.now(), elapsedSeconds: detail.elapsedSeconds ?? (Date.now() - c.started) / 1000, lastAdvanceSeconds: detail.lastAdvanceSeconds ?? 0, etaSeconds: detail.etaSeconds ?? null, speed: detail.speed ?? null, percent: detail.percent || 0, retrying: Boolean(detail.retrying), engine:detail.engine||c.engine,workers:detail.workers??c.workers,cached:detail.cached??c.cached,cpuPercent:detail.cpuPercent??c.cpuPercent,ramPercent:detail.ramPercent??c.ramPercent,diskFreeBytes:detail.diskFreeBytes??c.diskFreeBytes,diagnostics:detail.diagnostics??c.diagnostics,targetWorkers:detail.targetWorkers??c.targetWorkers,schedulerNote:detail.schedulerNote??c.schedulerNote };
+      S.renderClock = { ...c, received: Date.now(), elapsedSeconds: detail.elapsedSeconds ?? (Date.now() - c.started) / 1000, lastAdvanceSeconds: detail.lastAdvanceSeconds ?? 0, etaSeconds: detail.etaSeconds ?? null, etaScope:detail.etaScope||'total', speed: detail.speed ?? null, percent: detail.percent || 0, retrying: Boolean(detail.retrying), engine:detail.engine||c.engine,workers:detail.workers??c.workers,cached:detail.cached??c.cached,cpuPercent:detail.cpuPercent??c.cpuPercent,ramPercent:detail.ramPercent??c.ramPercent,diskFreeBytes:detail.diskFreeBytes??c.diskFreeBytes,diagnostics:detail.diagnostics??c.diagnostics,targetWorkers:detail.targetWorkers??c.targetWorkers,schedulerNote:detail.schedulerNote??c.schedulerNote };
     }
     S.progress = { kind: detail.kind, percent: detail.percent || 0, message: detail.message };
     const float = view().querySelector('.dl-progress-float');
