@@ -187,6 +187,7 @@ function createPublishing(root, vault, platform = clients) {
     if (!job) throw Error('El elemento ya no está en la cola');
     Object.assign(job, fields, { updatedAt: new Date().toISOString() });
     writeQueue(jobs);
+    if(job.status==='publicado')try{require('./channel-library.cjs').recordNetwork(root,job);}catch{}
     return job;
   }
 

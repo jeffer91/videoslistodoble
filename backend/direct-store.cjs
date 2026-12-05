@@ -100,7 +100,7 @@ function normalizeReactions(list, duration = Infinity, project = null) {
     source: ['auto', 'sugerido', 'descartado'].includes(r.source) ? r.source : 'manual',
     enabled: ['sugerido', 'descartado'].includes(r.source) ? false : r.enabled !== false, trigger: text(r.trigger, 60),
     clipId: /^[a-f0-9]{16}$/.test(String(r.clipId || '')) ? r.clipId : null,
-    layout: r.layout==='split'?'split':'full', memeAudio:r.memeAudio!==false,
+    layout: r.layout==='split'?'split':'full', memeAudio:r.memeAudio!==false,contextQuote:text(r.contextQuote,250),contextEmotion:text(r.contextEmotion,30),
     alternatives: ['sugerido','descartado'].includes(r.source)&&Array.isArray(r.alternatives)?r.alternatives.slice(0,3).filter(a=>store.safeId(a.sectionId)&&Number.isFinite(a.start)&&a.start>=0).map(a=>({sectionId:a.sectionId,start:frame(a.start),length:clamp(a.length,.6,8,2.2),quote:text(a.quote,250),emotion:text(a.emotion,30),reason:text(a.reason,180),layout:a.layout==='split'?'split':'full',memeAudio:a.memeAudio!==false})):[]
   })).filter(r => r.kind !== 'meme' || r.memeId || (r.clipId && ['sugerido', 'descartado'].includes(r.source))).sort((a, b) => a.start - b.start);
 }
@@ -384,10 +384,11 @@ function updateSection(root, { id, sectionId, patch = {} }) {
   // Voz de esta sección: 'auto' usa la del proyecto.
   if (patch.voice !== undefined) s.voice = pick(patch.voice, ['auto', 'original', 'natural', 'locutor', 'limpia', 'podcast', 'exterior'], 'auto');
   if (patch.reactions !== undefined) {
-    const C=require('./channel-library.cjs'), beforeDuplicates=C.duplicates(project);
+    const C=require('./channel-library.cjs'), beforeDuplicates=C.duplicates(project),prior=s.reactions||[];
     s.reactions=normalizeReactions(patch.reactions,s.take?.duration,project);
     const duplicates=C.duplicates(project);
     if(duplicates.length>beforeDuplicates.length||duplicates.some(d=>!beforeDuplicates.some(b=>b.key===d.key&&b.sectionId===d.sectionId&&b.reactionId===d.reactionId)))throw Error('Meme repetido en este video: '+(duplicates[0]?.name||'recurso')+'. Elige otro o quita su uso anterior.');
+    for(const r of prior.filter(r=>r.source==='manual'&&r.clipId&&r.contextQuote&&!s.reactions.some(x=>x.id===r.id&&x.enabled!==false))){try{C.event(root,{type:'rejected',clipId:r.clipId,projectId:id,projectTitle:project.title,sectionId:s.id,start:r.start,context:require('./meme-learning.cjs').context({quote:r.contextQuote,title:s.title,emotion:r.contextEmotion}),key:id+'|'+r.id+'|removed'});}catch{}}
   }
   if (patch.ctaOff !== undefined) s.ctaOff = (Array.isArray(patch.ctaOff) ? patch.ctaOff : []).map(x => text(x, 120)).slice(0, 200);
   if (patch.transcript !== undefined) {

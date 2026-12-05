@@ -1375,7 +1375,7 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
       const {memeId}=await handlers['clips.meme']({id,clipId:r.clipId});
       const latest=directStore.read(root,id),target=latest.sections.find(s=>s.id===selected.sectionId),anchor=latest.sections.find(s=>s.id===sectionId);
       if(!anchor?.reactions.some(x=>x.id===reactionId&&x.source==='sugerido'))throw Error('La sugerencia cambió.');
-      const accepted={...r,start:selected.start,length:selected.length,memeId,clipId:r.clipId,source:'manual',enabled:true,layout:layout==='split'||layout==='full'?layout:selected.layout||'full',memeAudio:memeAudio===true,alternatives:[]};
+      const accepted={...r,start:selected.start,length:selected.length,memeId,clipId:r.clipId,source:'manual',enabled:true,layout:layout==='split'||layout==='full'?layout:selected.layout||'full',memeAudio:memeAudio===true,contextQuote:selected.quote||r.trigger,contextEmotion:selected.emotion||r.trigger.split(' · ')[0],alternatives:[]};
       const reactions=target.reactions.filter(x=>x.id!==reactionId);
       const updated=directStore.updateSection(root,{id,sectionId:target.id,patch:{reactions:[...reactions,accepted]}});
       if(target.id!==sectionId)directStore.updateSection(root,{id,sectionId,patch:{reactions:updated.sections.find(s=>s.id===sectionId).reactions.filter(x=>x.id!==reactionId)}});

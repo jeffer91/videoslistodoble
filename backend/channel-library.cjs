@@ -7,7 +7,7 @@ function history(root){try{return JSON.parse(fs.readFileSync(ledgerFile(root),'u
 function event(root,e){const rows=history(root);const key=e.key||crypto.randomUUID();if(rows.some(x=>x.key===key))return;rows.push({...e,key,at:new Date().toISOString()});fs.mkdirSync(path.dirname(ledgerFile(root)),{recursive:true});store.atomic(ledgerFile(root),rows);}
 function identity(m){return m?.libraryId||m?.contentHash||String(m?.origin||'').match(/(?:[/\\])([a-f0-9]{16})\.[a-z0-9]+\|/i)?.[1]||m?.id;}
 function duplicates(project){const seen=new Map(),out=[];for(const s of project.sections||[])for(const r of s.reactions||[]){if(r.kind!=='meme'||r.enabled===false||['sugerido','descartado'].includes(r.source))continue;const m=(project.memes||[]).find(x=>x.id===r.memeId);const keys=[identity(m),m?.contentHash,m?.libraryId].filter(Boolean);if(!keys.length)continue;const k=keys.find(x=>seen.has(x));if(k)out.push({key:k,name:m.name,first:seen.get(k),sectionId:s.id,reactionId:r.id});else for(const key of keys)seen.set(key,{sectionId:s.id,reactionId:r.id});}return out;}
-function catalog(root,clips){const rows=history(root);return clips.map(c=>{const events=rows.filter(e=>e.clipId===c.id);const used=events.filter(e=>e.type==='rendered');return {...c,analysis:c.kind==='meme'?(c.emotions?.length?'classified':'pending'):'ready',usage:{accepted:events.filter(e=>e.type==='accepted').length,rejected:events.filter(e=>e.type==='rejected').length,rendered:new Set(used.map(e=>e.projectId)).size,published:new Set(events.filter(e=>e.type==='published').map(e=>e.videoId)).size,last:used.at(-1)||null,events:events.slice(-30).reverse()}}})}
+function catalog(root,clips){const rows=history(root);return clips.map(c=>{const events=rows.filter(e=>e.clipId===c.id);const used=events.filter(e=>e.type==='rendered');return {...c,analysis:c.kind==='meme'?(c.emotions?.length?'classified':'pending'):'ready',usage:{accepted:events.filter(e=>e.type==='accepted').length,rejected:events.filter(e=>e.type==='rejected').length,rendered:new Set(used.map(e=>e.projectId)).size,published:new Set(events.filter(e=>e.type==='published').map(e=>(e.network||'youtube')+'|'+e.videoId)).size,last:used.at(-1)||null,events:events.slice(-30).reverse()}}})}
 function recordExport(root,project,entry,items){if(entry.quality!=='final')return;for(const m of items){if(!m.clipId)continue;event(root,{...m,type:'rendered',projectId:project.id,projectTitle:project.title,key:project.id+'|'+entry.file+'|'+m.clipId});}}
 // Huella perceptual de tres cuadros: aproxima recodificaciones y cambios de tamaño.
 async function visualSignature(frames){
@@ -63,6 +63,15 @@ function audioSimilar(a,b){
 }
 function recordPublished(root,project,entry,upload){
  if(upload?.privacy!=='public'||!upload.id||!entry?.resourceUsage)return;
- for(const m of entry.resourceUsage)if(m.clipId)event(root,{...m,type:'published',projectId:project.id,projectTitle:project.title,videoId:upload.id,key:'youtube|'+upload.id+'|'+m.clipId});
+ for(const m of entry.resourceUsage)if(m.clipId)event(root,{...m,type:'published',network:'youtube',projectId:project.id,projectTitle:project.title,videoId:upload.id,key:'youtube|'+upload.id+'|'+m.clipId});
 }
-module.exports={hash,history,event,identity,duplicates,catalog,recordExport,recordPublished,visualSignature,visuallySimilar,audioSignature,audioFeatures,audioSimilar};
+// Una publicación se vincula a la versión exacta del archivo, nunca a la edición actual.
+function recordNetwork(root,job){
+ if(job.status!=='publicado'||!job.externalId||!job.target)return;
+ const t=job.target;let p,e;
+ if(t.kind==='short'){p=store.getProject(root,t.id);e=(p.exports||[]).find(x=>path.basename(x.file)===t.file);}
+ else if(t.kind==='direct'){p=require('./direct-store.cjs').read(root,t.id);e=Object.values(p.formats||{}).map(x=>x.last).find(x=>x&&path.basename(x.file)===t.file);}
+ if(!e?.resourceUsage)return;
+ for(const m of e.resourceUsage)if(m.clipId)event(root,{...m,type:'published',network:job.network,projectId:p.id,projectTitle:p.title,videoId:job.externalId,key:job.network+'|'+job.externalId+'|'+m.clipId});
+}
+module.exports={hash,history,event,identity,duplicates,catalog,recordExport,recordPublished,recordNetwork,visualSignature,visuallySimilar,audioSignature,audioFeatures,audioSimilar};

@@ -123,10 +123,11 @@ function effectiveScene(project, key) {
   const entry = plan?.scenes?.[key];
   const current = entry && (!entry.sourceAsset || entry.sourceAsset === scene.video) ? entry : null;
   const transcript = project.transcripts?.[key];
+  const channel=(project.channelMemes?.accepted||[]).filter(m=>m.sectionId===key&&m.sourceAsset===scene.video&&project.assets.some(a=>a.id===m.assetId)).map(m=>({at:m.start,duration:m.length,assetId:m.assetId,clipId:m.clipId,layout:m.layout,memeAudio:m.memeAudio}));
   return {
     ...scene, cuts: [...(scene.cuts || []), ...(current?.cuts || [])],
     captions: plan?.captions !== false && transcript?.assetId === scene.video ? transcript.words : [],
-    editing: {...(current||{}),memes:[...(current?.memes||[]),...(project.channelMemes?.accepted||[]).filter(m=>m.sectionId===key&&m.sourceAsset===scene.video&&project.assets.some(a=>a.id===m.assetId)).map(m=>({at:m.start,duration:m.length,assetId:m.assetId,clipId:m.clipId,layout:m.layout,memeAudio:m.memeAudio}))]}, voice: plan?.voice || 'locutor'
+    editing: channel.length?{...(current||{}),memes:[...(current?.memes||[]),...channel]}:current, voice: plan?.voice || 'locutor'
   };
 }
 

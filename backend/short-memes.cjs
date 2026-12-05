@@ -36,7 +36,7 @@ async function decide(root,{id,reactionId,option=0,decision,layout,memeAudio},me
  if(decision!=='accept'||!clip||clip.disabled||clip.duplicateCandidates?.length)throw Error('Meme no disponible');
  const m=await model(root,p,media),s=m.sections.find(x=>x.id===o.sectionId&&x.take.id===o.sourceAsset);
  if(!s||!require('../renderer/direct-layout.js').kept(s.cuts,s.take.duration).some(x=>o.start>=x.start&&o.start+o.length<=x.end+.05))throw Error('La toma o los cortes cambiaron. Genera otras propuestas.');
- if(p.channelMemes.accepted.some(x=>x.clipId===clip.id||x.contentHash&&x.contentHash===(clip.originalHash||clip.contentHash)))throw Error('Meme repetido en este Short');
+ if(p.channelMemes.accepted.some(x=>p.scenes[x.sectionId]?.video===x.sourceAsset&&(x.clipId===clip.id||x.contentHash&&x.contentHash===(clip.originalHash||clip.contentHash))))throw Error('Meme repetido en este Short');
  if(p.channelMemes.accepted.some(x=>x.sectionId===o.sectionId&&x.start<o.start+o.length&&x.start+x.length>o.start))throw Error('Ya hay un meme en ese intervalo');
  let asset=p.assets.find(x=>x.channelClipId===clip.id);
  if(!asset){asset=store.importAsset(root,id,path.join(root,clip.file),clip.name);p=read(root,id);const own=p.assets.find(x=>x.id===asset.id);own.channelClipId=clip.id;}
