@@ -366,7 +366,7 @@
           actions: btn('rv-cut-try', '▶', 'secondary', 'data-cut="' + esc(x.id) + '" title="Escuchar cómo queda"') + btn('rv-cut-del', '🗑', 'secondary', 'data-cut="' + esc(x.id) + '" title="Eliminar este corte (si está mal)"') + (x.enabled === false ? btn('rv-cut', x.suggested ? '✓ Cortar' : '✓ Quitar de nuevo', 'secondary', data(c, 'data-cut="' + esc(x.id) + '" data-on="1"')) : btn('rv-cut', '✗ Dejarlo', 'secondary', data(c, 'data-cut="' + esc(x.id) + '" data-on="0"'))) })), 'Sin cortes todavía.') + autoDetect(c);
     }
     if (R.tab === 'imagenes') {
-      const search = R.search ? '<div class="rv-results">' + (R.search.results || []).map(r => '<button class="rv-result" data-dl="rv-search-pick" data-title="' + esc(r.title) + '">' + (r.thumb ? '<img src="' + r.thumb + '" alt="">' : '') + '<small>' + esc(r.license || '') + '</small></button>').join('') + '</div>' : '';
+      const search = R.search ? '<div class="rv-results">' + (R.search.results || []).map(r => '<button class="rv-result" data-dl="rv-search-pick" data-title="' + esc(r.title) + '">' + (r.thumb ? '<img src="' + r.thumb + '" alt="">' : '') + '<small>' + esc(r.site || '') + '</small></button>').join('') + '</div>' : '';
       const autoN = (c.autoImages || []).filter(a => a.imageId).length;
       // Imágenes de TODO el video: un prompt para el asistente y una sola subida (fotos o ZIP).
       // Grande mientras el proyecto no tiene fotos (el momento de añadirlas); luego una línea compacta.
@@ -388,7 +388,7 @@
           '<small>' + (autoN ? autoN + ' puestas · 🔄 para cambiar' : 'Llena la sección; tú corriges') + '</small></div>' +
         '<div class="rv-choice">' + btn('rv-img-paste', '📋 Pegar', '', 'title="Pega una imagen copiada (también con Ctrl+V)"') + btn('rv-img-upload', '📁 Examinar…', 'secondary', 'title="Elige fotos de tu PC (varias a la vez)"') +
           btn('wv-video', '🎞 Clip', 'secondary', 'title="Saca tramos de hasta 4 s de un video (sin sonido)"') + '</div>' +
-        '<div class="rv-search"><input id="rv-search-q" placeholder="Buscar en internet (licencia libre)" value="' + esc(R.search?.query || '') + '">' + btn('rv-search', '🔎', 'secondary') + '</div>' + search +
+        '<div class="rv-search"><input id="rv-search-q" placeholder="Buscar en internet" value="' + esc(R.search?.query || '') + '">' + btn('rv-search', '🔎', 'secondary') + '</div>' + search +
         (window.DirectWave ? window.DirectWave.trayHtml(c, S) : '');
     }
     const fun = (c.reactions || []).filter(r => r.source !== 'descartado').slice().sort((x, y) => x.start - y.start);

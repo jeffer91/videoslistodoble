@@ -87,44 +87,71 @@ function intervalTexts(section, count, duration) {
 }
 const mmss = s => Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0');
 
+/**
+ * Forma de cada imagen, alternada para que la composición vaya cambiando:
+ * de cada 10, 4 horizontales, 3 cuadradas y 3 verticales (tipo TikTok), nunca dos iguales seguidas.
+ */
+const SHAPES = ['H', 'C', 'V', 'H', 'C', 'H', 'V', 'C', 'H', 'V'];
+const SHAPE_TEXT = { H: 'HORIZONTAL 16:9 (1920×1080)', C: 'CUADRADA 1:1 (1080×1080)', V: 'VERTICAL 9:16 tipo TikTok (1080×1920)' };
+const shapeAt = n => SHAPES[n % SHAPES.length];
+
 function buildPrompt(project, { sectionId = null } = {}) {
   const plan = requirements(project).filter(x => !sectionId || x.sectionId === sectionId);
+  // La alternancia de formas sigue el orden del video entero (también al pedir una sola parte).
+  let n = 0;
+  const startOf = {};
+  for (const x of requirements(project)) { startOf[x.sectionId] = n; n += x.recorded ? x.count : 0; }
   const parts = plan.map(x => {
     const s = project.sections.find(s => s.id === x.sectionId);
     const slots = x.recorded ? intervalTexts(s, x.count, x.duration) : [];
-    const timed = slots.length ? '\nLo que se dice en cada intervalo (una imagen por línea, para ESA frase):\n' +
-      slots.map((t, i) => '  ' + x.code + '_' + pad(i + 1) + '.jpg  [' + mmss(t.from) + '–' + mmss(t.to) + ']  «' + (t.text || '(pausa)') + '»').join('\n') : '';
+    const timed = slots.length ? '\nLo que se dice en cada intervalo (una imagen por línea, para ESA frase) y su forma:\n' +
+      slots.map((t, i) => '  ' + x.code + '_' + pad(i + 1) + '.jpg  [' + mmss(t.from) + '–' + mmss(t.to) + ']  «' + (t.text || '(pausa)') + '»  → ' + SHAPE_TEXT[shapeAt(startOf[x.sectionId] + i)]).join('\n') : '';
     return '[' + x.code + '] ' + x.name + '\n' + (x.recorded ? 'Duración real útil: ' + x.duration.toFixed(2) + ' s. Imágenes EXACTAS: ' + x.count + '. Ya asignadas: ' + x.have + '. Nombres: ' + Array.from({length:x.count}, (_,i) => x.code+'_'+pad(i+1)+'.jpg').join(', ') : 'Sin grabación: no generar imágenes todavía.') +
       (timed || '\nNarración: ' + (clean(s.text) || '(sin texto)'));
   });
+  const total = plan.reduce((k, x) => k + (x.recorded ? x.count : 0), 0);
   return [
     'Eres mi asistente de imágenes para un video de fútbol de YouTube en horizontal (1920x1080) del canal 11 Récords.',
     'Título del video: «' + clean(project.title) + '».',
     '',
     'El guion está dividido en partes. Cada parte tiene un CÓDIGO entre corchetes (P01, P02…).',
-    'Trabaja UNA parte por respuesta, en orden, y entrega su ZIP antes de pasar a la siguiente. No cambies los códigos globales.',
-    'Genera exactamente la cantidad indicada por parte (una imagen nueva cada 5 segundos de grabación útil, redondeando hacia arriba). No inventes cantidades para partes sin grabación.',
-    'Total de imágenes requeridas en este prompt: ' + plan.reduce((n,x)=>n+x.count,0) + '. Distribuye los temas en orden cronológico de narración, sin repetir imágenes.',
+    'Trabaja UNA parte por respuesta, en orden. No cambies los códigos globales.',
+    'Una imagen por cada 5 segundos de grabación útil (redondeando hacia arriba), en el orden de la narración y sin repetir imágenes. No inventes cantidades para partes sin grabación.',
+    'Total de imágenes de este prompt: ' + total + '.',
     '',
-    'Para cada imagen indícame:',
-    '  1. Nombre de archivo EXACTO: CÓDIGO_NÚMERO.jpg, por ejemplo P03_01.jpg. Usa la lista de nombres de cada parte.',
-    '     · El número marca el orden dentro de la parte. La app admite nombres antiguos como P03_01_uruguay-campeon.jpg, pero usa los nombres exactos solicitados.',
-    '     · Cada nombre trae lo que se dice EXACTAMENTE en sus 5 segundos (medido en la grabación): la imagen debe mostrar eso.',
-    '  2. Qué debe mostrar (persona, club, año, partido o momento concreto).',
-    '  3. Frase de la narración donde debe aparecer.',
-    '  4. Término de búsqueda preciso para encontrarla (nombre + año + evento).',
-    '  5. Si no encuentras foto real histórica adecuada, crea una ilustración anime fiel a la época y rotúlala RECREACIÓN. Para conceptos complejos crea una infografía minimalista, con poco texto, flechas o tablas.',
+    'MEZCLA: IMÁGENES REALES + IMÁGENES DE IA (no todas de IA)',
+    '  - Más o menos el 60 % deben ser REALES y el 40 % de IA, en el total y también dentro de cada parte.',
+    '    Nunca una parte entera solo con imágenes de IA.',
+    '  - REAL: fotos que existen de verdad. Úsalas para jugadores, entrenadores, equipos, partidos, goles, celebraciones,',
+    '    trofeos, estadios y momentos históricos concretos. NO las generes ni las recrees: dame el término de búsqueda',
+    '    exacto (nombre + club o selección + año + evento) y dónde buscarla (Google Imágenes, X, prensa deportiva).',
+    '    Las busco y las descargo yo.',
+    '  - IA: genérala tú cuando no exista una foto real de eso: conceptos, explicaciones, comparaciones, infografías',
+    '    (minimalistas, poco texto, flechas o tablas) o recreaciones de algo sin foto. Si recrea un hecho o a una persona',
+    '    real, rotúlala RECREACIÓN.',
+    '',
+    'FORMAS DISTINTAS (para que la composición del video vaya cambiando)',
+    '  - Cada imagen trae su forma: HORIZONTAL 16:9, CUADRADA 1:1 o VERTICAL 9:16 (tipo TikTok). Respétala.',
+    '  - Las de IA, genéralas exactamente en ese tamaño.',
+    '  - Para las REALES, busca una foto de esa forma o que se pueda recortar a esa forma sin perder lo importante.',
+    '    Si la mejor foto del momento tiene otra forma, dámela igual e indícalo.',
+    '',
+    'Para cada imagen dame una línea con:',
+    '  1. Nombre de archivo EXACTO: CÓDIGO_NÚMERO.jpg (por ejemplo P03_01.jpg), de la lista de cada parte.',
+    '  2. REAL o IA.',
+    '  3. Forma (H, C o V).',
+    '  4. Qué debe mostrar (persona, club, año, partido o momento concreto).',
+    '  5. Frase de la narración donde aparece (cada nombre trae lo que se dice exactamente en sus 5 segundos).',
+    '  6. Solo en las REALES: término de búsqueda preciso.',
     '',
     'Reglas:',
-    '  - Fotos reales y grandes (lado mayor de 1600 px o más), sin marcas de agua.',
-    '  - Sirve cualquier forma: horizontal, cuadrada o vertical (tipo TikTok 9:16). La app tiene',
-    '    composiciones para cada una y nunca deforma la foto: elige la imagen que mejor muestre',
-    '    el momento, no la que tenga cierta forma. Indica la forma de cada una (H, C o V).',
+    '  - Imágenes grandes (lado mayor de 1600 px o más) y sin marcas de agua.',
     '  - La persona, el equipo y la época deben coincidir con lo que se narra; nunca otro equipo o persona parecida.',
-    '  - Cada intervalo debe tener una imagen distinta y relevante. No omitas acontecimientos históricos; si la frase habla de Uruguay campeón, la foto es de Uruguay, no del rival.',
-    '  - Si generas imágenes tú mismo, usa exactamente los mismos nombres de archivo.',
-    '  - Al final, dame la lista completa de nombres agrupada por código para guardar los archivos',
-    '    en una carpeta (o un ZIP) que luego subiré de una sola vez.',
+    '    Si la frase habla de Uruguay campeón, la imagen es de Uruguay, no del rival.',
+    '  - Cada intervalo, una imagen distinta y relevante. No omitas acontecimientos históricos.',
+    '  - Entrégame en un ZIP solo las imágenes de IA, con sus nombres exactos. Las reales las añado yo con el nombre',
+    '    que indiques, y la app las ordena todas juntas.',
+    '  - Al final de cada parte, dame la lista completa de nombres con REAL o IA para no perder ninguna.',
     '',
     'PARTES DEL GUION',
     '================',
@@ -286,4 +313,4 @@ async function importPack(project, inputs, deps) {
   }
 }
 
-module.exports = { requirements, packLayouts, buildPrompt, matchFile, nameParts, importPack, extractZip, walkFolder, codeOf, describePart, IMAGE_EXT };
+module.exports = { SHAPES, shapeAt, requirements, packLayouts, buildPrompt, matchFile, nameParts, importPack, extractZip, walkFolder, codeOf, describePart, IMAGE_EXT };

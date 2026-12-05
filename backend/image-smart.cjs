@@ -696,4 +696,4 @@ async function another(deps, { id, sectionId, autoId }) {
   throw Error('No quedan más fotos para este momento: busca a mano o vuelve a buscar la sección');
 }
 
-module.exports = { useImage, pick, candidateThumb, relevance, fillSection, another, makeAlternative, rivalIn, score, merge, dhash, distance, smartCrop, download, nextEffect };
+module.exports = { thumbOf, useImage, pick, candidateThumb, relevance, fillSection, another, makeAlternative, rivalIn, score, merge, dhash, distance, smartCrop, download, nextEffect };

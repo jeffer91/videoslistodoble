@@ -44,8 +44,11 @@ function makeZip(entries) {
 test('el prompt da un código por parte, nombres de archivo y narración sin marcas', () => {
   const text = pack.buildPrompt(project);
   for (const code of ['[P01] Introducción', '[P02] SECCIÓN 01 · 1.1 Primer tema', '[P03] SECCIÓN 01 · 1.2 Segundo tema', '[P04] SECCIÓN 02 · La final']) assert.ok(text.includes(code), code);
-  assert.match(text, /P03_01_uruguay-campeon\.jpg/);
-  assert.match(text, /cuadrada o vertical/);
+  assert.match(text, /60 % deben ser REALES y el 40 % de IA/);
+  assert.match(text, /Nunca una parte entera solo con imágenes de IA/);
+  assert.match(text, /NO las generes/);
+  assert.ok(!/Commons|licencia/i.test(text), 'Sin licencias ni Creative Commons: eso lo decide el usuario');
+  assert.match(text, /CUADRADA 1:1/); assert.match(text, /VERTICAL 9:16/);
   assert.ok(!text.includes('[IMAGEN'), 'Las marcas del guion no se envían como narración');
 });
 
@@ -146,6 +149,15 @@ test('prompt por parte: duración útil real, redondeo y códigos globales', () 
   const text=pack.buildPrompt(q,{sectionId:'b'});
   assert.match(text,/Imágenes EXACTAS: 2/); assert.match(text,/P02_02\.jpg/); assert.ok(!text.includes('[P01]'));
   assert.match(pack.buildPrompt(q),/Sin grabación/);
+  // Formas alternadas en el orden del video: nunca dos iguales seguidas, y la parte 2 sigue donde quedó la 1.
+  const shapes = [...pack.buildPrompt(q).matchAll(/→ (HORIZONTAL|CUADRADA|VERTICAL)/g)].map(m => m[1]);
+  assert.equal(shapes.length, 9);
+  for (let i = 1; i < shapes.length; i++) assert.notEqual(shapes[i], shapes[i - 1]);
+  assert.ok(new Set(shapes).size === 3);
+  const two = [...text.matchAll(/→ (HORIZONTAL|CUADRADA|VERTICAL)/g)].map(m => m[1]);
+  assert.deepEqual(two, shapes.slice(7));
+  for (let i = 1; i < pack.SHAPES.length; i++) assert.notEqual(pack.SHAPES[i], pack.SHAPES[i - 1]);
+  assert.notEqual(pack.SHAPES[0], pack.SHAPES.at(-1), 'Tampoco al dar la vuelta');
 });
 test('paquete respeta orden, cortes y duración máxima de cinco segundos', () => {
   const Layout=require('../renderer/direct-layout.js');

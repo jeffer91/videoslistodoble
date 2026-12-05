@@ -219,7 +219,30 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
     return image;
   }
 
-  /** Busca una imagen para un nombre: primero la biblioteca propia, después Wikimedia Commons. */
+  /**
+   * Búsqueda en internet de cualquier imagen (Google, DuckDuckGo, Yandex, Bing, sitios deportivos y
+   * Wikimedia), sin filtrar por licencia: tú decides después cuáles usar.
+   */
+  const webCache = new Map();
+  const hostOf = url => { try { return new URL(url).hostname.replace(/^www\./, ''); } catch { return ''; } };
+  async function webFind(query, want = 24) {
+    const found = (await imageSources.search(query, { fetcher: smartFetcher(), want })).results;
+    if (!found.length) throw Error('Sin resultados en internet');
+    return found.map(c => {
+      const key = 'web:' + require('node:crypto').createHash('sha1').update(c.url).digest('hex').slice(0, 20);
+      webCache.set(key, c);
+      if (webCache.size > 600) webCache.delete(webCache.keys().next().value);
+      return { key, c };
+    });
+  }
+  async function webGet(c, query) {
+    const got = await smart.download(c, { fetcher: smartFetcher(), min: 1000 });
+    const site = hostOf(c.page || c.url);
+    return { buffer: got.buffer, name: String(c.title || query || 'Imagen').slice(0, 150),
+      source: { provider: site || c.engine || 'internet', title: String(c.title || '').slice(0, 200), pageUrl: c.page || c.url, query } };
+  }
+
+  /** Busca una imagen para un nombre: primero la biblioteca propia, después internet (cualquier imagen). */
   function transitionQuery(project, section) {
     const mark = Layout.marks(section.text).marks.find(m => m.type === 'imagen' && m.value.trim());
     if (mark) return mark.value.trim();
@@ -235,14 +258,12 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
     const own = library.find(root, query, project.images.map(i => i.libraryId).filter(Boolean))[0];
     if (own) return fromLibrary(id, own, [query]);
     try {
-      const found = await intel.searchImages(query, { limit: 3 });
-      const best = found.results[0];
-      if (!best) { notes.push('Sin foto libre para «' + query + '»'); return null; }
-      const { buffer, item } = await intel.downloadImage({ title: best.title });
-      const source = { provider: item.provider, title: item.title, pageUrl: item.pageUrl, author: item.author, license: item.license, licenseUrl: item.licenseUrl,
-        restrictions: item.restrictions, attribution: intel.attribution(item), query, year: item.year };
-      const entry = await library.add(root, buffer, { name: item.title, tags: [query], source }).catch(() => null);
-      const saved = await directStore.saveImage(root, id, buffer, { name: item.title, source });
+      let got = null;
+      for (const { c } of (await webFind(query, 12)).slice(0, 8)) { got = await webGet(c, query).catch(() => null); if (got) break; }
+      if (!got) { notes.push('Sin foto para «' + query + '»'); return null; }
+      const { buffer, source } = got;
+      const entry = await library.add(root, buffer, { name: got.name, tags: [query], source }).catch(() => null);
+      const saved = await directStore.saveImage(root, id, buffer, { name: got.name, source });
       const latest = saved.project;
       const image = latest.images.find(i => i.id === saved.image.id);
       image.tags = [query];
@@ -257,7 +278,7 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
 
   /**
    * Varias fotos distintas de un mismo tema (para no repetir ninguna en el
-   * video): primero de tu biblioteca y luego de Wikimedia Commons (licencia libre).
+   * video): primero de tu biblioteca y luego de internet (cualquier imagen; tú decides cuáles usar).
    */
   async function imagesFor(id, query, count, notes) {
     const found = [];
@@ -266,18 +287,20 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
     for (const own of library.find(root, query, [...have]).slice(0, count)) found.push(await fromLibrary(id, own, [query]));
     if (found.length >= count) return found.filter(Boolean);
     try {
-      const results = (await intel.searchImages(query, { limit: count + 6 })).results;
+      const results = await webFind(query, count + 14);
       project = directStore.read(root, id);
       const known = new Set(project.images.flatMap(i => [i.source?.pageUrl, i.source?.title, i.name]).filter(Boolean));
-      for (const best of results) {
-        if (found.length >= count) break;
-        if (known.has(best.pageUrl) || known.has(best.title)) continue;
-        const { buffer, item } = await intel.downloadImage({ title: best.title }).catch(() => ({}));
-        if (!buffer) continue;
-        const source = { provider: item.provider, title: item.title, pageUrl: item.pageUrl, author: item.author, license: item.license, licenseUrl: item.licenseUrl,
-          restrictions: item.restrictions, attribution: intel.attribution(item), query, year: item.year };
-        const entry = await library.add(root, buffer, { name: item.title, tags: [query], source }).catch(() => null);
-        const saved = await directStore.saveImage(root, id, buffer, { name: item.title, source });
+      let tries = 0;
+      for (const { c } of results) {
+        if (found.length >= count || tries > count + 10) break;
+        if (known.has(c.page) || known.has(c.url)) continue;
+        tries++;
+        const got = await webGet(c, query).catch(() => null);
+        if (!got) continue;
+        const { buffer, source } = got;
+        const item = { pageUrl: c.page || c.url, title: c.url };
+        const entry = await library.add(root, buffer, { name: got.name, tags: [query], source }).catch(() => null);
+        const saved = await directStore.saveImage(root, id, buffer, { name: got.name, source });
         const latest = saved.project;
         const image = latest.images.find(i => i.id === saved.image.id);
         image.tags = [query];
@@ -286,7 +309,7 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
         known.add(item.pageUrl); known.add(item.title);
         found.push(image);
       }
-      if (!found.length) notes.push('Sin foto libre para «' + query + '»');
+      if (!found.length) notes.push('Sin foto para «' + query + '»');
     } catch (error) {
       notes.push('Imágenes de internet no disponibles (' + String(error.message).slice(0, 80) + ')');
     }
@@ -847,34 +870,40 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
       })();
     },
     'image.search': async ({ query }) => {
-      const result = await intel.searchImages(query);
+      // Cualquier imagen de internet (sin filtro de licencia): tú eliges cuál usar.
+      const list = (await webFind(String(query || '').slice(0, 160), 24)).slice(0, 18);
       // Las miniaturas se descargan aquí y se sirven en local: la interfaz no carga recursos externos.
       const dir = path.join(root, 'Recursos', 'Directos', 'Miniaturas');
       fs.mkdirSync(dir, { recursive: true });
-      await Promise.all(result.results.map(async item => {
-        const name = require('node:crypto').createHash('sha1').update(item.thumb).digest('hex').slice(0, 24) + '.jpg';
+      const fetcher = smartFetcher();
+      const results = await Promise.all(list.map(async ({ key, c }) => {
+        const item = { title: key, label: String(c.title || '').slice(0, 120), width: c.width || 0, height: c.height || 0, pageUrl: c.page || c.url, site: hostOf(c.page || c.url), thumb: '' };
+        const name = key.slice(4) + '.jpg';
         const file = path.join(dir, name);
         try {
-          if (!fs.existsSync(file)) {
-            const response = await fetch(item.thumb, { headers: { 'User-Agent': 'OnceRecordsStudio/0.12 (https://github.com/jeffer91/videoslistodoble)' }, signal: AbortSignal.timeout(15000) });
-            if (!response.ok) throw Error('HTTP ' + response.status);
-            const data = Buffer.from(await response.arrayBuffer());
-            if (data.length > 4 * 1024 * 1024) throw Error('Miniatura demasiado grande');
-            fs.writeFileSync(file, data);
-          }
+          if (!fs.existsSync(file)) fs.writeFileSync(file, await Promise.race([smart.thumbOf(c, fetcher), new Promise((_, no) => setTimeout(() => no(Error('lenta')), 15000))]));
           item.thumb = 'records://direct/thumb/' + name;
-        } catch { item.thumb = ''; }
+        } catch { /* sin miniatura */ }
+        return item;
       }));
-      return result;
+      return { query, results: results.filter(r => r.thumb), note: 'Imágenes de internet: elige las que quieras usar.' };
     },
     'image.download': async ({ id, title, query, entity, sectionId }) => {
-      const { buffer, item } = await intel.downloadImage({ title });
-      const saved = await directStore.saveImage(root, id, buffer, { name: item.title, source: { provider: item.provider, title: item.title, pageUrl: item.pageUrl,
-        author: item.author, license: item.license, licenseUrl: item.licenseUrl, restrictions: item.restrictions, attribution: intel.attribution(item), query, year: item.year } });
+      let buffer, name, source;
+      if (/^web:[0-9a-f]{20}$/.test(String(title))) {
+        const c = webCache.get(title);
+        if (!c) throw Error('Vuelve a buscar: esa imagen ya no está en la lista');
+        ({ buffer, name, source } = await webGet(c, query));
+      } else {
+        const { buffer: b, item } = await intel.downloadImage({ title });
+        buffer = b; name = item.title;
+        source = { provider: item.provider, title: item.title, pageUrl: item.pageUrl, author: item.author, license: item.license, licenseUrl: item.licenseUrl, query, year: item.year };
+      }
+      const saved = await directStore.saveImage(root, id, buffer, { name, source });
       const project = saved.project;
       const image = project.images.find(i => i.id === saved.image.id);
       image.tags = [entity, query].filter(Boolean);
-      const entry = await library.add(root, buffer, { name: item.title, tags: image.tags, source: image.source }).catch(() => null);
+      const entry = await library.add(root, buffer, { name, tags: image.tags, source: image.source }).catch(() => null);
       if (entry) image.libraryId = entry.id;
       if (sectionId) { const s = project.sections.find(x => x.id === sectionId); if (s && !s.imageIds.includes(image.id)) s.imageIds.push(image.id); }
       directStore.write(root, project);

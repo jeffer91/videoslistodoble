@@ -217,7 +217,7 @@
       check('ps-enabled', st.autopilot.enabled, 'Procesar cada toma al guardarla') +
       check('ps-cuts', st.autopilot.cuts, 'Cortar silencios (se detectan por el sonido)') +
       check('ps-transcribe', st.autopilot.transcribe, 'Transcribir con Whisper (opcional: subtítulos y quitar frases repetidas)') +
-      check('ps-images', st.autopilot.images, 'Buscar imágenes: primero en tu biblioteca, luego en Wikimedia Commons') +
+      check('ps-images', st.autopilot.images, 'Buscar imágenes: primero en tu biblioteca, luego en internet') +
       '<p class="dl-note">El piloto nunca une ni exporta el video: eso se hace al final, cuando pulses «Exportar».</p>' +
       '<h3>Grabación</h3>' + check('ps-autostop', st.recording.autoStop, 'Detener sola al terminar el texto y dejar de hablar (siempre pasa a revisión; nunca graba lo siguiente sin que pulses «Grabar»)') +
       '<h3>Llamados a la acción</h3>' + check('ps-cta', st.cta.enabled, 'Mostrar «Suscríbete», «Dale like» y la pregunta para comentar') +
