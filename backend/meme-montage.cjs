@@ -182,7 +182,7 @@ function coverageOf(project,library,{legacyUsable=()=>true}={}){
   return {groupId,title:parts[0].title,target:intro||exempt?0:TARGET,minimum:intro||exempt?0:1,count,valid:intro||exempt||count>=1,recorded,exempt,status:intro?'intro':exempt?'exempt':count>=TARGET?'ready':!recorded?'unrecorded':parts.some(s=>s.take&&!validTranscript(s))?'missing-transcript':count?'partial':'no-fit'};
  });
 }
-function refreshCoverage(project,library){project.memeMontage.coverage=coverageOf(project,library);return project.memeMontage.coverage;}
+function refreshCoverage(project,library){const plan=project.memeMontage,sections=new Map(project.sections.map(s=>[s.id,s])),byId=new Map(library.map(c=>[c.id,c]));plan.validDraftIds=(plan.drafts||[]).filter(d=>validDraft(sections.get(d.sectionId),d,byId.get(d.clipId))).map(d=>d.id);plan.coverage=coverageOf(project,library);return plan.coverage;}
 function validation(project,library,options){
  if(!project.memeMontage)return {ok:true,coverage:[],missing:[]}; // proyectos anteriores conservan su flujo
  const coverage=coverageOf(project,library,options),missing=coverage.filter(x=>x.recorded&&!x.valid);
@@ -191,11 +191,11 @@ function validation(project,library,options){
 // Cache only completed analyses, never failed AI requests or stale recordings.
 function cachedPoints(cache,s,aiEnabled){
  const item=cache?.[s.id];
- return item?.version===1&&item.signature===signature(s)&&item.ai===!!aiEnabled&&Array.isArray(item.points)?structuredClone(item.points):null;
+ return item?.version===2&&item.signature===signature(s)&&item.ai===!!aiEnabled&&Array.isArray(item.points)?structuredClone(item.points):null;
 }
 function savePoints(cache,s,aiEnabled,points){
  if(points.cacheable===false||points.length>500)return;
- cache[s.id]={version:1,signature:signature(s),ai:!!aiEnabled,points:structuredClone(Array.from(points)),at:Date.now()};
+ cache[s.id]={version:2,signature:signature(s),ai:!!aiEnabled,points:structuredClone(Array.from(points)),at:Date.now()};
  const keys=Object.keys(cache).sort((a,b)=>cache[b].at-cache[a].at);
  for(const id of keys.slice(64))delete cache[id];
 }

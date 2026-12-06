@@ -132,17 +132,50 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
     }
   }
   /** Transcribe una parte con Whisper (si está instalado) y la guarda; devuelve sus palabras. */
-  const transcriberFor = id => async part => {
-    if (!intel.whisperConfig(root).ready) return null;
-    const file = directStore.resolveFile(root, id, part.take.master || part.take.original);
-    const words = await intel.transcribeFile(root, file, new AbortController().signal, media, { prompt: align.promptOf(part.text) });
-    const latest = directStore.read(root, id);
-    const current = latest.sections.find(s => s.id === part.id);
-    if (current?.take?.id !== part.take.id) return words;
-    current.transcript = { takeId: part.take.id, words: directStore.normalizeWords(words, part.take.duration + 1), edited: false, engine: 'whisper.cpp' };
-    directStore.write(root, latest);
-    return current.transcript.words;
-  };
+  // Share one transcription per recording across images, cuts, and the meme editor.
+  const transcriptFlights=new Map(),transcriptQueue=new Map();
+  let transcriptTimer=null,backgroundTranscript=false;
+  async function ensureTranscript(id,part,{signal,threads=2}={}){
+    const M=require('./meme-montage.cjs'),key=id+'|'+part.id+'|'+part.take?.id;
+    const fresh=directStore.read(root,id).sections.find(s=>s.id===part.id);
+    if(fresh?.take?.id!==part.take?.id)throw Error('La toma cambió');
+    if(M.validTranscript(fresh))return fresh.transcript.words;
+    if(!intel.whisperConfig(root).ready)return null;
+    if(!transcriptFlights.has(key)){
+      const task=(async()=>{
+        const words=await intel.transcribeFile(root,directStore.resolveFile(root,id,fresh.take.master||fresh.take.original),signal||new AbortController().signal,media,{prompt:align.promptOf(fresh.text),threads});
+        const latest=directStore.read(root,id),current=latest.sections.find(s=>s.id===part.id);
+        if(current?.take?.id!==fresh.take.id)throw Error('La toma cambió');
+        if(!M.validTranscript(current)){
+          current.transcript={takeId:current.take.id,words:directStore.normalizeWords(words,current.take.duration),edited:false,engine:'whisper.cpp'};
+          directStore.write(root,latest);
+          send({kind:'transcript-ready',id,sectionId:current.id,transcript:current.transcript});
+        }
+        return current.transcript.words;
+      })().finally(()=>transcriptFlights.delete(key));
+      transcriptFlights.set(key,task);
+    }
+    const job=transcriptFlights.get(key);if(!signal)return job;
+    if(signal.aborted)throw Error('Transcripción cancelada');
+    let abort;try{return await Promise.race([job,new Promise((_,reject)=>{abort=()=>reject(Error('Transcripción cancelada'));signal.addEventListener('abort',abort,{once:true});})]);}
+    finally{if(abort)signal.removeEventListener('abort',abort);}
+  }
+  function queueTranscript(id,sectionId){
+    if(process.env.RECORDS_TEST_ROOT||!intel.whisperConfig(root).ready)return;
+    transcriptQueue.set(id+'|'+sectionId,{id,sectionId});scheduleTranscripts();
+  }
+  function scheduleTranscripts(){
+    if(transcriptTimer||backgroundTranscript||!transcriptQueue.size)return;
+    transcriptTimer=setTimeout(async()=>{
+      transcriptTimer=null;
+      if(exportJob||montageJob||packJob||transcribeJob||masters.running||pilot.running||warmJob||transcriptFlights.size){scheduleTranscripts();return;}
+      const [key,next]=transcriptQueue.entries().next().value;transcriptQueue.delete(key);backgroundTranscript=true;
+      try{const p=directStore.read(root,next.id),s=p.sections.find(x=>x.id===next.sectionId);if(s?.take&&!s.intro)await ensureTranscript(next.id,s,{threads:2});}
+      catch{}finally{backgroundTranscript=false;scheduleTranscripts();}
+    },1500);
+    transcriptTimer.unref?.();
+  }
+  const transcriberFor=id=>part=>ensureTranscript(id,part);
   let exportJob = null;
   let activeRender = null;
   let warmJob=null;
@@ -220,18 +253,10 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
     return { map, project: directStore.read(root, project.id) };
   }
 
-  async function transcribeSection(id, sectionId) {
-    const project = directStore.read(root, id);
-    const section = project.sections.find(s => s.id === sectionId);
-    if (!section?.take) return false;
-    const file = directStore.resolveFile(root, id, section.take.master || section.take.original);
-    const words = await intel.transcribeFile(root, file, new AbortController().signal, media, { prompt: align.promptOf(section.text) });
-    const latest = directStore.read(root, id);
-    const current = latest.sections.find(s => s.id === sectionId);
-    if (current?.take?.id !== section.take.id) return false;
-    current.transcript = { takeId: section.take.id, words: directStore.normalizeWords(words, section.take.duration + 1), edited: false, engine: 'whisper.cpp' };
-    directStore.write(root, latest);
-    return true;
+  async function transcribeSection(id,sectionId){
+    const section=directStore.read(root,id).sections.find(s=>s.id===sectionId);
+    if(!section?.take)return false;
+    return Boolean((await ensureTranscript(id,section))?.length);
   }
 
   /** Copia una foto de la biblioteca al proyecto (una sola vez). */
@@ -648,6 +673,7 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
       const result = await directStore.commitTake(root, data, media);
       if (result.project.settings.autopilot.enabled) queuePilot(data.id, result.sectionId);
       else queueMaster(data.id, result.sectionId);
+      queueTranscript(data.id,result.sectionId);
       // Buscar fotos mientras grabas: al terminar una parte, la búsqueda inteligente empieza sola en segundo plano.
       if (!process.env.RECORDS_TEST_ROOT && editorAI.status().searchWhileRecording !== false) queueSearch(data.id, result.sectionId);
       return result;
@@ -1420,7 +1446,7 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
         if(!cfg.ready)for(const s of pending)errors.push(s.title+': falta transcripción y Whisper no está instalado');
         // Two bounded workers only on machines with spare CPU and memory.
         const os=require('node:os'),cpus=os.availableParallelism?.()||os.cpus().length;
-        const workers=cpus>=8&&os.freemem()>=6*1024**3?2:1,threads=Math.max(2,Math.min(4,Math.floor(cpus/(workers+1))));
+        const workers=cpus>=8&&os.freemem()>=6*1024**3&&!backgroundTranscript?2:1,threads=Math.max(2,Math.min(4,Math.floor(cpus/(workers+1))));
         let index=0,finished=0;
         if(cfg.ready)await Promise.all(Array.from({length:Math.min(workers,pending.length)},async()=>{
           while(index<pending.length){
@@ -1429,11 +1455,10 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
             const at=Date.now();
             send({kind:'meme-montage',id,percent:25+Math.round(55*finished/Math.max(1,pending.length)),message:'Transcribiendo '+s.title+' · '+(finished+1)+'/'+pending.length});
             try{
-              const words=await intel.transcribeFile(root,directStore.resolveFile(root,id,s.take.master||s.take.original),signal,media,{prompt:align.promptOf(s.text),threads});
-              const latest=directStore.read(root,id),current=latest.sections.find(x=>x.id===s.id);
+              await ensureTranscript(id,s,{signal,threads});
+              const current=directStore.read(root,id).sections.find(x=>x.id===s.id);
               if(current?.take?.id!==s.take.id){errors.push(s.title+': cambió la toma');continue;}
-              if(!M.validTranscript(current)){current.transcript={takeId:s.take.id,words:directStore.normalizeWords(words,current.take.duration),edited:false,engine:'whisper.cpp'};directStore.write(root,latest);}
-              stats.transcribed++;local(current);
+              if(M.validTranscript(current)){stats.transcribed++;local(current);}else errors.push(s.title+': Whisper no devolvió palabras válidas');
             }catch(e){if(signal.aborted)throw e;errors.push(s.title+': '+e.message);}
             finally{stats.whisperMs+=Date.now()-at;finished++;}
             plan=publish('Montaje disponible',25+Math.round(55*finished/Math.max(1,pending.length)));
@@ -1445,11 +1470,11 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
         const needing=project.sections.filter(s=>!complete.has(M.groupKey(s))&&points[s.id]?.length&&targets.some(x=>x.id===s.id));
         for(const s of needing){
           if(signal.aborted)throw Error('Montaje cancelado');if(!editorAI.available()||Date.now()>=budget)break;
-          if(M.cachedPoints(cache,s,true))continue;
+          if(full(project).has(M.groupKey(s))||M.cachedPoints(cache,s,true))continue;
           const at=Date.now();stats.aiCalls++;
           points[s.id]=await M.enrich(s,points[s.id],editorAI,signal,{timeoutMs:Math.min(4000,Math.max(1,budget-Date.now())),maxBatches:1});
           stats.aiMs+=Date.now()-at;M.savePoints(cache,s,true,points[s.id]);plan=publish('Completando opciones',90);
-          if(full(project).size>=new Set(targets.map(M.groupKey)).size)break;
+          if(targets.every(s=>full(project).has(M.groupKey(s))))break;
         }
         plan=publish('Montaje listo para reproducir',100);
         return {project,plan,count:plan.drafts.length,performance:plan.performance};

@@ -505,7 +505,8 @@ async function run() {
     // Extras: el editor inteligente es visible y los controles anteriores se abren bajo demanda.
     await page.getByRole('button', { name: '3 · ⭐ Extras' }).click();
     await page.getByRole('button',{name:'Edición inteligente de memes',exact:true}).waitFor();
-    await page.locator('[data-track="memes"]').waitFor();
+    await page.locator('[data-track="img"]').waitFor();
+    assert.equal(await page.locator('[data-track="memes"]').count(),0,'Sin pista separada de marcadores de memes');
     await openLegacy();
     await page.evaluate(() => { document.querySelector('#rv-live').currentTime = 1.5; });
     const funN = await page.evaluate(() => window.DirectLong.state.project.sections[1].reactions.length);

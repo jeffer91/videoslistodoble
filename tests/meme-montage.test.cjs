@@ -97,3 +97,10 @@ test('editar un meme ya aprobado vuelve a exigir revisar Extras',()=>{
  M.edit(p,lib,{action:'audio',draftId:p.memeMontage.drafts[0].id,enabled:false});
  assert.equal(s.steps.extras,null);assert.equal(s.approved,null);assert.ok(s.steps.limpiar&&s.steps.imagenes);
 });
+
+test('límite de IA configurable y resultados locales disponibles sin proveedor',async()=>{
+ const s=part('a',phrases),local=M.moments(s);let calls=0;
+ const copy=Array.from({length:101},(_,i)=>({...local[i%local.length],index:i}));
+ await M.enrich(s,copy,{available:()=>true,ask:async(_,{timeoutMs})=>{calls++;assert.equal(timeoutMs,100);return {data:{moments:[]}};}},null,{maxBatches:1,timeoutMs:100});
+ assert.equal(calls,1);assert.ok(local.some(p=>p.score>0));
+});

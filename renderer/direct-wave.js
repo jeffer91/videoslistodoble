@@ -34,13 +34,14 @@
     const key=[S.project.id,p.id,p.take.id,S.project.updatedAt,S.project.memeMontage,p.cuts,p.transcript];
     const old=W.timelineCache;if(old&&key.every((x,i)=>x===old.key[i]))return old.value;
     const ranges=L.kept(p.cuts,p.take.duration),words=p.transcript?.takeId===p.take.id?p.transcript.words||[]:[];
-    const drafts=(S.project.memeMontage?.drafts||[]).filter(d=>d.sectionId===p.id&&d.takeId===p.take.id&&words.length&&clips.has(d.clipId)&&!words.some(w=>w.start<d.start&&w.end>d.start)).map(d=>({...d,length:Math.min(4,d.length,clips.get(d.clipId).duration)}));
+    const valid=S.project.memeMontage?.validDraftIds;
+    const drafts=(S.project.memeMontage?.drafts||[]).filter(d=>d.sectionId===p.id&&d.takeId===p.take.id&&words.length&&clips.has(d.clipId)&&!clips.get(d.clipId).disabled&&(!Array.isArray(valid)||valid.includes(d.id))&&!words.some(w=>w.start<d.start&&w.end>d.start)).map(d=>({...d,length:Math.min(4,d.length,clips.get(d.clipId).duration)}));
     const value=drafts.length?window.DirectLiveMontage.build(ranges,drafts):null;
     W.timelineCache={key,value};return value;
   }
   function hideMeme(){
-    const m=memeVideo();if(m){m.pause();m.hidden=true;m.removeAttribute('src');m.load();}
     W.insert=null;W.seg=null;
+    const m=memeVideo();if(m){m.pause();m.hidden=true;if(m.hasAttribute('src')){m.removeAttribute('src');m.load();}}
     document.getElementById('rv-stage')?.classList.remove('rv-insert-active','rv-insert-split');
   }
   function clockOut(p,v){
@@ -49,16 +50,16 @@
   }
   function renderInsert(p,v,piece,offset=0,playing=false){
     const clip=clips.get(piece.draft.clipId),m=memeVideo();if(!clip||!m)return false;
-    if(W.insert?.piece.draft.id!==piece.draft.id)hideMeme();
-    W.insert={piece,playing,owner:v};
+    const url='records://direct/clip/'+clip.id+'.'+clip.file.split('.').pop();
+    if(W.insert&&W.insert.piece.draft.id!==piece.draft.id)hideMeme();
+    const session={piece,playing,owner:v,offset,ready:false};W.insert=session;
     v.pause();v.currentTime=piece.source;W.sfxPlaying?.pause();
     const stage=document.getElementById('rv-stage');stage.classList.add('rv-insert-active');stage.classList.toggle('rv-insert-split',piece.draft.layout==='split');
     const pres=document.getElementById('rv-st-pres');if(piece.draft.layout==='split'){Object.assign(pres.style,{left:'0',top:'0',width:'50%',height:'100%',borderRadius:'0',display:'block'});v.style.transform='';}
     document.querySelectorAll('#rv-st-img video,#rv-st-fun video').forEach(x=>x.pause());
     m.hidden=false;m.muted=piece.draft.memeAudio===false;
-    const url='records://direct/clip/'+clip.id+'.'+clip.file.split('.').pop();
     if(m.getAttribute('src')!==url)m.src=url;
-    const seek=()=>{if(W.insert?.piece.draft.id!==piece.draft.id)return;m.currentTime=Math.min(offset,Math.max(0,(m.duration||piece.end-piece.start)-.01));if(W.insert.playing)m.play().catch(()=>{if(W.insert){W.insert.playing=false;tick();}api.toast('No se pudo reproducir el meme',true);});};
+    const seek=()=>{if(W.insert!==session)return;m.currentTime=Math.min(offset,Math.max(0,(m.duration||piece.end-piece.start)-.01));session.ready=true;if(session.playing)m.play().catch(()=>{if(W.insert===session){session.playing=false;tick();api.toast('No se pudo reproducir el meme',true);}});};
     if(m.readyState>=1)seek();else m.addEventListener('loadedmetadata',seek,{once:true});
     document.getElementById('rv-st-badge').textContent=clip.name||'Video meme';
     tick();schedule();return true;
@@ -79,8 +80,8 @@
   function togglePlay(play){
     const v=live();if(!v)return;
     W.playSel=false;W.stopAt=null;
-    if(W.insert){W.insert.playing=play;if(play)memeVideo()?.play().catch(()=>{if(W.insert)W.insert.playing=false;tick();});else memeVideo()?.pause();tick();if(play)schedule();return;}
-    if(play){W.lastSource=v.currentTime;v.play().catch(()=>{});}else v.pause();tick();
+    if(W.insert){const i=W.insert;i.playing=play;if(play&&i.ready)memeVideo()?.play().catch(()=>{if(W.insert===i)i.playing=false;tick();});else if(!play)memeVideo()?.pause();tick();if(play)schedule();return;}
+    if(play){if(v.ended){v.currentTime=0;W.passed=new Set();}W.lastSource=v.currentTime;v.play().catch(()=>{});}else v.pause();tick();
   }
   function schedule(){if(!W.raf)W.raf=requestAnimationFrame(()=>{W.raf=0;loop();});}
   const fmt = t => { const n = Math.max(0, t); return Math.floor(n / 60) + ':' + String(Math.floor(n % 60)).padStart(2, '0'); };
@@ -261,9 +262,30 @@
         (cuts.length ? btn('wv-clear', 'Restaurar todos', 'secondary') : '') + '</div></div>';
   }
 
+  function legacyTracksHtml(p) {
+    const v = tl(p), at = selectedBlock(p)?.start;
+    const blocks = segments(p).map((x, i) => {
+      if (x.filler || x.layout === 'A') return '';
+      const left = v.X(x.start), wid = v.X(x.end) - left;
+      if (wid <= 0.0005) return ''; // quedó entera dentro de un corte
+      const image = withImage(x) ? imageOf(x.imageId) : null;
+      const on = at !== undefined && Math.abs(x.start - at) < 0.02;
+      const lay = '<i class="rv-blk-lay" title="' + (x.source === 'manual' ? 'Composición elegida por ti' : 'Composición automática') + '">' + (x.source === 'manual' ? '✋ ' : '') + esc(LAY_NAME[x.layout] || x.layout) + '</i>';
+      const inner = image ? lay + '<img src="' + D().fileUrl(image.file) + '" alt="" draggable="false"><small>' + (isClip(image) ? '🎞 ' : '') + '<b>' + s1(wid * v.out) + ' s</b></small>'
+        : '<small>' + esc(LAY_NAME[x.layout] || x.layout) + '</small>';
+      return '<div class="rv-blk ' + (image ? 'rv-blk-img' : 'rv-blk-plain') + (on ? ' rv-blk-on' : '') + (image && x.end - x.start > 5 ? ' rv-blk-long' : '') + '" data-blk="' + i + '" style="left:' + (100 * left) + '%;width:' + (100 * wid) + '%" title="' + esc((image?.name || LAY_NAME[x.layout] || '') + ' · ' + dec(x.start) + '–' + dec(x.end)) + '">' + inner +
+        '<span class="rv-blk-edge" data-edge="start"></span><span class="rv-blk-edge" data-edge="end"></span>' + (on ? '<button class="rv-blk-x" data-dl="wv-del" title="Quitar (Supr)" aria-label="Quitar imagen">✕</button>' : '') + '</div>';
+    }).join('');
+    // Mapa de aburrimiento: tramos de más de 6 s (en el video final) sin ningún cambio en pantalla.
+    const marks = [0, 1, ...segments(p).flatMap(x => [x.start, x.end]).map(t => v.X(t)), ...(p.reactions || []).filter(r => r.enabled !== false).map(r => v.X(r.start))].filter(x => x >= 0 && x <= 1).sort((a, b) => a - b);
+    let bored = '';
+    for (let i = 1; i < marks.length; i++) if ((marks[i] - marks[i - 1]) * v.out > 6) bored += '<span class="wv-bored" style="left:' + (100 * marks[i - 1]) + '%;width:' + (100 * (marks[i] - marks[i - 1])) + '%" title="' + s1((marks[i] - marks[i - 1]) * v.out) + ' s sin cambios: pon algo aquí o usa «🔎 Búsqueda inteligente»"></span>';
+    return '<div class="rv-track rv-track-img" data-track="img">' + (blocks || '<span class="rv-track-empty">Arrastra aquí una foto de la bandeja · donde no hay fotos sales tú</span>') + bored + '</div>';
+  }
+
   /** Meme clips occupy their real duration on the same visual track. */
   function tracksHtml(p) {
-    const v=tl(p),at=selectedBlock(p)?.start;
+    const v=tl(p),at=selectedBlock(p)?.start;if(!v.montage)return legacyTracksHtml(p);
     const blocks=segments(p).map((x,i)=>{
       if(x.filler||x.layout==='A')return '';
       const spans=v.montage?v.montage.intervals(x.start,x.end):[{start:v.X(x.start)*v.out,end:v.X(x.end)*v.out,sourceStart:x.start,sourceEnd:x.end}];
@@ -418,7 +440,7 @@
       v.addEventListener('loadedmetadata', tick);
       v.addEventListener('click', () => click('wv-pp'));
     }
-    const m=memeVideo();if(m&&!m.dataset.bound){m.dataset.bound='1';m.addEventListener('ended',()=>finishInsert(W.insert?.playing));m.addEventListener('error',()=>{if(W.insert){finishInsert(false);api.toast('Meme no disponible; revisa la biblioteca',true);}});m.addEventListener('timeupdate',tick);m.addEventListener('click',()=>togglePlay(!W.insert?.playing));}
+    const m=memeVideo();if(m&&!m.dataset.bound){m.dataset.bound='1';m.addEventListener('ended',()=>finishInsert(W.insert?.playing));m.addEventListener('error',()=>{if(W.insert&&W.insert.owner===v&&m.hasAttribute('src')){finishInsert(false);api.toast('Meme no disponible; revisa la biblioteca',true);}});m.addEventListener('timeupdate',tick);m.addEventListener('click',()=>togglePlay(!W.insert?.playing));}
     if(W.insert&&W.insert.owner!==v)hideMeme();
     W.passed||=new Set();W.seg = null;
     if (v) tick();
@@ -429,13 +451,15 @@
   function loop() {
     const v = live(), p = part();
     if(!v||!p){hideMeme();return;}
-    if(W.insert){const m=memeVideo(),i=W.insert;if(!m||i.owner!==v){hideMeme();return;}if(m.currentTime>=i.piece.end-i.piece.start-.025){finishInsert(i.playing);return;}tick();if(i.playing)schedule();return;}
+    if(W.insert){const m=memeVideo(),i=W.insert;if(!m||i.owner!==v){hideMeme();return;}if(i.ready&&m.currentTime>=i.piece.end-i.piece.start-.025){finishInsert(i.playing);return;}tick();if(i.playing)schedule();return;}
     if(v.paused){W.playSel=false;return;}
     const t = v.currentTime;
     const timeline=liveMontage(p),previous=W.lastSource??t;
     const next=!W.playSel&&timeline?.memes.find(m=>!W.passed.has(m.draft.id)&&m.source>=previous-.04&&m.source<=t+.015);
     if(next){renderInsert(p,v,next,0,true);return;}
     W.lastSource=t;
+    const upcoming=timeline?.memes.find(m=>!W.passed.has(m.draft.id)&&m.source>t&&m.source-t<=5),pre=memeVideo();
+    if(upcoming&&pre){const c=clips.get(upcoming.draft.clipId),url=c&&'records://direct/clip/'+c.id+'.'+c.file.split('.').pop();if(url&&pre.getAttribute('src')!==url){pre.hidden=true;pre.src=url;}}
     if (W.playSel && t >= selection(p).end) { v.pause(); W.playSel = false; tick(); return; }
     if (W.stopAt && t >= W.stopAt) { v.pause(); W.stopAt = null; tick(); return; }
     if (!W.playSel) {
@@ -448,7 +472,7 @@
 
   function tick() {
     const v = live(), p = part(), head = document.getElementById('rv-wave-playhead');
-    if(v&&p){const tv=tl(p),out=clockOut(p,v);if(head)head.style.left=Math.min(100,100*(out===null?tv.X(v.currentTime):out/tv.out))+'%';if(W.insert){const time=document.getElementById('rv-st-time'),play=document.getElementById('rv-st-play'),pause=document.getElementById('rv-st-pause');if(time)time.textContent=dec(out)+' / '+fmt(tv.out);if(play){play.disabled=W.insert.playing;pause.disabled=!W.insert.playing;}return;}compose(p,v);}
+    if(v&&p){if(W.insert){const updated=liveMontage(p)?.memes.find(x=>x.draft.id===W.insert.piece.draft.id);if(!updated||updated.draft.clipId!==W.insert.piece.draft.clipId||updated.source!==W.insert.piece.source||updated.draft.layout!==W.insert.piece.draft.layout||updated.draft.memeAudio!==W.insert.piece.draft.memeAudio){hideMeme();}else W.insert.piece=updated;}const tv=tl(p),out=clockOut(p,v);if(head)head.style.left=Math.min(100,100*(out===null?tv.X(v.currentTime):out/tv.out))+'%';if(W.insert){const time=document.getElementById('rv-st-time'),play=document.getElementById('rv-st-play'),pause=document.getElementById('rv-st-pause');if(time)time.textContent=dec(out)+' / '+fmt(tv.out);if(play){play.disabled=W.insert.playing;pause.disabled=!W.insert.playing;}return;}compose(p,v);}
   }
 
   // Mientras se prepara el efecto real, una versión rápida (el dibujo empieza en papel en blanco).
@@ -646,6 +670,8 @@
       W.drag = { kind: edge ? 'edge' : 'block', edge, seg: { ...seg }, from: timeAt(e), x: e.clientX, moved: false, el: blk };
       e.preventDefault(); return;
     }
+    if(e.target.closest('.rv-meme-block'))return;
+    if(e.target.closest('.rv-track')&&liveMontage(part())){seekOutput(outputAt(e));return;}
     if (e.target.closest('.rv-track')) return;
     const handle = e.target.closest('[data-wave-handle]');
     const cut = e.target.closest('[data-cut]');

@@ -18,9 +18,9 @@ const { emotionsOf, EMOTION_KEYS } = require('./direct-meme-pack.cjs');
 
 /** Cómo suena cada emoción en una narración de fútbol (además de las palabras de los memes). */
 const NARRATION = {
-  sorpresa: ['increible', 'impresionante', 'nadie lo esperaba', 'nadie esperaba', 'sorpresa', 'de repente', 'inesperad', 'insolito', 'locura', 'brutal', 'no lo podia creer', 'quien lo diria', 'impensable', 'asombr'],
-  fracaso: ['fallo', 'fallaron', 'perdio', 'perdieron', 'eliminad', 'derrota', 'fracaso', 'ridiculo', 'humill', 'descenso', 'descendio', 'error', 'se equivoco', 'goleada en contra', 'desastre', 'papelon', 'fiasco'],
-  celebracion: ['golazo', 'campeon', 'campeones', 'titulo', 'gano', 'ganaron', 'victoria', 'record', 'historic', 'celebr', 'trofeo', 'levanto la copa', 'hat trick', 'hattrick', 'remontada', 'triunfo'],
+  sorpresa: ['increible', 'impresionante', 'nadie lo esperaba', 'nadie esperaba', 'sorpresa', 'de repente', 'inesperad', 'insolito', 'locura', 'brutal', 'no lo podia creer', 'quien lo diria', 'impensable', 'asombr', 'contra todo pronostico', 'por primera vez', 'nunca antes', 'nada menos que', 'lo mas curioso', 'lo sorprendente', 'apenas consiguio'],
+  fracaso: ['fallo', 'fallaron', 'perdio', 'perdieron', 'eliminad', 'derrota', 'fracaso', 'ridiculo', 'humill', 'descenso', 'descendio', 'error', 'se equivoco', 'goleada en contra', 'desastre', 'papelon', 'fiasco', 'se quedo fuera', 'se quedaron fuera', 'no logro clasificar', 'no pudo ganar', 'sin ganar un solo', 'ni un solo punto'],
+  celebracion: ['golazo', 'campeon', 'campeones', 'titulo', 'gano', 'ganaron', 'victoria', 'record', 'historic', 'celebr', 'trofeo', 'levanto la copa', 'hat trick', 'hattrick', 'remontada', 'triunfo', 'dominio absoluto', 'arraso', 'domino el torneo', 'invicto', 'maximo ganador', 'mas ganador'],
   tension: ['penal', 'penalti', 'ultimo minuto', 'prorroga', 'todo o nada', 'decisiv', 'nervio', 'agonic', 'suspenso', 'al limite', 'tanda'],
   tristeza: ['murio', 'fallecio', 'retiro', 'adios', 'despedida', 'lagrima', 'tragedia', 'triste', 'lesion grave', 'lloro', 'drama'],
   ironia: ['obviamente', 'por supuesto', 'como no', 'curiosamente', 'ironia', 'irónic', 'claro que si', 'que casualidad', 'sorpresa para nadie'],

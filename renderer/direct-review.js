@@ -386,7 +386,7 @@
     const choices=chosen?'<div class="rv-mm-picker"><div class="row between"><strong>'+(chosen.draftId?'Cambiar meme':'Añadir meme')+' · '+clock(chosen.point.start)+'</strong>'+btn('rv-mm-close','Cerrar','secondary')+'</div><p class="dl-note">'+esc(chosen.point.quote)+'</p>'+ (chosen.searchMode?'<div class="row"><input id="rv-mm-query" placeholder="Buscar en la biblioteca" value="'+esc(chosen.query||'')+'">'+btn('rv-mm-search','Buscar','secondary')+'</div>':'')+(chosen.options.length?chosen.options.map(montageOption).join(''):'<p class="dl-note">No hay alternativas adecuadas disponibles. Busca otro meme en la biblioteca.</p>')+(chosen.searchMode?'<div class="row">'+btn('rv-mm-page','Anterior','secondary','data-page="'+(chosen.page-1)+'" '+(chosen.page<=0?'disabled':''))+'<small>'+chosen.total+' resultados</small>'+btn('rv-mm-page','Siguiente','secondary','data-page="'+(chosen.page+1)+'" '+((chosen.page+1)*10>=chosen.total?'disabled':''))+'</div>':btn('rv-mm-more','Otras tres opciones','secondary',chosen.options.length?'':'disabled'))+btn('rv-mm-search','Buscar otro meme en biblioteca','secondary')+'</div>':'';
     return '<section class="rv-mm"><h3>Video memes</h3>'+btn('rv-mm-generate','Edición inteligente de memes','rv-auto rv-mm-main',disabled)+(R.mmRunning?btn('rv-mm-cancel','Cancelar análisis','secondary')+'<p id="rv-mm-progress" role="status">'+esc(R.status)+'</p>':'')+
       '<p class="dl-note">Pulsa Reproducir: los memes ya forman parte del montaje en vivo.</p>'+
-      (m?'<div class="rv-mm-count"><b>'+ready+'/'+status.length+'</b> secciones con 3 memes · <b>'+valid+'/'+status.length+'</b> cumplen el mínimo · <b>'+all.length+'</b> cortes</div>':'')+
+      (m?'<div class="rv-mm-count"><b>'+all.length+' memes</b> · +'+all.reduce((n,d)=>n+Number(d.length||0),0).toFixed(1)+' s · '+valid+'/'+status.length+' secciones'+(m.performance?' · '+(m.performance.totalMs/1000).toFixed(1)+' s de análisis':'')+'</div>':'')+
       (!c&&coverage.length?'<div class="rv-mm-cover">'+coverage.map(x=>'<div>'+esc(x.title)+' <small>'+(x.status==='intro'?'Introducción':x.status==='exempt'?'Sección seria':x.count+'/'+x.target+(x.count<1?' · falta un meme':''))+(x.status==='missing-transcript'?' · falta transcribir':'')+'</small></div>').join('')+'</div>':'')+
       (c?.intro?'<p class="dl-note">Introducción protegida: no se insertan memes.</p>':(curCoverage?'<p class="dl-note">'+(curCoverage.exempt?'Sección seria · exenta del mínimo':curCoverage.count+'/'+curCoverage.target+' memes en esta sección'+(curCoverage.count<1?' · falta un meme':'')+(curCoverage.status==='missing-transcript'?' · falta transcripción':curCoverage.status==='no-fit'?' · no se encontró un momento adecuado':''))+'</p><div class="rv-mm-actions">'+btn('rv-mm-exempt',curCoverage.exempt?'Volver a exigir meme':'Sección seria (sin mínimo)','secondary','data-group="'+esc(group)+'" data-exempt="'+(curCoverage.exempt?'false':'true')+'" '+disabled)+(rows.some(d=>d.status!=='reviewed')?btn('rv-mm-approve','Confirmar montaje','secondary','data-group="'+esc(group)+'" '+disabled):'')+'</div>':'')+
       (c&&!c.intro&&!curCoverage?btn('rv-mm-exempt','Sección seria (sin mínimo)','secondary','data-group="'+esc(group)+'" data-exempt="true" '+disabled):'')+
@@ -619,7 +619,7 @@
   // ── Montaje y eventos ─────────────────────────────────────────────────────
   function mount(state, a) {
     S = state; api = a;
-    window.DirectWave?.mount(S, api, () => { R.summary = null; refreshPanel(); refreshClock(); });
+    window.DirectWave?.setCatalog(R.clips||[]);window.DirectWave?.mount(S, api, () => { R.summary = null; refreshPanel(); refreshClock(); });
     if (R.clips === null || R.mmCatalogProject!==project().id) { R.mmCatalogProject=project().id; R.clips = []; const id=project().id; api.call('clips.list').then(list => { if(project().id!==id)return; R.clips = list;window.DirectWave?.setCatalog(list);window.DirectWave?.refresh(); refreshPanel(); }).catch(() => { if(project().id===id)R.mmCatalogProject=null; }); }
     if (R.mode === 'secciones') refreshClock(R.timeline ? 250 : 0);
     const v = document.getElementById('rv-video');
@@ -731,7 +731,7 @@
     const layouts = () => s.layouts.map(l => ({ ...l }));
     if(action.startsWith('rv-mm-')){
       if(action==='rv-mm-cancel')return api.call('memes.montage.cancel',{});
-      if(R.busy)return;
+      if(R.busy&&action!=='rv-mm-select')return;
       if(action==='rv-mm-generate'){
         R.busy=true;R.mmRunning=true;R.status='Preparando análisis…';R.percent=0;R.mmChoice=null;
         refreshPanel();window.DirectWave?.pause();
@@ -739,7 +739,7 @@
           R.clips=await api.call('clips.list');window.DirectWave?.setCatalog(R.clips);
           const result=await api.call('memes.montage.generate',{id:p.id});
           if(project().id!==p.id)return;
-          S.project=result.project;R.summary=null;api.toast(result.count+' cortes de memes preparados');
+          S.project=result.project;R.summary=null;api.toast(result.count+' memes insertados · '+((result.performance?.totalMs||0)/1000).toFixed(1)+' s');
         }finally{R.busy=false;R.mmRunning=false;refreshPanel();window.DirectWave?.refresh();refreshClock(0);mount(S,api);}
         return;
       }
