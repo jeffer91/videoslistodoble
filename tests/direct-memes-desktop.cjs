@@ -67,6 +67,9 @@ async function run(){
   await page.waitForFunction(()=>{const m=document.querySelector('#rv-live-meme');return m&&!m.hidden&&m.readyState>=1&&m.paused;});
   assert.equal(await page.locator('#rv-panel .rv-mm-preview video').count(),0);
   const old=await page.evaluate(()=>DirectLong.state.project.memeMontage.drafts[0].start);
+  await block.locator('.rv-meme-arrow').click();await page.locator('.rv-mm-quick-option.selected').waitFor();
+  assert.equal(await page.locator('.rv-mm-quick-menu').count(),1);await page.locator('.rv-mm-quick-option.selected').click();
+  assert.equal(await page.locator('.rv-mm-quick-menu').count(),0);assert.equal(await page.evaluate(()=>DirectLong.state.project.memeMontage.drafts[0].start),old);
   const box=await block.boundingBox(),width=await page.locator('#rv-wave-content').evaluate(el=>el.getBoundingClientRect().width);
   await page.mouse.move(box.x+box.width/2,box.y+box.height/2);await page.mouse.down();await page.mouse.move(box.x+box.width/2+width*.07,box.y+box.height/2,{steps:8});await page.mouse.up();
   await page.waitForFunction(t=>DirectLong.state.project.memeMontage.drafts[0].start>t,old);

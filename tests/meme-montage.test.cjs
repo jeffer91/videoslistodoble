@@ -139,3 +139,24 @@ test('movimiento sin cambios no deshace la aprobación y eliminar limpia histori
  assert.ok(p.memeMontage.positionHistory[d.id]);M.edit(p,lib,{action:'remove',draftId:d.id});
  assert.equal(p.memeMontage.positionHistory[d.id],undefined);
 });
+
+test('selector persistente: tres opciones, ida y vuelta sin rechazo y posición intacta',()=>{
+ const s=part('a',phrases),p={id:'p',sections:[s],memes:[]};p.memeMontage=M.plan(p,lib,plans(p));
+ const draft=p.memeMontage.drafts[0],original=draft.clipId,start=draft.start,id=draft.id;
+ const result=M.quickOptions(p,lib,[],id);assert.equal(result.options.length,3);assert.ok(result.options.some(o=>o.clipId===original));
+ assert.ok(result.options.every(o=>!p.memeMontage.drafts.some(d=>d.id!==id&&d.clipId===o.clipId)));
+ draft.alternatives=result.options;const other=result.options.find(o=>o.clipId!==original).clipId;
+ M.edit(p,lib,{action:'switch-option',draftId:id,clipId:other,expectedClipId:original,signature:result.point.signature});
+ const next=p.memeMontage.drafts.find(d=>d.id===id);assert.equal(next.start,start);assert.equal(next.clipId,other);assert.equal(next.status,'draft');assert.equal(p.memeMontage.decisions.length,0);
+ assert.deepEqual(M.quickOptions(p,lib,[],id).options.map(o=>o.clipId),result.options.map(o=>o.clipId));
+ M.edit(p,lib,{action:'switch-option',draftId:id,clipId:original,expectedClipId:other});
+ assert.equal(p.memeMontage.drafts.find(d=>d.id===id).clipId,original);
+ assert.equal(p.memeMontage.drafts.find(d=>d.id===id).start,start);
+ assert.throws(()=>M.edit(p,lib,{action:'switch-option',draftId:id,clipId:p.memeMontage.drafts[1].clipId}),/alternativa|usado/);
+});
+test('selector repara alternativas de un proyecto antiguo y nunca ofrece clips ocupados',()=>{
+ const s=part('a',phrases),p={sections:[s],memes:[]};p.memeMontage=M.plan(p,lib,plans(p));
+ const d=p.memeMontage.drafts[0],occupied=p.memeMontage.drafts[1].clipId;
+ d.alternatives=[{clipId:occupied},{clipId:d.clipId},{clipId:'missing'}];
+ const opts=M.quickOptions(p,lib,[],d.id).options;assert.equal(opts.length,3);assert.ok(opts.every(o=>o.clipId!==occupied&&o.clipId!=='missing'));
+});

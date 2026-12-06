@@ -89,7 +89,7 @@
     else if(R.mmLegacyOpen===el.dataset.key){R.mmLegacyOpen=null;if(body){body.replaceChildren();delete body.dataset.loaded;}const panel=el.closest('#rv-panel');if(panel)panel._lastHtml=null;}
   },true);
   function html(state) {
-    S = state;
+    S = state;closeQuick();
     const p = project();
     if (!p.sections.some(s => s.take)) return '<div class="dl-empty"><h2>Primero graba y aprueba alguna parte</h2>' + btn('tab', 'Ir a Grabación', '', 'data-tab="grabacion"') + '</div>';
     const preview = p.preview;
@@ -387,6 +387,52 @@
       if(d){if(R.mmSelected===id&&cur()?.id===d.sectionId&&R.tab==='extras')window.DirectWave?.seekMeme(id);api.toast('Meme ubicado en '+d.start.toFixed(2)+' s'+(action==='move'&&Math.abs(d.start-start)>.035?' · ajustado a pausa':'') );}
     }catch(e){api.toast(e.message,true);window.DirectWave?.refresh();}
     finally{R.mmEditing=false;}
+  }
+  let quickMenu=null,quickAnchor=null;
+  function closeQuick(){
+    quickAnchor?.setAttribute('aria-expanded','false');quickMenu?.remove();quickMenu=null;quickAnchor=null;
+  }
+  document.addEventListener('pointerdown',e=>{if(quickMenu&&!quickMenu.contains(e.target)&&!e.target.closest?.('.rv-meme-arrow'))closeQuick();},true);
+  document.addEventListener('keydown',e=>{if(e.key==='Escape'&&quickMenu){e.preventDefault();e.stopPropagation();const a=quickAnchor;closeQuick();a?.focus();}},true);
+  window.addEventListener('resize',closeQuick);
+  document.addEventListener('scroll',e=>{if(quickMenu&&!quickMenu.contains(e.target))closeQuick();},true);
+  function placeQuick(menu,anchor){
+    const rect=anchor.getBoundingClientRect(),w=menu.offsetWidth,h=menu.offsetHeight;
+    menu.style.left=Math.max(8,Math.min(rect.left,window.innerWidth-w-8))+'px';
+    menu.style.top=Math.max(8,Math.min(rect.bottom+5+h<=window.innerHeight?rect.bottom+5:rect.top-h-5,window.innerHeight-h-8))+'px';
+  }
+  async function openQuick(target){
+    if(R.busy||R.mmEditing)return;
+    if(quickMenu&&quickAnchor===target){closeQuick();return;}
+    closeQuick();
+    const id=target.dataset.draft,pid=project().id,sid=target.dataset.section,d=montageDrafts().find(x=>x.id===id);if(!d)return;
+    const menu=document.createElement('div');menu.className='rv-mm-quick-menu';menu.setAttribute('role','dialog');menu.setAttribute('aria-label','Alternativas de videomeme');
+    quickMenu=menu;quickAnchor=target;target.setAttribute('aria-expanded','true');menu.innerHTML='<strong>Alternativas de meme</strong><small>Preparando opciones…</small>';document.body.append(menu);placeQuick(menu,target);
+    try{
+      const result=await api.call('memes.montage.quick',{id:pid,draftId:id});
+      if(quickMenu!==menu||project()?.id!==pid||!target.isConnected){if(quickMenu===menu)closeQuick();return;}
+      const rows=result.options||[];
+      menu.innerHTML='<strong>Alternativas de meme · '+rows.length+'/3</strong>'+rows.map((o,i)=>'<button class="rv-mm-quick-option'+(o.clipId===result.selectedId?' selected':'')+'" data-clip="'+esc(o.clipId)+'" aria-pressed="'+(o.clipId===result.selectedId)+'"><img loading="lazy" decoding="async" src="records://direct/clip/'+esc(o.clipId)+'.jpg" alt=""><span><b>'+esc(o.name)+'</b><small>Opción '+(i+1)+' · '+Number(o.length).toFixed(1)+' s</small></span><i>'+(o.clipId===result.selectedId?'✓':'')+'</i></button>').join('')+(rows.length<3?'<small>No hay más opciones compatibles disponibles.</small>':'')+'<button class="rv-mm-quick-search">Buscar otro meme…</button>';
+      placeQuick(menu,target);
+      menu.querySelectorAll('.rv-mm-quick-option').forEach(el=>el.addEventListener('click',async()=>{
+        if(R.busy||R.mmEditing)return;
+        const clipId=el.dataset.clip;if(clipId===result.selectedId){closeQuick();return;}
+        R.mmEditing=true;closeQuick();window.DirectWave?.pause();
+        try{
+          const updated=await api.call('memes.montage.edit',{id:pid,action:'switch-option',draftId:id,clipId,signature:result.point.signature,expectedClipId:result.selectedId});
+          if(project()?.id!==pid)return;
+          S.project=updated;R.mmSelected=id;R.mmChoice=null;R.summary=null;
+          refreshPanel();window.DirectWave?.refresh();refreshClock(0);mount(S,api);
+          if(cur()?.id===sid&&R.tab==='extras')window.DirectWave?.seekMeme(id);
+          api.toast('Meme cambiado · misma posición');
+        }catch(e){api.toast(e.message,true);}finally{R.mmEditing=false;}
+      }));
+      menu.querySelector('.rv-mm-quick-search').addEventListener('click',async()=>{
+        closeQuick();window.DirectWave?.pause();
+        try{await montageChoices({draftId:id});if(project()?.id!==pid||R.mmChoice?.draftId!==id)return;const found=await api.call('memes.montage.search',{id:pid,draftId:id,query:'',page:0});if(project()?.id===pid&&R.mmChoice?.draftId===id){R.mmChoice={...R.mmChoice,...found,searchMode:true,query:''};refreshPanel();}}
+        catch(e){api.toast(e.message,true);}
+      });
+    }catch(e){if(quickMenu===menu){menu.innerHTML='<strong>Alternativas de meme</strong><small>'+esc(e.message)+'</small>';placeQuick(menu,target);}}
   }
   function montageOption(o){
     const clip=montageClip(o.clipId);
@@ -754,6 +800,7 @@
     if(action.startsWith('rv-mm-')){
       if(action==='rv-mm-cancel')return api.call('memes.montage.cancel',{});
       if((R.busy||R.mmEditing)&&action!=='rv-mm-select')return;
+      if(action==='rv-mm-quick')return openQuick(target);
       if(action==='rv-mm-legacy-more'){R.mmLegacyLimit=(R.mmLegacyLimit||36)+36;return refreshPanel();}
       if(action==='rv-mm-generate'){
         R.busy=true;R.mmRunning=true;R.status='Preparando análisis…';R.percent=0;R.mmChoice=null;
@@ -820,6 +867,7 @@
     if (action === 'rv-drawer') { R.drawer = !R.drawer; return api.render(); }
     if (action === 'rv-seek-live') { const v = document.getElementById('rv-live'); if (v) v.currentTime = Number(target.dataset.t); return; }
     if(action==='rv-tab'){
+      closeQuick();
       const next=target.dataset.tab;if(R.tab===next)return;
       const previous=R.tab;R.tab=next;
       // Same source, same player node: keep its decoder, buffer and current time.

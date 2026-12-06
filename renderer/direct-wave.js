@@ -299,7 +299,7 @@
          (j===0?'<span class="rv-blk-edge" data-edge="start"></span>':'')+(j===spans.length-1?'<span class="rv-blk-edge" data-edge="end"></span>':'')+(on&&j===0?'<button class="rv-blk-x" data-dl="wv-del" title="Quitar">✕</button>':'')+'</div>';
       }).join('');
     }).join('');
-    const memes=(v.montage?.memes||[]).map(m=>{const c=clips.get(m.draft.clipId);return '<button class="rv-meme-block" data-dl="rv-mm-select" data-draft="'+esc(m.draft.id)+'" data-section="'+esc(p.id)+'" style="left:'+(100*m.start/v.out)+'%;width:'+(100*(m.end-m.start)/v.out)+'%" title="'+esc((c?.name||'Meme')+' · Arrastra a izquierda o derecha')+'"><img src="records://direct/clip/'+esc(c.id)+'.jpg" alt=""><span>'+esc(c.name||'Meme')+'</span><small>'+s1(m.end-m.start)+' s</small></button>';}).join('');
+    const memes=(v.montage?.memes||[]).map(m=>{const c=clips.get(m.draft.clipId);return '<div class="rv-meme-block" data-draft="'+esc(m.draft.id)+'" data-section="'+esc(p.id)+'" style="left:'+(100*m.start/v.out)+'%;width:'+(100*(m.end-m.start)/v.out)+'%" title="'+esc((c?.name||'Meme')+' · Arrastra a izquierda o derecha')+'"><img src="records://direct/clip/'+esc(c.id)+'.jpg" alt="" draggable="false"><button class="rv-meme-face" data-dl="rv-mm-select" data-draft="'+esc(m.draft.id)+'" data-section="'+esc(p.id)+'"><span>'+esc(c.name||'Meme')+'</span><small>'+s1(m.end-m.start)+' s</small></button><button class="rv-meme-arrow" data-dl="rv-mm-quick" data-draft="'+esc(m.draft.id)+'" data-section="'+esc(p.id)+'" aria-label="Elegir alternativa de meme" aria-haspopup="dialog" aria-expanded="false" title="Elegir entre tres memes">⌄</button></div>';}).join('');
     const marks=[0,1,...segments(p).flatMap(x=>[v.X(x.start),v.X(x.end)]),...(v.montage?.memes||[]).flatMap(m=>[m.start/v.out,m.end/v.out])].filter(x=>x>=0&&x<=1).sort((a,b)=>a-b);
     let bored='';for(let i=1;i<marks.length;i++)if((marks[i]-marks[i-1])*v.out>6)bored+='<span class="wv-bored" style="left:'+(100*marks[i-1])+'%;width:'+(100*(marks[i]-marks[i-1]))+'%"></span>';
     return '<div class="rv-track rv-track-img" data-track="img">'+(blocks||(!memes?'<span class="rv-track-empty">Donde no hay fotos sales tú</span>':''))+bored+memes+'</div>';
@@ -678,6 +678,7 @@
     }
     const meme=e.target.closest('.rv-meme-block');
     if(meme){
+      if(e.target.closest('.rv-meme-arrow'))return;
       if(e.button!==0||window.DirectReview?.busy())return;
       const axis=tl(part()),item=axis.montage?.memes.find(m=>m.draft.id===meme.dataset.draft);if(!item)return;
       W.drag={kind:'meme',id:item.draft.id,sectionId:part().id,projectId:S.project.id,x:e.clientX,from:item.start,duration:item.end-item.start,axis,width:document.getElementById('rv-wave-content').getBoundingClientRect().width,el:meme,moved:false};
@@ -784,7 +785,7 @@
     else delete W.picked[p.id];
     if (drag.kind !== 'new' || drag.moved) refresh();
   });
-  document.addEventListener('click',e=>{if(e.target.closest?.('.rv-meme-block')&&W.suppressMemeClick>Date.now()){e.preventDefault();e.stopImmediatePropagation();}},true);
+  document.addEventListener('click',e=>{if(e.target.closest?.('.rv-meme-block')&&!e.target.closest('.rv-meme-arrow')&&W.suppressMemeClick>Date.now()){e.preventDefault();e.stopImmediatePropagation();}},true);
   document.addEventListener('pointercancel',()=>{if(W.drag?.kind==='meme'){W.drag=null;refresh();}});
   document.addEventListener('change', e => {
     if (!['wv-effect', 'wv-intensity', 'wv-duo1', 'wv-duo2', 'wv-emotion'].includes(e.target?.id) || !part()) return;

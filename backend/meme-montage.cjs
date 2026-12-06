@@ -144,6 +144,29 @@ function available(project,library,exceptId){
  for(const d of project.memeMontage?.drafts||[])if(d.id!==exceptId){const c=byId.get(d.clipId);if(c)reserve(c,used);else used.add(d.clipId);}
  return {used,library:library.filter(c=>playable(c)&&!collision(c,used))};
 }
+// Stable three-slot selector. Do not interpret auditions as rejections.
+function quickOptions(project,library,history,draftId){
+ const draft=project.memeMontage?.drafts?.find(d=>d.id===draftId);
+ if(!draft)throw Error('Ese meme ya no está en el montaje');
+ const {point}=locate(project,{draftId}),a=available(project,library,draftId),byId=new Map(a.library.map(c=>[c.id,c]));
+ const current=byId.get(draft.clipId);
+ if(!current)throw Error('El meme seleccionado ya no está disponible');
+ const seen=new Set(),options=[];
+ const append=(id,previous={})=>{
+  const c=byId.get(id);if(!c||options.length>=3||collision(c,seen))return;
+  options.push({clipId:c.id,name:c.name,length:id===draft.clipId?draft.length:Math.round(Math.min(4,c.duration)*30)/30,reason:previous.reason||c.use||c.description||''});
+  reserve(c,seen);
+ };
+ // Keep the original ordering on every switch. Ensure the active choice is not lost.
+ const old=draft.alternatives||[],ids=old.map(o=>o.clipId);
+ if(!ids.includes(current.id))append(current.id);
+ for(const o of old)append(o.clipId,o);
+ if(!options.some(o=>o.clipId===current.id)){options.pop();append(current.id);}
+ const emotion=point.emotion||current.emotions?.[0];
+ const excluded=new Set([...(draft.rejectedClipIds||[]),...options.map(o=>o.clipId)]);
+ for(const o of rank({...point,emotion},a.library,history,a.used,{exclude:[...excluded]}))append(o.clipId,o);
+ return {options,selectedId:current.id,point:{sectionId:point.sectionId,start:point.start,signature:point.signature,quote:point.quote}};
+}
 // Manual moves keep the requested frame; only speech/cuts/occupied points are protected.
 function manualPoint(project,s,t,draftId,direction=0,exact=false){
  const fps=30,target=Math.round(t*fps),ranges=Layout.kept(s.cuts,s.take.duration),words=s.transcript.words;
@@ -235,7 +258,20 @@ function edit(project,library,request){
  const draft=plan.drafts.find(d=>d.id===request.draftId);
  const log=(type,old,after)=>plan.decisions.push({id:crypto.randomUUID(),type,before:old?{...old}:null,after:after?{...after}:null,at:new Date().toISOString()});
  if(['remove','layout','audio'].includes(action)&&draft)invalidateExtras(draft.sectionId);
- if(action==='undo-position'||action==='redo-position'){
+ if(action==='switch-option'){
+  if(!draft)throw Error('Meme inexistente');
+  const {point,section}=locate(project,{draftId:draft.id});
+  if(request.signature&&request.signature!==point.signature)throw Error('La grabación cambió. Abre nuevamente el selector.');
+  if(request.expectedClipId&&request.expectedClipId!==draft.clipId)throw Error('La selección cambió. Abre nuevamente el selector.');
+  if(request.clipId===draft.clipId)return project;
+  if(!(draft.alternatives||[]).some(o=>o.clipId===request.clipId))throw Error('Esta alternativa ya no está en el selector');
+  const clip=available(project,library,draft.id).library.find(c=>c.id===request.clipId);
+  if(!clip)throw Error('Ese meme ya está usado o no está disponible');
+  const next={...draft,clipId:clip.id,length:Math.round(Math.min(4,clip.duration)*30)/30,status:'draft'};
+  next.alternatives=(draft.alternatives||[]).map(o=>o.clipId===clip.id?{...o,length:next.length}:o);
+  invalidateExtras(section.id);plan.drafts=plan.drafts.map(d=>d.id===draft.id?next:d);
+  // Approval will record the final selection; browsing never rejects a clip.
+ }else if(action==='undo-position'||action==='redo-position'){
   if(!draft)throw Error('Meme inexistente');
   const h=plan.positionHistory[draft.id],from=action==='undo-position'?'undo':'redo',to=from==='undo'?'redo':'undo';
   if(!h?.[from]?.length)throw Error('No hay movimientos para '+(from==='undo'?'deshacer':'rehacer'));
@@ -276,7 +312,7 @@ function edit(project,library,request){
   if(request.signature&&request.signature!==point.signature)throw Error('La grabación cambió. Busca alternativas nuevamente.');
   const a=available(project,library,draft?.id),clip=a.library.find(c=>c.id===(moving?draft.clipId:request.clipId));
   if(!clip)throw Error('El meme ya está usado o no está disponible');
-  const next={...draft,id:draft?.id||crypto.randomUUID(),groupId:groupKey(section),sectionId:section.id,takeId:section.take.id,signature:point.signature,start:point.start,length:moving?draft.length:Math.round(Math.min(4,clip.duration)*30)/30,clipId:clip.id,quote:point.quote,context:point.context,reason:point.reason,method:point.method,layout:draft?.layout||'full',memeAudio:draft?.memeAudio!==false,mode:'insert',status:'reviewed',alternatives:[],rejectedClipIds:moving?[]:[...new Set([...(draft?.rejectedClipIds||[]),...(replacing?[draft.clipId]:[])])]};
+  const next={...draft,id:draft?.id||crypto.randomUUID(),groupId:groupKey(section),sectionId:section.id,takeId:section.take.id,signature:point.signature,start:point.start,length:moving?draft.length:Math.round(Math.min(4,clip.duration)*30)/30,clipId:clip.id,quote:point.quote,context:point.context,reason:point.reason,method:point.method,layout:draft?.layout||'full',memeAudio:draft?.memeAudio!==false,mode:'insert',status:'reviewed',alternatives:moving?(draft.alternatives||[]):replacing?[{clipId:clip.id,name:clip.name,length:Math.round(Math.min(4,clip.duration)*30)/30},...(draft.alternatives||[]).filter(o=>o.clipId!==clip.id).slice(0,2)]:[],rejectedClipIds:moving?[]:[...new Set([...(draft?.rejectedClipIds||[]),...(replacing?[draft.clipId]:[])])]};
   if(moving){
    if(next.sectionId===draft.sectionId&&next.start===draft.start&&next.signature===draft.signature)return project;
    if(next.sectionId===draft.sectionId){const h=plan.positionHistory[draft.id]||={undo:[],redo:[]};h.undo.push(positionOf(draft));h.undo=h.undo.slice(-30);h.redo=[];}
@@ -288,4 +324,4 @@ function edit(project,library,request){
  }
  refreshCoverage(project,library);return project;
 }
-module.exports={TARGET,groupKey,validTranscript,signature,playable,moments,enrich,rank,plan,boundary,locate,choices,search,edit,refreshCoverage,coverageOf,validation,validDraft,cachedPoints,savePoints,manualPoint};
+module.exports={TARGET,groupKey,validTranscript,signature,playable,moments,enrich,rank,plan,boundary,locate,choices,search,edit,refreshCoverage,coverageOf,validation,validDraft,cachedPoints,savePoints,manualPoint,quickOptions};
