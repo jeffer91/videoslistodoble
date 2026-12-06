@@ -19,6 +19,9 @@ async function run(){
   const project=store.read(root,p.id),s=project.sections[0];assert.equal(s.intro,false);
   s.transcript={takeId:s.take.id,words:[{start:.3,end:.7,text:'Nadie'},{start:.8,end:1.1,text:'esperaba'},{start:1.2,end:1.7,text:'esto.'},{start:3.5,end:3.8,text:'El'},{start:3.9,end:4.3,text:'equipo'},{start:4.4,end:5,text:'siguió'},{start:5.1,end:5.6,text:'jugando.'}]};
   const c=clips.list(root)[0],point=M.moments(s)[0];assert.ok(point);
+  // 247 catalog records: only the selected clip may be loaded by default.
+  const catalog=[c,...Array.from({length:246},(_,i)=>({...c,id:(i+1).toString(16).padStart(16,'0'),name:'Biblioteca '+(i+1)}))];
+  fs.writeFileSync(path.join(clips.dir(root),'clips.json'),JSON.stringify(catalog));
   M.edit(project,[c],{action:'add',sectionId:sid,start:point.start,clipId:c.id});store.write(root,project);
   const switches=['--disable-gpu'];if(process.platform==='linux'&&!process.env.DISPLAY)switches.push('--headless','--ozone-platform=headless','--no-sandbox');
   app=await electron.launch({args:[path.resolve(__dirname,'..'),...switches],env:{...process.env,RECORDS_TEST_ROOT:root},timeout:30000});
@@ -30,10 +33,17 @@ async function run(){
   await page.locator('.rv-topbar [data-tab="imagenes"]').click();
   await page.waitForFunction(()=>document.querySelector('#rv-live')?.readyState>=2);
   await page.evaluate(()=>{window.__samePlayer=document.querySelector('#rv-live');});
+  const imageTimes=[],extraTimes=[];
+  for(let i=0;i<3;i++){
+    let t=Date.now();await page.locator('.rv-topbar [data-tab="extras"]').click();extraTimes.push(Date.now()-t);
+    assert.ok(await page.evaluate(()=>window.__samePlayer===document.querySelector('#rv-live')));
+    t=Date.now();await page.locator('.rv-topbar [data-tab="imagenes"]').click();imageTimes.push(Date.now()-t);
+  }
+  console.log('Comparación pestañas (ms):',JSON.stringify({imagenes:imageTimes,extras:extraTimes}));
   const enter=Date.now();await page.locator('.rv-topbar [data-tab="extras"]').click();
   assert.ok(await page.evaluate(()=>window.__samePlayer===document.querySelector('#rv-live')),'El cambio de pestaña conserva el reproductor');
   assert.equal(await page.locator('.rv-mm-legacy-body .rv-meme').count(),0,'La biblioteca cerrada no carga miniaturas');
-  console.log('Entrada a Extras (ms):',Date.now()-enter);
+  const entryMs=Date.now()-enter;console.log('Entrada a Extras (ms):',entryMs);assert.ok(entryMs<2000,'Extras no debe bloquearse varios segundos con la biblioteca cerrada');
   const block=page.locator('#rv-wave [data-track="img"] .rv-meme-block');
   await block.waitFor();
   assert.equal(await page.locator('#rv-wave [data-track="memes"]').count(),0);
@@ -41,7 +51,7 @@ async function run(){
   await page.waitForFunction(()=>document.querySelector('#rv-live')?.readyState>=1);
   const playAt=Date.now();await page.locator('#rv-st-play').click();
   await page.waitForFunction(()=>document.querySelector('#rv-live')?.currentTime>.05&&!document.querySelector('#rv-live')?.paused);
-  console.log('Play a narración (ms):',Date.now()-playAt);
+  const playMs=Date.now()-playAt;console.log('Play a narración (ms):',playMs);assert.ok(playMs<2000,'La reproducción no debe esperar varios segundos');
   await page.waitForFunction(()=>{const m=document.querySelector('#rv-live-meme'),v=document.querySelector('#rv-live');return m&&!m.hidden&&!m.paused&&m.currentTime>.12&&v.paused;});
   const frozen=await page.locator('#rv-live').evaluate(v=>v.currentTime);
   assert.ok(Math.abs(frozen-point.start)<.08,'La narración se detiene en el corte');
@@ -63,7 +73,14 @@ async function run(){
   const moved=await page.evaluate(()=>DirectLong.state.project.memeMontage.drafts[0].start);
   await page.locator('#rv-panel [data-dl="rv-mm-undo"]').click();await page.waitForFunction(t=>DirectLong.state.project.memeMontage.drafts[0].start===t,old);
   await page.locator('#rv-panel [data-dl="rv-mm-redo"]').click();await page.waitForFunction(t=>DirectLong.state.project.memeMontage.drafts[0].start===t,moved);
-  await page.locator('#rv-panel [data-dl="rv-mm-remove"]').first().click();
+  const right=await block.boundingBox();await page.mouse.move(right.x+right.width/2,right.y+right.height/2);await page.mouse.down();await page.mouse.move(right.x+right.width/2-width*.07,right.y+right.height/2,{steps:8});await page.mouse.up();
+  await page.waitForFunction(t=>DirectLong.state.project.memeMontage.drafts[0].start<t,moved);
+  const left=await page.evaluate(()=>DirectLong.state.project.memeMontage.drafts[0].start);
+  await page.locator('#rv-panel [data-dl="rv-mm-nudge"][data-delta="0.1"]').click();await page.waitForFunction(t=>DirectLong.state.project.memeMontage.drafts[0].start>t,left);
+  await page.locator('#rv-st-stop').click();await page.locator('#rv-st-play').click();
+  await page.waitForFunction(()=>{const m=document.querySelector('#rv-live-meme'),v=document.querySelector('#rv-live');return m&&!m.hidden&&!m.paused&&v.paused;});
+  const actual=await page.evaluate(()=>({source:document.querySelector('#rv-live').currentTime,expected:DirectLong.state.project.memeMontage.drafts[0].start}));assert.ok(Math.abs(actual.source-actual.expected)<.08,'La reproducción respeta el meme desplazado');
+  await page.locator('#rv-st-pause').click();await page.locator('#rv-panel [data-dl="rv-mm-remove"]').first().click();
   await page.waitForFunction(()=>!document.querySelector('.rv-meme-block')&&document.querySelector('#rv-live-meme').hidden);
   assert.deepEqual(errors,[]);
   console.log('Memes en vivo: duración, pausa, reanudación, búsqueda y eliminación verificados');

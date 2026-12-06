@@ -120,3 +120,22 @@ test('movimiento manual respeta el fotograma elegido, protege palabras y permite
  assert.equal(M.plan(p,lib,plans(p)).positionHistory[id].undo.length,2);
  assert.ok(M.choices(p,lib,[],{draftId:id}).options.length>=0);
 });
+
+test('cambiar meme de un montaje anterior conserva una posición válida aunque cambie el detector',()=>{
+ const s=part('a',phrases),p={sections:[s],memes:[]};
+ M.edit(p,lib,{action:'add',sectionId:s.id,start:M.moments(s)[0].start,clipId:lib[0].id});
+ const d=p.memeMontage.drafts[0];d.start+=.3;d.method='context-ai';
+ const pos=d.start;assert.ok(M.validDraft(s,d,lib[0]));
+ M.edit(p,lib,{action:'replace',draftId:d.id,clipId:lib[1].id});
+ assert.equal(p.memeMontage.drafts[0].start,Math.round(pos*30)/30);
+});
+test('movimiento sin cambios no deshace la aprobación y eliminar limpia historial',()=>{
+ const s=part('a',phrases),p={sections:[s],memes:[]};
+ M.edit(p,lib,{action:'add',sectionId:s.id,start:M.moments(s)[0].start,clipId:lib[0].id});
+ const d=p.memeMontage.drafts[0];s.steps={extras:{at:'x'}};s.approved={at:'x'};
+ M.edit(p,lib,{action:'move',draftId:d.id,sectionId:s.id,start:d.start,manual:true});
+ assert.ok(s.steps.extras&&s.approved);
+ M.edit(p,lib,{action:'move',draftId:d.id,sectionId:s.id,start:d.start+.3,manual:true,direction:1});
+ assert.ok(p.memeMontage.positionHistory[d.id]);M.edit(p,lib,{action:'remove',draftId:d.id});
+ assert.equal(p.memeMontage.positionHistory[d.id],undefined);
+});

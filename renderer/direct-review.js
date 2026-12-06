@@ -384,7 +384,7 @@
       S.project=updated;R.summary=null;
       const d=montageDrafts().find(x=>x.id===id);
       refreshPanel();window.DirectWave?.refresh();refreshClock(0);mount(S,api);
-      if(d){window.DirectWave?.seekMeme(id);api.toast('Meme ubicado en '+d.start.toFixed(2)+' s'+(action==='move'&&Math.abs(d.start-start)>.035?' · ajustado a pausa':'') );}
+      if(d){if(R.mmSelected===id&&cur()?.id===d.sectionId&&R.tab==='extras')window.DirectWave?.seekMeme(id);api.toast('Meme ubicado en '+d.start.toFixed(2)+' s'+(action==='move'&&Math.abs(d.start-start)>.035?' · ajustado a pausa':'') );}
     }catch(e){api.toast(e.message,true);window.DirectWave?.refresh();}
     finally{R.mmEditing=false;}
   }
@@ -401,7 +401,7 @@
     const playing=rows.find(d=>d.id===R.mmSelected),playClip=playing&&montageClip(playing.clipId),history=playing&&m?.positionHistory?.[playing.id];
     const list=rows.map(d=>{
       const s=p.sections.find(s=>s.id===d.sectionId),clip=montageClip(d.clipId),selected=d.id===R.mmSelected;
-      return '<div class="rv-mm-row'+(selected?' selected':'')+'">'+btn('rv-mm-select',esc(clock(d.start)), 'secondary',montageAttrs(d)+' title="Ir al corte"')+'<div class="rv-mm-info"><strong>'+esc(clip?.name||'Meme')+'</strong><small>'+esc(s?labelOf(s):'')+' · '+Number(d.length).toFixed(1)+' s · '+(d.status==='reviewed'?'Revisado':'Borrador')+'</small></div><div class="rv-mm-actions">'+btn('rv-mm-replace','Cambiar','secondary',montageAttrs(d)+' '+disabled)+btn('rv-mm-move','Mover aquí','secondary',montageAttrs(d)+' '+(R.busy||!c||c.id!==d.sectionId||R.view!=='editar'?'disabled':'')+' title="Mover al final de frase cercano al indicador de la toma"')+btn('rv-mm-remove','Quitar','secondary',montageAttrs(d)+' '+disabled)+'</div></div>';
+      return '<div class="rv-mm-row'+(selected?' selected':'')+'">'+btn('rv-mm-select',esc(clock(d.start)), 'secondary',montageAttrs(d)+' title="Ir al corte"')+'<div class="rv-mm-info"><strong>'+esc(clip?.name||'Meme')+'</strong><small>'+esc(s?labelOf(s):'')+' · '+Number(d.length).toFixed(1)+' s · '+(d.status==='reviewed'?'Revisado':'Borrador')+'</small></div><div class="rv-mm-actions">'+btn('rv-mm-replace','Cambiar','secondary',montageAttrs(d)+' '+disabled)+btn('rv-mm-move','Mover aquí','secondary',montageAttrs(d)+' '+(R.busy||!c||c.id!==d.sectionId||R.view!=='editar'?'disabled':'')+' title="Mover al indicador de la toma; protege las palabras"')+btn('rv-mm-remove','Quitar','secondary',montageAttrs(d)+' '+disabled)+'</div></div>';
     }).join('');
     const choices=chosen?'<div class="rv-mm-picker"><div class="row between"><strong>'+(chosen.draftId?'Cambiar meme':'Añadir meme')+' · '+clock(chosen.point.start)+'</strong>'+btn('rv-mm-close','Cerrar','secondary')+'</div><p class="dl-note">'+esc(chosen.point.quote)+'</p>'+ (chosen.searchMode?'<div class="row"><input id="rv-mm-query" placeholder="Buscar en la biblioteca" value="'+esc(chosen.query||'')+'">'+btn('rv-mm-search','Buscar','secondary')+'</div>':'')+(chosen.options.length?chosen.options.map(montageOption).join(''):'<p class="dl-note">No hay alternativas adecuadas disponibles. Busca otro meme en la biblioteca.</p>')+(chosen.searchMode?'<div class="row">'+btn('rv-mm-page','Anterior','secondary','data-page="'+(chosen.page-1)+'" '+(chosen.page<=0?'disabled':''))+'<small>'+chosen.total+' resultados</small>'+btn('rv-mm-page','Siguiente','secondary','data-page="'+(chosen.page+1)+'" '+((chosen.page+1)*10>=chosen.total?'disabled':''))+'</div>':btn('rv-mm-more','Otras tres opciones','secondary',chosen.options.length?'':'disabled'))+btn('rv-mm-search','Buscar otro meme en biblioteca','secondary')+'</div>':'';
     return '<section class="rv-mm"><h3>Video memes</h3>'+btn('rv-mm-generate','Edición inteligente de memes','rv-auto rv-mm-main',disabled)+(R.mmRunning?btn('rv-mm-cancel','Cancelar análisis','secondary')+'<p id="rv-mm-progress" role="status">'+esc(R.status)+'</p>':'')+
@@ -753,7 +753,7 @@
     const layouts = () => s.layouts.map(l => ({ ...l }));
     if(action.startsWith('rv-mm-')){
       if(action==='rv-mm-cancel')return api.call('memes.montage.cancel',{});
-      if(R.busy&&action!=='rv-mm-select')return;
+      if((R.busy||R.mmEditing)&&action!=='rv-mm-select')return;
       if(action==='rv-mm-legacy-more'){R.mmLegacyLimit=(R.mmLegacyLimit||36)+36;return refreshPanel();}
       if(action==='rv-mm-generate'){
         R.busy=true;R.mmRunning=true;R.status='Preparando análisis…';R.percent=0;R.mmChoice=null;

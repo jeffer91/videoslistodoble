@@ -1083,12 +1083,15 @@ test('memes independientes: pausa y reanuda la toma, audio, fotogramas, capítul
     s.transcript={takeId:s.take.id,words:[{start:.5,end:1.2,text:'Primera.'},{start:3,end:3.5,text:'Segunda.'},{start:6,end:6.5,text:'Tercera.'}]};
     const library=clips.list(root);
     project.memeMontage={version:1,drafts:[{id:'a',sectionId:s.id,groupId:s.id,takeId:s.take.id,signature:montage.signature(s),start:2,length:2,clipId:library[0].id,layout:'full',memeAudio:true},{id:'b',sectionId:s.id,groupId:s.id,takeId:s.take.id,signature:montage.signature(s),start:5,length:2,clipId:library[1].id,layout:'split',memeAudio:false}]};
+    // Exercise the same persisted manual move used by the editor before export.
+    montage.edit(project,library,{action:'move',draftId:'a',sectionId:s.id,start:2.4,manual:true,direction:1});
+    assert.equal(project.memeMontage.drafts[0].start,2.4);
     directStore.write(root,project);
     const originalDuration=Layout.keptDuration(s.cuts,s.take.duration);
     const entry=await render.exportProject(root,p.id,{quality:'draft',mode:'safe'});
     assert.deepEqual(entry.pieces.map(x=>x.kind),['section','meme','section','meme','section']);
     assert.ok(Math.abs(entry.duration-(originalDuration+4))<.15);
-    assert.equal(entry.pieces[1].start,2);assert.equal(entry.pieces[3].start,7);
+    assert.equal(entry.pieces[1].start,2.4);assert.equal(entry.pieces[3].start,7);
     assert.equal(entry.resourceUsage.filter(x=>!x.role).length,2);
     assert.ok(Math.abs(entry.pieces.filter(x=>x.kind==='section').reduce((a,x)=>a+x.duration,0)-originalDuration)<.001);
     const srt=fs.readFileSync(directStore.resolveFile(root,p.id,entry.srt),'utf8');
@@ -1102,7 +1105,7 @@ test('memes independientes: pausa y reanuda la toma, audio, fotogramas, capítul
     // Verificar audio original del primer meme, silencio del segundo y retorno de la voz.
     const samples=async(t)=>{const pcm=path.join(root,'audio-'+t+'.pcm');await media.command(media.toolPath('ffmpeg'),['-hide_banner','-loglevel','error','-y','-ss',String(t),'-i',output,'-t','0.5','-vn','-ac','1','-ar','8000','-f','s16le',pcm]);const b=fs.readFileSync(pcm);return Array.from({length:Math.floor(b.length/2)},(_,i)=>b.readInt16LE(i*2));};
     const tone=(a,f)=>{let x=0,y=0;for(let i=0;i<a.length;i++){const q=2*Math.PI*f*i/8000;x+=a[i]*Math.cos(q);y+=a[i]*Math.sin(q);}return Math.hypot(x,y)/Math.max(1,a.length);};
-    const original=await samples(.5),meme=await samples(2.5),resume=await samples(4.5),muted=await samples(7.5);
+    const original=await samples(.5),meme=await samples(2.8),resume=await samples(4.8),muted=await samples(7.5);
     assert.ok(tone(original,220)>100&&tone(resume,220)>100,'Voz antes y después');
     assert.ok(tone(meme,880)>100&&tone(meme,880)>10*tone(meme,220),'Audio del meme sin narración');
     assert.ok(Math.max(...muted.map(Math.abs))<100,'El meme silenciado no contiene narración ni sonido propio');

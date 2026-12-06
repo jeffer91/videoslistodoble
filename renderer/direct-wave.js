@@ -24,7 +24,7 @@
   const L = window.DirectLayout;
   const esc = v => D().esc(v);
   const btn = (...a) => D().btn(...a);
-  const part = () => S?.project.sections.find(s => s.id === W.partId);
+  const part = () => S?.project?.sections.find(s => s.id === W.partId);
   const live = () => document.getElementById('rv-live');
   const memeVideo=()=>document.getElementById('rv-live-meme');
   const clips=new Map();
@@ -39,9 +39,9 @@
     const value=drafts.length?window.DirectLiveMontage.build(ranges,drafts):null;
     W.timelineCache={key,value};return value;
   }
-  function hideMeme(){
+  function hideMeme(keepSource=false){
     W.insert=null;W.seg=null;
-    const m=memeVideo();if(m){m.pause();m.hidden=true;if(m.hasAttribute('src')){m.removeAttribute('src');m.load();}}
+    const m=memeVideo();if(m){m.pause();m.hidden=true;if(!keepSource&&m.hasAttribute('src')){m.removeAttribute('src');m.load();}}
     document.getElementById('rv-stage')?.classList.remove('rv-insert-active','rv-insert-split');
   }
   function clockOut(p,v){
@@ -53,7 +53,7 @@
     const url='records://direct/clip/'+clip.id+'.'+clip.file.split('.').pop();
     if(W.insert&&W.insert.piece.draft.id!==piece.draft.id)hideMeme();
     const session={piece,playing,owner:v,offset,ready:false};W.insert=session;
-    v.pause();v.currentTime=piece.source;W.sfxPlaying?.pause();
+    v.pause();if(Math.abs(v.currentTime-piece.source)>.005)v.currentTime=piece.source;W.sfxPlaying?.pause();
     const stage=document.getElementById('rv-stage');stage.classList.add('rv-insert-active');stage.classList.toggle('rv-insert-split',piece.draft.layout==='split');
     const pres=document.getElementById('rv-st-pres');if(piece.draft.layout==='split'){Object.assign(pres.style,{left:'0',top:'0',width:'50%',height:'100%',borderRadius:'0',display:'block'});v.style.transform='';}
     document.querySelectorAll('#rv-st-img video,#rv-st-fun video').forEach(x=>x.pause());
@@ -66,12 +66,12 @@
   }
   function finishInsert(resume){
     const i=W.insert,v=live();if(!i||!v)return;
-    const source=i.piece.source;hideMeme();W.lastSource=source;W.passed.add(i.piece.draft.id);v.currentTime=source;tick();
+    const source=i.piece.source;hideMeme(true);W.lastSource=source;W.passed.add(i.piece.draft.id);if(Math.abs(v.currentTime-source)>.005)v.currentTime=source;tick();
     if(resume)v.play().catch(()=>{});
   }
   function seekOutput(t,play=false){
     const p=part(),v=live();if(!p||!v)return;
-    const m=liveMontage(p),piece=m?.at(t);v.pause();hideMeme();W.passed=new Set();W.lastSource=piece?.sourceTime??t;
+    const m=liveMontage(p),piece=m?.at(t);v.pause();hideMeme(true);W.passed=new Set();W.lastSource=piece?.sourceTime??t;
     if(piece){for(const x of m.memes)if(x.end<=piece.time+1e-6)W.passed.add(x.draft.id);if(piece.kind==='meme'){renderInsert(p,v,piece,piece.offset,play);return;}v.currentTime=piece.sourceTime;}
     else v.currentTime=tl(p).T(t/Math.max(.05,tl(p).out));
     tick();if(play)v.play().catch(()=>{});
@@ -415,6 +415,7 @@
     const host = document.getElementById('rv-wave');
     const p = part();
     if (!host || !p) return;
+    if(W.drag?.kind==='meme'&&W.drag.moved){W.refreshAfterDrag=true;return;}
     if (W.rendering) return; // al quitar un campo con foco salta su «change»: no se redibuja dentro de otro redibujo
     const scroll = document.getElementById('rv-wave-scroll')?.scrollLeft || 0;
     W.rendering = true;
@@ -743,11 +744,12 @@
     const p = part();
     if(drag.kind==='meme'){
       if(!drag.moved)return;
-      W.suppressMemeClick=Date.now()+500;drag.el.classList.remove('rv-meme-dragging');
+      W.suppressMemeClick=Date.now()+500;W.refreshAfterDrag=false;drag.el.classList.remove('rv-meme-dragging');
       if(S.project.id!==drag.projectId||p.id!==drag.sectionId){refresh();return;}
       const start=window.DirectLiveMontage.dragTarget(drag.axis.ranges,drag.axis.montage.memes.map(m=>m.draft),drag.id,drag.delta||0);
       if(start===null){refresh();return;}
-      window.DirectReview?.moveMeme(drag.id,p.id,start,Math.sign(drag.delta||0));return;
+      if(!window.DirectReview||window.DirectReview.busy()){refresh();return;}
+      window.DirectReview.moveMeme(drag.id,p.id,start,Math.sign(drag.delta||0));return;
     }
     if (drag.kind === 'tray') {
       ghost()?.remove();
