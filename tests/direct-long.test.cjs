@@ -1061,3 +1061,43 @@ test('montaje: gancho hablado, una intro de marca y cartelas de grupos',()=>{
   assert.equal(pieces[0].section.intro,true);
  }finally{fs.rmSync(root,{recursive:true,force:true})}
 });
+
+
+test('memes independientes: pausa y reanuda la toma, audio, fotogramas, capítulos y SRT desplazados', {timeout:300000}, async()=>{
+  const root=tempRoot(),clips=require('../backend/direct-clips.cjs'),montage=require('../backend/meme-montage.cjs');
+  try{
+    const p=directStore.createProject(root,{title:'Memes independientes'});
+    let project=directStore.importScript(root,{id:p.id,text:'SECCIÓN 01 · PRUEBA\n\nPrimera frase. Segunda frase. Tercera frase.'});
+    const sectionId=project.sections[0].id;
+    const take=path.join(root,'original.webm');await makeTake(take,8);
+    const rec=await addTake(root,p.id,sectionId,take);await directStore.commitTake(root,{id:p.id,takeId:rec.id});
+    for(const [color,freq] of [['red',880],['blue',660]]){
+      const file=path.join(root,color+'.mp4');
+      await media.command(media.toolPath('ffmpeg'),['-hide_banner','-loglevel','error','-y','-f','lavfi','-i','color=c='+color+':s=320x180:r=30:d=2','-f','lavfi','-i','sine=f='+freq+':d=2','-shortest','-c:v','libx264','-c:a','aac',file]);
+      const added=await clips.add(root,{kind:'meme',files:[{file,name:color,meta:{emotions:['risa']}}]},media);
+      assert.equal(added.added,1);
+    }
+    directStore.saveSettings(root,{id:p.id,settings:{transitions:{enabled:false},cta:{enabled:false,endscreen:false},music:{enabled:false},voice:{profile:'original'},subtitles:{enabled:true,burn:false}}});
+    project=directStore.read(root,p.id);const s=project.sections.find(x=>x.id===sectionId);
+    assert.equal(s.intro,false);
+    s.transcript={takeId:s.take.id,words:[{start:.5,end:1.2,text:'Primera.'},{start:3,end:3.5,text:'Segunda.'},{start:6,end:6.5,text:'Tercera.'}]};
+    const library=clips.list(root);
+    project.memeMontage={version:1,drafts:[{id:'a',sectionId:s.id,groupId:s.id,takeId:s.take.id,signature:montage.signature(s),start:2,length:2,clipId:library[0].id,layout:'full',memeAudio:true},{id:'b',sectionId:s.id,groupId:s.id,takeId:s.take.id,signature:montage.signature(s),start:5,length:2,clipId:library[1].id,layout:'split',memeAudio:false}]};
+    directStore.write(root,project);
+    const originalDuration=Layout.keptDuration(s.cuts,s.take.duration);
+    const entry=await render.exportProject(root,p.id,{quality:'draft',mode:'safe'});
+    assert.deepEqual(entry.pieces.map(x=>x.kind),['section','meme','section','meme','section']);
+    assert.ok(Math.abs(entry.duration-(originalDuration+4))<.15);
+    assert.equal(entry.pieces[1].start,2);assert.equal(entry.pieces[3].start,7);
+    assert.equal(entry.resourceUsage.filter(x=>!x.role).length,2);
+    assert.ok(entry.pieces.filter(x=>x.kind==='section').reduce((a,x)=>a+x.duration,0)-originalDuration<.001);
+    const srt=fs.readFileSync(directStore.resolveFile(root,p.id,entry.srt),'utf8');
+    assert.match(srt,/00:00:05,000/);assert.match(srt,/00:00:10,000/);
+    const output=directStore.resolveFile(root,p.id,entry.file);
+    const info=await media.probe(output);assert.ok(info.hasAudio);
+    const frame=path.join(root,'meme-frame.png');
+    await media.command(media.toolPath('ffmpeg'),['-hide_banner','-loglevel','error','-y','-ss','3','-i',output,'-frames:v','1',frame]);
+    const pixels=await require('sharp')(frame).resize(1,1).removeAlpha().raw().toBuffer();
+    assert.ok(pixels[0]>180&&pixels[1]<50&&pixels[2]<50,'El meme ocupa la pantalla completa');
+  }finally{fs.rmSync(root,{recursive:true,force:true});}
+});

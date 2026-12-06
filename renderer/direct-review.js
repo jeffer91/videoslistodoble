@@ -71,7 +71,7 @@
   }
   /** Parte (sección o subsección) que se ve en el segundo `t` de la vista previa. */
   function sectionAtTime(t) {
-    const piece = (activePreview()?.pieces || []).filter(p => p.kind === 'section').find(p => t >= p.start && t < p.start + p.duration + 0.01);
+    const piece = (activePreview()?.pieces || []).filter(p => p.kind === 'section').find(p => t >= p.start && t < p.start + p.duration);
     return piece ? project().sections.find(s => s.id === piece.sectionId) : null;
   }
   // La app compara la huella del proyecto con la de la vista previa (edit.summary).
@@ -1214,7 +1214,7 @@
     api.render();
     try {
       await api.call('preview.section', { id: project().id, sectionId: g.id });
-      S.project = await api.call('get', { id: project().id }); R.summary = null;
+      S.project = await api.call('get', { id: project().id }); R.summary = null; R.view='resultado';
     } catch (error) { api.toast(error.message, true); }
     finally { R.busy = false; R.busySection = null; api.render(); }
   }

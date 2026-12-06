@@ -403,7 +403,7 @@ async function exportFormatsOnce(root, id, { formats = ['tiktok', 'facebook'], q
     try {
       const files = [];
       const overrides = project.formats?.[format]?.overrides || {};
-      const history = [];
+      const history = [], slotsBySection=new Map();
       const outputStarts = {};
       for (const p of entry.pieces) if (p.kind === 'section' && outputStarts[p.sectionId]===undefined) outputStarts[p.sectionId] = p.start;
       const plannedCtas = auto.plannedCtas(project, outputStarts);
@@ -427,7 +427,8 @@ async function exportFormatsOnce(root, id, { formats = ['tiktok', 'facebook'], q
         }
         const section = project.sections.find(s => s.id === piece.sectionId);
         const ranges = Layout.kept(section.cuts, section.take.duration);
-        const allChunks = slots(project, section, format, history, overrides);
+        if(!slotsBySection.has(section.id))slotsBySection.set(section.id,slots(project, section, format, history, overrides));
+        const allChunks=slotsBySection.get(section.id);
         const chunks=piece.baseStart===undefined?allChunks:memeTimeline.sliceChunks(allChunks,piece.baseStart,piece.duration);
         const ctas = (plannedCtas[section.id] || []).map(c => { const s = Layout.mapTime(ranges, c.start); return { ...c, outStart: s, outEnd: s + (c.end - c.start) }; });
         const fun = (section.reactions || []).filter(r => r.enabled !== false && ranges.some(x => r.start >= x.start && r.start < x.end))

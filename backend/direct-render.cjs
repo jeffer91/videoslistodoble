@@ -711,6 +711,7 @@ async function exportProjectOnce(root, id, { quality = 'final', signal = new Abo
         const base=s.at-sectionStart/FPS, length=s.length||audio.SOUNDS[s.name]?.seconds||.5;
         s.at=shifted(base);if(inserts.length)s.length=memeTimeline.beforeNext(inserts,base,length);
       }
+      ctx.sounds=ctx.sounds.filter(s=>s.length!==0);
       const sequence=memeTimeline.split(parts,inserts);
       const jobs = sequence.map((item,index)=>{
         const file=path.join(temp,'p'+(files.length+index)+'.mp4');
@@ -720,13 +721,14 @@ async function exportProjectOnce(root, id, { quality = 'final', signal = new Abo
         const funVisible=fun.filter(r=>r.outEnd>at&&r.outStart<at+length).map(r=>({...r,localStart:r.outStart-at,localEnd:Math.min(length,r.outEnd-at)}));
         return {part,index,at,visible,funVisible,file};
       });
-      const current=new Map(), baseFrames=frames;
+      const current=new Map();
       const results=await engineLib.batch(jobs,engine.scheduler,async job=>{
         const {part,index,file,at,visible,funVisible}=job;
         if(job.meme){
           const m=job.meme,label='Meme · '+m.clip.name;
           const report=(frame,cached=false)=>{current.set(index,frame);step(label,[...current.values()].reduce((n,x)=>n+x,0),{progressKey:section.id+':meme:'+index,cacheHit:cached});};
-          await renderMeme({...ctx,pieceProgress:report,pieceRetry:()=>report(0)},section,m,file);report(m.frames);return file;
+          let reused=false;
+          await renderMeme({...ctx,pieceProgress:(frame,cached)=>{reused||=cached;report(frame,cached);},pieceRetry:()=>report(0)},section,m,file);report(m.frames);engine.scheduler.record(m.frames,reused);return file;
         }
         const label='Sección «'+section.title+'» · tramo '+(index+1)+' de '+parts.length;
         const localTemp=path.join(temp,'tramo-'+(files.length+index));fs.mkdirSync(localTemp,{recursive:true});
