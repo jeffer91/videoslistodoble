@@ -1397,7 +1397,7 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
         if(!library.length)throw Error('Importa primero videos memes clasificados en la biblioteca general');
         let project=directStore.read(root,id);C.syncMontage(root,project);
         const targets=project.sections.filter(s=>s.take&&!s.intro&&!project.memeMontage?.exceptions?.[M.groupKey(s)]);
-        if(!targets.length)throw Error('No hay secciones grabadas fuera de la introducción');
+        if(!targets.length){if(project.memeMontage){M.refreshCoverage(project,library);return {project,plan:project.memeMontage,count:project.memeMontage.drafts?.length||0};}throw Error('No hay secciones grabadas fuera de la introducción');}
         const errors=[];
         // No usar tiempos inventados a partir del guion para cortes independientes.
         for(const [i,s] of targets.entries()){

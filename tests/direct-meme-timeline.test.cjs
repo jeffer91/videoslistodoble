@@ -31,3 +31,9 @@ test('SRT no se extiende dentro del meme',()=>{
  const srt=require('../backend/direct-captions.cjs').srt([{offset:0,duration:1,words:[{start:.8,end:.9,text:'Gol'}]},{offset:4,duration:1,words:[{start:.1,end:.2,text:'Sigue'}]}]);
  assert.match(srt,/00:00:01,000/);assert.match(srt,/00:00:04,100/);
 });
+
+test('un meme de la biblioteca usado como reacción antigua no puede repetirse como corte nuevo',()=>{
+ const s={...section,reactions:[{kind:'meme',memeId:'own',start:1,enabled:true}]};
+ const project={sections:[s],memes:[{id:'own',libraryId:clip.id}],memeMontage:{drafts:[draft]}};
+ assert.throws(()=>T.collect(project,[clip]),/desactualizado/);
+});

@@ -102,7 +102,7 @@ function plan(project,library,pointsBySection,history=[],options={}){
  const used=new Set(),existing=[],drafts=[],coverage=[],stale=[],prepared=rankingHistory(history);
  const placementHistory=history.filter(e=>e.type==='placement-positive'||e.type==='placement-negative');
  const exceptions=project.memeMontage?.exceptions||{};
- for(const s of project.sections)for(const r of active(s)){const m=own.get(r.memeId);if(!m)continue;const c=byId.get(r.clipId||C.identity(m));reserve(m,used);if(c)reserve(c,used);if(r.clipId)used.add(r.clipId);existing.push({groupId:groupKey(s),sectionId:s.id,start:r.start});}
+ for(const s of project.sections)for(const r of active(s)){const m=own.get(r.memeId);if(!m)continue;const c=byId.get(r.clipId||C.identity(m));reserve(m,used);if(c)reserve(c,used);if(r.clipId)used.add(r.clipId);existing.push({groupId:groupKey(s),sectionId:s.id,start:r.start,video:m.kind==='video'});}
  // Preservar borradores válidos, incluso si el botón se pulsa de nuevo.
  for(const d of project.memeMontage?.drafts||[]){
   const s=sections.get(d.sectionId),c=byId.get(d.clipId);
@@ -112,7 +112,7 @@ function plan(project,library,pointsBySection,history=[],options={}){
  const removed=project.memeMontage?.dismissed||[];
  for(const [groupId,parts] of grouped(project)){
   if(parts.some(s=>s.intro)){coverage.push({groupId,title:parts[0].title,status:'intro',target:0,count:0});continue;}
-  let count=existing.filter(x=>x.groupId===groupId).length+drafts.filter(x=>x.groupId===groupId).length;
+  let count=existing.filter(x=>x.groupId===groupId&&x.video).length+drafts.filter(x=>x.groupId===groupId).length;
   const startCount=count;
   if(exceptions[groupId]){coverage.push({groupId,title:parts[0].title,status:'exempt',target:0,count,exempt:true});continue;}
   const offsets={};let cursor=0;for(const s of parts){offsets[s.id]=cursor;cursor+=s.take?Layout.keptDuration(s.cuts,s.take.duration):0;}

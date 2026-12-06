@@ -34,7 +34,7 @@ function similarity(a,b){
 function feedback(history,clipId,ctx){
  const matching=history.filter(e=>e.clipId===clipId&&['accepted','rejected'].includes(e.type)&&e.context).map(e=>({e,score:similarity(ctx,e.context)})).filter(x=>x.score>=.55);
  // La última decisión comparable prevalece; una aceptación puede corregir un rechazo anterior.
- const last=matching.at(-1);
+ const last=matching.sort((a,b)=>String(a.e.decisionAt||a.e.at||'').localeCompare(String(b.e.decisionAt||b.e.at||''))).at(-1);
  return {blocked:!!last&&last.e.type==='rejected'&&last.score>=.65,boost:last?.e.type==='accepted'? .4*last.score : last?-.25*last.score:0,matched:matching.length};
 }
 function searchScore(query,clip){
@@ -48,7 +48,7 @@ function searchScore(query,clip){
 function placement(history,ctx){
  const matching=history.filter(e=>['placement-positive','placement-negative'].includes(e.type)&&e.context)
   .map(e=>({e,score:similarity(ctx,e.context)})).filter(x=>x.score>=.65);
- const latest=matching.at(-1);
+ const latest=matching.sort((a,b)=>String(a.e.decisionAt||a.e.at||'').localeCompare(String(b.e.decisionAt||b.e.at||''))).at(-1);
  if(!latest)return 0;
  return latest.e.type==='placement-positive'?.8*latest.score:-(latest.e.action==='remove'?.45:.8)*latest.score;
 }

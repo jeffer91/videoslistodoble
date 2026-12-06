@@ -8,6 +8,14 @@ function collect(project,library=null,only=null){
   const strict=Array.isArray(library),catalog=new Map((library||[]).map(c=>[c.id,c])),map=new Map(),used=new Set();
   const drafts=project.memeMontage?.drafts||[];
   const sections=new Map(project.sections.map(s=>[s.id,s]));
+  const own=new Map((project.memes||[]).map(m=>[m.id,m]));
+  // Also reserve legacy overlays, so the same library clip cannot appear twice.
+  for(const s of project.sections)for(const reaction of s.reactions||[]){
+    if(reaction.kind!=='meme'||reaction.enabled===false||['sugerido','descartado'].includes(reaction.source)||!s.take||!L.kept(s.cuts,s.take.duration).some(r=>reaction.start>=r.start&&reaction.start<r.end))continue;
+    const m=own.get(reaction.memeId);if(!m)continue;
+    const c=catalog.get(reaction.clipId||m.libraryId);
+    for(const key of [reaction.clipId,m.libraryId,m.contentHash,m.originalHash,c?.id,c?.contentHash,c?.originalHash,c?.hash].filter(Boolean))used.add(key);
+  }
   for(const d of drafts){
     const s=sections.get(d.sectionId);
     if(only&&(!s||M.groupKey(s)!==only))continue;
