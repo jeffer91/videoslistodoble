@@ -726,7 +726,7 @@
       }
       if(action==='rv-mm-close'){R.mmChoice=null;return refreshPanel();}
       if(action==='rv-mm-select'){
-        R.mmSelected=target.dataset.draft;R.mmChoice=null;
+        R.mmSelected=target.dataset.draft;R.mmChoice=null;window.DirectWave?.state&&(window.DirectWave.state.playSel=false);
         if(R.mode==='video'||cur().id!==target.dataset.section){R.mode='secciones';R.sec=target.dataset.section;R.tab='extras';R.view='editar';api.render();}
         const d=montageDrafts().find(x=>x.id===R.mmSelected),v=document.getElementById('rv-live');
         if(d&&v){v.pause();const seek=()=>{v.currentTime=d.start;};if(v.readyState)seek();else v.addEventListener('loadedmetadata',seek,{once:true});}

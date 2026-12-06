@@ -204,7 +204,7 @@
   function montageTrack(p,v){
     if(S?.rvStep!=='extras'||p.intro)return '';
     const all=(S.project.memeMontage?.drafts||[]).filter(d=>d.sectionId===p.id&&d.takeId===p.take.id);
-    return '<div class="rv-track rv-track-memes" data-track="memes"><span class="rv-track-name">MEMES · '+all.length+'</span>'+all.map((d,i)=>'<button class="rv-mm-marker" data-dl="rv-mm-select" data-draft="'+esc(d.id)+'" data-section="'+esc(p.id)+'" style="left:'+Math.max(0,Math.min(100,100*v.X(d.start)))+'%" title="'+esc(clockForMeme(d.start)+' · '+(d.quote||'Meme')+' · +'+d.length+' s')+'">'+(i+1)+'</button>').join('')+(!all.length?'<span class="rv-track-empty">Coloca el indicador y agrega un meme</span>':'')+'</div>';
+    return '<div class="rv-track rv-track-memes" data-track="memes"><span class="rv-track-name">MEMES · '+all.length+'</span><button class="rv-mm-add-track" data-dl="rv-mm-add" data-section="'+esc(p.id)+'" title="Agregar un meme donde está el indicador de tiempo" aria-label="Agregar meme aquí">+</button>'+all.map((d,i)=>'<button class="rv-mm-marker" data-dl="rv-mm-select" data-draft="'+esc(d.id)+'" data-section="'+esc(p.id)+'" style="left:'+Math.max(0,Math.min(100,100*v.X(d.start)))+'%" title="'+esc(clockForMeme(d.start)+' · '+(d.quote||'Meme')+' · +'+d.length+' s')+'">'+(i+1)+'</button>').join('')+(!all.length?'<span class="rv-track-empty">Coloca el indicador y agrega un meme</span>':'')+'</div>';
   }
   const clockForMeme=t=>D().clock(t);
   /** Pista única de imágenes (mismo eje que la onda). Donde no hay nada, se ve solo al presentador. */
