@@ -771,8 +771,17 @@ async function prepareMasterNow(root, { id, sectionId }, signal, media) {
   project = read(root, id);
   s = section(project, sectionId);
   if (s.take?.id !== takeId) { fs.rmSync(destination, { force: true }); return null; }
+  // Normalizar la misma toma a MP4 puede redondear su duración un fotograma.
+  // Revalidar únicamente los borradores ligados a la firma anterior; jamás los de otra toma.
+  const montageDrafts=(project.memeMontage?.drafts||[]).filter(d=>d.sectionId===s.id&&d.takeId===s.take.id);
+  const montage=montageDrafts.length?require('./meme-montage.cjs'):null;
+  const oldSignature=montage?.signature(s),oldDuration=s.take.duration;
   s.take.master = relative;
   s.take.duration = frame(info.duration);
+  if(montage&&Math.abs(s.take.duration-oldDuration)<=2/30+1e-6){
+    const nextSignature=montage.signature(s),ranges=Layout.kept(s.cuts,s.take.duration);
+    for(const d of montageDrafts)if(d.signature===oldSignature&&ranges.some(r=>d.start>r.start&&d.start<r.end))d.signature=nextSignature;
+  }
   if (s.layouts.length) { s.layouts = normalizeLayouts(s.layouts, s.take.duration); if (s.layouts.length) s.layouts.at(-1).end = s.take.duration; }
   write(root, project);
   return s.take;
