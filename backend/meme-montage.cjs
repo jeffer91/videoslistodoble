@@ -164,7 +164,11 @@ function quickOptions(project,library,history,draftId){
  if(!options.some(o=>o.clipId===current.id)){options.pop();append(current.id);}
  const emotion=point.emotion||current.emotions?.[0];
  const excluded=new Set([...(draft.rejectedClipIds||[]),...options.map(o=>o.clipId)]);
- for(const o of rank({...point,emotion},a.library,history,a.used,{exclude:[...excluded]}))append(o.clipId,o);
+ while(options.length<3){
+  const pool=a.library.filter(c=>!collision(c,seen)&&!excluded.has(c.id));
+  const ranked=rank({...point,emotion},pool,history,a.used);if(!ranked.length)break;
+  const before=options.length;for(const o of ranked){append(o.clipId,o);excluded.add(o.clipId);}if(options.length===before)break;
+ }
  return {options,selectedId:current.id,point:{sectionId:point.sectionId,start:point.start,signature:point.signature,quote:point.quote}};
 }
 // Manual moves keep the requested frame; only speech/cuts/occupied points are protected.

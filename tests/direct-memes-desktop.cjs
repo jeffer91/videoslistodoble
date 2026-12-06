@@ -15,12 +15,16 @@ async function run(){
   for(let i=0,j=0;i<bytes.length;i+=200000,j++)store.appendTake(root,{id:p.id,takeId:pending.id,sequence:j,data:bytes.subarray(i,i+200000).toString('base64')});
   await store.commitTake(root,{id:p.id,takeId:pending.id});
   await store.prepareMaster(root,{id:p.id,sectionId:sid},new AbortController().signal,media);
-  const added=await clips.add(root,{kind:'meme',files:[{file:clipFile,name:'Meme de prueba',meta:{emotions:['sorpresa','risa']}}]},media);assert.equal(added.added,1);
+  const files=[{file:clipFile,name:'Meme de prueba',meta:{emotions:['sorpresa','risa']}}];
+  for(const [color,duration,freq] of [['blue',3,660],['green',1.5,550]]){
+    const file=path.join(root,color+'.mp4');await ff('-f','lavfi','-i','color=c='+color+':s=320x180:r=30:d='+duration,'-f','lavfi','-i','sine=f='+freq+':d='+duration,'-c:v','libx264','-c:a','aac','-shortest',file);files.push({file,name:color,meta:{emotions:['sorpresa','risa']}});
+  }
+  const added=await clips.add(root,{kind:'meme',files},media);assert.equal(added.added,3);
   const project=store.read(root,p.id),s=project.sections[0];assert.equal(s.intro,false);
   s.transcript={takeId:s.take.id,words:[{start:.3,end:.7,text:'Nadie'},{start:.8,end:1.1,text:'esperaba'},{start:1.2,end:1.7,text:'esto.'},{start:3.5,end:3.8,text:'El'},{start:3.9,end:4.3,text:'equipo'},{start:4.4,end:5,text:'siguió'},{start:5.1,end:5.6,text:'jugando.'}]};
   const c=clips.list(root)[0],point=M.moments(s)[0];assert.ok(point);
   // 247 catalog records: only the selected clip may be loaded by default.
-  const catalog=[c,...Array.from({length:246},(_,i)=>({...c,id:(i+1).toString(16).padStart(16,'0'),name:'Biblioteca '+(i+1)}))];
+  const catalog=[...clips.list(root),...Array.from({length:244},(_,i)=>({...c,id:(i+1).toString(16).padStart(16,'0'),name:'Biblioteca '+(i+1)}))];
   fs.writeFileSync(path.join(clips.dir(root),'clips.json'),JSON.stringify(catalog));
   M.edit(project,[c],{action:'add',sectionId:sid,start:point.start,clipId:c.id});store.write(root,project);
   const switches=['--disable-gpu'];if(process.platform==='linux'&&!process.env.DISPLAY)switches.push('--headless','--ozone-platform=headless','--no-sandbox');
@@ -63,13 +67,23 @@ async function run(){
   await page.locator('#rv-st-play').click();
   await page.waitForFunction(t=>{const m=document.querySelector('#rv-live-meme'),v=document.querySelector('#rv-live');return m.hidden&&!v.paused&&v.currentTime>t+.15;},point.start);
   await page.locator('#rv-st-stop').click();
-  await block.click();
+  await block.locator('.rv-meme-face').click();
   await page.waitForFunction(()=>{const m=document.querySelector('#rv-live-meme');return m&&!m.hidden&&m.readyState>=1&&m.paused;});
   assert.equal(await page.locator('#rv-panel .rv-mm-preview video').count(),0);
   const old=await page.evaluate(()=>DirectLong.state.project.memeMontage.drafts[0].start);
   await block.locator('.rv-meme-arrow').click();await page.locator('.rv-mm-quick-option.selected').waitFor();
-  assert.equal(await page.locator('.rv-mm-quick-menu').count(),1);await page.locator('.rv-mm-quick-option.selected').click();
+  assert.equal(await page.locator('.rv-mm-quick-menu').count(),1);
+  assert.equal(await page.locator('.rv-mm-quick-option').count(),3);
+  const initial=await page.evaluate(()=>DirectLong.state.project.memeMontage.drafts[0]);
+  const alt=await page.locator('.rv-mm-quick-option:not(.selected)').first().getAttribute('data-clip');
+  await page.locator('.rv-mm-quick-option[data-clip="'+alt+'"]').click();
+  await page.waitForFunction(id=>DirectLong.state.project.memeMontage.drafts[0].clipId===id,alt);
+  const changed=await page.evaluate(()=>DirectLong.state.project.memeMontage.drafts[0]);assert.equal(changed.start,old);assert.notEqual(changed.length,initial.length);
+  await page.waitForFunction(id=>document.querySelector('#rv-live-meme')?.getAttribute('src')?.includes(id),alt);
+  await block.locator('.rv-meme-arrow').click();await page.locator('.rv-mm-quick-option[data-clip="'+initial.clipId+'"]').click();
+  await page.waitForFunction(id=>DirectLong.state.project.memeMontage.drafts[0].clipId===id,initial.clipId);
   assert.equal(await page.locator('.rv-mm-quick-menu').count(),0);assert.equal(await page.evaluate(()=>DirectLong.state.project.memeMontage.drafts[0].start),old);
+  console.log('Selector de memes: tres clips reales, sustitución, duración y regreso al original verificados');
   const box=await block.boundingBox(),width=await page.locator('#rv-wave-content').evaluate(el=>el.getBoundingClientRect().width);
   await page.mouse.move(box.x+box.width/2,box.y+box.height/2);await page.mouse.down();await page.mouse.move(box.x+box.width/2+width*.07,box.y+box.height/2,{steps:8});await page.mouse.up();
   await page.waitForFunction(t=>DirectLong.state.project.memeMontage.drafts[0].start>t,old);

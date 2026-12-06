@@ -160,3 +160,12 @@ test('selector repara alternativas de un proyecto antiguo y nunca ofrece clips o
  d.alternatives=[{clipId:occupied},{clipId:d.clipId},{clipId:'missing'}];
  const opts=M.quickOptions(p,lib,[],d.id).options;assert.equal(opts.length,3);assert.ok(opts.every(o=>o.clipId!==occupied&&o.clipId!=='missing'));
 });
+
+test('selector no cuenta copias del mismo archivo como alternativas diferentes',()=>{
+ const s=part('a',phrases),p={sections:[s],memes:[]};
+ const library=lib.map(c=>({...c,contentHash:c.id}));
+ M.edit(p,library,{action:'add',sectionId:s.id,start:M.moments(s)[0].start,clipId:library[0].id});
+ const d=p.memeMontage.drafts[0],copies=Array.from({length:15},(_,i)=>({...library[0],id:'copy'+i,favorite:true}));
+ const options=M.quickOptions(p,[...copies,...library],[],d.id).options;
+ assert.equal(options.length,3);assert.ok(options.every(o=>!o.clipId.startsWith('copy')));
+});
