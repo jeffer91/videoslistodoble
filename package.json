@@ -61,14 +61,18 @@
     },
     "win": {
       "target": "nsis",
-      "artifactName": "11-Records-Studio-Setup-${version}.${ext}"
+      "artifactName": "11-Records-Studio-Setup-${version}.${ext}",
+      "icon": "assets/app-icon.ico"
     },
     "nsis": {
       "oneClick": false,
       "perMachine": false,
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
-      "createStartMenuShortcut": true
+      "createStartMenuShortcut": true,
+      "installerIcon": "assets/app-icon.ico",
+      "uninstallerIcon": "assets/app-icon.ico",
+      "installerHeaderIcon": "assets/app-icon.ico"
     },
     "publish": {
       "provider": "github",

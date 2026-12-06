@@ -48,9 +48,10 @@ function safeError(e){return String(e && e.message || e).slice(0,500)}
 function assetUrl(projectId,assetId){return 'records://asset/'+encodeURIComponent(projectId)+'/'+encodeURIComponent(assetId)}
 function broadcast(event){if(win&&!win.isDestroyed())win.webContents.send('render:progress',event)}
 function register(channel, fn){ipcMain.handle(channel,async (_e,data)=>{try{return {ok:true,data:await fn(data||{})}}catch(err){return {ok:false,error:safeError(err)}}})}
+const APP_ICON=path.join(__dirname,'assets','app-icon.png');
 function openWindow(){
   win = new BrowserWindow({width:1370,height:900,minWidth:1000,minHeight:700,title:'11 Récords Studio',
-    backgroundColor:'#0a110e',webPreferences:{preload:path.join(__dirname,'preload.cjs'),nodeIntegration:false,contextIsolation:true,sandbox:true,webSecurity:true}});
+    icon:APP_ICON,backgroundColor:'#0a110e',webPreferences:{preload:path.join(__dirname,'preload.cjs'),nodeIntegration:false,contextIsolation:true,sandbox:true,webSecurity:true}});
   win.removeMenu();
   win.loadFile(path.join(__dirname,'renderer','index.html'));
   win.webContents.setWindowOpenHandler(()=>({action:'deny'}));
@@ -289,7 +290,7 @@ app.whenReady().then(()=>{
   directLong.install({app,root:ROOT,register,dialog,shell,clipboard,safeStorage,window:()=>win,animation,storageDiagnostics:()=>storagePaths.diagnostics(app,ROOT,process.env,STORAGE_CONFIG),notifyRender:result=>{
     if (!Notification.isSupported() || process.env.RECORDS_TEST_ROOT) return;
     const title = {completed:'Renderizado completado',error:'Error de renderizado',cancelled:'Renderizado cancelado',interrupted:'Renderizado interrumpido'}[result.status] || 'Renderizado';
-    const notice = new Notification({title,body:result.title+' · '+result.format+(result.error?'\n'+result.error.slice(0,180):''),silent:false});
+    const notice = new Notification({title,icon:APP_ICON,body:result.title+' · '+result.format+(result.error?'\n'+result.error.slice(0,180):''),silent:false});
     renderNotices.add(notice);
     notice.on('click',()=>{if(win&&!win.isDestroyed()){if(win.isMinimized())win.restore();win.show();win.focus()}});
     notice.once('close',()=>renderNotices.delete(notice));
