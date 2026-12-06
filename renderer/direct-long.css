@@ -767,3 +767,5 @@ details.dl-panel video,.dl-export video{width:100%;border-radius:12px;background
 .rv-insert-active:not(.rv-insert-split) .rv-st-pres{visibility:hidden}
 .rv-insert-split .rv-live-meme{left:50%;width:50%}
 .rv-insert-split .rv-st-pres video{width:100%;height:100%;object-fit:cover}
+
+.rv-insert-active .rv-st-badge{z-index:31}.rv-meme-block:focus-visible{outline:2px solid #fff;outline-offset:-3px}

@@ -17,7 +17,8 @@
     "test:direct": "node tests/direct-desktop.cjs && node tests/direct-parts-desktop.cjs && node tests/match-desktop.cjs",
     "test:shorts": "node tests/shorts-browser.cjs",
     "pages": "node scripts/build-pages.cjs",
-    "predist:win": "python scripts/build-animation.py"
+    "predist:win": "python scripts/build-animation.py",
+    "test:memes": "node tests/direct-memes-desktop.cjs"
   },
   "dependencies": {
     "electron-updater": "^6.6.2",

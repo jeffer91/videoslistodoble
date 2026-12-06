@@ -1431,6 +1431,7 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
           if(signal.aborted)throw Error('Montaje cancelado');
           const latest=directStore.read(root,id);
           for(const s of latest.sections)if(snapshots.has(s.id)&&snapshots.get(s.id)!==M.signature(s)){delete points[s.id];delete cache[s.id];}
+          for(const sid of Object.keys(cache))if(!latest.sections.some(s=>s.id===sid))delete cache[sid];
           const plan=M.plan(latest,library,points,history);plan.errors=[...errors];plan.analysisCache=cache;plan.performance={...stats,totalMs:Date.now()-started};
           latest.memeMontage=plan;M.refreshCoverage(latest,library);project=directStore.write(root,latest);
           send({kind:'meme-montage',id,percent,message:message+' · '+plan.drafts.length+' memes',project});

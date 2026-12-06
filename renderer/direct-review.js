@@ -628,7 +628,7 @@
       R.summaryFor = project().updatedAt;
       const id=project().id,version=project().updatedAt;
       api.call('edit.summary', { id }).then(sum => { if(project().id!==id||project().updatedAt!==version)return;R.summary = sum; refreshPanel(); }).catch(() => {});
-      if(project().memeMontage)api.call('memes.montage.status',{id}).then(plan=>{if(project().id===id&&project().updatedAt===version&&plan){S.project.memeMontage=plan;refreshPanel();}}).catch(()=>{});
+      if(project().memeMontage)api.call('memes.montage.status',{id}).then(plan=>{if(project().id===id&&project().updatedAt===version&&plan){S.project.memeMontage=plan;refreshPanel();window.DirectWave?.refresh();}}).catch(()=>{});
     }
   }
 

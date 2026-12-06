@@ -1,0 +1,57 @@
+'use strict';
+process.env.RECORDS_PIPER??='off';
+const assert=require('node:assert/strict'),fs=require('node:fs'),os=require('node:os'),path=require('node:path'),{_electron:electron}=require('playwright');
+const store=require('../backend/direct-store.cjs'),media=require('../backend/media.cjs'),clips=require('../backend/direct-clips.cjs'),M=require('../backend/meme-montage.cjs');
+async function run(){
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'direct-memes-'));let app;
+ try{
+  const p=store.createProject(root,{title:'Prueba memes en vivo'});
+  const script=store.importScript(root,{id:p.id,text:'SECCIÓN 01 · PRUEBA\n\nNadie esperaba esto. El equipo siguió jugando.'}),sid=script.sections[0].id;
+  const take=path.join(root,'toma.webm'),clipFile=path.join(root,'meme.mp4');
+  const ff=(...args)=>media.command(media.toolPath('ffmpeg'),['-hide_banner','-loglevel','error','-y',...args]);
+  await ff('-f','lavfi','-i','testsrc2=s=720x720:r=30:d=8','-f','lavfi','-i','sine=f=220:d=8','-c:v','libvpx','-b:v','500k','-c:a','libopus','-shortest',take);
+  await ff('-f','lavfi','-i','color=c=red:s=320x180:r=30:d=2','-f','lavfi','-i','sine=f=880:d=2','-c:v','libx264','-c:a','aac','-shortest',clipFile);
+  const pending=store.beginTake(root,{id:p.id,sectionId:sid}),bytes=fs.readFileSync(take);
+  for(let i=0,j=0;i<bytes.length;i+=200000,j++)store.appendTake(root,{id:p.id,takeId:pending.id,sequence:j,data:bytes.subarray(i,i+200000).toString('base64')});
+  await store.commitTake(root,{id:p.id,takeId:pending.id});
+  await store.prepareMaster(root,{id:p.id,sectionId:sid},new AbortController().signal,media);
+  const added=await clips.add(root,{kind:'meme',files:[{file:clipFile,name:'Meme de prueba',meta:{emotions:['sorpresa','risa']}}]},media);assert.equal(added.added,1);
+  const project=store.read(root,p.id),s=project.sections[0];assert.equal(s.intro,false);
+  s.transcript={takeId:s.take.id,words:[{start:.3,end:.7,text:'Nadie'},{start:.8,end:1.1,text:'esperaba'},{start:1.2,end:1.7,text:'esto.'},{start:3.5,end:3.8,text:'El'},{start:3.9,end:4.3,text:'equipo'},{start:4.4,end:5,text:'siguió'},{start:5.1,end:5.6,text:'jugando.'}]};
+  const c=clips.list(root)[0],point=M.moments(s)[0];assert.ok(point);
+  M.edit(project,[c],{action:'add',sectionId:sid,start:point.start,clipId:c.id});store.write(root,project);
+  const switches=['--disable-gpu'];if(process.platform==='linux'&&!process.env.DISPLAY)switches.push('--headless','--ozone-platform=headless','--no-sandbox');
+  app=await electron.launch({args:[path.resolve(__dirname,'..'),...switches],env:{...process.env,RECORDS_TEST_ROOT:root},timeout:30000});
+  const page=await app.firstWindow();page.setDefaultTimeout(20000);const errors=[];page.on('pageerror',e=>errors.push(e.message));
+  await page.getByRole('heading',{name:'Estudio de videos'}).waitFor();
+  await page.getByRole('button',{name:'Videos largos directos',exact:true}).click();
+  await page.evaluate(async id=>{const D=window.DirectLong;D.state.project=await D.call('get',{id});D.state.page='project';D.state.tab='edicion';D.state.fine=false;D.render();},p.id);
+  if(!(await page.locator('.rv-topbar [data-tab="extras"]').count()))await page.getByRole('button',{name:'Por secciones',exact:true}).click();
+  await page.locator('.rv-topbar [data-tab="extras"]').click();
+  const block=page.locator('#rv-wave [data-track="img"] .rv-meme-block');
+  await block.waitFor();
+  assert.equal(await page.locator('#rv-wave [data-track="memes"]').count(),0);
+  assert.ok(await block.evaluate(el=>parseFloat(el.style.width)>10),'Clip con duración, no marcador');
+  await page.waitForFunction(()=>document.querySelector('#rv-live')?.readyState>=1);
+  await page.locator('#rv-st-play').click();
+  await page.waitForFunction(()=>{const m=document.querySelector('#rv-live-meme'),v=document.querySelector('#rv-live');return m&&!m.hidden&&!m.paused&&m.currentTime>.12&&v.paused;});
+  const frozen=await page.locator('#rv-live').evaluate(v=>v.currentTime);
+  assert.ok(Math.abs(frozen-point.start)<.08,'La narración se detiene en el corte');
+  await page.locator('#rv-st-pause').click();
+  const paused=await page.locator('#rv-live-meme').evaluate(v=>v.currentTime);
+  await page.waitForTimeout(300);
+  assert.ok(Math.abs(await page.locator('#rv-live-meme').evaluate(v=>v.currentTime)-paused)<.08);
+  assert.ok(Math.abs(await page.locator('#rv-live').evaluate(v=>v.currentTime)-frozen)<.05);
+  await page.locator('#rv-st-play').click();
+  await page.waitForFunction(t=>{const m=document.querySelector('#rv-live-meme'),v=document.querySelector('#rv-live');return m.hidden&&!v.paused&&v.currentTime>t+.15;},point.start);
+  await page.locator('#rv-st-stop').click();
+  await block.click();
+  await page.waitForFunction(()=>{const m=document.querySelector('#rv-live-meme');return m&&!m.hidden&&m.readyState>=1&&m.paused;});
+  assert.equal(await page.locator('#rv-panel .rv-mm-preview video').count(),0);
+  await page.locator('#rv-panel [data-dl="rv-mm-remove"]').first().click();
+  await page.waitForFunction(()=>!document.querySelector('.rv-meme-block')&&document.querySelector('#rv-live-meme').hidden);
+  assert.deepEqual(errors,[]);
+  console.log('Memes en vivo: duración, pausa, reanudación, búsqueda y eliminación verificados');
+ }finally{await app?.close().catch(()=>{});fs.rmSync(root,{recursive:true,force:true});}
+}
+run().catch(e=>{console.error(e);process.exit(1);});

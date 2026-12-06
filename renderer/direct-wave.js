@@ -46,7 +46,7 @@
   }
   function clockOut(p,v){
     const m=liveMontage(p),i=W.insert;
-    return m?(i?i.piece.start+Math.min(i.piece.end-i.piece.start,memeVideo()?.currentTime||0):m.toOutput(v.currentTime)):null;
+    return m?(i?i.piece.start+Math.min(i.piece.end-i.piece.start,i.ready?(memeVideo()?.currentTime||0):i.offset):m.toOutput(v.currentTime)):null;
   }
   function renderInsert(p,v,piece,offset=0,playing=false){
     const clip=clips.get(piece.draft.clipId),m=memeVideo();if(!clip||!m)return false;
@@ -440,7 +440,7 @@
       v.addEventListener('loadedmetadata', tick);
       v.addEventListener('click', () => click('wv-pp'));
     }
-    const m=memeVideo();if(m&&!m.dataset.bound){m.dataset.bound='1';m.addEventListener('ended',()=>finishInsert(W.insert?.playing));m.addEventListener('error',()=>{if(W.insert&&W.insert.owner===v&&m.hasAttribute('src')){finishInsert(false);api.toast('Meme no disponible; revisa la biblioteca',true);}});m.addEventListener('timeupdate',tick);m.addEventListener('click',()=>togglePlay(!W.insert?.playing));}
+    const m=memeVideo();if(m&&!m.dataset.bound){m.dataset.bound='1';m.addEventListener('ended',()=>{if(W.insert?.ready&&W.insert.owner===v&&m.hasAttribute('src'))finishInsert(W.insert.playing);});m.addEventListener('error',()=>{if(W.insert&&W.insert.owner===v&&m.hasAttribute('src')){finishInsert(false);api.toast('Meme no disponible; revisa la biblioteca',true);}});m.addEventListener('timeupdate',tick);m.addEventListener('click',()=>togglePlay(!W.insert?.playing));}
     if(W.insert&&W.insert.owner!==v)hideMeme();
     W.passed||=new Set();W.seg = null;
     if (v) tick();
@@ -451,6 +451,7 @@
   function loop() {
     const v = live(), p = part();
     if(!v||!p){hideMeme();return;}
+    if(!document.getElementById('rv-stage')?.isConnected||document.getElementById('direct-view')?.hidden){v.pause();hideMeme();return;}
     if(W.insert){const m=memeVideo(),i=W.insert;if(!m||i.owner!==v){hideMeme();return;}if(i.ready&&m.currentTime>=i.piece.end-i.piece.start-.025){finishInsert(i.playing);return;}tick();if(i.playing)schedule();return;}
     if(v.paused){W.playSel=false;return;}
     const t = v.currentTime;
