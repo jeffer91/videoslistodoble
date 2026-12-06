@@ -28,7 +28,7 @@
   const live = () => document.getElementById('rv-live');
   const memeVideo=()=>document.getElementById('rv-live-meme');
   const clips=new Map();
-  function setCatalog(list){clips.clear();for(const c of list||[])clips.set(c.id,c);W.timelineCache=null;}
+  function setCatalog(list){if(W.catalog===list)return;W.catalog=list;clips.clear();for(const c of list||[])clips.set(c.id,c);W.timelineCache=null;}
   function liveMontage(p){
     if(!p?.take||S?.rvStep!=='extras'||p.intro||S.project.sections.some(s=>s.intro&&(s.part?.group||s.id)===(p.part?.group||p.id)))return null;
     const key=[S.project.id,p.id,p.take.id,S.project.updatedAt,S.project.memeMontage,p.cuts,p.transcript];
@@ -129,7 +129,7 @@
   const MIN = 0.5; // un tramo nunca dura menos de 15 fotogramas
   const withImage = l => DirectLayout.usesImage(l.layout) && l.imageId;
   const imageOf = id => S.project.images.find(i => i.id === id);
-  const segments = p => L.fill(p.layouts || [], p.take.duration);
+  const segments=p=>{const old=W.segmentCache;if(old&&old.id===p.id&&old.layouts===p.layouts&&old.duration===p.take.duration)return old.value;const value=L.fill(p.layouts||[],p.take.duration);W.segmentCache={id:p.id,layouts:p.layouts,duration:p.take.duration,value};return value;};
   const clean = list => list.filter(l => !l.filler).map(({ filler, startFrame, frames, ...rest }) => rest);
   const pickedBlock = p => { const at = W.blk[p.id]; return at === undefined ? null : segments(p).find(x => Math.abs(x.start - at) < 0.02) || null; };
   /** Bloque que se edita: el que tocaste o, si no tocaste ninguno, la primera foto de la parte (así las composiciones siempre están a la vista). */
@@ -173,12 +173,13 @@
   function tl(p) {
     const d = p.take.duration;
     if ((S?.rvStep || 'limpiar') === 'limpiar') return { d, out: d, collapsed: false, X: t => t / d, T: f => f * d };
-    const ranges = L.kept(p.cuts, d);
     const montage=liveMontage(p);
-    if(montage){const out=Math.max(.05,montage.duration);return {d,out,ranges,collapsed:true,montage,X:t=>montage.toOutput(t)/out,T:f=>montage.at(Math.max(0,Math.min(1,f))*out)?.sourceTime??d};}
+    const key=[p.id,p.take.id,d,p.cuts,S?.rvStep,montage],old=W.axisCache;if(old&&key.every((x,i)=>x===old.key[i]))return old.value;
+    const ranges = L.kept(p.cuts, d);
+    if(montage){const out=Math.max(.05,montage.duration),value={d,out,ranges,collapsed:true,montage,X:t=>montage.toOutput(t)/out,T:f=>montage.at(Math.max(0,Math.min(1,f))*out)?.sourceTime??d};W.axisCache={key,value};return value;}
     const out = Math.max(0.05, ranges.reduce((n, r) => n + r.end - r.start, 0));
-    return { d, out, ranges, collapsed: true, X: t => L.mapTime(ranges, t) / out,
-      T: f => { let o = Math.max(0, Math.min(1, f)) * out; for (const r of ranges) { const len = r.end - r.start; if (o <= len) return r.start + o; o -= len; } return d; } };
+    const value={ d, out, ranges, collapsed: true, X: t => L.mapTime(ranges, t) / out,
+      T: f => { let o = Math.max(0, Math.min(1, f)) * out; for (const r of ranges) { const len = r.end - r.start; if (o <= len) return r.start + o; o -= len; } return d; } };W.axisCache={key,value};return value;
   }
   /** Picos de la onda solo de los tramos conservados (en orden, sin huecos). */
   function keptPeaks(peaks, v) {
@@ -213,7 +214,7 @@
     const src = D().fileUrl(p.take.master || p.take.original);
     W.seg = null;
     return '<div class="rv-stage' + (W.comp ? ' comp' : '') + '" id="rv-stage"><div class="rv-st-bg" id="rv-st-bg"></div><div class="rv-st-blur" id="rv-st-blur"></div><div class="rv-st-img" id="rv-st-img"><div class="rv-st-crop"><img alt="" draggable="false"><video muted playsinline loop preload="auto" style="display:none"></video></div><video class="rv-st-anim" muted playsinline preload="auto" style="display:none"></video></div>' +
-      '<div class="rv-st-pres" id="rv-st-pres"><video id="rv-live" preload="metadata" playsinline src="' + src + '"></video></div><div class="rv-st-fun" id="rv-st-fun"></div><video id="rv-live-meme" class="rv-live-meme" preload="auto" playsinline hidden></video><div class="rv-st-badge" id="rv-st-badge"></div></div>' +
+      '<div class="rv-st-pres" id="rv-st-pres"><video id="rv-live" preload="auto" playsinline src="' + src + '"></video></div><div class="rv-st-fun" id="rv-st-fun"></div><video id="rv-live-meme" class="rv-live-meme" preload="auto" playsinline hidden></video><div class="rv-st-badge" id="rv-st-badge"></div></div>' +
       '<div class="rv-st-bar">' + btn('wv-play-v', '▶ Reproducir', '', 'id="rv-st-play" title="Reproducir (barra espaciadora)"') + btn('wv-pause', '⏸ Pausa', 'secondary', 'id="rv-st-pause" disabled title="Pausar (barra espaciadora)"') +
         btn('wv-stop', '⏹ Detener', 'secondary', 'id="rv-st-stop" title="Detener y volver al inicio de la parte"') + '<span id="rv-st-time">0:00</span>' +
       '<span class="rv-st-modes">' + btn('wv-comp', '🎬 Composición', W.comp ? '' : 'secondary', 'data-on="1"') + btn('wv-comp', '🎥 Solo cámara', W.comp ? 'secondary' : '', 'data-on="0"') + '</span></div>';
@@ -424,8 +425,11 @@
     } finally { W.rendering = false; }
     const sc = document.getElementById('rv-wave-scroll');
     if (sc) sc.scrollLeft = scroll;
-    tick();
+    tick();primeNext();
   }
+
+  function primeNext(){const p=part(),v=live(),pre=memeVideo();if(!p||!v||!pre||W.insert||v.readyState<2)return;const next=liveMontage(p)?.memes.find(m=>!W.passed?.has(m.draft.id)&&m.source>=v.currentTime-.04);if(!next)return;const c=clips.get(next.draft.clipId),url=c&&'records://direct/clip/'+c.id+'.'+c.file.split('.').pop();if(url&&pre.getAttribute('src')!==url){pre.hidden=true;pre.src=url;}}
+  function changeStep(previous,next){const v=live();if(!v)return;if(W.insert)hideMeme();W.timelineCache=null;W.axisCache=null;W.passed=new Set((liveMontage(part())?.memes||[]).filter(m=>m.source<v.currentTime-.04).map(m=>m.draft.id));W.lastSource=v.currentTime;const host=document.getElementById('rv-wave');if(host)host.className='rv-step-'+next;refresh();if(!v.paused)schedule();}
 
   function mount(state, a, changed) {
     S = state; api = a; onChange = changed || (() => {});
@@ -438,12 +442,13 @@
       v.addEventListener('play', tick);
       v.addEventListener('ended', tick);
       v.addEventListener('loadedmetadata', tick);
+      v.addEventListener('loadeddata',primeNext);
       v.addEventListener('click', () => click('wv-pp'));
     }
     const m=memeVideo();if(m&&!m.dataset.bound){m.dataset.bound='1';m.addEventListener('ended',()=>{if(W.insert?.ready&&W.insert.owner===v&&m.hasAttribute('src'))finishInsert(W.insert.playing);});m.addEventListener('error',()=>{if(W.insert&&W.insert.owner===v&&m.hasAttribute('src')){finishInsert(false);api.toast('Meme no disponible; revisa la biblioteca',true);}});m.addEventListener('timeupdate',tick);m.addEventListener('click',()=>togglePlay(!W.insert?.playing));}
     if(W.insert&&W.insert.owner!==v)hideMeme();
     W.passed||=new Set();W.seg = null;
-    if (v) tick();
+    if(v){tick();primeNext();}
   }
   window.addEventListener('resize', () => { W.seg = null; if (live() && part()) tick(); });
 
@@ -459,8 +464,7 @@
     const next=!W.playSel&&timeline?.memes.find(m=>!W.passed.has(m.draft.id)&&m.source>=previous-.04&&m.source<=t+.015);
     if(next){renderInsert(p,v,next,0,true);return;}
     W.lastSource=t;
-    const upcoming=timeline?.memes.find(m=>!W.passed.has(m.draft.id)&&m.source>t&&m.source-t<=5),pre=memeVideo();
-    if(upcoming&&pre){const c=clips.get(upcoming.draft.clipId),url=c&&'records://direct/clip/'+c.id+'.'+c.file.split('.').pop();if(url&&pre.getAttribute('src')!==url){pre.hidden=true;pre.src=url;}}
+    primeNext();
     if (W.playSel && t >= selection(p).end) { v.pause(); W.playSel = false; tick(); return; }
     if (W.stopAt && t >= W.stopAt) { v.pause(); W.stopAt = null; tick(); return; }
     if (!W.playSel) {
@@ -1009,5 +1013,5 @@
     togglePlay(W.insert?!W.insert.playing:v.paused);
   });
 
-  window.DirectWave = { bottom, trayHtml: (p, state) => { if (state) S = state; return trayHtml(p); }, deleteCut, tryCut, html, mount, refresh, handles, click, setBlockTime, saveLayouts, state: W, setCatalog, seekMeme, pause:()=>togglePlay(false), seekOutput };
+  window.DirectWave = { bottom, trayHtml: (p, state) => { if (state) S = state; return trayHtml(p); }, deleteCut, tryCut, html, mount, refresh, handles, click, setBlockTime, saveLayouts, state: W, setCatalog, changeStep, seekMeme, pause:()=>togglePlay(false), seekOutput };
 })();

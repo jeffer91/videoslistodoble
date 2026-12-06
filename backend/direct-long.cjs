@@ -48,7 +48,7 @@ const formats = require('./direct-formats.cjs');
 const TYPES = { '.webm': 'video/webm', '.mp4': 'video/mp4', '.m4a': 'audio/mp4', '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.ogg': 'audio/ogg', '.flac': 'audio/flac', '.aac': 'audio/aac',
   '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.srt': 'text/plain; charset=utf-8', '.txt': 'text/plain; charset=utf-8' };
 
-function streamFile(file, request) {
+function streamFile(file, request, {cache=false}={}) {
   const stat = fs.statSync(file), total = stat.size;
   const type = TYPES[path.extname(file).toLowerCase()] || 'application/octet-stream';
   const range = request.headers.get('range');
@@ -62,7 +62,7 @@ function streamFile(file, request) {
     status = 206;
   }
   const body = total ? require('node:stream').Readable.toWeb(fs.createReadStream(file, { start, end })) : null;
-  const headers = { 'Content-Type': type, 'Accept-Ranges': 'bytes', 'Content-Length': String(total ? end - start + 1 : 0), 'Cache-Control': 'no-store' };
+  const headers = { 'Content-Type': type, 'Accept-Ranges': 'bytes', 'Content-Length': String(total ? end - start + 1 : 0), 'Cache-Control': cache?'private, max-age=60':'no-store' };
   if (status === 206) headers['Content-Range'] = 'bytes ' + start + '-' + end + '/' + total;
   return new Response(body, { status, headers });
 }
@@ -1733,7 +1733,7 @@ function serve(root, request, url) {
     try { file = audio.fileFor(root, pieces[0], pieces[1]); } catch { file = null; }
   }
   if (!file || !fs.existsSync(file)) return new Response('Not found', { status: 404 });
-  return streamFile(file, request);
+  return streamFile(file, request,{cache:kind==='clip'&&pieces[0]?.endsWith('.jpg')});
 }
 
 module.exports = { install, serve, streamFile, pathToFileURL };

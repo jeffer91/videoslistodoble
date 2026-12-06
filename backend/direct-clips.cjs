@@ -24,25 +24,38 @@ const ID = /^[a-f0-9]{16}$/;
 const dir = root => path.join(root, 'Recursos', 'Directos', 'Clips');
 const indexFile = root => path.join(dir(root), 'clips.json');
 
+// Protocol requests must never scan the entire media library for each thumbnail.
+const indexes=new Map();
+function index(root){
+ const file=indexFile(root);
+ try{
+  const stat=fs.statSync(file),key=[stat.mtimeMs,stat.ctimeMs,stat.size,stat.ino].join('|');
+  let cached=indexes.get(file);
+  if(cached?.key===key)return cached;
+  const raw=JSON.parse(fs.readFileSync(file,'utf8'));
+  const items=Array.isArray(raw)?raw.filter(c=>ID.test(c.id)&&KINDS.includes(c.kind)&&typeof c.file==='string'):[];
+  cached={key,items,byId:new Map(items.map(c=>[c.id,c]))};
+  indexes.set(file,cached);return cached;
+ }catch{indexes.delete(file);return {items:[],byId:new Map()};}
+}
 function list(root) {
-  try {
-    const items = JSON.parse(fs.readFileSync(indexFile(root), 'utf8'));
-    return Array.isArray(items) ? items.filter(c => ID.test(c.id) && KINDS.includes(c.kind) && fs.existsSync(path.join(root, c.file))) : [];
-  } catch { return []; }
+ return index(root).items.filter(c=>fs.existsSync(path.join(root,c.file))).map(c=>structuredClone(c));
 }
-
 function save(root, items) {
-  fs.mkdirSync(dir(root), { recursive: true });
-  store.atomic(indexFile(root), items);
+ fs.mkdirSync(dir(root), { recursive: true });
+ store.atomic(indexFile(root), items);indexes.delete(indexFile(root));
 }
-
-function find(root, id) { return ID.test(String(id)) ? list(root).find(c => c.id === id) || null : null; }
+function find(root,id){
+ if(!ID.test(String(id)))return null;
+ const c=index(root).byId.get(id);
+ return c&&fs.existsSync(path.join(root,c.file))?structuredClone(c):null;
+}
 
 /** Archivo de un clip (o su miniatura) para el protocolo records://direct/clip/<id>.<ext>. */
 function fileFor(root, name) {
   const m = /^([a-f0-9]{16})\.(jpg|[a-z0-9]{2,4})$/.exec(String(name));
   if (!m) return null;
-  const clip = find(root, m[1]);
+  const clip = index(root).byId.get(m[1]);
   if (!clip) return null;
   if (m[2] === 'jpg' && clip.thumb) return path.join(root, clip.thumb);
   return path.extname(clip.file).slice(1) === m[2] ? path.join(root, clip.file) : null;

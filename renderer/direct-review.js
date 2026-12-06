@@ -82,7 +82,12 @@
   const legacyKey=()=>project().id+'|'+R.mode+'|'+(R.mode==='secciones'?cur()?.id:'video');
   const legacyAttrs=()=> ' data-key="'+esc(legacyKey())+'"'+(R.mmLegacyOpen===legacyKey()?' open':'');
   // A panel refresh must not collapse the controls currently being edited.
-  document.addEventListener('toggle',e=>{const el=e.target;if(!el?.matches?.('details.rv-mm-legacy')||!el.isConnected)return;if(el.open)R.mmLegacyOpen=el.dataset.key;else if(R.mmLegacyOpen===el.dataset.key)R.mmLegacyOpen=null;},true);
+  document.addEventListener('toggle',e=>{
+    const el=e.target;if(!el?.matches?.('details.rv-mm-legacy')||!el.isConnected||el.dataset.key!==legacyKey())return;
+    const body=el.querySelector('.rv-mm-legacy-body');
+    if(el.open){R.mmLegacyOpen=el.dataset.key;if(body&&!body.dataset.loaded){body.innerHTML=legacyMemePanel(cur());body.dataset.loaded='1';}}
+    else if(R.mmLegacyOpen===el.dataset.key){R.mmLegacyOpen=null;if(body){body.replaceChildren();delete body.dataset.loaded;}}
+  },true);
   function html(state) {
     S = state;
     const p = project();
@@ -281,7 +286,9 @@
     clearTimeout(clockTimer);
     clockTimer = setTimeout(async () => {
       if (!S || !api) return;
-      try { R.timeline = await api.call('timeline.summary', { id: project().id }); } catch { return; }
+      const id=project().id,version=project().updatedAt,key=id+'|'+version;if(R.timelineFor===key||R.timelinePending===key)return;
+      R.timelinePending=key;
+      try{const result=await api.call('timeline.summary',{id});if(project()?.id!==id||project().updatedAt!==version)return;R.timeline=result;R.timelineFor=key;}catch{return;}finally{if(R.timelinePending===key)R.timelinePending=null;}
       const el = document.getElementById('rv-clock');
       if (el) el.outerHTML = clockHtml(cur());
       for (const g of groups()) {
@@ -391,7 +398,7 @@
       (c?.intro?'<p class="dl-note">Introducción protegida: no se insertan memes.</p>':(curCoverage?'<p class="dl-note">'+(curCoverage.exempt?'Sección seria · exenta del mínimo':curCoverage.count+'/'+curCoverage.target+' memes en esta sección'+(curCoverage.count<1?' · falta un meme':'')+(curCoverage.status==='missing-transcript'?' · falta transcripción':curCoverage.status==='no-fit'?' · no se encontró un momento adecuado':''))+'</p><div class="rv-mm-actions">'+btn('rv-mm-exempt',curCoverage.exempt?'Volver a exigir meme':'Sección seria (sin mínimo)','secondary','data-group="'+esc(group)+'" data-exempt="'+(curCoverage.exempt?'false':'true')+'" '+disabled)+(rows.some(d=>d.status!=='reviewed')?btn('rv-mm-approve','Confirmar montaje','secondary','data-group="'+esc(group)+'" '+disabled):'')+'</div>':'')+
       (c&&!c.intro&&!curCoverage?btn('rv-mm-exempt','Sección seria (sin mínimo)','secondary','data-group="'+esc(group)+'" data-exempt="true" '+disabled):'')+
       (c&&!c.intro&&R.view==='editar'?btn('rv-mm-add','+ Agregar meme aquí','secondary',data(c,disabled)):'')+
-      (rows.length?rows:'<p class="dl-note">Todavía no hay cortes de memes en este montaje.</p>')+
+      (rows.length?list:'<p class="dl-note">Todavía no hay cortes de memes en este montaje.</p>')+
       (playClip?'<div class="rv-mm-preview"><small>'+esc(playing.quote||'')+'</small><div class="rv-mm-actions">'+btn('rv-mm-layout',playing.layout==='split'?'Pantalla dividida':'Pantalla completa','secondary',montageAttrs(playing)+' data-layout="'+(playing.layout==='split'?'full':'split')+'"')+btn('rv-mm-audio',playing.memeAudio===false?'Audio desactivado':'Audio original','secondary',montageAttrs(playing)+' data-enabled="'+(playing.memeAudio===false?'true':'false')+'"')+ '</div></div>':'')+choices)+
       (m?.errors?.length?'<details><summary>'+m.errors.length+' avisos del análisis</summary>'+m.errors.map(x=>'<p class="dl-note">'+esc(x)+'</p>').join('')+'</details>':'')+'</section>';
   }
@@ -442,8 +449,8 @@
         '<div class="rv-search"><input id="rv-search-q" placeholder="Buscar en internet" value="' + esc(R.search?.query || '') + '">' + btn('rv-search', '🔎', 'secondary') + '</div>' + search +
         (window.DirectWave ? window.DirectWave.trayHtml(c, S) : '');
     }
-    const legacy = legacyMemePanel(c);
-    return montagePanel(c) + '<details class="rv-mm-legacy"'+legacyAttrs()+'><summary>Música, llamados y reacciones anteriores</summary>'+legacy+'</details>';
+    const opened=R.mmLegacyOpen===legacyKey();
+    return montagePanel(c)+'<details class="rv-mm-legacy"'+legacyAttrs()+'><summary>Música, llamados y reacciones anteriores</summary><div class="rv-mm-legacy-body"'+(opened?' data-loaded="1"':'')+'>'+(opened?legacyMemePanel(c):'')+'</div></details>';
   }
   function legacyMemePanel(c){
     const p=project();
@@ -478,12 +485,12 @@
   const CTA_NAMES = { suscribir: '🔔 Suscríbete', like: '👍 Dale like', comentar: '💬 Comenta' };
   const SOURCE_NAMES = { voz: 'lo dices tú', guion: 'marca del guion', manual: 'puesto por ti', 'automático': 'recordatorio automático' };
   function extrasData(c) {
-    const key = c.id + '|' + (c.reactions || []).length + '|' + (c.ctas || []).length + '|' + (c.ctaOff || []).length;
+    const key = project().id+'|'+c.id + '|' + (c.reactions || []).length + '|' + (c.ctas || []).length + '|' + (c.ctaOff || []).length;
     if (R.sug?.key === key) return R.sug;
     R.sug = { key, loading: true };
     const id = project().id;
     Promise.all([api.call('music.suggest', { id }).catch(() => ({})), api.call('cta.plan', { id }).catch(() => ({})), api.call('fun.suggest', { id, sectionId: c.id }).catch(() => [])])
-      .then(([music, ctas, fun]) => { if (R.sug?.key !== key) return; R.sug = { key, music, ctas: ctas[c.id] || [], fun }; refreshPanel(); });
+      .then(([music, ctas, fun]) => { if (R.sug?.key !== key||project()?.id!==id) return; R.sug = { key, music, ctas: ctas[c.id] || [], fun }; if(R.mmLegacyOpen===legacyKey())refreshPanel(); });
     return R.sug;
   }
   const headOf = c => c.part ? project().sections.find(x => x.part?.group === c.part.group && !(x.part.index > 0)) || c : c;
@@ -529,16 +536,17 @@
     const counts = {};
     for (const x of all) for (const e of x.emotions || []) counts[e] = (counts[e] || 0) + 1;
     const lib = R.memeFilter ? all.filter(x => (x.emotions || []).includes(R.memeFilter)) : all;
+    const shown=lib.slice(0,R.mmLegacyLimit||36);
     const chips = Object.keys(counts).length ? '<div class="rv-mchips">' + btn('rv-mfilter', 'Todos · ' + all.length, R.memeFilter ? 'secondary' : '', 'data-emo=""') +
       Object.entries(counts).sort((a, b) => b[1] - a[1]).map(([e, c]) => btn('rv-mfilter', e + ' · ' + c, R.memeFilter === e ? '' : 'secondary', 'data-emo="' + esc(e) + '"')).join('') + '</div>' : '';
     const packBox='<div class="rv-choice">'+btn('rv-global-library','Administrar e importar en Biblioteca general','secondary')+'</div>';
     // Los memes del proyecto que no salieron de la biblioteca (por ejemplo, de «Carpeta de memes»).
     const own = (project().memes || []).filter(m => !lib.some(x => String(m.origin || '').includes(x.id)));
-    const card = (thumb, name, attrs) => '<button class="rv-meme" ' + attrs + ' title="Ponerlo donde está el video">' + (thumb ? '<img src="' + thumb + '" alt="">' : '<span>🎞</span>') + '<small>' + esc(name) + '</small><b>＋ Aquí</b></button>';
+    const card = (thumb, name, attrs) => '<button class="rv-meme" ' + attrs + ' title="Ponerlo donde está el video">' + (thumb ? '<img loading="lazy" decoding="async" src="' + thumb + '" alt="">' : '<span>🎞</span>') + '<small>' + esc(name) + '</small><b>＋ Aquí</b></button>';
     return '<h4 class="rv-sub-h">😂 Memes</h4>' + packBox + chips +
-      ((lib.length || own.length) ? '<div class="rv-memes">' + lib.map(x => card(x.thumb ? clipThumb(x) : '', (x.chroma ? '🟩 ' : '') + x.name, 'data-dl="rv-meme-lib" data-clip="' + x.id + '"' + (x.chroma ? ' data-chroma="1"' : ''))).join('') +
-        own.map(m => card(m.kind === 'image' ? D().fileUrl(m.file) : '', m.name || 'Meme', 'data-dl="rv-meme-own" data-meme="' + esc(m.id) + '"')).join('') + '</div>' : '<p class="dl-note">Añade memes a tu biblioteca y aparecen aquí en todos tus videos.</p>') +
-      '';
+      ((lib.length || own.length) ? '<div class="rv-memes">' + shown.map(x => card(x.thumb ? clipThumb(x) : '', (x.chroma ? '🟩 ' : '') + x.name, 'data-dl="rv-meme-lib" data-clip="' + x.id + '"' + (x.chroma ? ' data-chroma="1"' : ''))).join('') +
+        own.slice(0,R.mmLegacyLimit||36).map(m => card(m.kind === 'image' ? D().fileUrl(m.file) : '', m.name || 'Meme', 'data-dl="rv-meme-own" data-meme="' + esc(m.id) + '"')).join('') + '</div>' : '<p class="dl-note">Añade memes a tu biblioteca y aparecen aquí en todos tus videos.</p>') +
+      ((shown.length<lib.length||own.length>(R.mmLegacyLimit||36))?btn('rv-mm-legacy-more','Mostrar más memes','secondary'):'');
   }
 
   /** ✂ Revisión de un video cortado en memes: marcar, ver y ajustar cada tramo antes de guardar. */
@@ -621,11 +629,11 @@
     S = state; api = a;
     window.DirectWave?.setCatalog(R.clips||[]);window.DirectWave?.mount(S, api, () => { R.summary = null; refreshPanel(); refreshClock(); });
     if (R.clips === null || R.mmCatalogProject!==project().id) { R.mmCatalogProject=project().id; R.clips = []; const id=project().id; api.call('clips.list').then(list => { if(project().id!==id)return; R.clips = list;window.DirectWave?.setCatalog(list);window.DirectWave?.refresh(); refreshPanel(); }).catch(() => { if(project().id===id)R.mmCatalogProject=null; }); }
-    if (R.mode === 'secciones') refreshClock(R.timeline ? 250 : 0);
+    if(R.mode==='secciones'&&R.timelineFor!==project().id+'|'+project().updatedAt)refreshClock(R.timeline?250:0);
     const v = document.getElementById('rv-video');
     if (v && !v.dataset.bound) v.dataset.bound = '1', v.addEventListener('timeupdate', () => { const w = document.getElementById('rv-where'); if (w) w.textContent = watching(v.currentTime); });
-    if (!R.summary || R.summaryFor !== project().updatedAt) {
-      R.summaryFor = project().updatedAt;
+    if (R.summaryFor !== project().id+'|'+project().updatedAt) {
+      R.summaryFor = project().id+'|'+project().updatedAt;
       const id=project().id,version=project().updatedAt;
       api.call('edit.summary', { id }).then(sum => { if(project().id!==id||project().updatedAt!==version)return;R.summary = sum; refreshPanel(); }).catch(() => {});
       if(project().memeMontage)api.call('memes.montage.status',{id}).then(plan=>{if(project().id===id&&project().updatedAt===version&&plan){S.project.memeMontage=plan;refreshPanel();window.DirectWave?.refresh();}}).catch(()=>{});
@@ -732,6 +740,7 @@
     if(action.startsWith('rv-mm-')){
       if(action==='rv-mm-cancel')return api.call('memes.montage.cancel',{});
       if(R.busy&&action!=='rv-mm-select')return;
+      if(action==='rv-mm-legacy-more'){R.mmLegacyLimit=(R.mmLegacyLimit||36)+36;return refreshPanel();}
       if(action==='rv-mm-generate'){
         R.busy=true;R.mmRunning=true;R.status='Preparando análisis…';R.percent=0;R.mmChoice=null;
         refreshPanel();window.DirectWave?.pause();
@@ -791,7 +800,20 @@
     if (action === 'rv-sec') { R.sec = target.dataset.id; R.search = null; R.view = 'editar'; R.drawer = false; R.library = false; return api.render(); }
     if (action === 'rv-drawer') { R.drawer = !R.drawer; return api.render(); }
     if (action === 'rv-seek-live') { const v = document.getElementById('rv-live'); if (v) v.currentTime = Number(target.dataset.t); return; }
-    if (action === 'rv-tab') { R.tab = target.dataset.tab; return api.render(); }
+    if(action==='rv-tab'){
+      const next=target.dataset.tab;if(R.tab===next)return;
+      const previous=R.tab;R.tab=next;
+      // Same source, same player node: keep its decoder, buffer and current time.
+      if(R.mode==='secciones'&&R.view==='editar'&&!R.library&&document.getElementById('rv-live')){
+        S.rvStep=next;
+        const work=document.querySelector('.rv-work');work?.classList.remove('rv-work-'+previous);work?.classList.add('rv-work-'+next);
+        document.querySelectorAll('.rv-steps3 [data-tab]').forEach(el=>{el.classList.toggle('active',el.dataset.tab===next);el.classList.toggle('done',stepOk(cur(),el.dataset.tab));});
+        const right=document.querySelector('.rv-topbar-right'),ok=stepOk(cur());
+        if(right){right.querySelector('[data-dl="rv-approve"],[data-dl="rv-unapprove"],.rv-ok')?.remove();right.querySelector('[data-dl="rv-unapprove"]')?.remove();right.insertAdjacentHTML('beforeend',ok?'<span class="rv-ok">✅ '+STEP_NAME[next]+' aprobado</span>'+btn('rv-unapprove','✏️ Editar de nuevo','secondary'):btn('rv-approve','✅ Aprobar','rv-auto','aria-label="✅ Aprobar y seguir" '+(R.busy?'disabled':'')));}
+        window.DirectWave?.changeStep(previous,next);refreshPanel();return;
+      }
+      return api.render();
+    }
     const g = R.mode === 'secciones' ? currentGroup() : null;
     const c = R.mode === 'secciones' ? cur() : null;
     if (action === 'rv-edit-section') {
