@@ -1365,6 +1365,17 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
     },
     // Bloque 1: generar el montaje inicial como borrador, sin tocar las reacciones antiguas.
     'memes.montage.status':({id})=>directStore.read(root,id).memeMontage||null,
+    'memes.montage.choices':data=>{
+      const M=require('./meme-montage.cjs'),p=directStore.read(root,data.id);
+      return M.choices(p,clips.list(root),require('./channel-library.cjs').history(root),data);
+    },
+    'memes.montage.search':data=>require('./meme-montage.cjs').search(directStore.read(root,data.id),clips.list(root),data),
+    'memes.montage.edit':data=>{
+      if(montageJob||exportJob||packJob)throw Error('Hay otro proceso en curso');
+      const p=directStore.read(root,data.id);
+      require('./meme-montage.cjs').edit(p,clips.list(root),data);
+      return directStore.write(root,p);
+    },
     'memes.montage.cancel':()=>{montageJob?.abort();return {cancelled:!!montageJob};},
     'memes.montage.generate':async ({id})=>{
       if(montageJob||exportJob||packJob||transcribeJob||masters.running||warmJob||pilot.running)throw Error('Hay otro proceso en curso');

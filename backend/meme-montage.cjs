@@ -126,6 +126,70 @@ function plan(project,library,pointsBySection,history=[],options={}){
   const status=count>=TARGET?'ready':parts.every(s=>!s.take)?'unrecorded':parts.some(s=>s.take&&!validTranscript(s))?'missing-transcript':count?'partial':'no-fit';
   coverage.push({groupId,title:parts[0].title,target:TARGET,count,added:count-startCount,status});
  }
- return {version:1,drafts,coverage,stale,dismissed:removed,generatedAt:new Date().toISOString()};
+ return {version:1,drafts,coverage,stale,dismissed:removed,decisions:project.memeMontage?.decisions||[],generatedAt:new Date().toISOString()};
 }
-module.exports={TARGET,groupKey,validTranscript,signature,playable,moments,enrich,rank,plan,boundary};
+function available(project,library,exceptId){
+ const used=new Set(),byId=new Map(library.map(c=>[c.id,c])),own=new Map((project.memes||[]).map(m=>[m.id,m]));
+ for(const s of project.sections)for(const r of active(s)){
+  const m=own.get(r.memeId);if(!m)continue;reserve(m,used);const c=byId.get(r.clipId||C.identity(m));if(c)reserve(c,used);
+ }
+ for(const d of project.memeMontage?.drafts||[])if(d.id!==exceptId){const c=byId.get(d.clipId);if(c)reserve(c,used);else used.add(d.clipId);}
+ return {used,library:library.filter(c=>playable(c)&&!collision(c,used))};
+}
+function locate(project,{sectionId,start,draftId,move=false}){
+ const draft=(project.memeMontage?.drafts||[]).find(d=>d.id===draftId);
+ if(draftId&&!draft)throw Error('Ese meme ya no está en el montaje');
+ const s=project.sections.find(s=>s.id===(move?sectionId:draft?.sectionId||sectionId));
+ if(!s?.take||s.intro||project.sections.some(x=>groupKey(x)===groupKey(s)&&x.intro))throw Error('La introducción no admite memes');
+ if(!validTranscript(s))throw Error('Transcribe primero esta grabación');
+ const t=Number(move?start:draft?.start??start);if(!Number.isFinite(t)||t<0||t>s.take.duration)throw Error('Posición inválida');
+ if(draft&&!move&&draft.signature!==signature(s))throw Error('La toma o sus cortes cambiaron. Mueve el meme a un punto válido.');
+ const points=moments(s).sort((a,b)=>Math.abs(a.start-t)-Math.abs(b.start-t));
+ const p=points[0];if(!p||Math.abs(p.start-t)>5)throw Error('No hay un final de frase adecuado cerca de este punto (máximo 5 s)');
+ if((project.memeMontage?.drafts||[]).some(d=>d.id!==draftId&&d.sectionId===s.id&&Math.abs(d.start-p.start)<1)||active(s).some(r=>Math.abs(r.start-p.start)<1))throw Error('Ya hay un meme en ese punto');
+ // Mantener la interpretación contextual de la IA para la ubicación original.
+ if(draft&&!move&&Math.abs(draft.start-p.start)<.1){p.context=draft.context||p.context;p.emotion=draft.context?.emotion||p.emotion;p.reason=draft.reason||p.reason;p.method=draft.method||p.method;}
+ return {point:p,section:s,draft};
+}
+function choices(project,library,history,request){
+ const {point,draft}=locate(project,request),a=available(project,library,draft?.id);
+ const exclude=[...new Set([...(request.exclude||[]),...(draft?.rejectedClipIds||[]),...(draft?[draft.clipId]:[])])];
+ const options=rank(point,a.library,history,a.used,{exclude});
+ return {point:{sectionId:point.sectionId,start:point.start,quote:point.quote,emotion:point.emotion,signature:point.signature},options};
+}
+function search(project,library,request){
+ const {draft}=locate(project,request),a=available(project,library,draft?.id),q=String(request.query||'').trim().slice(0,160),page=Math.max(0,Math.min(150,Math.floor(Number(request.page)||0)));
+ const rows=a.library.filter(c=>c.id!==draft?.clipId).map(c=>({clipId:c.id,name:c.name,length:Math.round(Math.min(4,c.duration)*30)/30,score:q?learn.searchScore(q,c):0,reason:c.use||c.description||''})).filter(c=>!q||c.score>0).sort((a,b)=>b.score-a.score||a.name.localeCompare(b.name,'es'));
+ return {options:rows.slice(page*10,page*10+10),total:rows.length,page};
+}
+function refreshCoverage(project,library){
+ const plan=project.memeMontage,byId=new Map(library.map(c=>[c.id,c]));
+ plan.coverage=grouped(project).map(([groupId,parts])=>{
+  const intro=parts.some(s=>s.intro);
+  const count=intro?0:parts.reduce((n,s)=>n+active(s).length+(plan.drafts||[]).filter(d=>d.sectionId===s.id&&d.signature===signature(s)&&playable(byId.get(d.clipId)||{})).length,0);
+  return {groupId,title:parts[0].title,target:intro?0:TARGET,count,status:intro?'intro':count>=TARGET?'ready':parts.every(s=>!s.take)?'unrecorded':parts.some(s=>s.take&&!validTranscript(s))?'missing-transcript':count?'partial':'no-fit'};
+ });
+}
+function edit(project,library,request){
+ const action=request.action,plan=project.memeMontage||={version:1,drafts:[],coverage:[],dismissed:[]};
+ plan.drafts||=[];plan.dismissed||=[];plan.decisions||=[];
+ const draft=plan.drafts.find(d=>d.id===request.draftId);
+ const log=(type,old,after)=>plan.decisions.push({id:crypto.randomUUID(),type,before:old?{...old}:null,after:after?{...after}:null,at:new Date().toISOString()});
+ if(action==='remove'){
+  if(!draft)throw Error('Meme inexistente');
+  plan.drafts=plan.drafts.filter(d=>d.id!==draft.id);
+  plan.dismissed.push({sectionId:draft.sectionId,signature:draft.signature,start:draft.start,clipId:draft.clipId,context:draft.context});log('remove',draft,null);
+ }else{
+  const moving=action==='move',replacing=action==='replace';
+  if(!['add','replace','move'].includes(action)||((moving||replacing)&&!draft))throw Error('Acción de montaje inválida');
+  const {point,section}=locate(project,{...request,move:moving});
+  if(request.signature&&request.signature!==point.signature)throw Error('La grabación cambió. Busca alternativas nuevamente.');
+  const a=available(project,library,draft?.id),clip=a.library.find(c=>c.id===(moving?draft.clipId:request.clipId));
+  if(!clip)throw Error('El meme ya está usado o no está disponible');
+  const next={...draft,id:draft?.id||crypto.randomUUID(),groupId:groupKey(section),sectionId:section.id,takeId:section.take.id,signature:point.signature,start:point.start,length:Math.round(Math.min(4,clip.duration)*30)/30,clipId:clip.id,quote:point.quote,context:point.context,reason:point.reason,method:point.method,layout:draft?.layout||'full',memeAudio:draft?.memeAudio!==false,mode:'insert',status:'reviewed',alternatives:[],rejectedClipIds:moving?[]:[...new Set([...(draft?.rejectedClipIds||[]),...(replacing?[draft.clipId]:[])])]};
+  if(moving)plan.dismissed.push({sectionId:draft.sectionId,signature:draft.signature,start:draft.start,clipId:draft.clipId,context:draft.context});
+  plan.drafts=draft?plan.drafts.map(d=>d.id===draft.id?next:d):[...plan.drafts,next];log(action,draft,next);
+ }
+ refreshCoverage(project,library);return project;
+}
+module.exports={TARGET,groupKey,validTranscript,signature,playable,moments,enrich,rank,plan,boundary,locate,choices,search,edit,refreshCoverage};

@@ -162,7 +162,7 @@
       const fun = recorded().flatMap(s => (s.reactions || []).filter(r => r.source !== 'sugerido' && r.source !== 'descartado').map(r => ({ s, r }))).sort((a, b) => (outAt(a.s, a.r.start) ?? 0) - (outAt(b.s, b.r.start) ?? 0));
       const memes = p.memes || [];
       const memeOf = id => memes.find(m => m.id === id);
-      return '<h2>Diversión</h2><p class="rv-big"><strong>' + fun.length + '</strong> reacciones · ' + memes.length + ' memes en tu carpeta</p>' +
+      return montagePanel()+'<details class="rv-mm-legacy"><summary>Reacciones anteriores y zooms</summary><h2>Diversión</h2><p class="rv-big"><strong>' + fun.length + '</strong> reacciones · ' + memes.length + ' memes en tu carpeta</p>' +
         '<div class="rv-choice">' + btn('rv-fun-add', '＋ Reacción aquí', '', 'title="Añade un texto con sonido en el segundo que estás viendo"') + btn('rv-global-library', 'Biblioteca general', 'secondary') + '</div>' +
         list(fun.map(({ s, r }) => {
           const meme = r.kind === 'meme' ? memeOf(r.memeId) : null;
@@ -177,7 +177,7 @@
         '<p class="dl-note">Los memes se administran en la Biblioteca general.</p>' +
         (memes.length ? '<h3>Tus memes</h3><div class="rv-memes">' + memes.map(m => '<span class="rv-memebox" title="' + esc(m.name) + '">' + (m.kind === 'image' ? '<img src="' + D().fileUrl(m.file) + '" alt="">' : '<video src="' + D().fileUrl(m.file) + '" muted preload="metadata"></video>') +
           btn('rv-meme-del', '✗', 'secondary', 'data-meme="' + esc(m.id) + '" title="Quitar de este proyecto"') + '</span>').join('') + '</div>' : '') +
-        '<h3>Zooms a tu cara</h3>' + list(zooms.map(({ s, l }) => row({ at: outAt(s, l.start), text: 'Zoom a la cara', sub: nameOf(s), actions: btn('rv-unzoom', '✗', 'secondary', data(s, 'data-layout="' + esc(l.id) + '" title="Quitar el zoom"')) })), 'Sin zooms.');
+        '<h3>Zooms a tu cara</h3>' + list(zooms.map(({ s, l }) => row({ at: outAt(s, l.start), text: 'Zoom a la cara', sub: nameOf(s), actions: btn('rv-unzoom', '✗', 'secondary', data(s, 'data-layout="' + esc(l.id) + '" title="Quitar el zoom"')) })), 'Sin zooms.')+'</details>';
     }
     if (R.step === 'musica') {
       const firsts = p.sections.filter(s => !(s.part?.index > 0));
@@ -350,6 +350,42 @@
   }
 
   /** Panel del paso elegido para la subsección `c`. */
+  const montageDrafts=()=>project().memeMontage?.drafts||[];
+  const montageClip=id=>(R.clips||[]).find(c=>c.id===id);
+  const montageAttrs=d=>'data-draft="'+esc(d.id)+'" data-section="'+esc(d.sectionId)+'"';
+  const montageTime=()=>Number(document.getElementById('rv-live')?.currentTime||0);
+  function montageOption(o){
+    const clip=montageClip(o.clipId);
+    return '<div class="rv-mm-option">'+(clip?'<video controls preload="none" playsinline src="'+esc(clipFile(clip))+'"'+(clip.thumb?' poster="records://direct/clip/'+esc(clip.id)+'.jpg"':'')+'></video>':'')+'<div><strong>'+esc(o.name)+'</strong><small>'+Number(o.length||0).toFixed(1)+' s · '+esc(o.reason||'')+'</small>'+btn('rv-mm-pick','Usar este meme','','data-clip="'+esc(o.clipId)+'"')+'</div></div>';
+  }
+  function montagePanel(c=null){
+    const p=project(),m=p.memeMontage,all=montageDrafts(),coverage=m?.coverage||[],group=c?groupKey(c):null;
+    const rows=all.filter(d=>!c||d.groupId===group).sort((a,b)=>p.sections.findIndex(s=>s.id===a.sectionId)-p.sections.findIndex(s=>s.id===b.sectionId)||a.start-b.start);
+    const chosen=R.mmChoice?.projectId===p.id&&(!c||R.mmChoice.groupId===group)?R.mmChoice:null;
+    const status=coverage.filter(x=>x.target>0),ready=status.filter(x=>x.count>=3).length,curCoverage=coverage.find(x=>x.groupId===group);
+    const disabled=R.busy?'disabled':'';
+    const playing=rows.find(d=>d.id===R.mmSelected),playClip=playing&&montageClip(playing.clipId);
+    const list=rows.map(d=>{
+      const s=p.sections.find(s=>s.id===d.sectionId),clip=montageClip(d.clipId),selected=d.id===R.mmSelected;
+      return '<div class="rv-mm-row'+(selected?' selected':'')+'">'+btn('rv-mm-select',esc(clock(d.start)), 'secondary',montageAttrs(d)+' title="Ir al corte"')+'<div class="rv-mm-info"><strong>'+esc(clip?.name||'Meme')+'</strong><small>'+esc(s?labelOf(s):'')+' · '+Number(d.length).toFixed(1)+' s · '+(d.status==='reviewed'?'Revisado':'Borrador')+'</small></div><div class="rv-mm-actions">'+btn('rv-mm-replace','Cambiar','secondary',montageAttrs(d)+' '+disabled)+btn('rv-mm-move','Mover aquí','secondary',montageAttrs(d)+' '+(R.busy||!c||c.id!==d.sectionId||R.view!=='editar'?'disabled':'')+' title="Mover al final de frase cercano al indicador de la toma"')+btn('rv-mm-remove','Quitar','secondary',montageAttrs(d)+' '+disabled)+'</div></div>';
+    }).join('');
+    const choices=chosen?'<div class="rv-mm-picker"><div class="row between"><strong>'+(chosen.draftId?'Cambiar meme':'Añadir meme')+' · '+clock(chosen.point.start)+'</strong>'+btn('rv-mm-close','Cerrar','secondary')+'</div><p class="dl-note">'+esc(chosen.point.quote)+'</p>'+ (chosen.searchMode?'<div class="row"><input id="rv-mm-query" placeholder="Buscar en la biblioteca" value="'+esc(chosen.query||'')+'">'+btn('rv-mm-search','Buscar','secondary')+'</div>':'')+(chosen.options.length?chosen.options.map(montageOption).join(''):'<p class="dl-note">No hay alternativas adecuadas disponibles. Busca otro meme en la biblioteca.</p>')+(chosen.searchMode?'<div class="row">'+btn('rv-mm-page','Anterior','secondary','data-page="'+(chosen.page-1)+'" '+(chosen.page<=0?'disabled':''))+'<small>'+chosen.total+' resultados</small>'+btn('rv-mm-page','Siguiente','secondary','data-page="'+(chosen.page+1)+'" '+((chosen.page+1)*10>=chosen.total?'disabled':''))+'</div>':btn('rv-mm-more','Otras tres opciones','secondary',chosen.options.length?'':'disabled'))+btn('rv-mm-search','Buscar otro meme en biblioteca','secondary')+'</div>':'';
+    return '<section class="rv-mm"><h3>Video memes</h3>'+btn('rv-mm-generate','Edición inteligente de memes','rv-auto rv-mm-main',disabled)+(R.mmRunning?btn('rv-mm-cancel','Cancelar análisis','secondary')+'<p id="rv-mm-progress" role="status">'+esc(R.status)+'</p>':'')+
+      '<p class="dl-note">Tres cortes por sección principal. La introducción queda excluida. Borrador: el montaje completo con pausa de voz se integrará en el siguiente bloque.</p>'+
+      (m?'<div class="rv-mm-count"><b>'+ready+'/'+status.length+'</b> secciones con 3 memes · <b>'+all.length+'</b> cortes en borrador</div>':'')+
+      (!c&&coverage.length?'<div class="rv-mm-cover">'+coverage.map(x=>'<div>'+esc(x.title)+' <small>'+(x.status==='intro'?'Sin memes':x.count+'/'+x.target)+(x.status==='missing-transcript'?' · falta transcribir':'')+'</small></div>').join('')+'</div>':'')+
+      (c?.intro?'<p class="dl-note">Introducción protegida: no se insertan memes.</p>':(curCoverage?'<p class="dl-note">'+curCoverage.count+'/'+curCoverage.target+' memes en esta sección'+(curCoverage.status==='missing-transcript'?' · falta transcripción':curCoverage.status==='no-fit'?' · no se encontró un momento adecuado':'')+'</p>':'')+
+      (c&&R.view==='editar'?btn('rv-mm-add','+ Agregar meme aquí','secondary',data(c,disabled)):'')+
+      (rows.length?rows:'<p class="dl-note">Todavía no hay cortes de memes en este montaje.</p>')+
+      (playClip?'<div class="rv-mm-preview"><video controls playsinline preload="none" src="'+esc(clipFile(playClip))+'"></video><small>'+esc(playing.quote||'')+' · Vista del clip original</small></div>':'')+choices)+
+      (m?.errors?.length?'<details><summary>'+m.errors.length+' avisos del análisis</summary>'+m.errors.map(x=>'<p class="dl-note">'+esc(x)+'</p>').join('')+'</details>':'')+'</section>';
+  }
+  async function montageChoices(request){
+    const p=project(),result=await api.call('memes.montage.choices',{id:p.id,...request});
+    const s=p.sections.find(x=>x.id===result.point.sectionId);
+    R.mmChoice={projectId:p.id,groupId:groupKey(s),draftId:request.draftId||null,point:result.point,options:result.options,exclude:request.exclude||[],searchMode:false};
+    refreshPanel();
+  }
   function sectionPanel(c) {
     const p = project();
     if (!c?.take) return '';
@@ -391,6 +427,11 @@
         '<div class="rv-search"><input id="rv-search-q" placeholder="Buscar en internet" value="' + esc(R.search?.query || '') + '">' + btn('rv-search', '🔎', 'secondary') + '</div>' + search +
         (window.DirectWave ? window.DirectWave.trayHtml(c, S) : '');
     }
+    const legacy = legacyMemePanel(c);
+    return montagePanel(c) + '<details class="rv-mm-legacy"><summary>Música, llamados y reacciones anteriores</summary>'+legacy+'</details>';
+  }
+  function legacyMemePanel(c){
+    const p=project();
     const fun = (c.reactions || []).filter(r => r.source !== 'descartado').slice().sort((x, y) => x.start - y.start);
     const pending = fun.filter(r => r.source === 'sugerido');
     const hasLib = (R.clips || []).some(x => x.kind === 'meme' && x.emotions?.length);
@@ -564,7 +605,7 @@
   function mount(state, a) {
     S = state; api = a;
     window.DirectWave?.mount(S, api, () => { R.summary = null; refreshPanel(); refreshClock(); });
-    if (R.clips === null) { R.clips = []; api.call('clips.list').then(list => { R.clips = list; if (R.mode === 'secciones') api.render(); }).catch(() => {}); }
+    if (R.clips === null || R.mmCatalogProject!==project().id) { R.mmCatalogProject=project().id; R.clips = []; api.call('clips.list').then(list => { R.clips = list; refreshPanel(); }).catch(() => { R.mmCatalogProject=null; }); }
     if (R.mode === 'secciones') refreshClock(R.timeline ? 250 : 0);
     const v = document.getElementById('rv-video');
     if (v && !v.dataset.bound) v.dataset.bound = '1', v.addEventListener('timeupdate', () => { const w = document.getElementById('rv-where'); if (w) w.textContent = watching(v.currentTime); });
@@ -669,6 +710,55 @@
     const p = project();
     const s = target.dataset.section ? p.sections.find(x => x.id === target.dataset.section) : null;
     const layouts = () => s.layouts.map(l => ({ ...l }));
+    if(action.startsWith('rv-mm-')){
+      if(action==='rv-mm-cancel')return api.call('memes.montage.cancel',{});
+      if(R.busy)return;
+      if(action==='rv-mm-generate'){
+        R.busy=true;R.mmRunning=true;R.status='Preparando análisis…';R.percent=0;R.mmChoice=null;
+        refreshPanel();document.getElementById('rv-live')?.pause();
+        try{
+          R.clips=await api.call('clips.list');
+          const result=await api.call('memes.montage.generate',{id:p.id});
+          if(project().id!==p.id)return;
+          S.project=result.project;R.summary=null;api.toast(result.count+' cortes de memes preparados');
+        }finally{R.busy=false;R.mmRunning=false;refreshPanel();window.DirectWave?.refresh();}
+        return;
+      }
+      if(action==='rv-mm-close'){R.mmChoice=null;return refreshPanel();}
+      if(action==='rv-mm-select'){
+        R.mmSelected=target.dataset.draft;R.mmChoice=null;
+        if(R.mode==='video'||cur().id!==target.dataset.section){R.mode='secciones';R.sec=target.dataset.section;R.tab='extras';R.view='editar';api.render();}
+        const d=montageDrafts().find(x=>x.id===R.mmSelected),v=document.getElementById('rv-live');
+        if(d&&v){v.pause();const seek=()=>{v.currentTime=d.start;};if(v.readyState)seek();else v.addEventListener('loadedmetadata',seek,{once:true});}
+        return refreshPanel();
+      }
+      if(action==='rv-mm-add'||action==='rv-mm-replace'){
+        const sid=target.dataset.section||cur()?.id;
+        document.getElementById('rv-live')?.pause();
+        return montageChoices(action==='rv-mm-replace'?{draftId:target.dataset.draft}:{sectionId:sid,start:montageTime()});
+      }
+      if(action==='rv-mm-more'){
+        const c=R.mmChoice;if(!c)return;
+        return montageChoices({draftId:c.draftId,sectionId:c.point.sectionId,start:c.point.start,exclude:[...new Set([...c.exclude,...c.options.map(o=>o.clipId)])]});
+      }
+      if(action==='rv-mm-search'||action==='rv-mm-page'){
+        const c=R.mmChoice;if(!c)return;
+        const query=document.getElementById('rv-mm-query')?.value??c.query??'';
+        const result=await api.call('memes.montage.search',{id:p.id,draftId:c.draftId,sectionId:c.point.sectionId,start:c.point.start,query,page:action==='rv-mm-page'?Number(target.dataset.page):0});
+        R.mmChoice={...c,searchMode:true,query,...result};return refreshPanel();
+      }
+      let edit;
+      if(action==='rv-mm-pick'){
+        const c=R.mmChoice;if(!c)return;
+        edit={action:c.draftId?'replace':'add',draftId:c.draftId,sectionId:c.point.sectionId,start:c.point.start,signature:c.point.signature,clipId:target.dataset.clip};
+      }else if(action==='rv-mm-remove')edit={action:'remove',draftId:target.dataset.draft};
+      else if(action==='rv-mm-move')edit={action:'move',draftId:target.dataset.draft,sectionId:target.dataset.section,start:montageTime()};
+      if(edit){
+        target.disabled=true;try{S.project=await api.call('memes.montage.edit',{id:p.id,...edit});R.mmChoice=null;R.summary=null;api.toast(edit.action==='remove'?'Meme retirado':edit.action==='move'?'Ubicación ajustada al final de frase':'Meme guardado en el montaje');}
+        finally{target.disabled=false;refreshPanel();window.DirectWave?.refresh();}
+      }
+      return;
+    }
     if (window.DirectWave?.handles(action)) return window.DirectWave.click(action, target);
     if (action === 'rv-step') { R.step = target.dataset.step; return api.render(); }
     if (action === 'rv-view') { R.view = target.dataset.view; return api.render(); }
@@ -1133,7 +1223,8 @@
   function progress(detail) {
     if (!R.busy) return false;
     R.status = detail.message || R.status;
-    if (detail.kind === 'edit' || detail.kind === 'images') R.percent = detail.percent ?? R.percent;
+    if (detail.kind === 'edit' || detail.kind === 'images' || detail.kind==='meme-montage') R.percent = detail.percent ?? R.percent;
+    const mm=document.getElementById('rv-mm-progress');if(mm&&detail.kind==='meme-montage')mm.textContent=R.status+' · '+R.percent+'%';
     else if (detail.kind === 'preview') R.percent = 75 + Math.round((detail.percent || 0) / 4);
     const el = document.getElementById('rv-status');
     if (el) el.innerHTML = statusHtml();

@@ -40,3 +40,26 @@ test('IA solo puede elegir índices reales de finales de frases',async()=>{
  await M.enrich(s,points,{available:()=>true,ask:async()=>({data:{moments:[{index:999,emotion:'risa',score:5},{index:points[0].index,emotion:'risa',score:5,reason:'Remate'}]}})});
  assert.equal(points[0].start,at);assert.equal(points[0].emotion,'risa');assert.equal(points[0].method,'context-ai');assert.ok(!points.some(p=>p.index===999));
 });
+
+test('editar borrador: eliminar no vuelve a llenar el mismo punto y conserva decisiones',()=>{
+ const p={sections:[part('a',phrases)],memes:[]};p.memeMontage=M.plan(p,lib,plans(p));
+ const d=p.memeMontage.drafts[0];M.edit(p,lib,{action:'remove',draftId:d.id});
+ assert.equal(p.memeMontage.drafts.length,2);assert.equal(p.memeMontage.decisions[0].type,'remove');
+ const regenerated=M.plan(p,lib,plans(p));assert.ok(!regenerated.drafts.some(x=>x.start===d.start));assert.equal(regenerated.decisions.length,1);
+});
+test('sustituir mantiene el punto, recomienda alternativas no utilizadas y permite búsqueda manual',()=>{
+ const p={sections:[part('a',phrases)],memes:[]};p.memeMontage=M.plan(p,lib,plans(p));
+ const d=p.memeMontage.drafts[0],options=M.choices(p,lib,[],{draftId:d.id}).options;
+ assert.equal(options.length,3);assert.ok(options.every(o=>!p.memeMontage.drafts.some(x=>x.clipId===o.clipId)));
+ M.edit(p,lib,{action:'replace',draftId:d.id,clipId:options[0].clipId});
+ const next=p.memeMontage.drafts.find(x=>x.id===d.id);assert.equal(next.start,d.start);assert.equal(next.status,'reviewed');assert.ok(next.rejectedClipIds.includes(d.clipId));
+ assert.ok(M.search(p,lib,{draftId:d.id,query:'Meme'}).total>0);
+});
+test('agregar y mover ajustan al final de una frase y rechazan duplicados',()=>{
+ const p={sections:[part('a',phrases)],memes:[]};
+ const points=M.moments(p.sections[0]),x=points[0],y=points.at(-1);
+ M.edit(p,lib,{action:'add',sectionId:'a',start:x.start+.1,clipId:lib[0].id});
+ const d=p.memeMontage.drafts[0];assert.equal(d.start,x.start);
+ assert.throws(()=>M.edit(p,lib,{action:'add',sectionId:'a',start:y.start,clipId:lib[0].id}),/usado/);
+ M.edit(p,lib,{action:'move',sectionId:'a',start:y.start,draftId:d.id});assert.equal(p.memeMontage.drafts[0].start,y.start);
+});

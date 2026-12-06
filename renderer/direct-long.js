@@ -1799,6 +1799,7 @@
       if (!Recorder.busy() && !S.exportBusy) { render(); if (window.DirectWave?.refresh) window.DirectWave.refresh(); }
       return;
     }
+    if(detail.kind==='meme-montage'){window.DirectReview?.progress(detail);return;}
     if (detail.kind === 'meme-pack') { window.DirectReview?.packProgress?.(detail); return; }
     if (detail.kind === 'images') {
       // Foto elegida desde la ventana de Google: se actualiza el editor al momento.

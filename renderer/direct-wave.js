@@ -184,7 +184,7 @@
       blockBar(p) +
       '<div class="wave-scroll" id="rv-wave-scroll"><div class="wave-content" id="rv-wave-content" style="width:' + width + 'px;min-width:100%">' +
         '<div class="wave-ruler">' + ticks(v.out, width) + '</div><div class="wave-bars"><svg viewBox="0 0 ' + width + ' 66" preserveAspectRatio="none">' + bars(keptPeaks(peaks, v), v.out, width) + '</svg></div>' +
-        tracksHtml(p) + overlays + '<div id="rv-wave-playhead" class="wave-playhead" style="left:0%"></div>' +
+        tracksHtml(p) + montageTrack(p,v) + overlays + '<div id="rv-wave-playhead" class="wave-playhead" style="left:0%"></div>' +
         '<div id="rv-wave-sel" class="wave-current-selection" style="left:' + (100 * sel.start / d) + '%;width:' + (100 * (sel.end - sel.start) / d) + '%"></div>' +
         '<button type="button" class="wave-handle" data-wave-handle="a" style="left:' + (100 * sel.start / d) + '%" title="Arrastra el inicio">A</button>' +
         '<button type="button" class="wave-handle" data-wave-handle="b" style="left:' + (100 * sel.end / d) + '%" title="Arrastra el final">B</button>' +
@@ -201,6 +201,12 @@
         (cuts.length ? btn('wv-clear', 'Restaurar todos', 'secondary') : '') + '</div></div>';
   }
 
+  function montageTrack(p,v){
+    if(S?.rvStep!=='extras'||p.intro)return '';
+    const all=(S.project.memeMontage?.drafts||[]).filter(d=>d.sectionId===p.id&&d.takeId===p.take.id);
+    return '<div class="rv-track rv-track-memes" data-track="memes"><span class="rv-track-name">MEMES · '+all.length+'</span>'+all.map((d,i)=>'<button class="rv-mm-marker" data-dl="rv-mm-select" data-draft="'+esc(d.id)+'" data-section="'+esc(p.id)+'" style="left:'+Math.max(0,Math.min(100,100*v.X(d.start)))+'%" title="'+esc(clockForMeme(d.start)+' · '+(d.quote||'Meme')+' · +'+d.length+' s')+'">'+(i+1)+'</button>').join('')+(!all.length?'<span class="rv-track-empty">Coloca el indicador y agrega un meme</span>':'')+'</div>';
+  }
+  const clockForMeme=t=>D().clock(t);
   /** Pista única de imágenes (mismo eje que la onda). Donde no hay nada, se ve solo al presentador. */
   function tracksHtml(p) {
     const v = tl(p), at = selectedBlock(p)?.start;
