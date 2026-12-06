@@ -26,6 +26,63 @@
   const btn = (...a) => D().btn(...a);
   const part = () => S?.project.sections.find(s => s.id === W.partId);
   const live = () => document.getElementById('rv-live');
+  const memeVideo=()=>document.getElementById('rv-live-meme');
+  const clips=new Map();
+  function setCatalog(list){clips.clear();for(const c of list||[])clips.set(c.id,c);W.timelineCache=null;}
+  function liveMontage(p){
+    if(!p?.take||S?.rvStep!=='extras'||p.intro||S.project.sections.some(s=>s.intro&&(s.part?.group||s.id)===(p.part?.group||p.id)))return null;
+    const key=[S.project.id,p.id,p.take.id,S.project.updatedAt,S.project.memeMontage,p.cuts,p.transcript];
+    const old=W.timelineCache;if(old&&key.every((x,i)=>x===old.key[i]))return old.value;
+    const ranges=L.kept(p.cuts,p.take.duration),words=p.transcript?.takeId===p.take.id?p.transcript.words||[]:[];
+    const drafts=(S.project.memeMontage?.drafts||[]).filter(d=>d.sectionId===p.id&&d.takeId===p.take.id&&words.length&&clips.has(d.clipId)&&!words.some(w=>w.start<d.start&&w.end>d.start)).map(d=>({...d,length:Math.min(4,d.length,clips.get(d.clipId).duration)}));
+    const value=drafts.length?window.DirectLiveMontage.build(ranges,drafts):null;
+    W.timelineCache={key,value};return value;
+  }
+  function hideMeme(){
+    const m=memeVideo();if(m){m.pause();m.hidden=true;m.removeAttribute('src');m.load();}
+    W.insert=null;W.seg=null;
+    document.getElementById('rv-stage')?.classList.remove('rv-insert-active','rv-insert-split');
+  }
+  function clockOut(p,v){
+    const m=liveMontage(p),i=W.insert;
+    return m?(i?i.piece.start+Math.min(i.piece.end-i.piece.start,memeVideo()?.currentTime||0):m.toOutput(v.currentTime)):null;
+  }
+  function renderInsert(p,v,piece,offset=0,playing=false){
+    const clip=clips.get(piece.draft.clipId),m=memeVideo();if(!clip||!m)return false;
+    if(W.insert?.piece.draft.id!==piece.draft.id)hideMeme();
+    W.insert={piece,playing,owner:v};
+    v.pause();v.currentTime=piece.source;W.sfxPlaying?.pause();
+    const stage=document.getElementById('rv-stage');stage.classList.add('rv-insert-active');stage.classList.toggle('rv-insert-split',piece.draft.layout==='split');
+    const pres=document.getElementById('rv-st-pres');if(piece.draft.layout==='split'){Object.assign(pres.style,{left:'0',top:'0',width:'50%',height:'100%',borderRadius:'0',display:'block'});v.style.transform='';}
+    document.querySelectorAll('#rv-st-img video,#rv-st-fun video').forEach(x=>x.pause());
+    m.hidden=false;m.muted=piece.draft.memeAudio===false;
+    const url='records://direct/clip/'+clip.id+'.'+clip.file.split('.').pop();
+    if(m.getAttribute('src')!==url)m.src=url;
+    const seek=()=>{if(W.insert?.piece.draft.id!==piece.draft.id)return;m.currentTime=Math.min(offset,Math.max(0,(m.duration||piece.end-piece.start)-.01));if(W.insert.playing)m.play().catch(()=>{if(W.insert){W.insert.playing=false;tick();}api.toast('No se pudo reproducir el meme',true);});};
+    if(m.readyState>=1)seek();else m.addEventListener('loadedmetadata',seek,{once:true});
+    document.getElementById('rv-st-badge').textContent=clip.name||'Video meme';
+    tick();schedule();return true;
+  }
+  function finishInsert(resume){
+    const i=W.insert,v=live();if(!i||!v)return;
+    const source=i.piece.source;hideMeme();W.lastSource=source;W.passed.add(i.piece.draft.id);v.currentTime=source;tick();
+    if(resume)v.play().catch(()=>{});
+  }
+  function seekOutput(t,play=false){
+    const p=part(),v=live();if(!p||!v)return;
+    const m=liveMontage(p),piece=m?.at(t);v.pause();hideMeme();W.passed=new Set();W.lastSource=piece?.sourceTime??t;
+    if(piece){for(const x of m.memes)if(x.end<=piece.time+1e-6)W.passed.add(x.draft.id);if(piece.kind==='meme'){renderInsert(p,v,piece,piece.offset,play);return;}v.currentTime=piece.sourceTime;}
+    else v.currentTime=tl(p).T(t/Math.max(.05,tl(p).out));
+    tick();if(play)v.play().catch(()=>{});
+  }
+  function seekMeme(id){const p=part(),piece=p&&liveMontage(p)?.memes.find(x=>x.draft.id===id);if(!piece)return false;seekOutput(piece.start,false);return true;}
+  function togglePlay(play){
+    const v=live();if(!v)return;
+    W.playSel=false;W.stopAt=null;
+    if(W.insert){W.insert.playing=play;if(play)memeVideo()?.play().catch(()=>{if(W.insert)W.insert.playing=false;tick();});else memeVideo()?.pause();tick();if(play)schedule();return;}
+    if(play){W.lastSource=v.currentTime;v.play().catch(()=>{});}else v.pause();tick();
+  }
+  function schedule(){if(!W.raf)W.raf=requestAnimationFrame(()=>{W.raf=0;loop();});}
   const fmt = t => { const n = Math.max(0, t); return Math.floor(n / 60) + ':' + String(Math.floor(n % 60)).padStart(2, '0'); };
   const dec = t => fmt(t) + ',' + Math.floor((Math.max(0, t) % 1) * 10);
   const LAYS = [['A', 'Solo yo'], ['B', 'Los dos'], ['C', 'Yo pequeño'], ['D', 'Solo imagen'], ['E', 'Yo + fondo']];
@@ -116,6 +173,8 @@
     const d = p.take.duration;
     if ((S?.rvStep || 'limpiar') === 'limpiar') return { d, out: d, collapsed: false, X: t => t / d, T: f => f * d };
     const ranges = L.kept(p.cuts, d);
+    const montage=liveMontage(p);
+    if(montage){const out=Math.max(.05,montage.duration);return {d,out,ranges,collapsed:true,montage,X:t=>montage.toOutput(t)/out,T:f=>montage.at(Math.max(0,Math.min(1,f))*out)?.sourceTime??d};}
     const out = Math.max(0.05, ranges.reduce((n, r) => n + r.end - r.start, 0));
     return { d, out, ranges, collapsed: true, X: t => L.mapTime(ranges, t) / out,
       T: f => { let o = Math.max(0, Math.min(1, f)) * out; for (const r of ranges) { const len = r.end - r.start; if (o <= len) return r.start + o; o -= len; } return d; } };
@@ -124,6 +183,7 @@
   function keptPeaks(peaks, v) {
     if (!peaks?.length || !v.collapsed) return peaks;
     const n = peaks.length, out = [];
+    if(v.montage){const rate=n/v.d;for(const p of v.montage.pieces){const count=Math.max(1,Math.round((p.end-p.start)*rate));for(let i=0;i<count;i++)out.push(p.kind==='meme'?0:peaks[Math.min(n-1,Math.floor(p.source*rate+i))]||0);}return out;}
     for (const r of v.ranges) out.push(...peaks.slice(Math.floor(r.start / v.d * n), Math.max(Math.floor(r.start / v.d * n) + 1, Math.ceil(r.end / v.d * n))));
     return out;
   }
@@ -148,11 +208,11 @@
   function html(p, state) {
     S = state;
     if (!p?.take) return '<p class="dl-note">Esta parte aún no está grabada.</p>';
-    W.partId = p.id;
+    W.partId = p.id;hideMeme();W.passed=new Set();W.lastSource=0;W.timelineCache=null;
     const src = D().fileUrl(p.take.master || p.take.original);
     W.seg = null;
     return '<div class="rv-stage' + (W.comp ? ' comp' : '') + '" id="rv-stage"><div class="rv-st-bg" id="rv-st-bg"></div><div class="rv-st-blur" id="rv-st-blur"></div><div class="rv-st-img" id="rv-st-img"><div class="rv-st-crop"><img alt="" draggable="false"><video muted playsinline loop preload="auto" style="display:none"></video></div><video class="rv-st-anim" muted playsinline preload="auto" style="display:none"></video></div>' +
-      '<div class="rv-st-pres" id="rv-st-pres"><video id="rv-live" preload="metadata" playsinline src="' + src + '"></video></div><div class="rv-st-fun" id="rv-st-fun"></div><div class="rv-st-badge" id="rv-st-badge"></div></div>' +
+      '<div class="rv-st-pres" id="rv-st-pres"><video id="rv-live" preload="metadata" playsinline src="' + src + '"></video></div><div class="rv-st-fun" id="rv-st-fun"></div><video id="rv-live-meme" class="rv-live-meme" preload="auto" playsinline hidden></video><div class="rv-st-badge" id="rv-st-badge"></div></div>' +
       '<div class="rv-st-bar">' + btn('wv-play-v', '▶ Reproducir', '', 'id="rv-st-play" title="Reproducir (barra espaciadora)"') + btn('wv-pause', '⏸ Pausa', 'secondary', 'id="rv-st-pause" disabled title="Pausar (barra espaciadora)"') +
         btn('wv-stop', '⏹ Detener', 'secondary', 'id="rv-st-stop" title="Detener y volver al inicio de la parte"') + '<span id="rv-st-time">0:00</span>' +
       '<span class="rv-st-modes">' + btn('wv-comp', '🎬 Composición', W.comp ? '' : 'secondary', 'data-on="1"') + btn('wv-comp', '🎥 Solo cámara', W.comp ? 'secondary' : '', 'data-on="0"') + '</span></div>';
@@ -184,7 +244,7 @@
       blockBar(p) +
       '<div class="wave-scroll" id="rv-wave-scroll"><div class="wave-content" id="rv-wave-content" style="width:' + width + 'px;min-width:100%">' +
         '<div class="wave-ruler">' + ticks(v.out, width) + '</div><div class="wave-bars"><svg viewBox="0 0 ' + width + ' 66" preserveAspectRatio="none">' + bars(keptPeaks(peaks, v), v.out, width) + '</svg></div>' +
-        tracksHtml(p) + montageTrack(p,v) + overlays + '<div id="rv-wave-playhead" class="wave-playhead" style="left:0%"></div>' +
+        tracksHtml(p) + overlays + '<div id="rv-wave-playhead" class="wave-playhead" style="left:0%"></div>' +
         '<div id="rv-wave-sel" class="wave-current-selection" style="left:' + (100 * sel.start / d) + '%;width:' + (100 * (sel.end - sel.start) / d) + '%"></div>' +
         '<button type="button" class="wave-handle" data-wave-handle="a" style="left:' + (100 * sel.start / d) + '%" title="Arrastra el inicio">A</button>' +
         '<button type="button" class="wave-handle" data-wave-handle="b" style="left:' + (100 * sel.end / d) + '%" title="Arrastra el final">B</button>' +
@@ -201,32 +261,25 @@
         (cuts.length ? btn('wv-clear', 'Restaurar todos', 'secondary') : '') + '</div></div>';
   }
 
-  function montageTrack(p,v){
-    if(S?.rvStep!=='extras'||p.intro)return '';
-    const all=(S.project.memeMontage?.drafts||[]).filter(d=>d.sectionId===p.id&&d.takeId===p.take.id);
-    return '<div class="rv-track rv-track-memes" data-track="memes"><span class="rv-track-name">MEMES · '+all.length+'</span><button class="rv-mm-add-track" data-dl="rv-mm-add" data-section="'+esc(p.id)+'" title="Agregar un meme donde está el indicador de tiempo" aria-label="Agregar meme aquí">+</button>'+all.map((d,i)=>'<button class="rv-mm-marker" data-dl="rv-mm-select" data-draft="'+esc(d.id)+'" data-section="'+esc(p.id)+'" style="left:'+Math.max(0,Math.min(100,100*v.X(d.start)))+'%" title="'+esc(clockForMeme(d.start)+' · '+(d.quote||'Meme')+' · +'+d.length+' s')+'">'+(i+1)+'</button>').join('')+(!all.length?'<span class="rv-track-empty">Coloca el indicador y agrega un meme</span>':'')+'</div>';
-  }
-  const clockForMeme=t=>D().clock(t);
-  /** Pista única de imágenes (mismo eje que la onda). Donde no hay nada, se ve solo al presentador. */
+  /** Meme clips occupy their real duration on the same visual track. */
   function tracksHtml(p) {
-    const v = tl(p), at = selectedBlock(p)?.start;
-    const blocks = segments(p).map((x, i) => {
-      if (x.filler || x.layout === 'A') return '';
-      const left = v.X(x.start), wid = v.X(x.end) - left;
-      if (wid <= 0.0005) return ''; // quedó entera dentro de un corte
-      const image = withImage(x) ? imageOf(x.imageId) : null;
-      const on = at !== undefined && Math.abs(x.start - at) < 0.02;
-      const lay = '<i class="rv-blk-lay" title="' + (x.source === 'manual' ? 'Composición elegida por ti' : 'Composición automática') + '">' + (x.source === 'manual' ? '✋ ' : '') + esc(LAY_NAME[x.layout] || x.layout) + '</i>';
-      const inner = image ? lay + '<img src="' + D().fileUrl(image.file) + '" alt="" draggable="false"><small>' + (isClip(image) ? '🎞 ' : '') + '<b>' + s1(wid * v.out) + ' s</b></small>'
-        : '<small>' + esc(LAY_NAME[x.layout] || x.layout) + '</small>';
-      return '<div class="rv-blk ' + (image ? 'rv-blk-img' : 'rv-blk-plain') + (on ? ' rv-blk-on' : '') + (image && x.end - x.start > 5 ? ' rv-blk-long' : '') + '" data-blk="' + i + '" style="left:' + (100 * left) + '%;width:' + (100 * wid) + '%" title="' + esc((image?.name || LAY_NAME[x.layout] || '') + ' · ' + dec(x.start) + '–' + dec(x.end)) + '">' + inner +
-        '<span class="rv-blk-edge" data-edge="start"></span><span class="rv-blk-edge" data-edge="end"></span>' + (on ? '<button class="rv-blk-x" data-dl="wv-del" title="Quitar (Supr)" aria-label="Quitar imagen">✕</button>' : '') + '</div>';
+    const v=tl(p),at=selectedBlock(p)?.start;
+    const blocks=segments(p).map((x,i)=>{
+      if(x.filler||x.layout==='A')return '';
+      const spans=v.montage?v.montage.intervals(x.start,x.end):[{start:v.X(x.start)*v.out,end:v.X(x.end)*v.out,sourceStart:x.start,sourceEnd:x.end}];
+      const image=withImage(x)?imageOf(x.imageId):null,on=at!==undefined&&Math.abs(x.start-at)<.02;
+      const lay='<i class="rv-blk-lay">'+esc(LAY_NAME[x.layout]||x.layout)+'</i>';
+      return spans.map((s,j)=>{
+        const wid=(s.end-s.start)/v.out;if(wid<=.0005)return '';
+        const inner=image?lay+'<img src="'+D().fileUrl(image.file)+'" alt="" draggable="false"><small>'+s1(s.end-s.start)+' s</small>':lay+'<small>'+s1(s.end-s.start)+' s</small>';
+        return '<div class="rv-blk '+(image?'rv-blk-img':'rv-blk-plain')+(on?' rv-blk-on':'')+'" data-blk="'+i+'" style="left:'+(100*s.start/v.out)+'%;width:'+(100*wid)+'%">'+inner+
+         (j===0?'<span class="rv-blk-edge" data-edge="start"></span>':'')+(j===spans.length-1?'<span class="rv-blk-edge" data-edge="end"></span>':'')+(on&&j===0?'<button class="rv-blk-x" data-dl="wv-del" title="Quitar">✕</button>':'')+'</div>';
+      }).join('');
     }).join('');
-    // Mapa de aburrimiento: tramos de más de 6 s (en el video final) sin ningún cambio en pantalla.
-    const marks = [0, 1, ...segments(p).flatMap(x => [x.start, x.end]).map(t => v.X(t)), ...(p.reactions || []).filter(r => r.enabled !== false).map(r => v.X(r.start))].filter(x => x >= 0 && x <= 1).sort((a, b) => a - b);
-    let bored = '';
-    for (let i = 1; i < marks.length; i++) if ((marks[i] - marks[i - 1]) * v.out > 6) bored += '<span class="wv-bored" style="left:' + (100 * marks[i - 1]) + '%;width:' + (100 * (marks[i] - marks[i - 1])) + '%" title="' + s1((marks[i] - marks[i - 1]) * v.out) + ' s sin cambios: pon algo aquí o usa «🔎 Búsqueda inteligente»"></span>';
-    return '<div class="rv-track rv-track-img" data-track="img">' + (blocks || '<span class="rv-track-empty">Arrastra aquí una foto de la bandeja · donde no hay fotos sales tú</span>') + bored + '</div>';
+    const memes=(v.montage?.memes||[]).map(m=>{const c=clips.get(m.draft.clipId);return '<button class="rv-meme-block" data-dl="rv-mm-select" data-draft="'+esc(m.draft.id)+'" data-section="'+esc(p.id)+'" style="left:'+(100*m.start/v.out)+'%;width:'+(100*(m.end-m.start)/v.out)+'%" title="'+esc(c?.name||'Meme')+'"><img src="records://direct/clip/'+esc(c.id)+'.jpg" alt=""><span>'+esc(c.name||'Meme')+'</span><small>'+s1(m.end-m.start)+' s</small></button>';}).join('');
+    const marks=[0,1,...segments(p).flatMap(x=>[v.X(x.start),v.X(x.end)]),...(v.montage?.memes||[]).flatMap(m=>[m.start/v.out,m.end/v.out])].filter(x=>x>=0&&x<=1).sort((a,b)=>a-b);
+    let bored='';for(let i=1;i<marks.length;i++)if((marks[i]-marks[i-1])*v.out>6)bored+='<span class="wv-bored" style="left:'+(100*marks[i-1])+'%;width:'+(100*(marks[i]-marks[i-1]))+'%"></span>';
+    return '<div class="rv-track rv-track-img" data-track="img">'+(blocks||(!memes?'<span class="rv-track-empty">Donde no hay fotos sales tú</span>':''))+bored+memes+'</div>';
   }
 
   /** Dibujo pequeño de una composición (con la forma real de la foto). */
@@ -357,15 +410,17 @@
     const v = live();
     if (v && !v.dataset.bound) {
       v.dataset.bound = '1';
-      v.addEventListener('play', () => requestAnimationFrame(loop));
-      v.addEventListener('seeked', tick);
+      v.addEventListener('play', schedule);
+      v.addEventListener('seeked', ()=>{if(!W.insert){if(v.currentTime<W.lastSource-.1)W.passed=new Set();W.lastSource=v.currentTime;}tick();});
       v.addEventListener('pause', tick);
       v.addEventListener('play', tick);
       v.addEventListener('ended', tick);
       v.addEventListener('loadedmetadata', tick);
       v.addEventListener('click', () => click('wv-pp'));
     }
-    W.seg = null;
+    const m=memeVideo();if(m&&!m.dataset.bound){m.dataset.bound='1';m.addEventListener('ended',()=>finishInsert(W.insert?.playing));m.addEventListener('error',()=>{if(W.insert){finishInsert(false);api.toast('Meme no disponible; revisa la biblioteca',true);}});m.addEventListener('timeupdate',tick);m.addEventListener('click',()=>togglePlay(!W.insert?.playing));}
+    if(W.insert&&W.insert.owner!==v)hideMeme();
+    W.passed||=new Set();W.seg = null;
     if (v) tick();
   }
   window.addEventListener('resize', () => { W.seg = null; if (live() && part()) tick(); });
@@ -373,8 +428,14 @@
   // Reproducción en vivo: se salta lo cortado y para al final de la selección al escucharla.
   function loop() {
     const v = live(), p = part();
-    if (!v || !p || v.paused) { W.playSel = false; return; }
+    if(!v||!p){hideMeme();return;}
+    if(W.insert){const m=memeVideo(),i=W.insert;if(!m||i.owner!==v){hideMeme();return;}if(m.currentTime>=i.piece.end-i.piece.start-.025){finishInsert(i.playing);return;}tick();if(i.playing)schedule();return;}
+    if(v.paused){W.playSel=false;return;}
     const t = v.currentTime;
+    const timeline=liveMontage(p),previous=W.lastSource??t;
+    const next=!W.playSel&&timeline?.memes.find(m=>!W.passed.has(m.draft.id)&&m.source>=previous-.04&&m.source<=t+.015);
+    if(next){renderInsert(p,v,next,0,true);return;}
+    W.lastSource=t;
     if (W.playSel && t >= selection(p).end) { v.pause(); W.playSel = false; tick(); return; }
     if (W.stopAt && t >= W.stopAt) { v.pause(); W.stopAt = null; tick(); return; }
     if (!W.playSel) {
@@ -382,13 +443,12 @@
       if (cut) v.currentTime = Math.min(p.take.duration, cut.end);
     }
     tick();
-    requestAnimationFrame(loop);
+    schedule();
   }
 
   function tick() {
     const v = live(), p = part(), head = document.getElementById('rv-wave-playhead');
-    if (v && p && head) head.style.left = Math.min(100, 100 * tl(p).X(v.currentTime)) + '%';
-    if (v && p) compose(p, v);
+    if(v&&p){const tv=tl(p),out=clockOut(p,v);if(head)head.style.left=Math.min(100,100*(out===null?tv.X(v.currentTime):out/tv.out))+'%';if(W.insert){const time=document.getElementById('rv-st-time'),play=document.getElementById('rv-st-play'),pause=document.getElementById('rv-st-pause');if(time)time.textContent=dec(out)+' / '+fmt(tv.out);if(play){play.disabled=W.insert.playing;pause.disabled=!W.insert.playing;}return;}compose(p,v);}
   }
 
   // Mientras se prepara el efecto real, una versión rápida (el dibujo empieza en papel en blanco).
@@ -563,11 +623,9 @@
     if (b) b.value = sel.end.toFixed(2);
   }
 
+  const outputAt=e=>{const rect=document.getElementById('rv-wave-content').getBoundingClientRect(),v=tl(part());return WaveZoom.timeAtPointer(e.clientX,rect.left,rect.width,v.out);};
   const timeAt = e => {
-    const content = document.getElementById('rv-wave-content');
-    const rect = content.getBoundingClientRect();
-    const v = tl(part());
-    return v.T(WaveZoom.timeAtPointer(e.clientX, rect.left, rect.width, v.out) / v.out);
+    const v=tl(part());return v.T(outputAt(e)/v.out);
   };
 
   const ghost = () => document.getElementById('rv-tray-ghost');
@@ -656,7 +714,7 @@
     if (drag.kind === 'block' || drag.kind === 'edge') {
       if (!drag.moved) {
         W.blk[p.id] = drag.seg.start;
-        const v = live(); if (v) { v.currentTime = drag.seg.start; tick(); }
+        const v=live();if(v){if(W.insert)hideMeme();v.currentTime=drag.seg.start;W.passed=new Set();W.lastSource=v.currentTime;tick();}
         return refresh();
       }
       const r = dragged(p, drag, timeAt(e));
@@ -670,7 +728,7 @@
       if (c) { W.picked[p.id] = c.id; Object.assign(selection(p), { start: c.start, end: c.end }); const v = live(); if (v) v.currentTime = Math.max(0, c.start - 0.5); refresh(); }
       return;
     }
-    if (drag.kind === 'new' && !drag.moved) { const v = live(); if (v) { v.currentTime = drag.from; tick(); } }
+    if (drag.kind === 'new' && !drag.moved) { const v=live();if(v){if(liveMontage(p))seekOutput(outputAt(e));else{v.currentTime=drag.from;tick();}} }
     else delete W.picked[p.id];
     if (drag.kind !== 'new' || drag.moved) refresh();
   });
@@ -743,11 +801,11 @@
     if (['wv-lay', 'wv-noimg', 'wv-split', 'wv-del', 'wv-blk-close', 'wv-crop', 'wv-nudge', 'wv-b-here', 'wv-mute', 'wv-other', 'wv-choose', 'wv-pick', 'wv-google'].includes(action)) return blockAction(p, action, target);
     if (action === 'wv-crop-img') return cropImage(target.dataset.image);
     if (action === 'wv-video') return videoClips(p);
-    if (action === 'wv-play-v') { if (v) { W.playSel = false; W.stopAt = null; v.play().catch(() => {}); } return tick(); }
-    if (action === 'wv-pause') { v?.pause(); return tick(); }
-    if (action === 'wv-stop') { if (v) { v.pause(); W.playSel = false; W.stopAt = null; v.currentTime = 0; } return tick(); }
+    if(action==='wv-play-v')return togglePlay(true);
+    if(action==='wv-pause')return togglePlay(false);
+    if(action==='wv-stop'){if(v){v.pause();hideMeme();W.passed=new Set();W.lastSource=0;W.playSel=false;W.stopAt=null;v.currentTime=0;}return tick();}
     if (action === 'wv-del-cut') return deleteCut(target.dataset.cut);
-    if (action === 'wv-pp') { if (v) { if (v.paused) { W.playSel = false; v.play().catch(() => {}); } else v.pause(); } return tick(); }
+    if(action==='wv-pp')return togglePlay(W.insert?!W.insert.playing:!!v?.paused);
     if (action === 'wv-comp') {
       W.comp = target.dataset.on === '1';
       document.getElementById('rv-stage')?.classList.toggle('comp', W.comp);
@@ -921,8 +979,8 @@
     if (e.code !== 'Space' || !live() || !part() || e.target?.closest?.('input, textarea, select, button')) return;
     e.preventDefault();
     const v = live();
-    if (v.paused) { W.playSel = false; W.stopAt = null; v.play().catch(() => {}); } else v.pause();
+    togglePlay(W.insert?!W.insert.playing:v.paused);
   });
 
-  window.DirectWave = { bottom, trayHtml: (p, state) => { if (state) S = state; return trayHtml(p); }, deleteCut, tryCut, html, mount, refresh, handles, click, setBlockTime, saveLayouts, state: W };
+  window.DirectWave = { bottom, trayHtml: (p, state) => { if (state) S = state; return trayHtml(p); }, deleteCut, tryCut, html, mount, refresh, handles, click, setBlockTime, saveLayouts, state: W, setCatalog, seekMeme, pause:()=>togglePlay(false), seekOutput };
 })();

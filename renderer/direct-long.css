@@ -756,3 +756,14 @@ details.dl-panel video,.dl-export video{width:100%;border-radius:12px;background
 #rv-wave .rv-track-memes{height:35px;background:#201c13;border-top:1px solid #83652d}#rv-wave .rv-track-memes .rv-track-name{color:#e6c578;background:#201c13d9}#rv-wave .rv-mm-marker{position:absolute;top:2px;bottom:2px;z-index:6;transform:translateX(-50%);min-width:17px;padding:0 4px;border:1px solid #e8bc68;border-radius:3px;background:#b6883c;color:#15100a;font-weight:bold;cursor:pointer}#rv-wave .rv-mm-marker:hover{background:#f6d185}
 
 #rv-wave .rv-mm-add-track{position:sticky;left:86px;top:2px;z-index:7;padding:1px 7px;min-height:0;border-radius:4px;background:#292315;color:#e6c578;border:1px solid #83652d;font-weight:bold;vertical-align:top}#rv-wave .rv-track-memes .rv-track-empty{left:125px}
+
+/* Inserted clips are part of the visual timeline, not markers in an extra row. */
+.rv-meme-block{position:absolute;top:0;bottom:0;overflow:hidden;display:flex;flex-direction:column;align-items:center;justify-content:center;border:1px solid #ebc16d;border-radius:5px;background:#43301a;color:#ffe4a0;min-width:0;padding:2px;z-index:4;font-size:10px;line-height:1.1}
+.rv-meme-block img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:.55;pointer-events:none}
+.rv-meme-block span,.rv-meme-block small{position:relative;z-index:1;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;background:#211b10d9;padding:2px;border-radius:2px}
+.rv-live-meme{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#000;z-index:30}
+.rv-live-meme[hidden]{display:none!important}
+.rv-insert-active .rv-st-img,.rv-insert-active .rv-st-blur,.rv-insert-active .rv-st-fun{visibility:hidden}
+.rv-insert-active:not(.rv-insert-split) .rv-st-pres{visibility:hidden}
+.rv-insert-split .rv-live-meme{left:50%;width:50%}
+.rv-insert-split .rv-st-pres video{width:100%;height:100%;object-fit:cover}

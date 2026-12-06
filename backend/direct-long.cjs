@@ -1391,52 +1391,68 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
     'memes.montage.generate':async ({id})=>{
       if(montageJob||exportJob||packJob||transcribeJob||masters.running||warmJob||pilot.running)throw Error('Hay otro proceso en curso');
       const M=require('./meme-montage.cjs'),C=require('./channel-library.cjs'),controller=new AbortController(),signal=controller.signal;
-      montageJob=controller;
+      montageJob=controller;const started=Date.now(),stats={transcribed:0,reused:0,localMs:0,whisperMs:0,aiMs:0,aiCalls:0};
       try{
         const library=clips.list(root).filter(c=>M.playable(c)&&fs.existsSync(path.join(root,c.file)));
         if(!library.length)throw Error('Importa primero videos memes clasificados en la biblioteca general');
         let project=directStore.read(root,id);C.syncMontage(root,project);
-        const targets=project.sections.filter(s=>s.take&&!s.intro&&!project.memeMontage?.exceptions?.[M.groupKey(s)]);
-        if(!targets.length){if(project.memeMontage){M.refreshCoverage(project,library);return {project,plan:project.memeMontage,count:project.memeMontage.drafts?.length||0};}throw Error('No hay secciones grabadas fuera de la introducción');}
-        const errors=[];
-        // No usar tiempos inventados a partir del guion para cortes independientes.
-        for(const [i,s] of targets.entries()){
+        const targets=project.sections.filter(s=>s.take&&!project.sections.some(x=>x.intro&&M.groupKey(x)===M.groupKey(s))&&!project.memeMontage?.exceptions?.[M.groupKey(s)]);
+        if(!targets.length){if(project.memeMontage)return {project,plan:project.memeMontage,count:project.memeMontage.drafts?.length||0};throw Error('No hay secciones grabadas fuera de la introducción');}
+        const history=C.history(root),errors=[],points={},snapshots=new Map(),cache={...(project.memeMontage?.analysisCache||{})};
+        const full=p=>new Set(M.coverageOf(p,library).filter(x=>x.count>=M.TARGET||x.exempt).map(x=>x.groupId));
+        function local(s){const at=Date.now();snapshots.set(s.id,M.signature(s));const existing=M.cachedPoints(cache,s,true)||M.cachedPoints(cache,s,false);points[s.id]=existing||M.moments(s);if(!existing)M.savePoints(cache,s,false,points[s.id]);stats.localMs+=Date.now()-at;}
+        function publish(message,percent){
           if(signal.aborted)throw Error('Montaje cancelado');
-          if(M.validTranscript(s))continue;
-          if(!intel.whisperConfig(root).ready){errors.push(s.title+': falta transcripción y Whisper no está instalado');continue;}
-          send({kind:'meme-montage',id,percent:Math.round(35*i/targets.length),message:'Transcribiendo '+s.title});
-          try{
-            const file=directStore.resolveFile(root,id,s.take.master||s.take.original);
-            const words=await intel.transcribeFile(root,file,signal,media,{prompt:align.promptOf(s.text)});
-            const latest=directStore.read(root,id),current=latest.sections.find(x=>x.id===s.id);
-            if(current?.take?.id!==s.take.id){errors.push(s.title+': la toma cambió');continue;}
-            current.transcript={takeId:s.take.id,words:directStore.normalizeWords(words,s.take.duration),edited:false,engine:'whisper.cpp'};
-            directStore.write(root,latest);
-          }catch(e){if(signal.aborted)throw e;errors.push(s.title+': '+e.message);}
+          const latest=directStore.read(root,id);
+          for(const s of latest.sections)if(snapshots.has(s.id)&&snapshots.get(s.id)!==M.signature(s)){delete points[s.id];delete cache[s.id];}
+          const plan=M.plan(latest,library,points,history);plan.errors=[...errors];plan.analysisCache=cache;plan.performance={...stats,totalMs:Date.now()-started};
+          latest.memeMontage=plan;M.refreshCoverage(latest,library);project=directStore.write(root,latest);
+          send({kind:'meme-montage',id,percent,message:message+' · '+plan.drafts.length+' memes',project});
+          return plan;
         }
-        project=directStore.read(root,id);
-        const snapshots=new Map(),points={},cache={...(project.memeMontage?.analysisCache||{})},aiEnabled=!!editorAI?.available?.();
-        const recorded=project.sections.filter(s=>s.take&&!s.intro&&!project.memeMontage?.exceptions?.[M.groupKey(s)]);
-        for(const [i,s] of recorded.entries()){
-          if(signal.aborted)throw Error('Montaje cancelado');
-          snapshots.set(s.id,M.signature(s));
-          send({kind:'meme-montage',id,percent:35+Math.round(60*i/recorded.length),message:'Buscando remates · '+(i+1)+'/'+recorded.length+' · '+s.title});
-          const cached=M.cachedPoints(cache,s,aiEnabled);
-          if(cached){points[s.id]=cached;continue;}
-          points[s.id]=await M.enrich(s,M.moments(s),editorAI,signal);
-          M.savePoints(cache,s,aiEnabled,points[s.id]);
+        // Immediate local suggestions using existing transcripts; never wait for the cloud.
+        let complete=full(project);
+        for(const s of targets)if(!complete.has(M.groupKey(s))&&M.validTranscript(s)){stats.reused++;local(s);}
+        let plan=publish('Memes listos para reproducir',25);
+        complete=full(project);
+        const pending=targets.filter(s=>!complete.has(M.groupKey(s))&&!M.validTranscript(s));
+        const cfg=intel.whisperConfig(root);
+        if(!cfg.ready)for(const s of pending)errors.push(s.title+': falta transcripción y Whisper no está instalado');
+        // Two bounded workers only on machines with spare CPU and memory.
+        const os=require('node:os'),cpus=os.availableParallelism?.()||os.cpus().length;
+        const workers=cpus>=8&&os.freemem()>=6*1024**3?2:1,threads=Math.max(2,Math.min(4,Math.floor(cpus/(workers+1))));
+        let index=0,finished=0;
+        if(cfg.ready)await Promise.all(Array.from({length:Math.min(workers,pending.length)},async()=>{
+          while(index<pending.length){
+            if(signal.aborted)throw Error('Montaje cancelado');
+            const s=pending[index++];if(full(project).has(M.groupKey(s)))continue;
+            const at=Date.now();
+            send({kind:'meme-montage',id,percent:25+Math.round(55*finished/Math.max(1,pending.length)),message:'Transcribiendo '+s.title+' · '+(finished+1)+'/'+pending.length});
+            try{
+              const words=await intel.transcribeFile(root,directStore.resolveFile(root,id,s.take.master||s.take.original),signal,media,{prompt:align.promptOf(s.text),threads});
+              const latest=directStore.read(root,id),current=latest.sections.find(x=>x.id===s.id);
+              if(current?.take?.id!==s.take.id){errors.push(s.title+': cambió la toma');continue;}
+              if(!M.validTranscript(current)){current.transcript={takeId:s.take.id,words:directStore.normalizeWords(words,current.take.duration),edited:false,engine:'whisper.cpp'};directStore.write(root,latest);}
+              stats.transcribed++;local(current);
+            }catch(e){if(signal.aborted)throw e;errors.push(s.title+': '+e.message);}
+            finally{stats.whisperMs+=Date.now()-at;finished++;}
+            plan=publish('Montaje disponible',25+Math.round(55*finished/Math.max(1,pending.length)));
+          }
+        }));
+        // One global bounded AI budget, only to improve uncovered groups.
+        const budget=Date.now()+10000;
+        complete=full(project);
+        const needing=project.sections.filter(s=>!complete.has(M.groupKey(s))&&points[s.id]?.length&&targets.some(x=>x.id===s.id));
+        for(const s of needing){
+          if(signal.aborted)throw Error('Montaje cancelado');if(!editorAI.available()||Date.now()>=budget)break;
+          if(M.cachedPoints(cache,s,true))continue;
+          const at=Date.now();stats.aiCalls++;
+          points[s.id]=await M.enrich(s,points[s.id],editorAI,signal,{timeoutMs:Math.min(4000,Math.max(1,budget-Date.now())),maxBatches:1});
+          stats.aiMs+=Date.now()-at;M.savePoints(cache,s,true,points[s.id]);plan=publish('Completando opciones',90);
+          if(full(project).size>=new Set(targets.map(M.groupKey)).size)break;
         }
-        if(signal.aborted)throw Error('Montaje cancelado');
-        const latest=directStore.read(root,id);
-        for(const s of latest.sections)if(snapshots.has(s.id)&&snapshots.get(s.id)!==M.signature(s)){delete points[s.id];errors.push(s.title+': cambió durante el análisis; vuelve a generar');}
-        const currentLibrary=clips.list(root).filter(c=>M.playable(c)&&fs.existsSync(path.join(root,c.file)));
-        const plan=M.plan(latest,currentLibrary,points,C.history(root));
-        plan.errors=errors;
-        plan.analysisCache=Object.fromEntries(Object.entries(cache).filter(([sid,row])=>latest.sections.some(s=>s.id===sid&&M.signature(s)===row.signature)));
-        latest.memeMontage=plan;M.refreshCoverage(latest,currentLibrary);
-        directStore.write(root,latest);
-        send({kind:'meme-montage',id,percent:100,message:'Montaje de memes preparado · '+plan.drafts.length+' cortes en borrador'});
-        return {project:latest,plan,count:plan.drafts.length};
+        plan=publish('Montaje listo para reproducir',100);
+        return {project,plan,count:plan.drafts.length,performance:plan.performance};
       }finally{montageJob=null;}
     },
     /** ✨ Memes sugeridos según la emoción de cada frase (en una parte o en todo el video). Quedan sin activar. */

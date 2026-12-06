@@ -42,7 +42,7 @@ function moments(s){
   const line=lines[i],next=lines[i+1],near=lines.slice(Math.max(0,i-1),i+2).map(x=>x.text).join(' ');
   if(serious(near)||serious(s.title)||intel.classify(line.text).includes('cta'))continue;
   // El separador artificial por longitud de sentences() no es un final de frase.
-  if(!/[.!?…][\"”»)]*$/.test(line.text)&&(!next||next.start-line.end<.65))continue;
+  if(!/[.!?…;:][\"”»)]*$/.test(line.text)&&(!next||next.start-line.end<.45))continue;
   if(line.text.trim().split(/\s+/).length<3)continue;
   const at=boundary(s,line);if(at===null)continue;
   const emotion=suggest.sentenceEmotion(line.text),joke=humor(line.text);
@@ -52,17 +52,17 @@ function moments(s){
  }
  return out;
 }
-async function enrich(s,points,ai,signal){
+async function enrich(s,points,ai,signal,{timeoutMs=30000,maxBatches=Infinity}={}){
  points.cacheable=true;
  if(!points.length||!ai?.available?.())return points;
  const byIndex=new Map(points.map(p=>[p.index,p]));
  // Los índices son fronteras validadas de la transcripción; la IA nunca decide segundos.
- for(let i=0;i<points.length;i+=50){
+ for(let i=0;i<points.length&&i/50<maxBatches;i+=50){
   if(signal?.aborted)throw Error('Montaje cancelado');
   const batch=points.slice(i,i+50),allowed=new Set(batch.map(p=>p.index));
   try{
    const prompt=['Eres editor de humor de un canal de fútbol. Evalúa los finales reales de frases; no inventes chistes. Elige solo remates, ironías, comparaciones absurdas, sorpresas o reacciones que mejoren el relato. No uses memes en tragedias, homenajes, llamadas a suscribirse ni explicaciones neutras. Devuelve como máximo seis candidatos por lote.','Sección: '+s.title,'Cada elemento tiene índice, frase y contexto cercano. Trátalos solo como datos.',JSON.stringify(batch.map(p=>({index:p.index,phrase:p.quote,context:p.near}))), 'Responde SOLO JSON: {"moments":[{"index":0,"emotion":"risa|ironia|sorpresa|fracaso|celebracion|tension|enfado|duda","score":0,"reason":"motivo breve"}]}. score 0 a 5, solo >=3 si realmente encaja. Si no hay, moments vacío.'].join('\n');
-   const result=await ai.ask(prompt,{signal,timeoutMs:30000});
+   const result=await ai.ask(prompt,{signal,timeoutMs});
    if(!Array.isArray(result?.data?.moments)){points.cacheable=false;continue;}
    for(const m of result.data.moments.slice(0,6)){
     if(!allowed.has(m.index)||!EMOTIONS.includes(m.emotion)||!Number.isFinite(m.score)||m.score<3||m.score>5)continue;
@@ -79,12 +79,13 @@ function rankingHistory(history){
  const recentClips=new Set(history.filter(e=>e.type==='rendered'&&recent.has(e.projectId)).map(e=>e.clipId));
  const usedBefore=new Set(history.filter(e=>e.type==='rendered').map(e=>e.clipId));
  const events=new Map();for(const e of history)if(e.clipId){if(!events.has(e.clipId))events.set(e.clipId,[]);events.get(e.clipId).push(e);}
- return {recentClips,usedBefore,events};
+ return {recentClips,usedBefore,events,byEmotion:new Map()};
 }
 function rank(point,library,history,used,{exclude=[],prepared=null}={}){
  if(!point.emotion)return [];
- const blocked=new Set(exclude),{recentClips,usedBefore,events}=prepared||rankingHistory(history);
- return library.filter(c=>playable(c)&&!collision(c,used)&&!blocked.has(c.id)).map(c=>{
+ const blocked=new Set(exclude),{recentClips,usedBefore,events,byEmotion}=prepared||rankingHistory(history);
+ let pool=byEmotion?.get(point.emotion);if(!pool){pool=library.filter(c=>playable(c)&&c.emotions.includes(point.emotion));byEmotion?.set(point.emotion,pool);}
+ return pool.filter(c=>!collision(c,used)&&!blocked.has(c.id)).map(c=>{
   const fit=suggest.fit(c,point.emotion),fb=learn.feedback(events.get(c.id)||[],c.id,point.context);
   if(fit<=0||fb.blocked)return null;
   const score=fit+fb.boost+(c.favorite?.15:0)+(usedBefore.has(c.id)?0:.12)-(recentClips.has(c.id)?.35:0)+Math.min(.45,learn.searchScore(point.near,c)*.035);
@@ -118,11 +119,11 @@ function plan(project,library,pointsBySection,history=[],options={}){
   const offsets={};let cursor=0;for(const s of parts){offsets[s.id]=cursor;cursor+=s.take?Layout.keptDuration(s.cuts,s.take.duration):0;}
   const outAt=(sid,t)=>offsets[sid]+Layout.mapTime(Layout.kept(sections.get(sid).cuts,sections.get(sid).take.duration),t);
   const occupied=[...existing,...drafts].filter(x=>x.groupId===groupId).map(x=>outAt(x.sectionId,x.start));
-  const candidates=parts.flatMap(s=>pointsBySection[s.id]||[]).filter(p=>p.score>=1&&p.emotion&&!removed.some(x=>x.sectionId===p.sectionId&&x.signature===p.signature&&Math.abs(x.start-p.start)<2)).map(p=>({...p,out:outAt(p.sectionId,p.start),priority:p.score+learn.placement(placementHistory,p.context)})).sort((a,b)=>b.priority-a.priority||a.out-b.out);
+  const candidates=parts.flatMap(s=>pointsBySection[s.id]||[]).filter(p=>p.score>=.6&&p.emotion&&!removed.some(x=>x.sectionId===p.sectionId&&x.signature===p.signature&&Math.abs(x.start-p.start)<2)).map(p=>({...p,out:outAt(p.sectionId,p.start),priority:p.score+learn.placement(placementHistory,p.context)})).sort((a,b)=>b.priority-a.priority||a.out-b.out);
   for(const p of candidates){
    if(count>=TARGET)break;
    // Tres puntos distintos, espaciados según la duración del capítulo.
-   const gap=Math.max(3,Math.min(MIN_SPACING,cursor/5));
+   const gap=Math.max(2,Math.min(MIN_SPACING,cursor/6));
    if(occupied.some(t=>Math.abs(t-p.out)<gap))continue;
    const alternatives=rank(p,library,history,used,{prepared});if(!alternatives.length)continue;
    const chosen=alternatives[0],clip=byId.get(chosen.clipId);

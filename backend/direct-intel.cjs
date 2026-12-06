@@ -294,7 +294,7 @@ function whisperConfig(root) {
   return { ...config, ready };
 }
 
-async function transcribeFile(root, file, signal, media = require('./media.cjs'), { prompt = '' } = {}) {
+async function transcribeFile(root, file, signal, media = require('./media.cjs'), { prompt = '',threads = 0 } = {}) {
   const config = whisperConfig(root);
   if (!config.ready) throw Error('Instala Whisper en Configuración (botón «Instalar Whisper») para transcribir en tu PC');
   const temp = media.temporary(root);
@@ -303,7 +303,7 @@ async function transcribeFile(root, file, signal, media = require('./media.cjs')
     const output = path.join(temp, 'voz');
     await media.command(media.toolPath('ffmpeg'), ['-hide_banner', '-loglevel', 'error', '-y', '-i', file, '-vn', '-ac', '1', '-ar', '16000', '-c:a', 'pcm_s16le', wave], signal);
     // Con el guion como pista, Whisper reconoce bien los nombres propios y las cifras que se leen.
-    const args = hint => ['-m', config.model, '-f', wave, '-l', 'es', '-ojf', '-sow', ...(hint ? ['--prompt', String(hint).slice(0, 600)] : []), '-of', output];
+    const args = hint => ['-m', config.model, '-f', wave, '-l', 'es', '-ojf', '-sow', ...(threads>0?['-t',String(threads)]:[]), ...(hint ? ['--prompt', String(hint).slice(0, 600)] : []), '-of', output];
     try { await media.command(config.whisper, args(prompt), signal); }
     catch (error) { if (!prompt || signal?.aborted) throw error; await media.command(config.whisper, args(''), signal); } // versión sin «--prompt»
     return require('./editing.cjs').parseWhisper(require('./store.cjs').readJSON(output + '.json'));
