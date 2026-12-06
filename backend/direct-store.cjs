@@ -399,6 +399,7 @@ function updateSection(root, { id, sectionId, patch = {} }) {
   s.steps ||= { limpiar: null, imagenes: null, extras: null };
   for (const [k, fields] of Object.entries(STEP_FIELDS)) if (s.steps[k] && fields.some(f => JSON.stringify(s[f] ?? null) !== before[f])) s.steps[k] = null;
   syncApproved(s);
+  if(project.memeMontage){const M=require('./meme-montage.cjs');M.refreshCoverage(project,require('./direct-clips.cjs').list(root));}
   return write(root, project);
 }
 

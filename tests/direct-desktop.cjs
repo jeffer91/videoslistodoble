@@ -183,18 +183,22 @@ async function run() {
     assert.equal(edited.exports.length, 0, 'La vista previa no es una exportación');
     assert.ok(edited.preview?.file, 'Hay vista previa');
     assert.ok(edited.sections.every(x => x.layouts.length), 'Todas las partes tienen composición');
+    const openLegacy=async()=>{const panel=page.locator('#rv-panel details.rv-mm-legacy');await panel.waitFor();if(!(await panel.evaluate(el=>el.open)))await panel.locator('summary').click();await page.locator('#rv-panel details.rv-mm-legacy[open]').waitFor();};
     for (const step of ['② Imágenes', '③ Diversión', '④ Música', '⑤ Exportar', '① Limpiar']) {
       await page.getByRole('button', { name: step }).click();
-      await page.locator('#rv-panel h2').waitFor();
+      if(step==='③ Diversión')await page.getByRole('button',{name:'Edición inteligente de memes',exact:true}).waitFor();
+      else await page.locator('#rv-panel h2').waitFor();
     }
     // Diversión: añadir una reacción en el segundo que se está viendo y cambiarle el texto.
     await page.getByRole('button', { name: '③ Diversión' }).click();
+    await openLegacy();
     await page.waitForFunction(() => document.querySelector('#rv-video')?.readyState >= 1 && isFinite(document.querySelector('#rv-video').duration));
     await page.evaluate(() => { const v = document.querySelector('#rv-video'); v.currentTime = Math.min(v.duration - 1, 7); });
     await page.waitForFunction(() => document.querySelector('#rv-video').currentTime > 6);
     const funBefore = await page.evaluate(() => window.DirectLong.state.project.sections.reduce((n, s) => n + (s.reactions || []).length, 0));
     await page.getByRole('button', { name: '＋ Reacción aquí' }).click();
     await page.waitForFunction(n => window.DirectLong.state.project.sections.reduce((m, s) => m + (s.reactions || []).length, 0) === n + 1, funBefore);
+    await page.locator('#rv-panel details.rv-mm-legacy[open]').waitFor();
     const input = page.locator('.rv-fun-text').last();
     await input.fill('¡GOLAZO!');
     await input.dispatchEvent('change');
@@ -498,8 +502,11 @@ async function run() {
       }
       assert.equal(await page.locator('#rv-wave .rv-blkbar [data-dl="wv-google"]').count(), 1, 'Botón de Google en las fotos automáticas');
     }
-    // Extras: una reacción donde está el video.
+    // Extras: el editor inteligente es visible y los controles anteriores se abren bajo demanda.
     await page.getByRole('button', { name: '3 · ⭐ Extras' }).click();
+    await page.getByRole('button',{name:'Edición inteligente de memes',exact:true}).waitFor();
+    await page.locator('[data-track="memes"]').waitFor();
+    await openLegacy();
     await page.evaluate(() => { document.querySelector('#rv-live').currentTime = 1.5; });
     const funN = await page.evaluate(() => window.DirectLong.state.project.sections[1].reactions.length);
     await page.getByRole('button', { name: '＋ Reacción aquí' }).click();
@@ -537,6 +544,7 @@ async function run() {
     await page.waitForFunction(t => document.querySelector('#rv-clock b')?.textContent === Math.floor(t / 60) + ':' + String(Math.floor(t % 60)).padStart(2, '0'), withIntro);
     // Meme de la biblioteca en el segundo donde está el video.
     await page.getByRole('button', { name: '3 · ⭐ Extras' }).click();
+    await openLegacy();
     await page.evaluate(() => { document.querySelector('#rv-live').currentTime = 2; });
     await page.locator('[data-dl="rv-meme-lib"]').first().click();
     await page.waitForFunction(() => window.DirectLong.state.project.sections[1].reactions.some(r => r.kind === 'meme' && Math.abs(r.start - 2) < 0.3));

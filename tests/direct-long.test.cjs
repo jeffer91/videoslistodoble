@@ -1090,7 +1090,7 @@ test('memes independientes: pausa y reanuda la toma, audio, fotogramas, capítul
     assert.ok(Math.abs(entry.duration-(originalDuration+4))<.15);
     assert.equal(entry.pieces[1].start,2);assert.equal(entry.pieces[3].start,7);
     assert.equal(entry.resourceUsage.filter(x=>!x.role).length,2);
-    assert.ok(entry.pieces.filter(x=>x.kind==='section').reduce((a,x)=>a+x.duration,0)-originalDuration<.001);
+    assert.ok(Math.abs(entry.pieces.filter(x=>x.kind==='section').reduce((a,x)=>a+x.duration,0)-originalDuration)<.001);
     const srt=fs.readFileSync(directStore.resolveFile(root,p.id,entry.srt),'utf8');
     assert.match(srt,/00:00:05,000/);assert.match(srt,/00:00:10,000/);
     const output=directStore.resolveFile(root,p.id,entry.file);
@@ -1099,5 +1099,12 @@ test('memes independientes: pausa y reanuda la toma, audio, fotogramas, capítul
     await media.command(media.toolPath('ffmpeg'),['-hide_banner','-loglevel','error','-y','-ss','3','-i',output,'-frames:v','1',frame]);
     const pixels=await require('sharp')(frame).resize(1,1).removeAlpha().raw().toBuffer();
     assert.ok(pixels[0]>180&&pixels[1]<50&&pixels[2]<50,'El meme ocupa la pantalla completa');
+    // Verificar audio original del primer meme, silencio del segundo y retorno de la voz.
+    const samples=async(t)=>{const pcm=path.join(root,'audio-'+t+'.pcm');await media.command(media.toolPath('ffmpeg'),['-hide_banner','-loglevel','error','-y','-ss',String(t),'-i',output,'-t','0.5','-vn','-ac','1','-ar','8000','-f','s16le',pcm]);const b=fs.readFileSync(pcm);return Array.from({length:Math.floor(b.length/2)},(_,i)=>b.readInt16LE(i*2));};
+    const tone=(a,f)=>{let x=0,y=0;for(let i=0;i<a.length;i++){const q=2*Math.PI*f*i/8000;x+=a[i]*Math.cos(q);y+=a[i]*Math.sin(q);}return Math.hypot(x,y)/Math.max(1,a.length);};
+    const original=await samples(.5),meme=await samples(2.5),resume=await samples(4.5),muted=await samples(7.5);
+    assert.ok(tone(original,220)>100&&tone(resume,220)>100,'Voz antes y después');
+    assert.ok(tone(meme,880)>100&&tone(meme,880)>10*tone(meme,220),'Audio del meme sin narración');
+    assert.ok(Math.max(...muted.map(Math.abs))<100,'El meme silenciado no contiene narración ni sonido propio');
   }finally{fs.rmSync(root,{recursive:true,force:true});}
 });

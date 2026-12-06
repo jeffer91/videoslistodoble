@@ -1532,8 +1532,9 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
         groups[key] = (groups[key] || 0) + len(p);
       }
       const raw = project.sections.filter(s => s.take).reduce((n, s) => n + s.take.duration, 0);
-      const memes=pieces.reduce((n,p)=>n+(p.insertions||[]).reduce((a,m)=>a+m.frames/30,0),0);
-      return { total: pieces.reduce((n, p) => n + len(p), 0), sections: by('section')-memes, memes, transitions: by('transition'), endscreen: by('endscreen'),
+      const memesBySection=Object.fromEntries(pieces.filter(p=>p.kind==='section').map(p=>[p.section.id,(p.insertions||[]).reduce((a,m)=>a+m.frames/30,0)]));
+      const memes=Object.values(memesBySection).reduce((n,x)=>n+x,0);
+      return { total: pieces.reduce((n, p) => n + len(p), 0), sections: by('section')-memes, memes, memesBySection, transitions: by('transition'), endscreen: by('endscreen'),
         intro: pieces.filter(p => p.kind === 'clip' && p.role === 'intro').reduce((n, p) => n + len(p), 0),
         ending: pieces.filter(p => p.kind === 'clip' && p.role === 'ending').reduce((n, p) => n + len(p), 0),
         removed: Math.max(0, raw - by('section')+memes), groups, missing: missing.length };

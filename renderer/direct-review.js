@@ -79,6 +79,10 @@
   const nameOf = s => D().fullName(s);
 
   // ── Pantalla ──────────────────────────────────────────────────────────────
+  const legacyKey=()=>project().id+'|'+R.mode+'|'+(R.mode==='secciones'?cur()?.id:'video');
+  const legacyAttrs=()=> ' data-key="'+esc(legacyKey())+'"'+(R.mmLegacyOpen===legacyKey()?' open':'');
+  // A panel refresh must not collapse the controls currently being edited.
+  document.addEventListener('toggle',e=>{const el=e.target;if(!el?.matches?.('details.rv-mm-legacy')||!el.isConnected)return;if(el.open)R.mmLegacyOpen=el.dataset.key;else if(R.mmLegacyOpen===el.dataset.key)R.mmLegacyOpen=null;},true);
   function html(state) {
     S = state;
     const p = project();
@@ -171,7 +175,7 @@
       const fun = recorded().flatMap(s => (s.reactions || []).filter(r => r.source !== 'sugerido' && r.source !== 'descartado').map(r => ({ s, r }))).sort((a, b) => (outAt(a.s, a.r.start) ?? 0) - (outAt(b.s, b.r.start) ?? 0));
       const memes = p.memes || [];
       const memeOf = id => memes.find(m => m.id === id);
-      return montagePanel()+'<details class="rv-mm-legacy"><summary>Reacciones anteriores y zooms</summary><h2>Diversión</h2><p class="rv-big"><strong>' + fun.length + '</strong> reacciones · ' + memes.length + ' memes en tu carpeta</p>' +
+      return montagePanel()+'<details class="rv-mm-legacy"'+legacyAttrs()+'><summary>Reacciones anteriores y zooms</summary><h2>Diversión</h2><p class="rv-big"><strong>' + fun.length + '</strong> reacciones · ' + memes.length + ' memes en tu carpeta</p>' +
         '<div class="rv-choice">' + btn('rv-fun-add', '＋ Reacción aquí', '', 'title="Añade un texto con sonido en el segundo que estás viendo"') + btn('rv-global-library', 'Biblioteca general', 'secondary') + '</div>' +
         list(fun.map(({ s, r }) => {
           const meme = r.kind === 'meme' ? memeOf(r.memeId) : null;
@@ -264,10 +268,11 @@
   function clockHtml(c) {
     const t = R.timeline;
     const part = c?.take ? L.keptDuration(c.cuts, c.take.duration) : null;
+    const extra=c?.id?(t?.memesBySection?.[c.id]||0):0;
     const removed = c?.take ? c.take.duration - part : 0;
-    const tip = t ? [t.intro ? 'Intro ' + clock(t.intro) : '', 'Partes ' + clock(t.sections), t.transitions ? 'Transiciones ' + clock(t.transitions) : '', t.ending ? 'Ending ' + clock(t.ending) : '', t.endscreen ? 'Pantalla final ' + clock(t.endscreen) : '', t.removed ? 'Cortado ' + clock(t.removed) : ''].filter(Boolean).join(' · ') : '';
+    const tip = t ? [t.intro ? 'Intro ' + clock(t.intro) : '', 'Partes ' + clock(t.sections), t.memes ? 'Memes +' + clock(t.memes) : '', t.transitions ? 'Transiciones ' + clock(t.transitions) : '', t.ending ? 'Ending ' + clock(t.ending) : '', t.endscreen ? 'Pantalla final ' + clock(t.endscreen) : '', t.removed ? 'Cortado ' + clock(t.removed) : ''].filter(Boolean).join(' · ') : '';
     return '<div class="rv-clock" id="rv-clock" title="' + esc(tip) + '"><span>⏱ Video final <b>' + (t ? clock(t.total) : '…') + '</b></span>' +
-      (part !== null ? '<span>Esta parte <b>' + clock(part) + '</b>' + (removed > 0.05 ? ' <small>(−' + clock(removed) + ')</small>' : '') + '</span>' : '') +
+      (part !== null ? '<span>Esta parte <b>' + clock(part+extra) + '</b>' + (extra>0?' <small>(+'+clock(extra)+' memes)</small>':'') + (removed > 0.05 ? ' <small>(−' + clock(removed) + ')</small>' : '') + '</span>' : '') +
       (t ? '<small class="rv-clock-tip">' + esc(tip) + '</small>' : '') + '</div>';
   }
   let clockTimer = null;
@@ -438,7 +443,7 @@
         (window.DirectWave ? window.DirectWave.trayHtml(c, S) : '');
     }
     const legacy = legacyMemePanel(c);
-    return montagePanel(c) + '<details class="rv-mm-legacy"><summary>Música, llamados y reacciones anteriores</summary>'+legacy+'</details>';
+    return montagePanel(c) + '<details class="rv-mm-legacy"'+legacyAttrs()+'><summary>Música, llamados y reacciones anteriores</summary>'+legacy+'</details>';
   }
   function legacyMemePanel(c){
     const p=project();
@@ -615,13 +620,15 @@
   function mount(state, a) {
     S = state; api = a;
     window.DirectWave?.mount(S, api, () => { R.summary = null; refreshPanel(); refreshClock(); });
-    if (R.clips === null || R.mmCatalogProject!==project().id) { R.mmCatalogProject=project().id; R.clips = []; api.call('clips.list').then(list => { R.clips = list; refreshPanel(); }).catch(() => { R.mmCatalogProject=null; }); }
+    if (R.clips === null || R.mmCatalogProject!==project().id) { R.mmCatalogProject=project().id; R.clips = []; const id=project().id; api.call('clips.list').then(list => { if(project().id!==id)return; R.clips = list; refreshPanel(); }).catch(() => { if(project().id===id)R.mmCatalogProject=null; }); }
     if (R.mode === 'secciones') refreshClock(R.timeline ? 250 : 0);
     const v = document.getElementById('rv-video');
     if (v && !v.dataset.bound) v.dataset.bound = '1', v.addEventListener('timeupdate', () => { const w = document.getElementById('rv-where'); if (w) w.textContent = watching(v.currentTime); });
     if (!R.summary || R.summaryFor !== project().updatedAt) {
       R.summaryFor = project().updatedAt;
-      api.call('edit.summary', { id: project().id }).then(sum => { R.summary = sum; refreshPanel(); }).catch(() => {});
+      const id=project().id,version=project().updatedAt;
+      api.call('edit.summary', { id }).then(sum => { if(project().id!==id||project().updatedAt!==version)return;R.summary = sum; refreshPanel(); }).catch(() => {});
+      if(project().memeMontage)api.call('memes.montage.status',{id}).then(plan=>{if(project().id===id&&project().updatedAt===version&&plan){S.project.memeMontage=plan;refreshPanel();}}).catch(()=>{});
     }
   }
 
@@ -678,6 +685,8 @@
 
   function refreshPanel() {
     const panel = document.getElementById('rv-panel');
+    const details=panel?.querySelector('details.rv-mm-legacy');
+    if(details&&details.dataset.key===legacyKey()){if(details.open)R.mmLegacyOpen=details.dataset.key;else if(R.mmLegacyOpen===details.dataset.key)R.mmLegacyOpen=null;}
     if (panel && R.mode === 'secciones') {
       panel.innerHTML = sectionPanel(cur());
       const el = document.getElementById('rv-clock');
@@ -731,7 +740,7 @@
           const result=await api.call('memes.montage.generate',{id:p.id});
           if(project().id!==p.id)return;
           S.project=result.project;R.summary=null;api.toast(result.count+' cortes de memes preparados');
-        }finally{R.busy=false;R.mmRunning=false;refreshPanel();window.DirectWave?.refresh();}
+        }finally{R.busy=false;R.mmRunning=false;refreshPanel();window.DirectWave?.refresh();refreshClock(0);mount(S,api);}
         return;
       }
       if(action==='rv-mm-close'){R.mmChoice=null;return refreshPanel();}
@@ -769,7 +778,7 @@
       else if(action==='rv-mm-move')edit={action:'move',draftId:target.dataset.draft,sectionId:target.dataset.section,start:montageTime()};
       if(edit){
         target.disabled=true;try{S.project=await api.call('memes.montage.edit',{id:p.id,...edit});R.mmChoice=null;R.summary=null;api.toast(edit.action==='remove'?'Meme retirado':edit.action==='move'?'Ubicación ajustada al final de frase':edit.action==='exempt'?'Sección seria: mínimo exento':edit.action==='require'?'Mínimo de un meme restablecido':edit.action==='approve'?'Montaje confirmado':'Meme guardado en el montaje');}
-        finally{target.disabled=false;refreshPanel();window.DirectWave?.refresh();}
+        finally{target.disabled=false;refreshPanel();window.DirectWave?.refresh();refreshClock(0);mount(S,api);}
       }
       return;
     }

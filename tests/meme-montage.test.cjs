@@ -90,3 +90,10 @@ test('confirmar montaje registra aceptaciones una sola vez sin marcar sugerencia
  M.edit(p,lib,{action:'approve',groupId:'a'});M.edit(p,lib,{action:'approve',groupId:'a'});
  assert.equal(p.memeMontage.decisions.length,3);assert.ok(p.memeMontage.drafts.every(d=>d.status==='reviewed'));
 });
+
+test('editar un meme ya aprobado vuelve a exigir revisar Extras',()=>{
+ const s=part('a',phrases,{steps:{limpiar:{at:'x'},imagenes:{at:'x'},extras:{at:'x'}},approved:{at:'x'}});
+ const p={sections:[s],memes:[]};p.memeMontage=M.plan(p,lib,plans(p));
+ M.edit(p,lib,{action:'audio',draftId:p.memeMontage.drafts[0].id,enabled:false});
+ assert.equal(s.steps.extras,null);assert.equal(s.approved,null);assert.ok(s.steps.limpiar&&s.steps.imagenes);
+});

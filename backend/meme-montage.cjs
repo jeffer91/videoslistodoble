@@ -106,7 +106,7 @@ function plan(project,library,pointsBySection,history=[],options={}){
  // Preservar borradores válidos, incluso si el botón se pulsa de nuevo.
  for(const d of project.memeMontage?.drafts||[]){
   const s=sections.get(d.sectionId),c=byId.get(d.clipId);
-  if(!s||s.intro||groupKey(s)!==d.groupId||!validTranscript(s)||d.signature!==signature(s)||!c||!playable(c)||collision(c,used)){stale.push(d.id);continue;}
+  if(!s||groupKey(s)!==d.groupId||!validDraft(s,d,c)||collision(c,used)){stale.push(d.id);continue;}
   drafts.push(d);reserve(c,used);
  }
  const removed=project.memeMontage?.dismissed||[];
@@ -201,8 +201,10 @@ function savePoints(cache,s,aiEnabled,points){
 function edit(project,library,request){
  const action=request.action,plan=project.memeMontage||={version:1,drafts:[],coverage:[],dismissed:[]};
  plan.drafts||=[];plan.dismissed||=[];plan.decisions||=[];
+ const invalidateExtras=sid=>{const s=project.sections.find(x=>x.id===sid);if(s?.steps?.extras){s.steps.extras=null;s.approved=null;}};
  const draft=plan.drafts.find(d=>d.id===request.draftId);
  const log=(type,old,after)=>plan.decisions.push({id:crypto.randomUUID(),type,before:old?{...old}:null,after:after?{...after}:null,at:new Date().toISOString()});
+ if(['remove','replace','move','layout','audio'].includes(action)&&draft)invalidateExtras(draft.sectionId);
  if(action==='exempt'||action==='require'){
   const group=grouped(project).find(([id])=>id===request.groupId);
   if(!group||group[1].some(s=>s.intro))throw Error('Sección no válida');
@@ -230,6 +232,7 @@ function edit(project,library,request){
   const moving=action==='move',replacing=action==='replace';
   if(!['add','replace','move'].includes(action)||((moving||replacing)&&!draft))throw Error('Acción de montaje inválida');
   const {point,section}=locate(project,{...request,move:moving});
+  invalidateExtras(section.id);
   if(request.signature&&request.signature!==point.signature)throw Error('La grabación cambió. Busca alternativas nuevamente.');
   const a=available(project,library,draft?.id),clip=a.library.find(c=>c.id===(moving?draft.clipId:request.clipId));
   if(!clip)throw Error('El meme ya está usado o no está disponible');
