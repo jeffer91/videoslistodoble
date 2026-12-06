@@ -219,6 +219,28 @@ function choices(project,library,history,request){
  const options=rank(point,a.library,history,a.used,{exclude});
  return {point:{sectionId:point.sectionId,start:point.start,quote:point.quote,emotion:point.emotion,signature:point.signature},options};
 }
+// On-demand catalog browser: compatibility order, explicit filters, pagination,
+ // and content-level deduplication. No media decoding or AI requests here.
+function browse(project,library,history,request){
+ const {point,draft}=locate(project,request),a=available(project,library,draft?.id);
+ const current=a.library.find(c=>c.id===draft?.clipId),emotion=point.emotion||current?.emotions?.[0];
+ const filter=EMOTIONS.includes(request.emotion)?request.emotion:'',mode=request.mode==='recommended'?'recommended':'all';
+ const query=String(request.query||'').trim().slice(0,160),size=mode==='recommended'?3:12;
+ const excluded=new Set((Array.isArray(request.exclude)?request.exclude:[]).slice(0,1000));
+ const used=new Set();if(current)reserve(current,used);
+ const prepared=rankingHistory(history);
+ const rows=a.library.filter(c=>c.id!==draft?.clipId&&!collision(c,used)&&!excluded.has(c.id)&&(!filter||c.emotions.includes(filter))).map(c=>{
+  const matches=query?learn.searchScore(query,c):0;
+  const feedback=learn.feedback(prepared.events.get(c.id)||[],c.id,point.context);
+  const fit=emotion?suggest.fit(c,emotion):0;
+  if(query&&!matches)return null;
+  if(mode==='recommended'&&(fit<=0||feedback.blocked||draft?.rejectedClipIds?.includes(c.id)))return null;
+  return {c,score:matches*10+fit+feedback.boost+Math.min(.45,learn.searchScore(point.near,c)*.035)+(c.favorite?.15:0)-(prepared.recentClips.has(c.id)?.35:0)};
+ }).filter(Boolean).sort((a,b)=>b.score-a.score||a.c.name.localeCompare(b.c.name,'es')||a.c.id.localeCompare(b.c.id));
+ const options=[];for(const {c} of rows){if(collision(c,used))continue;reserve(c,used);options.push({clipId:c.id,name:c.name,length:Math.round(Math.min(4,c.duration)*30)/30,emotions:c.emotions,reason:c.use||c.description||'',thumb:!!c.thumb,ext:c.file?.split('.').pop()||'mp4'});}
+ const page=Math.max(0,Math.min(Math.max(0,Math.ceil(options.length/size)-1),Math.floor(Number(request.page)||0)));
+ return {options:options.slice(page*size,(page+1)*size),total:options.length,page,pageSize:size,selectedId:draft?.clipId,point:{sectionId:point.sectionId,start:point.start,signature:point.signature,quote:point.quote,emotion}};
+}
 function search(project,library,request){
  const {draft}=locate(project,request),a=available(project,library,draft?.id),q=String(request.query||'').trim().slice(0,160),page=Math.max(0,Math.min(150,Math.floor(Number(request.page)||0)));
  const rows=a.library.filter(c=>c.id!==draft?.clipId).map(c=>({clipId:c.id,name:c.name,length:Math.round(Math.min(4,c.duration)*30)/30,score:q?learn.searchScore(q,c):0,reason:c.use||c.description||''})).filter(c=>!q||c.score>0).sort((a,b)=>b.score-a.score||a.name.localeCompare(b.name,'es'));
@@ -262,17 +284,24 @@ function edit(project,library,request){
  const draft=plan.drafts.find(d=>d.id===request.draftId);
  const log=(type,old,after)=>plan.decisions.push({id:crypto.randomUUID(),type,before:old?{...old}:null,after:after?{...after}:null,at:new Date().toISOString()});
  if(['remove','layout','audio'].includes(action)&&draft)invalidateExtras(draft.sectionId);
- if(action==='switch-option'){
+ if(action==='switch-option'||action==='choose-option'){
   if(!draft)throw Error('Meme inexistente');
   const {point,section}=locate(project,{draftId:draft.id});
   if(request.signature&&request.signature!==point.signature)throw Error('La grabación cambió. Abre nuevamente el selector.');
   if(request.expectedClipId&&request.expectedClipId!==draft.clipId)throw Error('La selección cambió. Abre nuevamente el selector.');
   if(request.clipId===draft.clipId)return project;
-  if(!(draft.alternatives||[]).some(o=>o.clipId===request.clipId))throw Error('Esta alternativa ya no está en el selector');
+  if(action==='switch-option'&&!(draft.alternatives||[]).some(o=>o.clipId===request.clipId))throw Error('Esta alternativa ya no está en el selector');
   const clip=available(project,library,draft.id).library.find(c=>c.id===request.clipId);
   if(!clip)throw Error('Ese meme ya está usado o no está disponible');
   const next={...draft,clipId:clip.id,length:Math.round(Math.min(4,clip.duration)*30)/30,status:'draft'};
-  next.alternatives=(draft.alternatives||[]).map(o=>o.clipId===clip.id?{...o,length:next.length}:o);
+  if(action==='choose-option'){
+   const byId=new Map(available(project,library,draft.id).library.map(c=>[c.id,c])),seen=new Set(),options=[];
+   for(const id of [clip.id,draft.clipId,...(draft.alternatives||[]).map(o=>o.clipId)]){
+    const c=byId.get(id);if(!c||collision(c,seen)||options.length>=3)continue;
+    reserve(c,seen);options.push({clipId:c.id,name:c.name,length:id===clip.id?next.length:Math.round(Math.min(4,c.duration)*30)/30,reason:c.use||c.description||''});
+   }
+   next.alternatives=options;
+  }else next.alternatives=(draft.alternatives||[]).map(o=>o.clipId===clip.id?{...o,length:next.length}:o);
   invalidateExtras(section.id);plan.drafts=plan.drafts.map(d=>d.id===draft.id?next:d);
   // Approval will record the final selection; browsing never rejects a clip.
  }else if(action==='undo-position'||action==='redo-position'){
@@ -328,4 +357,4 @@ function edit(project,library,request){
  }
  refreshCoverage(project,library);return project;
 }
-module.exports={TARGET,groupKey,validTranscript,signature,playable,moments,enrich,rank,plan,boundary,locate,choices,search,edit,refreshCoverage,coverageOf,validation,validDraft,cachedPoints,savePoints,manualPoint,quickOptions};
+module.exports={TARGET,groupKey,validTranscript,signature,playable,moments,enrich,rank,plan,boundary,locate,choices,search,edit,refreshCoverage,coverageOf,validation,validDraft,cachedPoints,savePoints,manualPoint,quickOptions,browse};

@@ -169,3 +169,18 @@ test('selector no cuenta copias del mismo archivo como alternativas diferentes',
  const options=M.quickOptions(p,[...copies,...library],[],d.id).options;
  assert.equal(options.length,3);assert.ok(options.every(o=>!o.clipId.startsWith('copy')));
 });
+
+test('buscador contextual: filtros, páginas, alternativas distintas y elección reversible',()=>{
+ const s=part('a',phrases),p={id:'p',sections:[s],memes:[]},library=lib.map((c,i)=>({...c,name:'Personaje '+i,contentHash:c.id,emotions:i===11?['celebracion']:c.emotions}));
+ M.edit(p,library,{action:'add',sectionId:s.id,start:M.moments(s)[0].start,clipId:library[0].id});
+ const d=p.memeMontage.drafts[0],original=d.clipId,start=d.start;
+ const quick=M.quickOptions(p,library,[],d.id);d.alternatives=quick.options;
+ const first=M.browse(p,library,[],{draftId:d.id,mode:'recommended'});assert.equal(first.options.length,3);
+ const more=M.browse(p,library,[],{draftId:d.id,mode:'recommended',exclude:[...quick.options,...first.options].map(o=>o.clipId)});assert.ok(more.options.every(o=>!first.options.some(x=>x.clipId===o.clipId)&&!quick.options.some(x=>x.clipId===o.clipId)));
+ const filtered=M.browse(p,library,[],{draftId:d.id,mode:'all',emotion:'celebracion'});assert.equal(filtered.total,1);assert.equal(filtered.options[0].clipId,library[11].id);
+ const found=M.browse(p,library,[],{draftId:d.id,mode:'all',query:'Personaje 11'});assert.equal(found.options[0].clipId,library[11].id);
+ const before=p.memeMontage.decisions.length;
+ M.edit(p,library,{action:'choose-option',draftId:d.id,clipId:library[11].id,expectedClipId:original,signature:filtered.point.signature});
+ const next=p.memeMontage.drafts[0];assert.equal(next.start,start);assert.equal(next.clipId,library[11].id);assert.ok(next.alternatives.some(o=>o.clipId===original));assert.equal(p.memeMontage.decisions.length,before);
+ M.edit(p,library,{action:'switch-option',draftId:d.id,clipId:original});assert.equal(p.memeMontage.drafts[0].clipId,original);
+});

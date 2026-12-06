@@ -1412,6 +1412,10 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
       if(JSON.stringify(draft.alternatives||[])!==JSON.stringify(result.options)){draft.alternatives=result.options;directStore.write(root,p);}
       return result;
     },
+    'memes.montage.browse':data=>{
+      const M=require('./meme-montage.cjs'),C=require('./channel-library.cjs'),p=directStore.read(root,data.id);
+      return M.browse(p,clips.list(root),C.history(root),data);
+    },
     'memes.montage.search':data=>require('./meme-montage.cjs').search(directStore.read(root,data.id),clips.list(root),data),
     'memes.montage.edit':data=>{
       if(montageJob||exportJob||packJob)throw Error('Hay otro proceso en curso');
