@@ -1407,14 +1407,14 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
     'memes.montage.quick':data=>{
       if(montageJob||exportJob||packJob)throw Error('Hay otro proceso en curso');
       const M=require('./meme-montage.cjs'),C=require('./channel-library.cjs'),p=directStore.read(root,data.id);
-      const result=M.quickOptions(p,clips.list(root),C.history(root),data.draftId);
+      C.syncMontage(root,p);const result=M.quickOptions(p,clips.list(root),C.history(root),data.draftId);
       const draft=p.memeMontage.drafts.find(d=>d.id===data.draftId);
       if(JSON.stringify(draft.alternatives||[])!==JSON.stringify(result.options)){draft.alternatives=result.options;directStore.write(root,p);}
       return result;
     },
     'memes.montage.browse':data=>{
       const M=require('./meme-montage.cjs'),C=require('./channel-library.cjs'),p=directStore.read(root,data.id);
-      return M.browse(p,clips.list(root),C.history(root),data);
+      C.syncMontage(root,p);return M.browse(p,clips.list(root),C.history(root),data);
     },
     'memes.montage.search':data=>require('./meme-montage.cjs').search(directStore.read(root,data.id),clips.list(root),data),
     'memes.montage.edit':data=>{

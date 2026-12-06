@@ -441,7 +441,7 @@
     const d=montageDrafts().find(x=>x.id===id);if(!d)return;
     closeBrowser();closeQuick();window.DirectWave?.pause();
     const dialog=document.createElement('dialog');dialog.className='rv-mm-browser';dialog.setAttribute('aria-label','Seleccionar videomeme');
-    const b={dialog,anchor,pid:project().id,id,sid:d.sectionId,mode:'recommended',emotion:'',query:'',page:0,exclude:more?initial.slice():[],initial:initial.slice(),request:0,options:[],selectedId:d.clipId};
+    const b={dialog,anchor,pid:project().id,id,sid:d.sectionId,mode:'recommended',emotion:'',query:'',page:0,exclude:more?initial.slice():[],initial:initial.slice(),request:0,options:[],selectedId:d.clipId,cache:new Map()};
     memeBrowser=b;
     dialog.innerHTML='<header><div><h2>Seleccionar videomeme</h2><small>'+esc(d.quote||'')+' · '+Number(d.start).toFixed(2)+' s</small></div><button class="rv-mm-browser-close" aria-label="Cerrar buscador">×</button></header><div class="rv-mm-browser-search"><input type="search" placeholder="Buscar meme, personaje o emoción…" aria-label="Buscar memes"><button class="rv-mm-browser-find">Buscar</button></div><div class="rv-mm-browser-filters" aria-label="Filtrar por emoción">'+[['recommended','Recomendados'],['all','Todos'],['celebracion','Celebración'],['sorpresa','Sorpresa'],['risa','Risa'],['ironia','Ironía'],['fracaso','Fracaso'],['tension','Tensión'],['enfado','Enfado'],['duda','Duda']].map(([v,label])=>'<button data-filter="'+v+'">'+label+'</button>').join('')+'</div><div class="rv-mm-browser-content"><div class="rv-mm-browser-grid" aria-live="polite"></div><aside class="rv-mm-browser-preview"><div class="rv-mm-browser-empty">Selecciona ▶ para previsualizar un meme.</div></aside></div><footer><small class="rv-mm-browser-status" role="status"></small><div><button class="rv-mm-browser-prev">Anterior</button><button class="rv-mm-browser-next">Siguiente</button><button class="rv-mm-browser-more">Otras tres recomendaciones</button></div></footer>';
     document.body.append(dialog);dialog.showModal();
@@ -470,13 +470,14 @@
       dialog.querySelectorAll('[data-filter]').forEach(el=>{const on=el.dataset.filter===(b.emotion||b.mode);el.classList.toggle('active',on);el.setAttribute('aria-pressed',String(on));});
       const prev=dialog.querySelector('.rv-mm-browser-prev'),next=dialog.querySelector('.rv-mm-browser-next'),moreBtn=dialog.querySelector('.rv-mm-browser-more');prev.disabled=next.disabled=moreBtn.disabled=true;
       try{
-       const result=await api.call('memes.montage.browse',{id:b.pid,draftId:id,mode:b.mode,emotion:b.emotion,query:b.query,page:b.page,exclude:b.exclude});
+       const args={id:b.pid,draftId:id,mode:b.mode,emotion:b.emotion,query:b.query,page:b.page,exclude:b.exclude};const key=JSON.stringify(args);let result=b.cache.get(key);
+       if(!result){result=await api.call('memes.montage.browse',args);if(memeBrowser===b){b.cache.set(key,result);if(b.cache.size>20)b.cache.delete(b.cache.keys().next().value);}}
        if(memeBrowser!==b||seq!==b.request||project()?.id!==b.pid)return;
        b.options=result.options;b.point=result.point;b.page=result.page;b.selectedId=result.selectedId;b.total=result.total;b.pageSize=result.pageSize;
        grid.innerHTML=b.options.length?b.options.map(o=>'<article class="rv-mm-browser-card"><button class="rv-mm-browser-play" data-clip="'+esc(o.clipId)+'" aria-label="Previsualizar '+esc(o.name)+'">'+(o.thumb?'<img loading="lazy" decoding="async" src="records://direct/clip/'+esc(o.clipId)+'.jpg" alt="">':'')+'<span>▶</span></button><strong>'+esc(o.name)+'</strong><small>'+Number(o.length).toFixed(1)+' s · '+esc((o.emotions||[]).join(', '))+'</small><button class="rv-mm-browser-pick" data-clip="'+esc(o.clipId)+'">Seleccionar</button></article>').join(''):'<p>No hay resultados compatibles. Prueba Todos u otro filtro.</p>';
        grid.querySelectorAll('.rv-mm-browser-play,.rv-mm-browser-pick').forEach(el=>el.addEventListener('click',()=>{const o=b.options.find(x=>x.clipId===el.dataset.clip);if(o)(el.classList.contains('rv-mm-browser-play')?showPreview:choose)(o);}));
        status.textContent=result.total+' resultados · página '+(result.page+1)+' de '+Math.max(1,Math.ceil(result.total/result.pageSize));
-       prev.disabled=result.page===0;next.disabled=(result.page+1)*result.pageSize>=result.total;moreBtn.disabled=false;
+       prev.disabled=result.page===0;next.disabled=(result.page+1)*result.pageSize>=result.total;moreBtn.disabled=b.mode==='recommended'&&result.total<=result.options.length&&!result.options.length;
       }catch(e){if(memeBrowser===b&&seq===b.request){grid.textContent='No se pudo cargar la biblioteca.';status.textContent=e.message;moreBtn.disabled=false;}}
     };
     const search=()=>{clearTimeout(b.timer);b.query=input.value.trim();b.mode='all';b.page=0;b.exclude=[];load();};

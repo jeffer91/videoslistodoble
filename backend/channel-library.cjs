@@ -3,8 +3,9 @@ const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypt
 const store=require('./store.cjs');
 function hash(file){const fd=fs.openSync(file,'r'),h=crypto.createHash('sha256'),buf=Buffer.alloc(1024*1024);try{let n;while((n=fs.readSync(fd,buf,0,buf.length,null))>0)h.update(buf.subarray(0,n));return h.digest('hex');}finally{fs.closeSync(fd)}}
 const ledgerFile=root=>path.join(root,'Recursos','Directos','Clips','usage.json');
-function history(root){try{return JSON.parse(fs.readFileSync(ledgerFile(root),'utf8'))}catch{return []}}
-function events(root,entries){const rows=history(root),known=new Set(rows.map(x=>x.key));let added=0;for(const e of entries){const key=e.key||crypto.randomUUID();if(known.has(key))continue;known.add(key);rows.push({...e,key,at:e.decisionAt||new Date().toISOString()});added++;}if(added){fs.mkdirSync(path.dirname(ledgerFile(root)),{recursive:true});store.atomic(ledgerFile(root),rows);}return added;}
+const historyCache=new Map();
+function history(root){const file=ledgerFile(root);try{const st=fs.statSync(file),key=[st.mtimeMs,st.ctimeMs,st.size,st.ino].join('|');let hit=historyCache.get(file);if(!hit||hit.key!==key){const rows=JSON.parse(fs.readFileSync(file,'utf8'));hit={key,rows:Array.isArray(rows)?rows:[]};historyCache.set(file,hit);if(historyCache.size>8)historyCache.delete(historyCache.keys().next().value);}return structuredClone(hit.rows);}catch{historyCache.delete(file);return [];}}
+function events(root,entries){const rows=history(root),known=new Set(rows.map(x=>x.key));let added=0;for(const e of entries){const key=e.key||crypto.randomUUID();if(known.has(key))continue;known.add(key);rows.push({...e,key,at:e.decisionAt||new Date().toISOString()});added++;}if(added){fs.mkdirSync(path.dirname(ledgerFile(root)),{recursive:true});store.atomic(ledgerFile(root),rows);historyCache.delete(ledgerFile(root));}return added;}
 function event(root,e){return events(root,[e]);}
 function syncMontage(root,project){return events(root,require('./meme-learning.cjs').decisionEvents(project));}
 function identity(m){return m?.libraryId||m?.contentHash||String(m?.origin||'').match(/(?:[/\\])([a-f0-9]{16})\.[a-z0-9]+\|/i)?.[1]||m?.id;}

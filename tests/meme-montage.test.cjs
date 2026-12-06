@@ -184,3 +184,27 @@ test('buscador contextual: filtros, páginas, alternativas distintas y elección
  const next=p.memeMontage.drafts[0];assert.equal(next.start,start);assert.equal(next.clipId,library[11].id);assert.ok(next.alternatives.some(o=>o.clipId===original));assert.equal(p.memeMontage.decisions.length,before);
  M.edit(p,library,{action:'switch-option',draftId:d.id,clipId:original});assert.equal(p.memeMontage.drafts[0].clipId,original);
 });
+
+test('probar y mover una alternativa no la confirma; aprobar registra únicamente la elección final',()=>{
+ const s=part('a',phrases),p={id:'p',sections:[s],memes:[]};p.memeMontage=M.plan(p,lib,plans(p));
+ const draft=p.memeMontage.drafts[0],id=draft.id,original=draft.clipId;
+ draft.alternatives=M.quickOptions(p,lib,[],id).options;const alt=draft.alternatives.find(o=>o.clipId!==original).clipId;
+ M.edit(p,lib,{action:'switch-option',draftId:id,clipId:alt});
+ M.edit(p,lib,{action:'move',draftId:id,sectionId:s.id,start:draft.start+.3,manual:true,direction:1});
+ assert.equal(p.memeMontage.drafts.find(d=>d.id===id).status,'draft');
+ M.edit(p,lib,{action:'undo-position',draftId:id});assert.equal(p.memeMontage.drafts.find(d=>d.id===id).status,'draft');
+ M.edit(p,lib,{action:'switch-option',draftId:id,clipId:original});
+ const L=require('../backend/meme-learning.cjs');
+ assert.ok(!L.decisionEvents(p).some(e=>['accepted','rejected'].includes(e.type)));
+ M.edit(p,lib,{action:'approve',groupId:s.id});M.edit(p,lib,{action:'approve',groupId:s.id});
+ const events=L.decisionEvents(p);assert.equal(events.filter(e=>e.type==='accepted'&&e.clipId===original).length,1);assert.ok(!events.some(e=>e.clipId===alt&&['accepted','rejected'].includes(e.type)));
+});
+test('otras recomendaciones excluyen las copias de opciones anteriores y conflictos se detectan',()=>{
+ const s=part('a',phrases),p={id:'p',sections:[s],memes:[]},library=lib.map(c=>({...c,contentHash:c.id}));p.memeMontage=M.plan(p,library,plans(p));
+ const d=p.memeMontage.drafts[0],first=M.browse(p,library,[],{draftId:d.id,mode:'recommended'}).options[0],source=library.find(c=>c.id===first.clipId),alias={...source,id:'alias',name:'Alias'};
+ const more=M.browse(p,[...library,alias],[],{draftId:d.id,mode:'recommended',exclude:[first.clipId]});
+ assert.ok(!more.options.some(o=>o.clipId===first.clipId||o.clipId===alias.id));
+ const duplicate={...p.memeMontage.drafts[1],clipId:d.clipId};
+ p.memeMontage.drafts[1]=duplicate;M.refreshCoverage(p,library);
+ assert.ok(p.memeMontage.conflictingDraftIds.includes(duplicate.id));assert.ok(!p.memeMontage.validDraftIds.includes(duplicate.id));
+});

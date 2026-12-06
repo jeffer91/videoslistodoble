@@ -161,7 +161,10 @@ function quickOptions(project,library,history,draftId){
  const old=draft.alternatives||[],ids=old.map(o=>o.clipId);
  if(!ids.includes(current.id))append(current.id);
  for(const o of old)append(o.clipId,o);
- if(!options.some(o=>o.clipId===current.id)){options.pop();append(current.id);}
+ if(!options.some(o=>o.clipId===current.id)){
+  // Malformed or old lists can contain an alias of the active file. Rebuild with the active clip first.
+  options.length=0;seen.clear();append(current.id);for(const o of old)append(o.clipId,o);
+ }
  const emotion=point.emotion||current.emotions?.[0];
  const excluded=new Set([...(draft.rejectedClipIds||[]),...options.map(o=>o.clipId)]);
  while(options.length<3){
@@ -228,6 +231,8 @@ function browse(project,library,history,request){
  const query=String(request.query||'').trim().slice(0,160),size=mode==='recommended'?3:12;
  const excluded=new Set((Array.isArray(request.exclude)?request.exclude:[]).slice(0,1000));
  const used=new Set();if(current)reserve(current,used);
+ // Excluding a result excludes its known aliases too, including across recommendation pages.
+ for(const c of library)if(excluded.has(c.id))reserve(c,used);
  const prepared=rankingHistory(history);
  const rows=a.library.filter(c=>c.id!==draft?.clipId&&!collision(c,used)&&!excluded.has(c.id)&&(!filter||c.emotions.includes(filter))).map(c=>{
   const matches=query?learn.searchScore(query,c):0;
@@ -259,7 +264,17 @@ function coverageOf(project,library,{legacyUsable=()=>true}={}){
   return {groupId,title:parts[0].title,target:intro||exempt?0:TARGET,minimum:intro||exempt?0:1,count,valid:intro||exempt||count>=1,recorded,exempt,status:intro?'intro':exempt?'exempt':count>=TARGET?'ready':!recorded?'unrecorded':parts.some(s=>s.take&&!validTranscript(s))?'missing-transcript':count?'partial':'no-fit'};
  });
 }
-function refreshCoverage(project,library){const plan=project.memeMontage,sections=new Map(project.sections.map(s=>[s.id,s])),byId=new Map(library.map(c=>[c.id,c]));plan.validDraftIds=(plan.drafts||[]).filter(d=>validDraft(sections.get(d.sectionId),d,byId.get(d.clipId))).map(d=>d.id);plan.coverage=coverageOf(project,library);return plan.coverage;}
+function refreshCoverage(project,library){
+ const plan=project.memeMontage,sections=new Map(project.sections.map(s=>[s.id,s])),byId=new Map(library.map(c=>[c.id,c])),used=new Set(),own=new Map((project.memes||[]).map(m=>[m.id,m])),frames=new Set();
+ for(const s of project.sections)for(const r of active(s)){const m=own.get(r.memeId);if(m){reserve(m,used);const c=byId.get(r.clipId||C.identity(m));if(c)reserve(c,used);if(r.clipId)used.add(r.clipId);}}
+ plan.validDraftIds=[];plan.conflictingDraftIds=[];
+ for(const d of plan.drafts||[]){const c=byId.get(d.clipId),s=sections.get(d.sectionId),key=d.sectionId+'|'+Math.round(d.start*30);
+  if(!validDraft(s,d,c))continue;
+  if(collision(c,used)||frames.has(key)){plan.conflictingDraftIds.push(d.id);continue;}
+  reserve(c,used);frames.add(key);plan.validDraftIds.push(d.id);
+ }
+ plan.coverage=coverageOf(project,library);return plan.coverage;
+}
 function validation(project,library,options){
  if(!project.memeMontage)return {ok:true,coverage:[],missing:[]}; // proyectos anteriores conservan su flujo
  const coverage=coverageOf(project,library,options),missing=coverage.filter(x=>x.recorded&&!x.valid);
@@ -293,7 +308,7 @@ function edit(project,library,request){
   if(action==='switch-option'&&!(draft.alternatives||[]).some(o=>o.clipId===request.clipId))throw Error('Esta alternativa ya no está en el selector');
   const clip=available(project,library,draft.id).library.find(c=>c.id===request.clipId);
   if(!clip)throw Error('Ese meme ya está usado o no está disponible');
-  const next={...draft,clipId:clip.id,length:Math.round(Math.min(4,clip.duration)*30)/30,status:'draft'};
+  const next={...draft,clipId:clip.id,length:Math.round(Math.min(4,clip.duration)*30)/30,status:'draft',pendingChoice:true};
   if(action==='choose-option'){
    const byId=new Map(available(project,library,draft.id).library.map(c=>[c.id,c])),seen=new Set(),options=[];
    for(const id of [clip.id,draft.clipId,...(draft.alternatives||[]).map(o=>o.clipId)]){
@@ -311,7 +326,7 @@ function edit(project,library,request){
   const prev=h[from].at(-1),s=project.sections.find(x=>x.id===draft.sectionId);
   if(prev.sectionId!==s?.id||prev.signature!==signature(s))throw Error('La toma cambió; no se puede restaurar esa posición');
   const {point}=locate(project,{draftId:draft.id,sectionId:s.id,start:prev.start,move:true,manual:true,exact:true});
-  const next={...draft,...prev,start:point.start,status:'reviewed'};
+  const next={...draft,...prev,start:point.start,status:draft.pendingChoice?'draft':'reviewed'};
   h[from].pop();h[to].push(positionOf(draft));invalidateExtras(s.id);
   plan.drafts=plan.drafts.map(d=>d.id===draft.id?next:d);
   log(action,draft,next);
@@ -326,9 +341,9 @@ function edit(project,library,request){
   if(!group||group[1].some(s=>s.intro))throw Error('Sección no válida');
   const row=coverageOf(project,library).find(x=>x.groupId===request.groupId);
   if(!row.valid)throw Error('Agrega al menos un meme o marca la sección como seria');
-  for(const d of plan.drafts.filter(d=>d.groupId===request.groupId&&d.status!=='reviewed')){
+  for(const d of plan.drafts.filter(d=>d.groupId===request.groupId&&(d.status!=='reviewed'||d.pendingChoice))){
    if(!validDraft(project.sections.find(s=>s.id===d.sectionId),d,library.find(c=>c.id===d.clipId)))throw Error('Hay un meme desactualizado; vuelve a revisar el montaje');
-   const before={...d};d.status='reviewed';log('approve',before,d);
+   const before={...d};d.status='reviewed';delete d.pendingChoice;log('approve',before,d);
   }
  }else if(action==='layout'||action==='audio'){
   if(!draft)throw Error('Meme inexistente');
@@ -345,7 +360,8 @@ function edit(project,library,request){
   if(request.signature&&request.signature!==point.signature)throw Error('La grabación cambió. Busca alternativas nuevamente.');
   const a=available(project,library,draft?.id),clip=a.library.find(c=>c.id===(moving?draft.clipId:request.clipId));
   if(!clip)throw Error('El meme ya está usado o no está disponible');
-  const next={...draft,id:draft?.id||crypto.randomUUID(),groupId:groupKey(section),sectionId:section.id,takeId:section.take.id,signature:point.signature,start:point.start,length:moving?draft.length:Math.round(Math.min(4,clip.duration)*30)/30,clipId:clip.id,quote:point.quote,context:point.context,reason:point.reason,method:point.method,layout:draft?.layout||'full',memeAudio:draft?.memeAudio!==false,mode:'insert',status:'reviewed',alternatives:moving?(draft.alternatives||[]):replacing?[{clipId:clip.id,name:clip.name,length:Math.round(Math.min(4,clip.duration)*30)/30},...(draft.alternatives||[]).filter(o=>o.clipId!==clip.id).slice(0,2)]:[],rejectedClipIds:moving?[]:[...new Set([...(draft?.rejectedClipIds||[]),...(replacing?[draft.clipId]:[])])]};
+  const next={...draft,id:draft?.id||crypto.randomUUID(),groupId:groupKey(section),sectionId:section.id,takeId:section.take.id,signature:point.signature,start:point.start,length:moving?draft.length:Math.round(Math.min(4,clip.duration)*30)/30,clipId:clip.id,quote:point.quote,context:point.context,reason:point.reason,method:point.method,layout:draft?.layout||'full',memeAudio:draft?.memeAudio!==false,mode:'insert',status:moving&&draft.pendingChoice?'draft':'reviewed',alternatives:moving?(draft.alternatives||[]):replacing?[{clipId:clip.id,name:clip.name,length:Math.round(Math.min(4,clip.duration)*30)/30},...(draft.alternatives||[]).filter(o=>o.clipId!==clip.id).slice(0,2)]:[],rejectedClipIds:moving?(draft.rejectedClipIds||[]):[...new Set([...(draft?.rejectedClipIds||[]),...(replacing?[draft.clipId]:[])])]};
+  if(!moving)delete next.pendingChoice;
   if(moving){
    if(next.sectionId===draft.sectionId&&next.start===draft.start&&next.signature===draft.signature)return project;
    if(next.sectionId===draft.sectionId){const h=plan.positionHistory[draft.id]||={undo:[],redo:[]};h.undo.push(positionOf(draft));h.undo=h.undo.slice(-30);h.redo=[];}

@@ -97,6 +97,12 @@ async function run(){
   await block.locator('.rv-meme-arrow').click();await page.locator('.rv-mm-quick-option[data-clip="'+initial.clipId+'"]').click();
   await page.waitForFunction(id=>DirectLong.state.project.memeMontage.drafts[0].clipId===id,initial.clipId);
   console.log('Buscador emergente: filtros, búsqueda, un solo reproductor y selección verificados');
+  await block.locator('.rv-meme-arrow').click();await page.locator('.rv-mm-quick-more').click();
+  await browser.waitFor();await browser.locator('.rv-mm-browser-status').filter({hasText:'resultados'}).waitFor();
+  assert.equal(await browser.locator('.rv-mm-browser-card').count(),0,'No repetir copias ni recomendaciones previas');
+  await browser.locator('.rv-mm-browser-close').click();await browser.waitFor({state:'detached'});
+  await page.evaluate(async()=>{const D=DirectLong,p=D.state.project,d=p.memeMontage.drafts[0];D.state.project=await D.call('get',{id:p.id});if(D.state.project.memeMontage.drafts[0].clipId!==d.clipId)throw Error('Selección no persistida');});
+
   const box=await block.boundingBox(),width=await page.locator('#rv-wave-content').evaluate(el=>el.getBoundingClientRect().width);
   await page.mouse.move(box.x+box.width/2,box.y+box.height/2);await page.mouse.down();await page.mouse.move(box.x+box.width/2+width*.07,box.y+box.height/2,{steps:8});await page.mouse.up();
   await page.waitForFunction(t=>DirectLong.state.project.memeMontage.drafts[0].start>t,old);

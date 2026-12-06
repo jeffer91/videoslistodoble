@@ -24,3 +24,9 @@ test('distingue quitar, sustituir, incorporar y mover sin rechazar el meme que s
  assert.ok(L.placement(events,c.context)>0);
  assert.ok(events.some(e=>e.action==='remove'&&e.type==='placement-negative'));
 });
+
+test('mover una selección aún pendiente enseña ubicación pero no preferencia de clip',()=>{
+ const cut={clipId:'x',sectionId:'s',start:2,context:L.context({quote:'El gol absurdo del equipo',emotion:'ironia'}),pendingChoice:true};
+ const p={id:'p',memeMontage:{decisions:[{id:'m',type:'move',before:cut,after:{...cut,start:3}}]}};
+ const events=L.decisionEvents(p);assert.equal(events.length,2);assert.ok(!events.some(e=>e.type==='accepted'||e.type==='rejected'));
+});
