@@ -24,6 +24,7 @@ const directStore = require('./direct-store.cjs');
 const graphics = require('./direct-graphics.cjs');
 const captions = require('./direct-captions.cjs');
 const render = require('./direct-render.cjs');
+const memeTimeline=require('./direct-meme-timeline.cjs');
 const auto = require('./direct-auto.cjs');
 
 const FPS = Layout.FPS;
@@ -196,9 +197,9 @@ function plan(project, format) {
       seen.add(c.key);
       const same = list.filter(x => x.key === c.key);
       out.push({ key: c.key, sectionId: piece.section.id, section: piece.section.part ? piece.section.part.label + ' ' + (piece.section.part.title || piece.section.title) : piece.section.title,
-        start: cursor + c.outStart, duration: same.reduce((n, x) => n + x.frames, 0) / FPS, comp: c.comp, name: CATALOG[format][c.comp].name, imageId: c.imageId, manual: c.manual, kind: c.intent.hasPhoto ? (c.intent.solo ? 'foto' : 'mixta') : 'yo' });
+        start: cursor + memeTimeline.shift(piece.insertions||[],c.outStart), duration: same.reduce((n, x) => n + x.frames, 0) / FPS, comp: c.comp, name: CATALOG[format][c.comp].name, imageId: c.imageId, manual: c.manual, kind: c.intent.hasPhoto ? (c.intent.solo ? 'foto' : 'mixta') : 'yo' });
     }
-    cursor += list.reduce((n, x) => n + x.frames, 0) / FPS;
+    cursor += list.reduce((n, x) => n + x.frames, 0) / FPS + memeTimeline.addedFrames(piece.insertions||[])/FPS;
   }
   return out;
 }
@@ -369,7 +370,8 @@ function sourceExport(root, project) {
   // La edición debe ser la misma que la del MP4 (mismas piezas y mismos fotogramas).
   const now = render.plan(project).pieces;
   const frames = p => p.kind === 'section' ? Layout.pieces(Layout.fill(p.section.layouts, p.section.take.duration), Layout.kept(p.section.cuts, p.section.take.duration)).reduce((n, x) => n + x.frames, 0) : Math.max(1, Math.round(p.duration * FPS));
-  const same = entry.pieces?.length === now.length && now.every((p, i) => entry.pieces[i].kind === p.kind && Math.abs(Math.round(entry.pieces[i].duration * FPS) - frames(p)) <= 1);
+  const hasMontage=now.some(p=>p.insertions?.length)||entry.pieces?.some(p=>p.kind==='meme');
+  const same = hasMontage ? entry.fingerprint===require('./direct-rhythm.cjs').fingerprint(project) : entry.pieces?.length === now.length && now.every((p, i) => entry.pieces[i].kind === p.kind && Math.abs(Math.round(entry.pieces[i].duration * FPS) - frames(p)) <= 1);
   if (!same) return { error: 'La edición cambió desde el último MP4 de YouTube. Exporta otra vez el MP4 final y luego los otros formatos.', entry };
   return { entry, file };
 }
@@ -403,7 +405,7 @@ async function exportFormatsOnce(root, id, { formats = ['tiktok', 'facebook'], q
       const overrides = project.formats?.[format]?.overrides || {};
       const history = [];
       const outputStarts = {};
-      for (const p of entry.pieces) if (p.kind === 'section') outputStarts[p.sectionId] = p.start;
+      for (const p of entry.pieces) if (p.kind === 'section' && outputStarts[p.sectionId]===undefined) outputStarts[p.sectionId] = p.start;
       const plannedCtas = auto.plannedCtas(project, outputStarts);
       let completedFrames = 0, cpuAt=Date.now(),cpuBase=engineLib.cpuSample(),cpuLoad=null;
       const progress = (label, key, frame = 0, maximum = 0, cached=false) => {
@@ -425,7 +427,8 @@ async function exportFormatsOnce(root, id, { formats = ['tiktok', 'facebook'], q
         }
         const section = project.sections.find(s => s.id === piece.sectionId);
         const ranges = Layout.kept(section.cuts, section.take.duration);
-        const chunks = slots(project, section, format, history, overrides);
+        const allChunks = slots(project, section, format, history, overrides);
+        const chunks=piece.baseStart===undefined?allChunks:memeTimeline.sliceChunks(allChunks,piece.baseStart,piece.duration);
         const ctas = (plannedCtas[section.id] || []).map(c => { const s = Layout.mapTime(ranges, c.start); return { ...c, outStart: s, outEnd: s + (c.end - c.start) }; });
         const fun = (section.reactions || []).filter(r => r.enabled !== false && ranges.some(x => r.start >= x.start && r.start < x.end))
           .map((r, i) => { const s = Layout.mapTime(ranges, r.start); return { ...r, seed: i + section.number, outStart: s, outEnd: s + r.length }; });

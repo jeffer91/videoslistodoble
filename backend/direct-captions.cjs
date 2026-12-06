@@ -45,7 +45,8 @@ function srt(blocks) {
   let n = 1;
   for (const block of blocks) {
     for (const cue of cues(block.words)) {
-      lines.push(String(n++), srtTime(cue.start + block.offset) + ' --> ' + srtTime(cue.end + block.offset), wrap(cue.text), '');
+      const end=Math.min(cue.end,block.duration??Infinity);
+      if(end>cue.start)lines.push(String(n++), srtTime(cue.start + block.offset) + ' --> ' + srtTime(end + block.offset), wrap(cue.text), '');
     }
   }
   return lines.join('\r\n');

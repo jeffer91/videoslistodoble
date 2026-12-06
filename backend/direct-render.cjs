@@ -22,6 +22,7 @@ const intel = require('./direct-intel.cjs');
 const directStore = require('./direct-store.cjs');
 const auto = require('./direct-auto.cjs');
 const engineLib = require('./render-engine.cjs');
+const memeTimeline = require('./direct-meme-timeline.cjs');
 
 const FPS = Layout.FPS;
 const QUALITY = {
@@ -48,7 +49,8 @@ function sectionLabel(section) {
 /** Las subsecciones de una misma sección comparten capítulo, música y transición. */
 const groupKey = section => section?.part?.group || section?.id;
 
-function plan(project) {
+function plan(project, library = null, only = null) {
+  const insertions = memeTimeline.collect(project, library, only);
   const styles = intel.resolvedStyles(project);
   const pieces = [];
   const missing = [];
@@ -62,7 +64,8 @@ function plan(project) {
       const narration = narrator.current(null, project, section);
       pieces.push({ kind: 'transition', section, style: styles[index], duration: narrator.transitionLength(base, narration), narration });
     }
-    pieces.push({ kind: 'section', section, duration: Layout.keptDuration(section.cuts, section.take.duration) });
+    const memes=insertions.get(section.id)||[];
+    pieces.push({ kind: 'section', section, insertions:memes, duration: Layout.keptDuration(section.cuts, section.take.duration)+memeTimeline.addedFrames(memes)/FPS });
   });
   const cta = project.settings.cta || {};
   const clips = project.settings.clips || {};
@@ -164,6 +167,22 @@ async function renderClip(ctx, piece, output) {
   const frames = Math.max(1, Math.round(piece.duration * FPS));
   const graph = '[0:v]scale=1920:1080:force_original_aspect_ratio=decrease,pad=1920:1080:(ow-iw)/2:(oh-ih)/2:color=black,fps=' + FPS + ',tpad=stop_mode=clone:stop_duration=1[v]' + finish('v', quality);
   await engineLib.encode(ctx, ['-i', path.join(root, piece.clip.file), '-filter_complex', graph, '-map', '[out]', ...videoArgs(quality, frames)], output, frames, quality === 'draft' ? [960,540] : [1920,1080], ctx.pieceProgress, ctx.pieceRetry);
+  return frames;
+}
+
+/** An independent clip: split mode freezes the presenter, never advances the narration. */
+async function renderMeme(ctx, section, insert, output) {
+  const {root,project,quality}=ctx,frames=insert.frames,d=frames/FPS;
+  const split=insert.draft.layout==='split',w=split?960:1920;
+  const fit='scale='+w+':1080:force_original_aspect_ratio=decrease,pad='+w+':1080:(ow-iw)/2:(oh-ih)/2:black,setsar=1';
+  let graph='[0:v]fps='+FPS+','+fit+',tpad=stop_mode=clone:stop_duration='+d.toFixed(4)+'[m]';
+  const inputs=['-i',path.join(root,insert.clip.file)];
+  if(split){
+    inputs.push('-ss',Math.max(0,(insert.sourceFrame-1)/FPS).toFixed(6),'-i',directStore.resolveFile(root,project.id,section.take.master));
+    graph+=';[1:v]trim=end_frame=1,setpts=PTS-STARTPTS,scale=960:1080:force_original_aspect_ratio=increase,crop=960:1080,setsar=1,tpad=stop_mode=clone:stop_duration='+d.toFixed(4)+'[p];[p][m]hstack=inputs=2[v]';
+  }
+  graph+=finish(split?'v':'m',quality);
+  await engineLib.encode(ctx,[...inputs,'-filter_complex',graph,'-map','[out]',...videoArgs(quality,frames)],output,frames,quality==='draft'?[960,540]:[1920,1080],ctx.pieceProgress,ctx.pieceRetry);
   return frames;
 }
 
@@ -411,12 +430,12 @@ async function renderAudio(ctx, timeline, total, output) {
     } else if (item.kind === 'transition') {
       voices.push('[sil' + voices.length + ']');
       graph.push('anullsrc=r=48000:cl=stereo,atrim=0:' + item.duration.toFixed(4) + ',asetpts=N/SR/TB[sil' + (voices.length - 1) + ']');
-    } else if (item.kind === 'clip' && item.clip.hasAudio) {
+    } else if ((item.kind === 'clip' || item.kind === 'meme') && item.clip.hasAudio && item.memeAudio !== false) {
       // Sonido propio de la intro o el ending (sin la ganancia de la voz).
       const index = add(['-i', path.join(root, item.clip.file)]);
       graph.push('[' + index + ':a]aresample=48000,aformat=channel_layouts=stereo,apad=whole_dur=' + item.duration.toFixed(4) + ',atrim=0:' + item.duration.toFixed(4) + ',asetpts=N/SR/TB[clip' + voices.length + ']');
       voices.push('[clip' + voices.length + ']');
-    } else if (item.kind === 'endscreen' || item.kind === 'clip') {
+    } else if (item.kind === 'endscreen' || item.kind === 'clip' || item.kind === 'meme') {
       voices.push('[sil' + voices.length + ']');
       graph.push('anullsrc=r=48000:cl=stereo,atrim=0:' + item.duration.toFixed(4) + ',asetpts=N/SR/TB[sil' + (voices.length - 1) + ']');
     } else {
@@ -523,7 +542,8 @@ async function renderAudio(ctx, timeline, total, output) {
   }
   const mixInputs = ['[voice]'];
   if (music.length) {
-    graph.push(music.join('') + (music.length > 1 ? 'amix=inputs=' + music.length + ':normalize=0:duration=longest' : 'anull') + ',apad=whole_dur=' + total.toFixed(4) + '[musicbed]');
+    const quiet=timeline.filter(x=>x.kind==='meme').map(x=>",volume=0.18:enable='gte(t,"+x.start.toFixed(6)+")*lt(t,"+(x.start+x.duration).toFixed(6)+")'").join('');
+    graph.push(music.join('') + (music.length > 1 ? 'amix=inputs=' + music.length + ':normalize=0:duration=longest' : 'anull') + ',apad=whole_dur=' + total.toFixed(4) + quiet + '[musicbed]');
     if (ducking) {
       graph.push('[musicbed][side]sidechaincompress=threshold=0.025:ratio=9:attack=25:release=420:makeup=1[ducked]');
       mixInputs.push('[ducked]');
@@ -586,7 +606,7 @@ async function exportProjectOnce(root, id, { quality = 'final', signal = new Abo
   let project = directStore.read(root, id);
   const inGroup = piece => !only || (piece.kind !== 'endscreen' && piece.kind !== 'clip' && groupKey(piece.section) === only);
   for (const warning of clipsLib.usable(root, project)) send({ stage: 'prepare', percent: 1, message: warning, warning });
-  const { pieces: planned, missing } = plan(project);
+  const { pieces: planned, missing } = plan(project, clipsLib.list(root), only);
   const pieces = planned.filter(inGroup);
   if (!pieces.length) throw Error('Graba al menos una sección para exportar');
   directStore.ensureSpace(root, 1.5 * 1024 * 1024 * 1024);
@@ -606,7 +626,7 @@ async function exportProjectOnce(root, id, { quality = 'final', signal = new Abo
   project = directStore.read(root, id);
   if (animation) await motion.prepareProject(root, project, async (imageId, layout) => (await visualFor(root, project, layout || { imageId }))?.clip ? null : (await visualFor(root, project, layout || { imageId }))?.still, animation, { signal, send, media });
   clipsLib.usable(root, project);
-  const fresh = plan(project).pieces.filter(inGroup);
+  const fresh = plan(project, clipsLib.list(root), only).pieces.filter(inGroup);
   const temp = media.temporary(root);
   engine.scheduler=engineLib.createScheduler(engine);
   const ctx = { root, project, media, signal, quality, temp, counter: 0, engine,
@@ -615,7 +635,7 @@ async function exportProjectOnce(root, id, { quality = 'final', signal = new Abo
     const files = [];
     const timeline = [];
     let frames = 0;
-    const totalFrames = fresh.reduce((n, p) => n + (p.kind === 'section' ? Layout.pieces(Layout.fill(p.section.layouts, p.section.take.duration), Layout.kept(p.section.cuts, p.section.take.duration)).reduce((sum, x) => sum + x.frames, 0) : Math.max(1, Math.round(p.duration * FPS))), 0);
+    const totalFrames = fresh.reduce((n, p) => n + (p.kind === 'section' ? Layout.pieces(Layout.fill(p.section.layouts, p.section.take.duration), Layout.kept(p.section.cuts, p.section.take.duration)).reduce((sum, x) => sum + x.frames, 0) + memeTimeline.addedFrames(p.insertions||[]) : Math.max(1, Math.round(p.duration * FPS))), 0);
     let done = 0, cpuAt = Date.now(), cpuBase = engineLib.cpuSample(), cpuLoad = null;
     const step = (message, currentFrames = 0, meta = {}) => {
       if(Date.now()-cpuAt>=1000){const next=engineLib.cpuSample();cpuLoad=engineLib.cpuPercent(cpuBase,next);cpuBase=next;cpuAt=Date.now();}
@@ -652,14 +672,16 @@ async function exportProjectOnce(root, id, { quality = 'final', signal = new Abo
       const section = piece.section;
       const ranges = Layout.kept(section.cuts, section.take.duration);
       const parts = Layout.pieces(Layout.fill(section.layouts, section.take.duration), ranges);
-      const sectionStart = frames;
+      const sectionStart = frames, inserts=piece.insertions||[];
+      const shifted=t=>sectionStart/FPS+memeTimeline.shift(inserts,t);
+      const soundStart=ctx.sounds.length;
       // Llamados a la acción en tiempo de salida de la sección.
       const ctas = (plannedCtas[section.id] || []).map(c => {
         const startOut = Layout.mapTime(ranges, c.start);
         const length = c.end - c.start;
         return { ...c, outStart: startOut, outEnd: startOut + length };
       });
-      for (const c of ctas) { ctx.clicks.push(sectionStart / FPS + c.outStart + (c.type === 'comentar' ? 0.1 : 2.2)); ctaCount++; }
+      for (const c of ctas) { ctx.clicks.push(shifted(c.outStart + (c.type === 'comentar' ? 0.1 : 2.2))); ctaCount++; }
       // Reacciones en tiempo de salida de la sección y sus sonidos para la mezcla.
       const fun = (section.reactions || []).filter(r => r.enabled !== false && ranges.some(x => r.start >= x.start && r.start < x.end)).map((r, i) => {
         const startOut = Layout.mapTime(ranges, r.start);
@@ -669,7 +691,7 @@ async function exportProjectOnce(root, id, { quality = 'final', signal = new Abo
         const meme = r.memeId ? project.memes.find(m => m.id === r.memeId) : null;
         if(r.kind==='meme'&&meme&&fs.existsSync(directStore.resolveFile(root,id,meme.file))){
           const clipId=meme.libraryId||r.clipId||String(meme.origin||'').match(/(?:[/\\])([a-f0-9]{16})\.[a-z0-9]+\|/i)?.[1];
-          if(clipId){const actualLength=Math.min(r.length,Math.max(0,parts.reduce((n,p)=>n+p.frames/FPS,0)-r.outStart));if(actualLength>0)usedResources.push({clipId,sectionId:section.id,start:sectionStart/FPS+r.outStart,length:actualLength,layout:r.layout||'full',context:r.contextQuote?require('./meme-learning.cjs').context({quote:r.contextQuote,title:section.title,emotion:r.contextEmotion}):null});}
+          if(clipId){const actualLength=Math.min(r.length,Math.max(0,parts.reduce((n,p)=>n+p.frames/FPS,0)-r.outStart));if(actualLength>0)usedResources.push({clipId,sectionId:section.id,start:shifted(r.outStart),length:memeTimeline.beforeNext(inserts,r.outStart,actualLength),layout:r.layout||'full',context:r.contextQuote?require('./meme-learning.cjs').context({quote:r.contextQuote,title:section.title,emotion:r.contextEmotion}):null});}
           if(meme.kind==='video'&&meme.hasAudio&&r.memeAudio!==false)ctx.sounds.push({file:directStore.resolveFile(root,id,meme.file),at:sectionStart / FPS+r.outStart,length:r.length,volume:.45});
         }
         if (r.sound && r.sound !== 'ninguno') ctx.sounds.push({ name: r.sound, at: sectionStart / FPS + r.outStart + 0.05, volume: 0.75 });
@@ -684,16 +706,28 @@ async function exportProjectOnce(root, id, { quality = 'final', signal = new Abo
         const long = ['fx-lapiz', 'fx-colores', 'fx-proyector'].includes(name);
         ctx.sounds.push({ name, at, length: long ? Math.max(0.5, Math.min(audio.SOUNDS[name].seconds, shown * 0.85)) : Math.min(audio.SOUNDS[name].seconds, Math.max(0.5, shown)), volume: (long ? 0.2 : 0.28) * (project.settings.photoFx?.volume ?? 1), photo: true });
       }
-      let local = 0;
-      const jobs = parts.map((part,index)=>{
-        const length=part.frames/FPS, at=local; local+=length;
+      // Los efectos anteriores conservan su posición de origen; no suenan sobre un meme independiente.
+      for(const s of ctx.sounds.slice(soundStart)){
+        const base=s.at-sectionStart/FPS, length=s.length||audio.SOUNDS[s.name]?.seconds||.5;
+        s.at=shifted(base);if(inserts.length)s.length=memeTimeline.beforeNext(inserts,base,length);
+      }
+      const sequence=memeTimeline.split(parts,inserts);
+      const jobs = sequence.map((item,index)=>{
+        const file=path.join(temp,'p'+(files.length+index)+'.mp4');
+        if(item.meme)return {...item,index,file};
+        const part=item.part,length=part.frames/FPS,at=item.baseFrame/FPS;
         const visible=ctas.filter(c=>c.outEnd>at&&c.outStart<at+length).map(c=>({...c,localStart:c.outStart-at,localEnd:c.outEnd-at}));
         const funVisible=fun.filter(r=>r.outEnd>at&&r.outStart<at+length).map(r=>({...r,localStart:r.outStart-at,localEnd:Math.min(length,r.outEnd-at)}));
-        return {part,index,at,visible,funVisible,file:path.join(temp,'p'+(files.length+index)+'.mp4')};
+        return {part,index,at,visible,funVisible,file};
       });
       const current=new Map(), baseFrames=frames;
       const results=await engineLib.batch(jobs,engine.scheduler,async job=>{
         const {part,index,file,at,visible,funVisible}=job;
+        if(job.meme){
+          const m=job.meme,label='Meme · '+m.clip.name;
+          const report=(frame,cached=false)=>{current.set(index,frame);step(label,[...current.values()].reduce((n,x)=>n+x,0),{progressKey:section.id+':meme:'+index,cacheHit:cached});};
+          await renderMeme({...ctx,pieceProgress:report,pieceRetry:()=>report(0)},section,m,file);report(m.frames);return file;
+        }
         const label='Sección «'+section.title+'» · tramo '+(index+1)+' de '+parts.length;
         const localTemp=path.join(temp,'tramo-'+(files.length+index));fs.mkdirSync(localTemp,{recursive:true});
         let wasCached=false;
@@ -704,18 +738,32 @@ async function exportProjectOnce(root, id, { quality = 'final', signal = new Abo
         };
         report(0);
         const child={...ctx,temp:localTemp,counter:0,segmentProgress:(frame,total,cached)=>report(frame,cached),segmentRetry:()=>report(0,false,true)};
-        try {await renderSegment(child,section,part,part.index,file,sectionStart/FPS+at,visible,funVisible);}
+        try {await renderSegment(child,section,part,part.index,file,shifted(at),visible,funVisible);}
         catch(error){const e=Error(label+' ('+Number(part.srcStart??part.startFrame/FPS??0).toFixed(2)+' s, efecto: '+(part.effect||'ninguno')+'): '+error.message);e.code=error.code;throw e;}
         report(part.frames);
         engine.scheduler.record(part.frames,wasCached);
         return file;
       });
       files.push(...results);
-      frames=baseFrames+parts.reduce((n,part)=>n+part.frames,0);
-      done+=parts.length;
-      // Rangos de audio con los mismos fotogramas que el video.
-      const audioRanges = ranges.map(r => ({ start: r.start, frames: parts.filter(p => p.srcStart >= r.start - 1e-6 && p.srcEnd <= r.end + 1e-6).reduce((n, p) => n + p.frames, 0) })).filter(r => r.frames > 0);
-      timeline.push({ kind: 'section', section, start: sectionStart / FPS, duration: (frames - sectionStart) / FPS, ranges: audioRanges });
+      let run=[],runStart=frames,baseStart=0;
+      const flush=()=>{
+        if(!run.length)return;
+        timeline.push({kind:'section',section,start:runStart/FPS,duration:(frames-runStart)/FPS,baseStart:baseStart/FPS,ranges:memeTimeline.rangesOf(run)});
+        run=[];
+      };
+      for(const item of sequence){
+        if(item.meme){
+          flush();
+          const m=item.meme;
+          timeline.push({kind:'meme',section,start:frames/FPS,duration:m.frames/FPS,clip:m.clip,memeAudio:m.draft.memeAudio!==false,draftId:m.draft.id,sourceTime:m.sourceFrame/FPS});
+          usedResources.push({clipId:m.clip.id,sectionId:section.id,start:frames/FPS,length:m.frames/FPS,layout:m.draft.layout||'full',context:m.draft.context||null});
+          frames+=m.frames;funCount++;
+        }else{
+          if(!run.length){runStart=frames;baseStart=item.baseFrame;}
+          run.push(item.part);frames+=item.part.frames;
+        }
+      }
+      flush();done+=sequence.length;
     }
     const total = frames / FPS;
     ctx.sectionsOnTimeline = [];
@@ -753,9 +801,9 @@ async function exportProjectOnce(root, id, { quality = 'final', signal = new Abo
     const chapters = chapterList(timeline, project);
     fs.writeFileSync(destination.replace(/\.mp4$/, '.capitulos.txt'), chapters.text + '\n', 'utf8');
     const blocks = timeline.filter(t => t.kind === 'section' && t.section.transcript?.takeId === t.section.take.id).map(t => {
-      const ranges = Layout.kept(t.section.cuts, t.section.take.duration);
-      const inside = w => ranges.some(r => w.start >= r.start - 0.05 && w.start < r.end);
-      return { offset: t.start, words: t.section.transcript.words.filter(inside).map(w => ({ ...w, start: Layout.mapTime(ranges, w.start), end: Layout.mapTime(ranges, w.end) })) };
+      const ranges=t.ranges.map(r=>({start:r.start,end:r.start+r.frames/FPS}));
+      const inside=w=>ranges.some(r=>w.start>=r.start-1e-6&&w.start<r.end);
+      return {offset:t.start,duration:t.duration,words:t.section.transcript.words.filter(inside).map(w=>({...w,start:Layout.mapTime(ranges,w.start),end:Layout.mapTime(ranges,w.end)}))};
     });
     let srtRel = null;
     if (blocks.length) {
@@ -765,7 +813,7 @@ async function exportProjectOnce(root, id, { quality = 'final', signal = new Abo
     const entry = { file: relative, srt: srtRel, at: new Date().toISOString(), quality, duration: info.duration, width: info.width, height: info.height,
       size: fs.statSync(destination).size, chapters: chapters.chapters.map(({ sectionId, group, ...c }) => c), chaptersText: chapters.text, chaptersValid: chapters.valid,
       chapterProblems: chapters.problems, missing, burnedSubtitles: Boolean(project.settings.subtitles.enabled && project.settings.subtitles.burn),
-      ctas: ctaCount, reactions: funCount, engine: engine.name, reusedAudio: Boolean(audioResult?.cached), reusedSegments: engine.hits, renderedSegments: engine.misses, pieces: timeline.map(t => ({ kind: t.kind, sectionId: t.section.id, start: t.start, duration: t.duration })) };
+      ctas: ctaCount, reactions: funCount, engine: engine.name, reusedAudio: Boolean(audioResult?.cached), reusedSegments: engine.hits, renderedSegments: engine.misses, fingerprint:require('./direct-rhythm.cjs').fingerprint(project), pieces: timeline.map(t => ({ kind: t.kind, sectionId: t.section.id, start: t.start, duration: t.duration, ...(t.kind==='section'?{baseStart:t.baseStart,ranges:t.ranges}:t.kind==='meme'?{draftId:t.draftId,clipId:t.clip.id,sourceTime:t.sourceTime}:{}) })) };
     if (preview && only) {
       const latest = directStore.read(root, id);
       const first = latest.sections.find(s => groupKey(s) === only);
@@ -807,6 +855,7 @@ async function exportProjectOnce(root, id, { quality = 'final', signal = new Abo
 async function warmSection(root,id,sectionId,{signal,mode='auto',send=()=>{}}={},media=require('./media.cjs')){
   const project=directStore.read(root,id);
   const section=project.sections.find(s=>s.id===sectionId);
+  if(project.memeMontage?.drafts?.length)return {status:'skipped',reason:'Montaje de memes: se reutiliza la caché durante la exportación'};
   if(!section?.approved||!section.take?.master||project.sections.some(s=>!s.take))return {status:'skipped',reason:'Faltan tomas o aprobación'};
   if(signal?.aborted)throw Error('Cancelado.');
   if(require('node:os').freemem()<6*1024**3)return {status:'skipped',reason:'RAM disponible insuficiente'};

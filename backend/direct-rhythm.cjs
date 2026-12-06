@@ -147,7 +147,7 @@ function apply(project, section, { seconds = project.settings.rhythm?.seconds ||
 function fingerprint(project) {
   const { autopilot, recording, ...settings } = project.settings;
   const sections = project.sections.map(s => [s.id, s.take?.id, s.take?.master ? 1 : 0, s.cuts, s.layouts, { ...s.transition, narration: null }, s.audio, s.ctas, s.ctaOff, s.title, s.part?.title, s.reactions, s.voice]);
-  return require('node:crypto').createHash('sha1').update(JSON.stringify([settings, sections, (project.memes || []).map(m => m.id)])).digest('hex').slice(0, 16);
+  return require('node:crypto').createHash('sha1').update(JSON.stringify([settings, sections, (project.memes || []).map(m => m.id),project.memeMontage?.drafts||[]])).digest('hex').slice(0, 16);
 }
 
 /** Huella de una sola sección (con sus subsecciones) para su vista previa. */
@@ -155,7 +155,7 @@ function groupFingerprint(project, group) {
   const key = s => s.part?.group || s.id;
   const { autopilot, recording, ...settings } = project.settings;
   const sections = project.sections.filter(s => key(s) === group).map(s => [s.id, s.take?.id, s.take?.master ? 1 : 0, s.cuts, s.layouts, { ...s.transition, narration: null }, s.audio, s.ctas, s.ctaOff, s.title, s.part?.title, s.reactions, s.voice]);
-  return require('node:crypto').createHash('sha1').update(JSON.stringify([settings, sections, (project.memes || []).map(m => m.id)])).digest('hex').slice(0, 16);
+  return require('node:crypto').createHash('sha1').update(JSON.stringify([settings, sections, (project.memes || []).map(m => m.id),(project.memeMontage?.drafts||[]).filter(d=>d.groupId===group)])).digest('hex').slice(0, 16);
 }
 
 /** Resumen para la revisión: tramo más largo sin cambios, imágenes distintas y repetidas. */

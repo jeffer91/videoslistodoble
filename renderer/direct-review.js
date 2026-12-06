@@ -54,8 +54,17 @@
     return piece ? piece.start : null;
   }
   const rangesOf = s => L.kept(s.cuts, s.take.duration);
-  const outAt = (s, t) => { const base = startOf(s); return base === null ? null : base + L.mapTime(rangesOf(s), t); };
+  const outAt = (s,t) => {
+    const base=startOf(s);if(base===null)return null;
+    const pieces=activePreview()?.pieces?.filter(p=>p.kind==='section'&&p.sectionId===s.id)||[];
+    const at=L.mapTime(rangesOf(s),t);
+    const part=pieces.findLast(p=>p.baseStart!==undefined&&p.baseStart<=at+1e-6);
+    return part?part.start+Math.min(part.duration,Math.max(0,at-part.baseStart)):base+at;
+  };
   function takeAt(s, out) {
+    const absolute=out+startOf(s);
+    const piece=activePreview()?.pieces?.find(p=>p.kind==='section'&&p.sectionId===s.id&&absolute>=p.start&&absolute<p.start+p.duration);
+    if(piece?.baseStart!==undefined)out=piece.baseStart+absolute-piece.start;
     let acc = 0;
     for (const r of rangesOf(s)) { const len = r.end - r.start; if (out <= acc + len) return r.start + Math.max(0, out - acc); acc += len; }
     return s.take.duration;
@@ -371,13 +380,13 @@
     }).join('');
     const choices=chosen?'<div class="rv-mm-picker"><div class="row between"><strong>'+(chosen.draftId?'Cambiar meme':'Añadir meme')+' · '+clock(chosen.point.start)+'</strong>'+btn('rv-mm-close','Cerrar','secondary')+'</div><p class="dl-note">'+esc(chosen.point.quote)+'</p>'+ (chosen.searchMode?'<div class="row"><input id="rv-mm-query" placeholder="Buscar en la biblioteca" value="'+esc(chosen.query||'')+'">'+btn('rv-mm-search','Buscar','secondary')+'</div>':'')+(chosen.options.length?chosen.options.map(montageOption).join(''):'<p class="dl-note">No hay alternativas adecuadas disponibles. Busca otro meme en la biblioteca.</p>')+(chosen.searchMode?'<div class="row">'+btn('rv-mm-page','Anterior','secondary','data-page="'+(chosen.page-1)+'" '+(chosen.page<=0?'disabled':''))+'<small>'+chosen.total+' resultados</small>'+btn('rv-mm-page','Siguiente','secondary','data-page="'+(chosen.page+1)+'" '+((chosen.page+1)*10>=chosen.total?'disabled':''))+'</div>':btn('rv-mm-more','Otras tres opciones','secondary',chosen.options.length?'':'disabled'))+btn('rv-mm-search','Buscar otro meme en biblioteca','secondary')+'</div>':'';
     return '<section class="rv-mm"><h3>Video memes</h3>'+btn('rv-mm-generate','Edición inteligente de memes','rv-auto rv-mm-main',disabled)+(R.mmRunning?btn('rv-mm-cancel','Cancelar análisis','secondary')+'<p id="rv-mm-progress" role="status">'+esc(R.status)+'</p>':'')+
-      '<p class="dl-note">Tres cortes por sección principal. La introducción queda excluida. Borrador: el montaje completo con pausa de voz se integrará en el siguiente bloque.</p>'+
+      '<p class="dl-note">Tres cortes por sección principal. La introducción queda excluida. Los memes añaden tiempo al video; la voz se pausa y continúa después. Monta la vista previa para revisar el resultado.</p>'+
       (m?'<div class="rv-mm-count"><b>'+ready+'/'+status.length+'</b> secciones con 3 memes · <b>'+all.length+'</b> cortes en borrador</div>':'')+
       (!c&&coverage.length?'<div class="rv-mm-cover">'+coverage.map(x=>'<div>'+esc(x.title)+' <small>'+(x.status==='intro'?'Sin memes':x.count+'/'+x.target)+(x.status==='missing-transcript'?' · falta transcribir':'')+'</small></div>').join('')+'</div>':'')+
       (c?.intro?'<p class="dl-note">Introducción protegida: no se insertan memes.</p>':(curCoverage?'<p class="dl-note">'+curCoverage.count+'/'+curCoverage.target+' memes en esta sección'+(curCoverage.status==='missing-transcript'?' · falta transcripción':curCoverage.status==='no-fit'?' · no se encontró un momento adecuado':'')+'</p>':'')+
       (c&&R.view==='editar'?btn('rv-mm-add','+ Agregar meme aquí','secondary',data(c,disabled)):'')+
       (rows.length?rows:'<p class="dl-note">Todavía no hay cortes de memes en este montaje.</p>')+
-      (playClip?'<div class="rv-mm-preview"><video controls playsinline preload="none" src="'+esc(clipFile(playClip))+'"></video><small>'+esc(playing.quote||'')+' · Vista del clip original</small></div>':'')+choices)+
+      (playClip?'<div class="rv-mm-preview"><video controls playsinline preload="none" src="'+esc(clipFile(playClip))+'"></video><small>'+esc(playing.quote||'')+' · Vista del clip original</small><div class="rv-mm-actions">'+btn('rv-mm-layout',playing.layout==='split'?'Pantalla dividida':'Pantalla completa','secondary',montageAttrs(playing)+' data-layout="'+(playing.layout==='split'?'full':'split')+'"')+btn('rv-mm-audio',playing.memeAudio===false?'Audio desactivado':'Audio original','secondary',montageAttrs(playing)+' data-enabled="'+(playing.memeAudio===false?'true':'false')+'"')+btn('rv-refresh','Montar vista previa','secondary',disabled)+'</div></div>':'')+choices)+
       (m?.errors?.length?'<details><summary>'+m.errors.length+' avisos del análisis</summary>'+m.errors.map(x=>'<p class="dl-note">'+esc(x)+'</p>').join('')+'</details>':'')+'</section>';
   }
   async function montageChoices(request){
@@ -752,6 +761,8 @@
         const c=R.mmChoice;if(!c)return;
         edit={action:c.draftId?'replace':'add',draftId:c.draftId,sectionId:c.point.sectionId,start:c.point.start,signature:c.point.signature,clipId:target.dataset.clip};
       }else if(action==='rv-mm-remove')edit={action:'remove',draftId:target.dataset.draft};
+      else if(action==='rv-mm-layout')edit={action:'layout',draftId:target.dataset.draft,layout:target.dataset.layout};
+      else if(action==='rv-mm-audio')edit={action:'audio',draftId:target.dataset.draft,enabled:target.dataset.enabled==='true'};
       else if(action==='rv-mm-move')edit={action:'move',draftId:target.dataset.draft,sectionId:target.dataset.section,start:montageTime()};
       if(edit){
         target.disabled=true;try{S.project=await api.call('memes.montage.edit',{id:p.id,...edit});R.mmChoice=null;R.summary=null;api.toast(edit.action==='remove'?'Meme retirado':edit.action==='move'?'Ubicación ajustada al final de frase':'Meme guardado en el montaje');}

@@ -1,6 +1,5 @@
 'use strict';
-// Plan de cortes independientes. Los borradores no son reacciones superpuestas:
-// el motor de exportación anterior no debe interpretarlos hasta integrar la nueva línea temporal.
+// Plan de cortes independientes. El renderizador integra los borradores sin alterar las tomas originales.
 const crypto=require('node:crypto');
 const Layout=require('../renderer/direct-layout.js');
 const intel=require('./direct-intel.cjs');
@@ -175,7 +174,11 @@ function edit(project,library,request){
  plan.drafts||=[];plan.dismissed||=[];plan.decisions||=[];
  const draft=plan.drafts.find(d=>d.id===request.draftId);
  const log=(type,old,after)=>plan.decisions.push({id:crypto.randomUUID(),type,before:old?{...old}:null,after:after?{...after}:null,at:new Date().toISOString()});
- if(action==='remove'){
+ if(action==='layout'||action==='audio'){
+  if(!draft)throw Error('Meme inexistente');
+  if(action==='layout')draft.layout=request.layout==='split'?'split':'full';
+  else draft.memeAudio=request.enabled!==false;
+ }else if(action==='remove'){
   if(!draft)throw Error('Meme inexistente');
   plan.drafts=plan.drafts.filter(d=>d.id!==draft.id);
   plan.dismissed.push({sectionId:draft.sectionId,signature:draft.signature,start:draft.start,clipId:draft.clipId,context:draft.context});log('remove',draft,null);
