@@ -17,5 +17,12 @@
   function intervals(start,end){return pieces.filter(p=>p.kind==='source').flatMap(p=>{const a=Math.max(start,p.source),b=Math.min(end,p.source+p.end-p.start);return b>a+1e-6?[{start:p.start+a-p.source,end:p.start+b-p.source,sourceStart:a,sourceEnd:b}]:[];});}
   return {pieces,memes,duration,at,toOutput,intervals};
  }
- return {build};
+ // Remove only the dragged clip when mapping its desired new start. This avoids
+ // the original clip's frozen-source interval swallowing small rightward moves.
+ function dragTarget(ranges,drafts,id,delta){
+  const old=build(ranges,drafts),item=old.memes.find(m=>m.draft.id===id);if(!item)return null;
+  const rest=build(ranges,drafts.filter(d=>d.id!==id)),at=rest.at(item.start+delta);
+  return at?.sourceTime??null;
+ }
+ return {build,dragTarget};
 });

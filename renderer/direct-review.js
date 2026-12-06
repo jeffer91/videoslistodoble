@@ -375,6 +375,19 @@
   const montageClip=id=>(R.clips||[]).find(c=>c.id===id);
   const montageAttrs=d=>'data-draft="'+esc(d.id)+'" data-section="'+esc(d.sectionId)+'"';
   const montageTime=()=>Number(document.getElementById('rv-live')?.currentTime||0);
+  async function moveMeme(id,sectionId,start,direction=0,action='move'){
+    if(R.busy||R.mmEditing)return;
+    const pid=project().id;R.mmEditing=true;R.mmSelected=id;R.mmChoice=null;window.DirectWave?.pause();
+    try{
+      const updated=await api.call('memes.montage.edit',{id:pid,action,draftId:id,sectionId,start,manual:true,direction});
+      if(project()?.id!==pid)return;
+      S.project=updated;R.summary=null;
+      const d=montageDrafts().find(x=>x.id===id);
+      refreshPanel();window.DirectWave?.refresh();refreshClock(0);mount(S,api);
+      if(d){window.DirectWave?.seekMeme(id);api.toast('Meme ubicado en '+d.start.toFixed(2)+' s'+(action==='move'&&Math.abs(d.start-start)>.035?' · ajustado a pausa':'') );}
+    }catch(e){api.toast(e.message,true);window.DirectWave?.refresh();}
+    finally{R.mmEditing=false;}
+  }
   function montageOption(o){
     const clip=montageClip(o.clipId);
     return '<div class="rv-mm-option">'+(clip?'<video controls preload="none" playsinline src="'+esc(clipFile(clip))+'"'+(clip.thumb?' poster="records://direct/clip/'+esc(clip.id)+'.jpg"':'')+'></video>':'')+'<div><strong>'+esc(o.name)+'</strong><small>'+Number(o.length||0).toFixed(1)+' s · '+esc(o.reason||'')+'</small>'+btn('rv-mm-pick','Usar este meme','','data-clip="'+esc(o.clipId)+'"')+'</div></div>';
@@ -385,7 +398,7 @@
     const chosen=R.mmChoice?.projectId===p.id&&(!c||R.mmChoice.groupId===group)?R.mmChoice:null;
     const status=coverage.filter(x=>x.target>0),ready=status.filter(x=>x.count>=3).length,valid=status.filter(x=>x.count>=1).length,curCoverage=coverage.find(x=>x.groupId===group);
     const disabled=R.busy?'disabled':'';
-    const playing=rows.find(d=>d.id===R.mmSelected),playClip=playing&&montageClip(playing.clipId);
+    const playing=rows.find(d=>d.id===R.mmSelected),playClip=playing&&montageClip(playing.clipId),history=playing&&m?.positionHistory?.[playing.id];
     const list=rows.map(d=>{
       const s=p.sections.find(s=>s.id===d.sectionId),clip=montageClip(d.clipId),selected=d.id===R.mmSelected;
       return '<div class="rv-mm-row'+(selected?' selected':'')+'">'+btn('rv-mm-select',esc(clock(d.start)), 'secondary',montageAttrs(d)+' title="Ir al corte"')+'<div class="rv-mm-info"><strong>'+esc(clip?.name||'Meme')+'</strong><small>'+esc(s?labelOf(s):'')+' · '+Number(d.length).toFixed(1)+' s · '+(d.status==='reviewed'?'Revisado':'Borrador')+'</small></div><div class="rv-mm-actions">'+btn('rv-mm-replace','Cambiar','secondary',montageAttrs(d)+' '+disabled)+btn('rv-mm-move','Mover aquí','secondary',montageAttrs(d)+' '+(R.busy||!c||c.id!==d.sectionId||R.view!=='editar'?'disabled':'')+' title="Mover al final de frase cercano al indicador de la toma"')+btn('rv-mm-remove','Quitar','secondary',montageAttrs(d)+' '+disabled)+'</div></div>';
@@ -399,7 +412,7 @@
       (c&&!c.intro&&!curCoverage?btn('rv-mm-exempt','Sección seria (sin mínimo)','secondary','data-group="'+esc(group)+'" data-exempt="true" '+disabled):'')+
       (c&&!c.intro&&R.view==='editar'?btn('rv-mm-add','+ Agregar meme aquí','secondary',data(c,disabled)):'')+
       (rows.length?list:'<p class="dl-note">Todavía no hay cortes de memes en este montaje.</p>')+
-      (playClip?'<div class="rv-mm-preview"><small>'+esc(playing.quote||'')+'</small><div class="rv-mm-actions">'+btn('rv-mm-layout',playing.layout==='split'?'Pantalla dividida':'Pantalla completa','secondary',montageAttrs(playing)+' data-layout="'+(playing.layout==='split'?'full':'split')+'"')+btn('rv-mm-audio',playing.memeAudio===false?'Audio desactivado':'Audio original','secondary',montageAttrs(playing)+' data-enabled="'+(playing.memeAudio===false?'true':'false')+'"')+ '</div></div>':'')+choices)+
+      (playClip?'<div class="rv-mm-preview"><small>'+esc(playing.quote||'')+'</small><div class="rv-mm-actions rv-mm-position"><strong>'+playing.start.toFixed(2)+' s</strong>'+btn('rv-mm-nudge','−0,1 s','secondary',montageAttrs(playing)+' data-delta="-0.1" '+disabled)+btn('rv-mm-nudge','+0,1 s','secondary',montageAttrs(playing)+' data-delta="0.1" '+disabled)+btn('rv-mm-undo','↶ Deshacer','secondary',montageAttrs(playing)+' '+(!history?.undo?.length||R.busy?'disabled':''))+btn('rv-mm-redo','↷ Rehacer','secondary',montageAttrs(playing)+' '+(!history?.redo?.length||R.busy?'disabled':''))+'</div><div class="rv-mm-actions">'+btn('rv-mm-layout',playing.layout==='split'?'Pantalla dividida':'Pantalla completa','secondary',montageAttrs(playing)+' data-layout="'+(playing.layout==='split'?'full':'split')+'"')+btn('rv-mm-audio',playing.memeAudio===false?'Audio desactivado':'Audio original','secondary',montageAttrs(playing)+' data-enabled="'+(playing.memeAudio===false?'true':'false')+'"')+ '</div></div>':'')+choices)+
       (m?.errors?.length?'<details><summary>'+m.errors.length+' avisos del análisis</summary>'+m.errors.map(x=>'<p class="dl-note">'+esc(x)+'</p>').join('')+'</details>':'')+'</section>';
   }
   async function montageChoices(request){
@@ -752,6 +765,11 @@
           S.project=result.project;R.summary=null;api.toast(result.count+' memes insertados · '+((result.performance?.totalMs||0)/1000).toFixed(1)+' s');
         }finally{R.busy=false;R.mmRunning=false;refreshPanel();window.DirectWave?.refresh();refreshClock(0);mount(S,api);}
         return;
+      }
+      if(['rv-mm-nudge','rv-mm-undo','rv-mm-redo','rv-mm-move'].includes(action)){
+        const d=montageDrafts().find(x=>x.id===target.dataset.draft);if(!d)return;
+        const delta=Number(target.dataset.delta)||0,start=action==='rv-mm-nudge'?d.start+delta:montageTime();
+        return moveMeme(d.id,d.sectionId,start,action==='rv-mm-nudge'?Math.sign(delta):Math.sign(start-d.start),action==='rv-mm-undo'?'undo-position':action==='rv-mm-redo'?'redo-position':'move');
       }
       if(action==='rv-mm-close'){R.mmChoice=null;return refreshPanel();}
       if(action==='rv-mm-select'){
@@ -1285,5 +1303,5 @@
     if (el) el.textContent = R.packing;
   }
 
-  window.DirectReview = { html, mount, handles, click, progress, packProgress, busy: () => R.busy };
+  window.DirectReview = { html, mount, handles, click, progress, packProgress, busy: () => R.busy||R.mmEditing, moveMeme };
 })();

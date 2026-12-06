@@ -10,3 +10,10 @@ test('orden y cortes: no agrega memes dentro de material eliminado ni duplica la
  const t=M.build([{start:0,end:5},{start:7,end:12}],[{id:'b',start:9,length:1},{id:'x',start:6,length:2},{id:'a',start:2,length:2},{id:'dupe',start:2,length:2}]);
  assert.deepEqual(t.memes.map(x=>x.draft.id),['a','b']);assert.equal(t.duration,13);assert.equal(t.at(7).sourceTime,7);
 });
+
+test('arrastrar dentro de la duración del propio meme no congela su posición',()=>{
+ const ranges=[{start:0,end:20}],drafts=[{id:'a',start:5,length:3},{id:'b',start:12,length:2}];
+ assert.equal(M.dragTarget(ranges,drafts,'a',.5),5.5);
+ assert.equal(M.dragTarget(ranges,drafts,'a',-.5),4.5);
+ assert.equal(M.dragTarget(ranges,drafts,'a',10),13);
+});

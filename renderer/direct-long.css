@@ -769,3 +769,5 @@ details.dl-panel video,.dl-export video{width:100%;border-radius:12px;background
 .rv-insert-split .rv-st-pres video{width:100%;height:100%;object-fit:cover}
 
 .rv-insert-active .rv-st-badge{z-index:31}.rv-meme-block:focus-visible{outline:2px solid #fff;outline-offset:-3px}
+
+.rv-meme-block{cursor:grab;touch-action:none;user-select:none}.rv-meme-block.rv-meme-dragging{cursor:grabbing;z-index:12;opacity:.9;outline:2px solid #ffe4a0;box-shadow:0 3px 12px #0008}.rv-mm-position{flex-wrap:wrap;align-items:center}.rv-mm-position strong{font-variant-numeric:tabular-nums}

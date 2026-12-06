@@ -64,7 +64,7 @@ function decisionEvents(project){
   if(d.type==='remove'){push('rejected',d.before,'reject');push('placement-negative',d.before,'position-old');}
   if(d.type==='replace'){push('rejected',d.before,'reject');push('accepted',d.after,'accept');push('placement-positive',d.after,'position-new');}
   if(d.type==='add'){push('accepted',d.after,'accept');push('placement-positive',d.after,'position-new');}
-  if(d.type==='move'){push('placement-negative',d.before,'position-old');push('placement-positive',d.after,'position-new');push('accepted',d.after,'accept');}
+  if(['move','undo-position','redo-position'].includes(d.type)){push('placement-negative',d.before,'position-old');push('placement-positive',d.after,'position-new');if(d.type==='move')push('accepted',d.after,'accept');}
   if(d.type==='approve')push('accepted',d.after,'accept');
  }
  return out;

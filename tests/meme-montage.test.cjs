@@ -104,3 +104,19 @@ test('límite de IA configurable y resultados locales disponibles sin proveedor'
  await M.enrich(s,copy,{available:()=>true,ask:async(_,{timeoutMs})=>{calls++;assert.equal(timeoutMs,100);return {data:{moments:[]}};}},null,{maxBatches:1,timeoutMs:100});
  assert.equal(calls,1);assert.ok(local.some(p=>p.score>0));
 });
+
+test('movimiento manual respeta el fotograma elegido, protege palabras y permite deshacer y rehacer',()=>{
+ const s=part('a',phrases),p={id:'p',sections:[s],memes:[]};const point=M.moments(s)[0];
+ M.edit(p,lib,{action:'add',sectionId:s.id,start:point.start,clipId:lib[0].id});
+ const original=p.memeMontage.drafts[0],id=original.id;
+ const t=point.start+.3;
+ M.edit(p,lib,{action:'move',draftId:id,sectionId:s.id,start:t,manual:true,direction:1});
+ const moved=p.memeMontage.drafts[0];assert.equal(moved.start,Math.round(t*30)/30);assert.equal(moved.length,original.length);assert.equal(moved.method,'manual');
+ M.edit(p,lib,{action:'undo-position',draftId:id});assert.equal(p.memeMontage.drafts[0].start,original.start);
+ M.edit(p,lib,{action:'redo-position',draftId:id});assert.equal(p.memeMontage.drafts[0].start,moved.start);
+ const word=s.transcript.words.find(w=>w.start>moved.start+1);
+ M.edit(p,lib,{action:'move',draftId:id,sectionId:s.id,start:word.start+.1,manual:true,direction:1});
+ const fixed=p.memeMontage.drafts[0];assert.ok(fixed.start>=word.end);assert.ok(M.validDraft(s,fixed,lib[0]));
+ assert.equal(M.plan(p,lib,plans(p)).positionHistory[id].undo.length,2);
+ assert.ok(M.choices(p,lib,[],{draftId:id}).options.length>=0);
+});
