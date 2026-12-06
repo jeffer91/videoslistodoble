@@ -63,3 +63,30 @@ test('agregar y mover ajustan al final de una frase y rechazan duplicados',()=>{
  assert.throws(()=>M.edit(p,lib,{action:'add',sectionId:'a',start:y.start,clipId:lib[0].id}),/usado/);
  M.edit(p,lib,{action:'move',sectionId:'a',start:y.start,draftId:d.id});assert.equal(p.memeMontage.drafts[0].start,y.start);
 });
+
+test('mínimo uno por sección principal y excepción seria explícita; proyectos antiguos no se bloquean',()=>{
+ const p={sections:[part('intro',phrases,{intro:true}),part('a',phrases,{part:{group:'g',index:0}}),part('b',phrases,{part:{group:'g',index:1}}),part('c',phrases)],memes:[]};
+ assert.equal(M.validation(p,lib).ok,true);
+ p.memeMontage={drafts:[],decisions:[]};
+ assert.deepEqual(M.validation(p,lib).missing.map(x=>x.groupId),['g','c']);
+ const point=M.moments(p.sections[1])[0];M.edit(p,lib,{action:'add',sectionId:'a',start:point.start,clipId:lib[0].id});
+ assert.deepEqual(M.validation(p,lib).missing.map(x=>x.groupId),['c']);
+ M.edit(p,lib,{action:'exempt',groupId:'c'});assert.equal(M.validation(p,lib).ok,true);
+ const again=M.plan(p,lib,plans(p));assert.ok(!again.drafts.some(d=>d.groupId==='c'));
+ M.edit(p,lib,{action:'require',groupId:'c'});assert.equal(M.validation(p,lib).ok,false);
+});
+test('cache reutiliza análisis completo y se invalida al cambiar toma o disponibilidad de IA',async()=>{
+ const s=part('a',phrases),cache={},points=await M.enrich(s,M.moments(s),null);
+ M.savePoints(cache,s,false,points);const copy=M.cachedPoints(cache,s,false);
+ assert.equal(copy.length,points.length);copy[0].score=999;assert.notEqual(cache.a.points[0].score,999);
+ assert.equal(M.cachedPoints(cache,s,true),null);
+ assert.equal(M.cachedPoints(cache,{...s,cuts:[{start:0,end:1}]},false),null);
+ const fail=await M.enrich(s,M.moments(s),{available:()=>true,ask:async()=>{throw Error('offline')}});
+ const empty={};M.savePoints(empty,s,true,fail);assert.deepEqual(empty,{});
+});
+test('confirmar montaje registra aceptaciones una sola vez sin marcar sugerencias automáticas como aceptadas',()=>{
+ const p={id:'p',sections:[part('a',phrases)],memes:[]};p.memeMontage=M.plan(p,lib,plans(p));
+ assert.equal(p.memeMontage.decisions.length,0);
+ M.edit(p,lib,{action:'approve',groupId:'a'});M.edit(p,lib,{action:'approve',groupId:'a'});
+ assert.equal(p.memeMontage.decisions.length,3);assert.ok(p.memeMontage.drafts.every(d=>d.status==='reviewed'));
+});

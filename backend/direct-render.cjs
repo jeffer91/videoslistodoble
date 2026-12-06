@@ -606,7 +606,13 @@ async function exportProjectOnce(root, id, { quality = 'final', signal = new Abo
   let project = directStore.read(root, id);
   const inGroup = piece => !only || (piece.kind !== 'endscreen' && piece.kind !== 'clip' && groupKey(piece.section) === only);
   for (const warning of clipsLib.usable(root, project)) send({ stage: 'prepare', percent: 1, message: warning, warning });
-  const { pieces: planned, missing } = plan(project, clipsLib.list(root), only);
+  const montageLibrary=clipsLib.list(root);
+  const { pieces: planned, missing } = plan(project, montageLibrary, only);
+  if(!preview&&quality==='final'&&project.memeMontage){
+    const check=require('./meme-montage.cjs').validation(project,montageLibrary,{legacyUsable:m=>{try{return fs.existsSync(directStore.resolveFile(root,id,m.file));}catch{return false;}}});
+    if(!check.ok)throw Error('Falta al menos un video meme en: '+check.missing.map(x=>x.title).join(', ')+'. Agrega uno o marca la sección como seria en Extras.');
+    require('./channel-library.cjs').syncMontage(root,project);
+  }
   const pieces = planned.filter(inGroup);
   if (!pieces.length) throw Error('Graba al menos una sección para exportar');
   directStore.ensureSpace(root, 1.5 * 1024 * 1024 * 1024);

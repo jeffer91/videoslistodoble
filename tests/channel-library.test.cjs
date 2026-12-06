@@ -15,3 +15,11 @@ test('historial distingue aceptación, borrador y exportación final, sin contab
  try{const p={id:'p',title:'Video'},items=[{clipId:'m'}];C.event(root,{type:'accepted',clipId:'m',projectId:'p',key:'accept'});C.recordExport(root,p,{file:'draft',quality:'draft'},items);assert.equal(C.catalog(root,[{id:'m',kind:'meme'}])[0].usage.rendered,0);C.recordExport(root,p,{file:'final',quality:'final'},items);C.recordExport(root,p,{file:'final',quality:'final'},items);const u=C.catalog(root,[{id:'m',kind:'meme'}])[0].usage;assert.equal(u.rendered,1);assert.equal(u.accepted,1);assert.equal(C.history(root).length,2);}finally{fs.rmSync(root,{recursive:true,force:true});}
 });
 test('similitud visual requiere varias huellas compatibles',()=>{const a='01'.repeat(32),b='10'.repeat(32);assert.equal(C.visuallySimilar([a,a],[a,a]),true);assert.equal(C.visuallySimilar([a,a],[a,b]),false);assert.equal(C.visuallySimilar([a],[a]),false);});
+
+test('sincronizar decisiones de montaje es persistente e idempotente',()=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'montage-ledger-'));
+ try{const p={id:'p',memeMontage:{decisions:[{id:'d',type:'add',after:{clipId:'c',sectionId:'s',context:{tokens:['gol'],topics:['gol']}}}]}};
+ assert.equal(C.syncMontage(root,p),2);assert.equal(C.syncMontage(root,p),0);
+ assert.deepEqual(C.history(root).map(e=>e.type),['accepted','placement-positive']);
+ }finally{fs.rmSync(root,{recursive:true,force:true});}
+});

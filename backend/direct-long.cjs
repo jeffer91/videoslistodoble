@@ -1179,6 +1179,14 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
     },
     'section.approve': async data => {
       const project = directStore.approveSection(root, data);
+      // La aprobación de Extras confirma los memes de esta parte, sin otra revisión obligatoria.
+      if(data.approved!==false&&(!data.step||data.step==='extras')&&project.memeMontage){
+        const M=require('./meme-montage.cjs'),C=require('./channel-library.cjs'),s=project.sections.find(x=>x.id===data.sectionId),lib=clips.list(root);
+        const pending=project.memeMontage.drafts?.filter(d=>d.sectionId===s.id&&d.status!=='reviewed'&&M.validDraft(s,d,lib.find(c=>c.id===d.clipId)))||[];
+        project.memeMontage.decisions||=[];
+        for(const d of pending){const before={...d};d.status='reviewed';project.memeMontage.decisions.push({id:require('node:crypto').randomUUID(),type:'approve',before,after:{...d},at:new Date().toISOString()});}
+        M.refreshCoverage(project,lib);directStore.write(root,project);C.syncMontage(root,project);
+      }
       // Al aprobar las imágenes, el cerebro aprende lo que dejaste y guarda las fotos en tu banco.
       if (data.approved !== false && data.step === 'imagenes') learnImages(data.id, data.sectionId).catch(() => {});
       // El corte inteligente aprende al aprobar la limpieza.
@@ -1364,17 +1372,20 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
       } finally { packJob = null; }
     },
     // Bloque 1: generar el montaje inicial como borrador, sin tocar las reacciones antiguas.
-    'memes.montage.status':({id})=>directStore.read(root,id).memeMontage||null,
+    'memes.montage.status':({id})=>{const p=directStore.read(root,id);if(!p.memeMontage)return null;require('./meme-montage.cjs').refreshCoverage(p,clips.list(root));return p.memeMontage;},
     'memes.montage.choices':data=>{
       const M=require('./meme-montage.cjs'),p=directStore.read(root,data.id);
-      return M.choices(p,clips.list(root),require('./channel-library.cjs').history(root),data);
+      const C=require('./channel-library.cjs');C.syncMontage(root,p);
+      return M.choices(p,clips.list(root),C.history(root),data);
     },
     'memes.montage.search':data=>require('./meme-montage.cjs').search(directStore.read(root,data.id),clips.list(root),data),
     'memes.montage.edit':data=>{
       if(montageJob||exportJob||packJob)throw Error('Hay otro proceso en curso');
       const p=directStore.read(root,data.id);
       require('./meme-montage.cjs').edit(p,clips.list(root),data);
-      return directStore.write(root,p);
+      const saved=directStore.write(root,p);
+      require('./channel-library.cjs').syncMontage(root,saved);
+      return saved;
     },
     'memes.montage.cancel':()=>{montageJob?.abort();return {cancelled:!!montageJob};},
     'memes.montage.generate':async ({id})=>{
@@ -1384,8 +1395,8 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
       try{
         const library=clips.list(root).filter(c=>M.playable(c)&&fs.existsSync(path.join(root,c.file)));
         if(!library.length)throw Error('Importa primero videos memes clasificados en la biblioteca general');
-        let project=directStore.read(root,id);
-        const targets=project.sections.filter(s=>s.take&&!s.intro);
+        let project=directStore.read(root,id);C.syncMontage(root,project);
+        const targets=project.sections.filter(s=>s.take&&!s.intro&&!project.memeMontage?.exceptions?.[M.groupKey(s)]);
         if(!targets.length)throw Error('No hay secciones grabadas fuera de la introducción');
         const errors=[];
         // No usar tiempos inventados a partir del guion para cortes independientes.
@@ -1404,13 +1415,16 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
           }catch(e){if(signal.aborted)throw e;errors.push(s.title+': '+e.message);}
         }
         project=directStore.read(root,id);
-        const snapshots=new Map(),points={};
-        const recorded=project.sections.filter(s=>s.take&&!s.intro);
+        const snapshots=new Map(),points={},cache={...(project.memeMontage?.analysisCache||{})},aiEnabled=!!editorAI?.available?.();
+        const recorded=project.sections.filter(s=>s.take&&!s.intro&&!project.memeMontage?.exceptions?.[M.groupKey(s)]);
         for(const [i,s] of recorded.entries()){
           if(signal.aborted)throw Error('Montaje cancelado');
           snapshots.set(s.id,M.signature(s));
           send({kind:'meme-montage',id,percent:35+Math.round(60*i/recorded.length),message:'Buscando remates · '+(i+1)+'/'+recorded.length+' · '+s.title});
+          const cached=M.cachedPoints(cache,s,aiEnabled);
+          if(cached){points[s.id]=cached;continue;}
           points[s.id]=await M.enrich(s,M.moments(s),editorAI,signal);
+          M.savePoints(cache,s,aiEnabled,points[s.id]);
         }
         if(signal.aborted)throw Error('Montaje cancelado');
         const latest=directStore.read(root,id);
@@ -1418,7 +1432,8 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
         const currentLibrary=clips.list(root).filter(c=>M.playable(c)&&fs.existsSync(path.join(root,c.file)));
         const plan=M.plan(latest,currentLibrary,points,C.history(root));
         plan.errors=errors;
-        latest.memeMontage=plan;
+        plan.analysisCache=Object.fromEntries(Object.entries(cache).filter(([sid,row])=>latest.sections.some(s=>s.id===sid&&M.signature(s)===row.signature)));
+        latest.memeMontage=plan;M.refreshCoverage(latest,currentLibrary);
         directStore.write(root,latest);
         send({kind:'meme-montage',id,percent:100,message:'Montaje de memes preparado · '+plan.drafts.length+' cortes en borrador'});
         return {project:latest,plan,count:plan.drafts.length};

@@ -43,4 +43,30 @@ function searchScore(query,clip){
  const topical=q.topics.filter(t=>meta.topics.includes(t)).length;
  return overlap+2*topical+(fold(clip.name).includes(fold(query))?3:0);
 }
-module.exports={context,similarity,feedback,searchScore,TOPICS};
+// Placement is distinct from clip preference. A single removal is weak evidence,
+// while an explicit move or addition is a stronger signal. No global ban on humor.
+function placement(history,ctx){
+ const matching=history.filter(e=>['placement-positive','placement-negative'].includes(e.type)&&e.context)
+  .map(e=>({e,score:similarity(ctx,e.context)})).filter(x=>x.score>=.65);
+ const latest=matching.at(-1);
+ if(!latest)return 0;
+ return latest.e.type==='placement-positive'?.8*latest.score:-(latest.e.action==='remove'?.45:.8)*latest.score;
+}
+// One stable event key per decision and consequence allows safe replay after a crash.
+function decisionEvents(project){
+ const out=[];
+ for(const d of project.memeMontage?.decisions||[]){
+  if(!d.id)continue;
+  const push=(type,cut,suffix)=>{
+   if(!cut?.clipId||!cut.context)return;
+   out.push({type,action:d.type,clipId:cut.clipId,projectId:project.id,projectTitle:project.title,sectionId:cut.sectionId,start:cut.start,layout:cut.layout||'full',context:cut.context,decisionAt:d.at,key:'montage|'+project.id+'|'+d.id+'|'+suffix});
+  };
+  if(d.type==='remove'){push('rejected',d.before,'reject');push('placement-negative',d.before,'position-old');}
+  if(d.type==='replace'){push('rejected',d.before,'reject');push('accepted',d.after,'accept');push('placement-positive',d.after,'position-new');}
+  if(d.type==='add'){push('accepted',d.after,'accept');push('placement-positive',d.after,'position-new');}
+  if(d.type==='move'){push('placement-negative',d.before,'position-old');push('placement-positive',d.after,'position-new');push('accepted',d.after,'accept');}
+  if(d.type==='approve')push('accepted',d.after,'accept');
+ }
+ return out;
+}
+module.exports={context,similarity,feedback,searchScore,placement,decisionEvents,TOPICS};
