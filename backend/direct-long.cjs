@@ -174,6 +174,7 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
     return result;
   }
   let transcribeJob = null;
+  let montageJob = null;
   let packJob = null;
   const lastAlign = new Map();
   const masters = { queue: [], running: false };
@@ -1361,6 +1362,56 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
           importPack: (files, prog) => memePack.importPack(files, { root, media, clips, ai: editorAI, whisper: intel.whisperConfig(root), signal, progress: prog }) });
         return { ...report, items: clips.list(root) };
       } finally { packJob = null; }
+    },
+    // Bloque 1: generar el montaje inicial como borrador, sin tocar las reacciones antiguas.
+    'memes.montage.status':({id})=>directStore.read(root,id).memeMontage||null,
+    'memes.montage.cancel':()=>{montageJob?.abort();return {cancelled:!!montageJob};},
+    'memes.montage.generate':async ({id})=>{
+      if(montageJob||exportJob||packJob||transcribeJob||masters.running||warmJob||pilot.running)throw Error('Hay otro proceso en curso');
+      const M=require('./meme-montage.cjs'),C=require('./channel-library.cjs'),controller=new AbortController(),signal=controller.signal;
+      montageJob=controller;
+      try{
+        const library=clips.list(root).filter(c=>M.playable(c)&&fs.existsSync(path.join(root,c.file)));
+        if(!library.length)throw Error('Importa primero videos memes clasificados en la biblioteca general');
+        let project=directStore.read(root,id);
+        const targets=project.sections.filter(s=>s.take&&!s.intro);
+        if(!targets.length)throw Error('No hay secciones grabadas fuera de la introducción');
+        const errors=[];
+        // No usar tiempos inventados a partir del guion para cortes independientes.
+        for(const [i,s] of targets.entries()){
+          if(signal.aborted)throw Error('Montaje cancelado');
+          if(M.validTranscript(s))continue;
+          if(!intel.whisperConfig(root).ready){errors.push(s.title+': falta transcripción y Whisper no está instalado');continue;}
+          send({kind:'meme-montage',id,percent:Math.round(35*i/targets.length),message:'Transcribiendo '+s.title});
+          try{
+            const file=directStore.resolveFile(root,id,s.take.master||s.take.original);
+            const words=await intel.transcribeFile(root,file,signal,media,{prompt:align.promptOf(s.text)});
+            const latest=directStore.read(root,id),current=latest.sections.find(x=>x.id===s.id);
+            if(current?.take?.id!==s.take.id){errors.push(s.title+': la toma cambió');continue;}
+            current.transcript={takeId:s.take.id,words:directStore.normalizeWords(words,s.take.duration),edited:false,engine:'whisper.cpp'};
+            directStore.write(root,latest);
+          }catch(e){if(signal.aborted)throw e;errors.push(s.title+': '+e.message);}
+        }
+        project=directStore.read(root,id);
+        const snapshots=new Map(),points={};
+        const recorded=project.sections.filter(s=>s.take&&!s.intro);
+        for(const [i,s] of recorded.entries()){
+          if(signal.aborted)throw Error('Montaje cancelado');
+          snapshots.set(s.id,M.signature(s));
+          send({kind:'meme-montage',id,percent:35+Math.round(60*i/recorded.length),message:'Buscando remates · '+(i+1)+'/'+recorded.length+' · '+s.title});
+          points[s.id]=await M.enrich(s,M.moments(s),editorAI,signal);
+        }
+        if(signal.aborted)throw Error('Montaje cancelado');
+        const latest=directStore.read(root,id);
+        for(const s of latest.sections)if(snapshots.has(s.id)&&snapshots.get(s.id)!==M.signature(s)){delete points[s.id];errors.push(s.title+': cambió durante el análisis; vuelve a generar');}
+        const currentLibrary=clips.list(root).filter(c=>M.playable(c)&&fs.existsSync(path.join(root,c.file)));
+        const plan=M.plan(latest,currentLibrary,points,C.history(root));
+        plan.errors=errors;
+        latest.memeMontage=plan;
+        directStore.write(root,latest);
+        send({kind:'meme-montage',id,percent:100,message:'Montaje de memes preparado · '+plan.drafts.length+' cortes en borrador'});
+        return {project:latest,plan,count:plan.drafts.length};
+      }finally{montageJob=null;}
     },
     /** ✨ Memes sugeridos según la emoción de cada frase (en una parte o en todo el video). Quedan sin activar. */
     'memes.suggest': ({ id, sectionId = null }) => {
