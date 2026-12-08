@@ -430,8 +430,9 @@ async function renderAudio(ctx, timeline, total, output) {
     } else if (item.kind === 'transition') {
       voices.push('[sil' + voices.length + ']');
       graph.push('anullsrc=r=48000:cl=stereo,atrim=0:' + item.duration.toFixed(4) + ',asetpts=N/SR/TB[sil' + (voices.length - 1) + ']');
-    } else if ((item.kind === 'clip' || item.kind === 'meme') && item.clip.hasAudio && item.memeAudio !== false) {
-      // Sonido propio de la intro o el ending (sin la ganancia de la voz).
+    } else if ((item.kind === 'clip' || item.kind === 'meme') && item.clip.hasAudio && item.memeAudio !== false &&
+      !(item.kind === 'clip' && item.role === 'intro' && project.settings.clips?.introAudio !== true)) {
+      // Audio original del ending y los memes; la intro de marca se silencia por defecto.
       const index = add(['-i', path.join(root, item.clip.file)]);
       graph.push('[' + index + ':a]aresample=48000,aformat=channel_layouts=stereo,apad=whole_dur=' + item.duration.toFixed(4) + ',atrim=0:' + item.duration.toFixed(4) + ',asetpts=N/SR/TB[clip' + voices.length + ']');
       voices.push('[clip' + voices.length + ']');
@@ -458,29 +459,34 @@ async function renderAudio(ctx, timeline, total, output) {
     }
   }
   ctx.audioPrepare?.('Preparando música y efectos',1);
-  const ducking = project.settings.music.enabled && (project.settings.music.ducking || timeline.some(x=>x.kind==='transition'&&x.narration));
+  const backgroundMusic = project.settings.music.enabled === true;
+  const transitionMusic = project.settings.music.transitionEnabled !== false;
+  const hasNarratedTransition = timeline.some(x => x.kind === 'transition' && x.narration);
+  const ducking = (backgroundMusic && project.settings.music.ducking) || (transitionMusic && hasNarratedTransition);
   // Los sonidos de los efectos de foto bajan solos cuando hablas (no tapan la narración).
   const photoFx = (ctx.sounds || []).some(x => x.photo);
   const splits = ['[voice]', ...(ducking ? ['[side]'] : []), ...(photoFx ? ['[side2]'] : [])];
   graph.push(voices.join('') + 'concat=n=' + voices.length + ':v=0:a=1' + (splits.length > 1 ? ',asplit=' + splits.length + splits.join('') : '[voice]'));
   // Música: una pista por sección, desde su transición hasta el final, con fundido cruzado.
   const music = [];
-  if (project.settings.music.enabled) {
-    const sources = new Map();
-    // Música de tráiler bajo las transiciones con narrador; la música de la sección entra al terminar.
+  if (transitionMusic) {
+    // Las cartelas tienen música propia, independiente de la música bajo la voz.
     for (const item of timeline) {
-      if (item.kind !== 'transition' || item.section.intro || item.section.transition.music === 'ninguna' || !item.narration) continue;
+      if (item.kind !== 'transition' || item.section.intro || item.section.transition.music === 'ninguna') continue;
       const file = await audio.sting(root, item.duration, media);
       const index = add(['-i', file]);
       const offset = Math.round(item.start * 1000);
-      const len = item.duration + 1.2;
-      const volume = Math.min(0.32,(item.section.audio.volume ?? project.settings.music.volume) * 1.15);
+      const len = item.duration;
+      const volume = project.settings.music.transitionVolume ?? 0.25;
       graph.push('[' + index + ':a]aresample=48000,aformat=channel_layouts=stereo,atrim=0:' + len.toFixed(4) + ',asetpts=N/SR/TB,afade=t=out:st=' + (len - 1.1).toFixed(3) + ':d=1.1,volume=' + volume.toFixed(3) +
         ',adelay=' + offset + '|' + offset + '[sting' + music.length + ']');
       music.push('[sting' + music.length + ']');
       const group = ctx.sectionsOnTimeline.find(g => groupKey(g.section) === groupKey(item.section));
       if (group && group.start === item.start) group.start = item.start + item.duration - 0.3;
     }
+  }
+  if (backgroundMusic) {
+    const sources = new Map();
     for (const group of ctx.sectionsOnTimeline) {
       const sec = group.section;
       if (sec.audio.mood === 'ninguna') continue;

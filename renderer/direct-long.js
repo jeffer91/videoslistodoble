@@ -550,6 +550,10 @@
     return '<div class="dl-two">' +
       '<section class="dl-panel"><h2>Música de fondo</h2>' +
       '<label class="dl-check"><input type="checkbox" id="dl-music-on" ' + (m.enabled ? 'checked' : '') + '> Música durante la narración</label>' +
+      '<label class="dl-check"><input type="checkbox" id="dl-transition-music-on" ' + (m.transitionEnabled !== false ? 'checked' : '') + '> Música de las transiciones</label>' +
+      '<label class="dl-field">Volumen de las transiciones <output>' + Math.round((m.transitionVolume ?? 0.25) * 100) + '%</output><input type="range" id="dl-transition-music-volume" min="0" max="0.6" step="0.01" value="' + (m.transitionVolume ?? 0.25) + '"></label>' +
+      '<label class="dl-check"><input type="checkbox" id="dl-intro-audio" ' + (p.settings.clips?.introAudio === true ? 'checked' : '') + '> Audio original del intro del canal</label>' +
+      '<p class="dl-note">La música de fondo, la de las transiciones y el audio del intro son independientes. No se cambia el archivo original ni el audio del ending.</p>' +
       '<label class="dl-check"><input type="checkbox" id="dl-ducking" ' + (m.ducking ? 'checked' : '') + '> Ducking automático: baja la música mientras hablas</label>' +
       '<label class="dl-field">Volumen general de la música <output>' + Math.round(m.volume * 100) + '%</output><input type="range" id="dl-music-volume" min="0" max="0.6" step="0.01" value="' + m.volume + '"></label>' +
       '<label class="dl-field">Sonidos de los efectos de foto (lápiz, tijera, cámara…) <output>' + Math.round((S.project.settings.photoFx?.volume ?? 1) * 100) + '%</output><input type="range" id="dl-photofx-volume" min="0" max="2" step="0.05" value="' + (S.project.settings.photoFx?.volume ?? 1) + '"></label>' +
@@ -1732,6 +1736,9 @@
     if (t.id === 'dl-cam' || t.id === 'dl-mic') return run(Recorder.open());
     if (t.dataset.cardImage) return run(setCardImage(t.dataset.cardImage, t.value));
     if (t.id === 'dl-music-on') return run(settingsPatch(['music', 'enabled'], t.checked));
+    if (t.id === 'dl-transition-music-on') return run(settingsPatch(['music', 'transitionEnabled'], t.checked));
+    if (t.id === 'dl-transition-music-volume') return run(settingsPatch(['music', 'transitionVolume'], Number(t.value)));
+    if (t.id === 'dl-intro-audio') return run(settingsPatch(['clips', 'introAudio'], t.checked));
     if (t.id === 'dl-ducking') return run(settingsPatch(['music', 'ducking'], t.checked));
     if (t.id === 'dl-music-volume') return run(settingsPatch(['music', 'volume'], Number(t.value)));
     if (t.id === 'dl-photofx-volume') return run(settingsPatch(['photoFx', 'volume'], Number(t.value)));

@@ -166,7 +166,7 @@ function defaults() {
     background: { style: 'estadio', imageId: null },
     photoFx: { volume: 1 },
     subtitles: { enabled: true, burn: false, style: 'impacto', size: 58, position: 'bottom', highlight: true },
-    music: { enabled: true, volume: 0.22, ducking: true, defaultMood: 'epica' },
+    music: { enabled: false, volume: 0.22, ducking: true, defaultMood: 'epica', transitionEnabled: true, transitionVolume: 0.25 },
     transitions: { enabled: true, duration: 4, narrator: true, tone: 'trailer', cardStyle:'auto',cardIntensity:75,cardPhoto:true },
     voice: { gain: 1, profile: 'natural', enhance: true },
     autopilot: { enabled: false, export: false, publish: false, images: true, cuts: true, transcribe: false },
@@ -176,14 +176,18 @@ function defaults() {
     // Detector de silencios: suave (solo pausas largas), normal o fuerte (ritmo ágil).
     silence: { mode: 'normal' },
     // Intro y ending del canal (de la biblioteca de clips): { id, name, file, duration, hasAudio } o null.
-    clips: { intro: null, ending: null },
+    clips: { intro: null, ending: null, introAudio: false },
     recording: { continuous: true, autoStop: false }
   };
 }
 
 function read(root, id) {
   const project = store.readJSON(projectFile(root, id));
+  // Antes la música de fondo venía activada de fábrica. Al migrar, queda apagada;
+  // los ajustes explícitos guardados desde esta versión se conservan.
+  const legacyMusic = project.settings?.music?.transitionEnabled === undefined;
   project.settings = mergeSettings(defaults(), project.settings || {});
+  if (legacyMusic) project.settings.music.enabled = false;
   project.memes ||= [];
   // Proyectos con subsecciones dentro del texto de una sección aún sin grabar:
   // se separan en partes una sola vez (las secciones ya grabadas no se tocan).
@@ -454,7 +458,8 @@ function saveSettings(root, { id, settings = {}, youtube }) {
   if (settings.photoFx) s.photoFx = { volume: clamp({ ...s.photoFx, ...settings.photoFx }.volume, 0, 2, 1) };
   if (settings.music) {
     const x = { ...s.music, ...settings.music };
-    s.music = { enabled: x.enabled !== false, volume: clamp(x.volume, 0, 1, 0.22), ducking: x.ducking !== false, defaultMood: pick(x.defaultMood, MOODS, 'epica') };
+    s.music = { enabled: x.enabled === true, volume: clamp(x.volume, 0, 1, 0.22), ducking: x.ducking !== false, defaultMood: pick(x.defaultMood, MOODS, 'epica'),
+      transitionEnabled: x.transitionEnabled !== false, transitionVolume: clamp(x.transitionVolume, 0, 1, 0.25) };
   }
   if (settings.transitions) {
     const t = { ...s.transitions, ...settings.transitions };
@@ -468,7 +473,7 @@ function saveSettings(root, { id, settings = {}, youtube }) {
     const ref = c => c && /^[a-f0-9]{16}$/.test(c.id) && /^Recursos\/Directos\/Clips\/(intro|ending)\/[a-f0-9]{16}\.mp4$/.test(c.file) && Number(c.duration) > 0
       ? { id: c.id, name: text(c.name, 80), file: c.file, duration: clamp(c.duration, 0.2, 120, 5), hasAudio: c.hasAudio === true } : null;
     const x = { ...(s.clips || {}), ...settings.clips };
-    s.clips = { intro: ref(x.intro), ending: ref(x.ending) };
+    s.clips = { intro: ref(x.intro), ending: ref(x.ending), introAudio: x.introAudio === true };
   }
   if (settings.silence) s.silence = { mode: pick(settings.silence.mode, ['suave', 'normal', 'fuerte'], 'normal') };
   if (settings.rhythm) s.rhythm = { seconds: pick(Number(settings.rhythm.seconds), [3, 4, 5], 4) };

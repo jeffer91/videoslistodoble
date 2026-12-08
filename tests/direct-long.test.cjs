@@ -897,7 +897,7 @@ test('exporta un MP4 1920×1080 con transiciones, composiciones, imágenes, mús
     const words = 'Durante años Harry Kane fue el goleador del Tottenham.'.split(' ').map((text, i) => ({ text, start: i * 0.5, end: i * 0.5 + 0.4 }));
     directStore.updateSection(root, { id: p.id, sectionId: s1.id, patch: { transcript: { takeId: project.sections[1].take.id, words } } });
     directStore.updateSection(root, { id: p.id, sectionId: project.sections[2].id, patch: { transition: { duration: 3, sound: 'whoosh', style: 'tunel' }, audio: { mood: 'tension' } } });
-    directStore.saveSettings(root, { id: p.id, settings: { subtitles: { burn: true, style: 'impacto' }, transitions: { duration: 3 }, cta: { endscreenDuration: 5 } } });
+    directStore.saveSettings(root, { id: p.id, settings: { music: { enabled: true }, subtitles: { burn: true, style: 'impacto' }, transitions: { duration: 3 }, cta: { endscreenDuration: 5 } } });
     // Corte no destructivo de medio segundo y un llamado a la acción manual.
     directStore.updateSection(root, { id: p.id, sectionId: s1.id, patch: { cuts: [{ start: 3.6, end: 4.1, reason: 'Silencio' }] } });
     directStore.updateSection(root, { id: p.id, sectionId: project.sections[2].id, patch: { ctas: [{ type: 'suscribir', start: 0.4 }] } });
@@ -1110,4 +1110,49 @@ test('memes independientes: pausa y reanuda la toma, audio, fotogramas, capítul
     assert.ok(tone(meme,880)>100&&tone(meme,880)>10*tone(meme,220),'Audio del meme sin narración');
     assert.ok(Math.max(...muted.map(Math.abs))<100,'El meme silenciado no contiene narración ni sonido propio');
   }finally{fs.rmSync(root,{recursive:true,force:true});}
+});
+
+test('audio de directos: fondo e intro apagados, transiciones independientes y ajustes persistentes', async t => {
+  const root = tempRoot();
+  try {
+    let project = directStore.createProject(root, { title: 'Audio independiente' });
+    assert.equal(project.settings.music.enabled, false);
+    assert.equal(project.settings.music.transitionEnabled, true);
+    assert.equal(project.settings.clips.introAudio, false);
+    // Migración de un proyecto anterior con la música activada de fábrica.
+    const legacy = JSON.parse(fs.readFileSync(path.join(root, 'Directos', project.id, 'proyecto.json'), 'utf8'));
+    delete legacy.settings.music.transitionEnabled;
+    legacy.settings.music.enabled = true;
+    fs.writeFileSync(path.join(root, 'Directos', project.id, 'proyecto.json'), JSON.stringify(legacy));
+    project = directStore.read(root, project.id);
+    assert.equal(project.settings.music.enabled, false);
+    const intro = { id: '1111111111111111', file: 'Recursos/Directos/Clips/intro/1111111111111111.mp4', name: 'Intro', duration: 2, hasAudio: true };
+    const ending = { id: '2222222222222222', file: 'Recursos/Directos/Clips/ending/2222222222222222.mp4', name: 'Ending', duration: 2, hasAudio: true };
+    project = directStore.saveSettings(root, { id: project.id, settings: { clips: { intro, ending } } });
+    let captured;
+    t.mock.method(directAudio, 'sting', async () => path.join(root, 'sting.wav'));
+    t.mock.method(directAudio, 'ensure', async () => { throw Error('No debe generar música de fondo ni efectos en este caso'); });
+    t.mock.method(require('../backend/direct-audio-cache.cjs'), 'mix', async args => { captured = args; return {}; });
+    const section = { id: 'section', intro: false, transition: { music: 'trailer', sound: 'ninguno' }, audio: { mood: 'auto' } };
+    const timeline = [
+      { kind: 'clip', role: 'intro', clip: intro, start: 0, duration: 2 },
+      { kind: 'transition', section, start: 2, duration: 2 },
+      { kind: 'clip', role: 'ending', clip: ending, start: 4, duration: 2 }
+    ];
+    const mix = () => render.renderAudio({ root, project, media, temp: root, sectionsOnTimeline: [] }, timeline, 6, path.join(root, 'mix.wav'));
+    await mix();
+    assert.ok(!captured.inputs.includes(path.join(root, intro.file)), 'Intro silenciado');
+    assert.ok(captured.inputs.includes(path.join(root, ending.file)), 'Ending intacto');
+    assert.ok(captured.inputs.includes(path.join(root, 'sting.wav')), 'Música de transición activa');
+    assert.match(captured.graph, /atrim=0:2\.0000.*\[sting0\]/);
+    project = directStore.saveSettings(root, { id: project.id, settings: { music: { enabled: true, transitionEnabled: false }, clips: { introAudio: true } } });
+    project = directStore.read(root, project.id);
+    assert.equal(project.settings.music.enabled, true);
+    assert.equal(project.settings.music.transitionEnabled, false);
+    assert.equal(project.settings.clips.introAudio, true);
+    assert.equal(project.settings.clips.intro.id, intro.id);
+    await mix();
+    assert.ok(captured.inputs.includes(path.join(root, intro.file)), 'Intro reactivable');
+    assert.ok(!captured.inputs.includes(path.join(root, 'sting.wav')), 'Transición desactivable por separado');
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });

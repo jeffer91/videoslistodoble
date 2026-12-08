@@ -200,11 +200,11 @@
     if (R.step === 'musica') {
       const firsts = p.sections.filter(s => !(s.part?.index > 0));
       const moods = new Set(firsts.map(s => s.audio.mood === 'auto' ? p.settings.music.defaultMood : s.audio.mood));
-      const mood = moods.size === 1 ? [...moods][0] : '';
+      const mood = !p.settings.music.enabled ? 'ninguna' : moods.size === 1 ? [...moods][0] : '';
       return '<h2>Música</h2><div class="rv-choice"><span>Para todo el video</span><select id="rv-mood">' + (mood ? '' : '<option value="" selected>Mezcla por sección</option>') +
         MOODS.map(([v, t]) => '<option value="' + v + '"' + (v === mood ? ' selected' : '') + '>' + t + '</option>').join('') + '</select></div>' +
         '<label class="dl-field">Volumen de la música <output>' + Math.round(p.settings.music.volume * 100) + '%</output><input type="range" id="rv-volume" min="0.05" max="0.5" step="0.01" value="' + p.settings.music.volume + '"></label>' +
-        '<p class="dl-note">La música baja sola cuando hablas. Cada transición lleva su música de tráiler.</p>' +
+        '<p class="dl-note">La música de fondo es independiente de la música de las transiciones y del audio original del intro. Puedes ajustarlos en Música y efectos.</p>' +
         '<div class="rv-choice"><span>Suscríbete cada</span>' + [2, 3, 4].map(n => '<button data-dl="rv-every" data-every="' + n + '" class="' + ((p.settings.cta.every || 3) === n ? 'active' : '') + '">' + n + ' min</button>').join('') + '</div>' +
         '<label class="dl-check"><input type="checkbox" id="rv-subs" ' + (p.settings.subtitles.enabled && p.settings.subtitles.burn ? 'checked' : '') + '> Subtítulos grandes palabra a palabra en el video</label>';
     }
@@ -836,7 +836,7 @@
 
   async function setMood(mood) {
     if (!mood) return;
-    for (const s of project().sections.filter(x => !(x.part?.index > 0))) await api.call('section.update', { id: project().id, sectionId: s.id, patch: { audio: { mood } } });
+    if (mood !== 'ninguna') for (const s of project().sections.filter(x => !(x.part?.index > 0))) await api.call('section.update', { id: project().id, sectionId: s.id, patch: { audio: { mood } } });
     await saveSettings({ music: { enabled: mood !== 'ninguna', defaultMood: mood === 'ninguna' ? project().settings.music.defaultMood : mood } }, 'Música para todo el video: ' + mood);
   }
 

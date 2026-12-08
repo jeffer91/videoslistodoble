@@ -1147,7 +1147,7 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
       if (!project.sections.some(s => s.take)) throw Error('Graba al menos una parte');
       directStore.saveSettings(root, { id, settings: {
         ...(seconds ? { rhythm: { seconds } } : {}),
-        music: { enabled: true }, subtitles: { enabled: true, burn: true }, transitions: { enabled: true, narrator: true },
+        subtitles: { enabled: true, burn: true }, transitions: { enabled: true, narrator: true },
         cta: { enabled: true, reminders: true }, autopilot: { enabled: true, images: true, cuts: true } } });
       project = directStore.read(root, id);
       // Rehacer lo automático (lo manual se respeta dentro del piloto).
