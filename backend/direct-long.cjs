@@ -1055,18 +1055,25 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
     'audio.catalog': () => audio.catalog(),
     // Narrador de las transiciones (Piper local) y música de tráiler.
     'narrator.status': () => narrator.status(root),
+    'narrator.preferences': () => ({ ...narrator.preferences(root), voices: narrator.catalog() }),
+    'narrator.save': ({ voice, speed }) => ({ ...narrator.savePreferences(root, { voice, speed }), voices: narrator.catalog() }),
+    'narrator.sample': async ({ voice, speed, text }) => {
+      const n = await narrator.speak(root, String(text || 'El nuevo formato del Sudamericano Sub-20.').trim().slice(0, 200), { voice, speed, send: m => send({ type: 'narrator', message: m.message }) }, media);
+      return { url: 'records://direct/narrator/' + n.hash + '.m4a', duration: n.duration };
+    },
     'narrator.preview': async ({ id, sectionId }) => {
       const project = directStore.read(root, id);
       const section = project.sections.find(s => s.id === sectionId);
       if (!section) throw Error('Sección no encontrada');
       if (section.intro||section.part?.index>0) throw Error('Solo las secciones principales llevan cartela y narrador');
-      const n = await narrator.speak(root, narrator.narratorText(section), { tone: narrator.toneOf(project), send: m => send({ type: 'narrator', message: m.message }) }, media);
+      const n = await narrator.speak(root, narrator.narratorText(section), { ...narrator.optionsOf(project), send: m => send({ type: 'narrator', message: m.message }) }, media);
       const saved = directStore.setNarration(root, { id, sectionId, narration: n });
       const t = saved.sections.find(s => s.id === sectionId).transition;
       const length = narrator.transitionLength(t.duration || saved.settings.transitions.duration, t.narration);
-      await audio.sting(root, length, media);
+      const withMusic = saved.settings.music.transitionEnabled !== false && t.music !== 'ninguna';
+      if (withMusic) await audio.sting(root, length, media);
       return { project: saved, text: n.text, duration: n.duration, length, start: narrator.START,
-        url: 'records://direct/narrator/' + n.hash + '.m4a', sting: t.music === 'ninguna' ? null : 'records://direct/sting/' + Math.round(length * 10) };
+        url: 'records://direct/narrator/' + n.hash + '.m4a', sting: !withMusic ? null : 'records://direct/sting/' + Math.round(length * 10) };
     },
     'audio.sample': async ({ kind, name }) => {
       await audio.ensure(root, kind === 'music' ? 'music' : 'sfx', name, media);

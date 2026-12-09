@@ -137,7 +137,7 @@
     const said = (t.title || s.title || '').trim();
     if (s.intro || t.narrator === false || S.project.settings.transitions.narrator === false || !n?.duration || !n.text) return t.duration;
     if (n.text.toLocaleLowerCase('es') !== said.toLocaleLowerCase('es')) return t.duration;
-    return Math.min(10, Math.max(t.duration, Math.ceil((0.7 + n.duration + 1) * 10) / 10));
+    return Math.max(t.duration, Math.ceil((0.2 + n.duration + 0.3) * 10 - 1e-8) / 10);
   }
 
   /** Narrador: una voz dice el título mientras corre la cartela (nunca en la introducción). */
@@ -152,7 +152,7 @@
       '<label class="dl-check"><input type="checkbox" id="ed-tr-narrator" ' + (on ? 'checked' : '') + '> 🎙 Narrador dice el título: «' + esc(said) + '»</label>' +
       '<label class="dl-field">Música de la transición<select id="ed-tr-music">' + [['trailer', 'Tráiler impactante (golpes y tensión · gratis, creada en tu PC)'], ['ninguna', 'Sin música propia (sigue la de la sección)']]
         .map(([k, v]) => '<option value="' + k + '"' + ((t.music || 'trailer') === k ? ' selected' : '') + '>' + v + '</option>').join('') + '</select></label>' +
-      (on ? '<small class="dl-note">' + (n ? 'Voz de ' + n.duration.toFixed(1) + ' s · la transición dura ' + length.toFixed(1) + ' s (entra a los 0,7 s y termina 1 s antes de la sección).' : 'La voz se genera en tu PC al escucharla o al exportar.') + '</small>' +
+      (on ? '<small class="dl-note">' + (n ? 'Voz de ' + n.duration.toFixed(1) + ' s · la transición dura ' + length.toFixed(1) + ' s (entra a los 0,2 s; margen mínimo final de 0,3 s).' : 'La voz se genera en tu PC al escucharla o al exportar.') + '</small>' +
         btn('ed-narrator-preview', '🎙 Escuchar narrador', 'secondary') : '') + '</div>';
   }
 
@@ -554,9 +554,9 @@
       if (length !== s.transition.duration || (s.transition.narration && !s.intro && s.transition.narrator !== false)) {
         const n = s.transition.narration;
         if (n?.hash && trLength(s) >= s.transition.duration && n.text.toLocaleLowerCase('es') === (s.transition.title || s.title).trim().toLocaleLowerCase('es')) {
-          if (s.transition.music !== 'ninguna') { const m = new Audio('records://direct/sting/' + Math.round(length * 10)); m.volume = 0.35; m.play().catch(() => {}); }
+          if (p.settings.music.transitionEnabled !== false && s.transition.music !== 'ninguna') { const m = new Audio('records://direct/sting/' + Math.round(length * 10)); m.volume = p.settings.music.transitionVolume ?? 0.25; m.play().catch(() => {}); }
           const v = new Audio('records://direct/narrator/' + n.hash + '.m4a');
-          setTimeout(() => v.play().catch(() => {}), 700);
+          setTimeout(() => v.play().catch(() => {}), 200);
         }
       }
       return drawTransition();
@@ -573,7 +573,7 @@
         // Mezcla de prueba: impacto, tráiler y la voz con los mismos tiempos que en el video.
         const play = (url, volume, delay = 0) => { const a = new Audio(url); a.volume = volume; setTimeout(() => a.play().catch(() => {}), delay); return a; };
         if (s.transition.sound !== 'ninguno') play(await api.call('audio.sample', { kind: 'sfx', name: s.transition.sound }), Math.min(1, s.transition.volume));
-        if (r.sting) play(r.sting, 0.35);
+        if (r.sting) play(r.sting, p.settings.music.transitionVolume ?? 0.25);
         play(r.url, 1, Math.round(r.start * 1000));
         api.toast('Narrador: «' + r.text + '» · transición de ' + r.length.toFixed(1) + ' s');
       } finally { const b = q('[data-action="ed-narrator-preview"]'); if (b) { b.disabled = false; b.textContent = label; } }

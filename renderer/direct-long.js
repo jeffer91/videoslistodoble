@@ -94,10 +94,12 @@
     S.storage = data.storage;
     S.paths = data.paths || null;
     S.library = await call('library.list').catch(() => []);
+    S.narrator = await call('narrator.preferences');
   }
 
   async function openProject(id, tab) {
     S.project = await call('get', { id });
+    S.narrator = await call('narrator.preferences');
     S.renderHistory = await call('render.history', { id }).catch(e => { toast(e.message, true); return []; });
     S.page = 'project';
     S.tab = tab || (S.project.sections.length ? (S.project.sections.every(s => s.take) ? 'edicion' : 'grabacion') : 'guion');
@@ -182,7 +184,7 @@
       '<div class="dl-row">' + btn('new', '＋ Nuevo proyecto') + btn('restore', 'Restaurar copia', 'secondary') + '</div></header>' +
       '<section class="dl-panel dl-new" id="dl-new" hidden><label>Título del proyecto<input id="dl-new-title" maxlength="120" placeholder="Harry Kane: la historia completa"></label>' + btn('create', 'Crear proyecto') + '</section>' +
       (cards ? '<div class="dl-grid">' + cards + '</div>' : '<div class="dl-empty"><h2>Tu primer video largo empieza aquí</h2><p>Crea un proyecto, sube tu guion de Once Records y graba sección por sección.</p>' + btn('new', 'Empezar un proyecto') + '</div>') +
-      libraryPanel() + storagePanel() + '</div>';
+      '<section class="dl-panel">' + narratorSettings() + '</section>' + libraryPanel() + storagePanel() + '</div>';
   }
 
   function libraryPanel() {
@@ -543,6 +545,19 @@
       btn('brain-retention', '📈 Aprender de la retención de este video en YouTube', 'secondary') + btn('brain-reset', 'Olvidar lo aprendido (el banco se queda)', 'secondary') + '</section></div>';
   }
 
+  function narratorSettings() {
+    const n = S.narrator;
+    if (!n) return '';
+    return '<h2>Narrador de transiciones · todos los proyectos</h2>' +
+      '<p class="dl-note">Selecciona una voz real, escucha una muestra y guarda la que prefieras. Las nuevas exportaciones usarán tu selección, incluso en proyectos anteriores.</p>' +
+      '<label class="dl-field">Voz<select id="dl-narrator-voice">' + n.voices.map(v => '<option value="' + esc(v.key) + '"' + (v.key === n.voice ? ' selected' : '') + '>' + esc(v.label) + '</option>').join('') + '</select></label>' +
+      '<label class="dl-field">Velocidad <output>' + Math.round(n.speed * 100) + '%</output><input type="range" id="dl-narrator-speed" min="0.85" max="1.4" step="0.05" value="' + n.speed + '"></label>' +
+      '<label class="dl-field">Frase de prueba<input id="dl-narrator-text" maxlength="200" value="El nuevo formato del Sudamericano Sub-20."></label>' +
+      '<div class="dl-row">' + btn('narrator-sample', 'Escuchar voz', 'secondary') + btn('narrator-save', 'Guardar como predeterminada') + '</div>' +
+      '<audio id="dl-narrator-player" controls hidden></audio>' +
+      '<p class="dl-note">Primera escucha: descarga de 63–114 MB por voz. Después funciona sin internet. Modelos y licencias de sus datasets: ' + n.voices.map(v => esc(v.label + ' · ' + v.license)).join(' | ') + '.</p>';
+  }
+
   function audioTab() {
     const p = S.project, m = p.settings.music;
     const cat = S.catalog || { music: [], sounds: [] };
@@ -573,8 +588,7 @@
       '<ul class="dl-list">' + p.audio.map(a => '<li><span>' + esc(a.name) + ' · ' + clock(a.duration) + '<small>' + esc(a.license) + '</small></span>' + btn('audio-remove', '✕', 'danger', 'data-id="' + esc(a.id) + '"') + '</li>').join('') + '</ul>' +
       '<h3>Voz</h3><label class="dl-field">Ganancia de la voz <output>' + Math.round(p.settings.voice.gain * 100) + '%</output><input type="range" id="dl-voice" min="0.5" max="2" step="0.05" value="' + p.settings.voice.gain + '"></label>' +
       '<label class="dl-check"><input type="checkbox" id="dl-voice-enhance" ' + (p.settings.voice.enhance !== false ? 'checked' : '') + '> ✨ Mejorar la voz al exportar (quita eses que silban, iguala el volumen y da presencia)</label>' +
-      '<label class="dl-field">Voz del narrador en los títulos<select id="dl-narrator-tone">' + [['trailer', 'Locutor deportivo profundo · épico'], ['grave', 'Cinematográfico grave'], ['documental', 'Documental natural']]
-        .map(([k, v]) => '<option value="' + k + '"' + ((p.settings.transitions.tone || 'trailer') === k ? ' selected' : '') + '>' + v + '</option>').join('') + '</select></label><small class="dl-note">Voz masculina Claude High en español latino, con más cuerpo, claridad y reverberación.</small></section></div>';
+      narratorSettings() + '</section></div>';
   }
 
   function cueLines(s) {
@@ -1479,6 +1493,24 @@
     if (action === 'prompter-forward') return DirectPrompter.jump(3);
     if (action === 'prompter-reset') return DirectPrompter.reset();
     // Audio
+    if (action === 'narrator-sample' || action === 'narrator-save') {
+      if (S.exportBusy) throw Error('Termina o cancela la exportación antes de cambiar el narrador.');
+      const voice = q('#dl-narrator-voice').value, speed = Number(q('#dl-narrator-speed').value);
+      if (action === 'narrator-save') {
+        S.narrator = await call('narrator.save', { voice, speed });
+        if (S.project) setProject(await call('get', { id: S.project.id }));
+        toast('Voz predeterminada guardada para todos los videos');
+        return render();
+      }
+      const player = q('#dl-narrator-player');
+      player.pause();
+      target.disabled = true; const label = target.textContent; target.textContent = 'Preparando voz…';
+      try {
+        const sample = await call('narrator.sample', { voice, speed, text: q('#dl-narrator-text').value });
+        player.hidden = false; player.src = sample.url; await player.play();
+      } finally { target.disabled = false; target.textContent = label; }
+      return;
+    }
     if (action === 'audio-play') {
       target.disabled = true;
       try { const player = q('#dl-audio-player'); player.hidden = false; player.src = await call('audio.sample', { kind: target.dataset.kind, name: target.dataset.name }); await player.play(); }

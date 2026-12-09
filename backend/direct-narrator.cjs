@@ -2,16 +2,13 @@
 /**
  * Videos largos directos · narrador de las transiciones.
  *
- * Una voz neuronal local (Piper, licencia MIT) dice el título de cada sección
- * mientras corre su cartela de transición. Se usa Claude High (voz masculina,
- * español mexicano, calidad alta), descargada y verificada una sola vez. Después todo
- * funciona sin internet y sin coste. La locución se guarda en caché según el
- * texto, así que solo se genera de nuevo cuando cambia el título.
+ * Cuatro voces neuronales locales (Piper), descargadas y verificadas bajo demanda.
+ * La caché distingue modelo, velocidad y texto; el usuario elige una voz global.
  *
  * Tiempos dentro de la transición:
  *   0,0 s   impacto + golpe de la música de tráiler
- *   0,7 s   el narrador dice el título (START)
- *   +1,0 s  tras terminar la voz, golpe final y entra la sección (TAIL)
+ *   0,2 s   el narrador dice el título (START)
+ *   +0,3 s  tras terminar la voz, golpe final y entra la sección (TAIL)
  * La transición se alarga sola si la voz no cabe.
  */
 const fs = require('node:fs');
@@ -19,10 +16,10 @@ const path = require('node:path');
 const { createHash } = require('node:crypto');
 const { spawn } = require('node:child_process');
 
-const START = 0.7;
-const TAIL = 1.0;
+const START = 0.2;
+const TAIL = 0.3;
 const MAX = 10; // Máximo de duración configurada manualmente; la locución puede alargarla.
-const CACHE_VERSION = 3;
+const CACHE_VERSION = 4;
 
 const PIPER_VERSION = '2023.11.14-2';
 const PIPER = {
@@ -39,6 +36,35 @@ const VOICE = {
   config: { size: 4963, md5: '36882201922fabb409f18d284af3eddd' }
 };
 
+// Modelos oficiales de Piper v1.0.0, verificados con el manifiesto de esa versión.
+const voiceSpec = (key, folder, label, license, size, md5, configSize, configMd5) => ({
+  key, label, license, base: 'https://huggingface.co/rhasspy/piper-voices/resolve/v1.0.0/es/' + folder + '/',
+  model: { size, md5 }, config: { size: configSize, md5: configMd5 }
+});
+const VOICES = [
+  voiceSpec('es_MX-ald-medium', 'es_MX/ald/medium', 'Ald · México', 'Unlicense (dataset)', 63201294, '86374058e59b41ac3b7fe4181e1daad6', 4889, '31c5463bf001d6e69bf57fc5916c0908'),
+  voiceSpec('es_ES-davefx-medium', 'es_ES/davefx/medium', 'DaveFX · España', 'CC0 (dataset)', 63201294, 'dc515cd4ecc5f6f72fe14a941188fc9c', 4817, 'dd157b5eaf6930bf949cf416d9a9307a'),
+  { ...VOICE, label: 'Claude · México (natural, sin eco)', license: 'Apache-2.0 (dataset)' },
+  voiceSpec('es_AR-daniela-high', 'es_AR/daniela/high', 'Daniela · Argentina', 'CC BY-SA 4.0 (dataset)', 114199011, 'e373fb657c93877dbc438badeadff4cb', 7248, 'b68d699a1779d98ee94c0cd9a08ba95b')
+];
+const DEFAULT_VOICE = VOICES[0].key;
+const DEFAULT_SPEED = 1.15;
+const voiceOf = key => VOICES.find(v => v.key === key) || VOICES[0];
+const speedOf = n => Number.isFinite(Number(n)) && n !== null && n !== '' ? Math.round(Math.max(0.85, Math.min(1.4, Number(n))) * 100) / 100 : DEFAULT_SPEED;
+const prefsFile = root => path.join(root, 'Recursos', 'Directos', 'narrador-preferencias.json');
+function preferences(root) {
+  let saved = {};
+  try { saved = JSON.parse(fs.readFileSync(prefsFile(root), 'utf8')); } catch (e) { if (e.code !== 'ENOENT') throw e; }
+  return { voice: voiceOf(saved?.voice).key, speed: speedOf(saved?.speed) };
+}
+function savePreferences(root, values) {
+  const current = preferences(root);
+  const next = { voice: voiceOf(values?.voice ?? current.voice).key, speed: speedOf(values?.speed ?? current.speed) };
+  require('./store.cjs').atomic(prefsFile(root), next);
+  return next;
+}
+const optionsOf = project => ({ voice: voiceOf(project?.settings?.transitions?.narratorVoice).key, speed: speedOf(project?.settings?.transitions?.narratorSpeed), tone: toneOf(project) });
+const catalog = () => VOICES.map(({key,label,license,base,model}) => ({key,label,license,modelCard:base.replace('/resolve/','/blob/')+'MODEL_CARD',bytes:model.size}));
 const dir = root => path.join(root, 'Recursos', 'Piper');
 const cacheDir = root => path.join(root, 'Recursos', 'Directos', 'Narrador');
 
@@ -60,19 +86,20 @@ function wants(project, section) {
 // Tono del narrador de los títulos: «documental» (el de siempre), «grave» (más profundo) o «tráiler» (épico, con eco largo).
 const TONES = ['grave', 'documental', 'trailer'];
 const toneOf = project => TONES.includes(project?.settings?.transitions?.tone) ? project.settings.transitions.tone : 'trailer';
-const hashOf = (text, tone = 'trailer') => createHash('sha256').update(CACHE_VERSION + '|' + VOICE.key + '|' + text + (tone === 'documental' ? '' : '|' + tone)).digest('hex').slice(0, 24);
+const hashOf = (text, tone = 'trailer', voice = DEFAULT_VOICE, speed = DEFAULT_SPEED) => createHash('sha256').update([CACHE_VERSION, voiceOf(voice).key, speedOf(speed), text, tone].join('|')).digest('hex').slice(0, 24);
+const projectHash = (project, text) => { const o = optionsOf(project); return hashOf(text, o.tone, o.voice, o.speed); };
 const fileFor = (root, hash) => path.join(cacheDir(root), hash + '.m4a');
 
 /** Duración de la transición con narrador: la configurada o la que haga falta para que la voz quepa. */
 function transitionLength(base, narration) {
   if (!narration?.duration) return base;
-  return Math.max(base, Math.ceil((START + narration.duration + TAIL) * 10) / 10);
+  return Math.max(base, Math.ceil((START + narration.duration + TAIL) * 10 - 1e-8) / 10);
 }
 
 /** Locución vigente de una sección (o null si falta o es de otro título). */
 function current(root, project, section) {
   const n = section?.transition?.narration;
-  if (!wants(project, section) || !n || !Number.isFinite(n.duration)||n.duration<0.25 || n.text !== narratorText(section) || n.hash !== hashOf(n.text, toneOf(project))) return null;
+  if (!wants(project, section) || !n || !Number.isFinite(n.duration)||n.duration<0.25 || n.text !== narratorText(section) || n.hash !== projectHash(project, n.text)) return null;
   return root && !fs.existsSync(fileFor(root, n.hash)) ? null : n;
 }
 
@@ -87,19 +114,19 @@ function findExecutable(directory, name) {
   return '';
 }
 
-function paths(root) {
+function paths(root, voice = DEFAULT_VOICE) {
   const spec = PIPER[process.platform];
   const base = path.join(dir(root), PIPER_VERSION);
   return {
     exe: process.env.RECORDS_PIPER || (spec ? findExecutable(path.join(base, 'motor'), spec.exe) : ''),
-    model: process.env.RECORDS_PIPER_MODEL || path.join(dir(root), 'voces', VOICE.key + '.onnx')
+    model: process.env.RECORDS_PIPER_MODEL || path.join(dir(root), 'voces', voiceOf(voice).key + '.onnx')
   };
 }
 
-function status(root) {
-  const p = paths(root);
+function status(root, voice = preferences(root).voice) {
+  const p = paths(root, voice);
   const ready = Boolean(p.exe && fs.existsSync(p.exe) && fs.existsSync(p.model) && fs.existsSync(p.model + '.json'));
-  return { ready, voice: VOICE.key, supported: Boolean(PIPER[process.platform] || process.env.RECORDS_PIPER) };
+  return { ready, voice: voiceOf(voice).key, supported: Boolean(PIPER[process.platform] || process.env.RECORDS_PIPER) };
 }
 
 async function download(url, file, { md5, size, sha256, limit, label }, signal) {
@@ -128,14 +155,15 @@ async function download(url, file, { md5, size, sha256, limit, label }, signal) 
 
 const installing = new Map();
 /** Descarga Piper y la voz una sola vez (≈ 85 MB). */
-function install(root, signal, send = () => {}, media = require('./media.cjs')) {
+function install(root, signal, send = () => {}, media = require('./media.cjs'), voice = preferences(root).voice) {
+  const specVoice = voiceOf(voice);
   // RECORDS_PIPER=off desactiva el narrador (pruebas sin red).
   if (process.env.RECORDS_PIPER === 'off') return Promise.reject(Error('Narrador desactivado en este equipo'));
-  if (status(root).ready) return Promise.resolve(status(root));
-  if (installing.has(root)) return installing.get(root);
+  if (status(root, voice).ready) return Promise.resolve(status(root, voice));
+  if (installing.has(root)) return installing.get(root).catch(() => {}).then(() => install(root, signal, send, media, voice));
   const task = (async () => {
     const spec = PIPER[process.platform];
-    const p = paths(root);
+    const p = paths(root, voice);
     if (!p.exe || !fs.existsSync(p.exe)) {
       if (!spec) throw Error('El narrador automático necesita Windows x64');
       send({ type: 'status', message: 'Descargando el narrador (Piper)…' });
@@ -148,12 +176,12 @@ function install(root, signal, send = () => {}, media = require('./media.cjs')) 
       await media.command(tar, ['-xf', archive, '-C', target], signal);
       if (!findExecutable(target, spec.exe)) throw Error('La descarga de Piper no contiene ' + spec.exe);
     }
-    if (!fs.existsSync(p.model + '.json')) await download(VOICE.base + VOICE.key + '.onnx.json', p.model + '.json', { ...VOICE.config, label: 'la voz del narrador' }, signal);
+    if (!fs.existsSync(p.model + '.json')) await download(specVoice.base + specVoice.key + '.onnx.json', p.model + '.json', { ...specVoice.config, label: 'la voz del narrador' }, signal);
     if (!fs.existsSync(p.model)) {
-      send({ type: 'status', message: 'Descargando la voz del narrador (63 MB)…' });
-      await download(VOICE.base + VOICE.key + '.onnx', p.model, { ...VOICE.model, label: 'la voz del narrador' }, signal);
+      send({ type: 'status', message: 'Descargando ' + specVoice.label + ' (' + Math.round(specVoice.model.size / 1e6) + ' MB)…' });
+      await download(specVoice.base + specVoice.key + '.onnx', p.model, { ...specVoice.model, label: 'la voz del narrador' }, signal);
     }
-    const result = status(root);
+    const result = status(root, voice);
     if (!result.ready) throw Error('No se pudo preparar el narrador');
     return result;
   })().finally(() => installing.delete(root));
@@ -162,10 +190,10 @@ function install(root, signal, send = () => {}, media = require('./media.cjs')) 
 }
 
 // ── Locución ─────────────────────────────────────────────────────────────────
-function runPiper(exe, model, text, output, signal) {
+function runPiper(exe, model, text, output, signal, speed = DEFAULT_SPEED) {
   return new Promise((resolve, reject) => {
     // Articulación más ágil y estable: evita el ritmo perezoso y la entonación artificial.
-    const child = spawn(exe, ['--model', model, '--output_file', output, '--length_scale', '0.93', '--noise_scale', '0.55', '--noise_w', '0.58', '--sentence_silence', '0.12'],
+    const child = spawn(exe, ['--model', model, '--output_file', output, '--length_scale', (1 / speedOf(speed)).toFixed(4), '--noise_scale', '0.667', '--noise_w', '0.8', '--sentence_silence', '0.06'],
       { cwd: path.dirname(exe), windowsHide: true, signal });
     let errors = '';
     child.stderr.on('data', chunk => { errors = (errors + chunk).slice(-2000); });
@@ -178,13 +206,11 @@ function runPiper(exe, model, text, output, signal) {
 /** Cadena de «voz de documental»: algo más grave, cuerpo, compresión, eco corto y volumen como la voz principal. */
 // Voz directa al frente y reflexiones suaves detrás; conservar dicción natural.
 const TRIM='silenceremove=start_periods=1:start_threshold=-50dB,areverse,silenceremove=start_periods=1:start_threshold=-50dB,areverse,aresample=48000';
-const pitch=factor=>',asetrate=48000*'+factor+',aresample=48000,atempo='+(1/factor).toFixed(6);
-const body=',highpass=f=58,equalizer=f=105:t=q:w=0.9:g=3.8,equalizer=f=205:t=q:w=1:g=1.5,equalizer=f=360:t=q:w=1.1:g=-2.4,equalizer=f=2600:t=q:w=1.1:g=2.1,equalizer=f=4400:t=q:w=1.2:g=1,acompressor=threshold=-21dB:ratio=3.4:attack=12:release=150:makeup=2';
-const room=',aecho=0.94:0.86:25|44|67|95|130|175:0.14|0.11|0.085|0.06|0.04|0.025';
-const trailerRoom=',aecho=0.94:0.86:29|49|75|108|150|201|268:0.18|0.14|0.105|0.075|0.05|0.032|0.018';
+// Preserve the actual voice's pitch and character. No artificial deepening or echo.
+const body=',highpass=f=70,equalizer=f=2700:t=q:w=1:g=1.2,acompressor=threshold=-20dB:ratio=2:attack=12:release=110:makeup=1.4';
 const finish=',loudnorm=I=-16:TP=-1.5:LRA=6,alimiter=limit=0.95,aresample=48000';
-const VOICE_FILTER=TRIM+pitch(.98)+body+room+finish;
-const TONE_FILTER={documental:VOICE_FILTER,grave:TRIM+pitch(.92)+body+room+finish,trailer:TRIM+pitch(.90)+body+trailerRoom+finish};
+const VOICE_FILTER=TRIM+body+finish;
+const TONE_FILTER={documental:VOICE_FILTER,grave:VOICE_FILTER,trailer:VOICE_FILTER};
 const SUB_NUMBERS={20:'veinte',19:'diecinueve',18:'dieciocho',17:'diecisiete',16:'dieciséis',15:'quince',14:'catorce',13:'trece',12:'doce',11:'once',10:'diez'};
 const YEARS={2025:'dos mil veinticinco',2026:'dos mil veintiséis',2027:'dos mil veintisiete',2028:'dos mil veintiocho',2029:'dos mil veintinueve'};
 function spokenText(text){
@@ -215,21 +241,22 @@ async function validatedSpeech(media,file,signal){
 
 const pendingSpeech = new Map();
 /** Genera (o reutiliza) la locución de un texto. Devuelve { text, hash, duration, voice, file }. */
-async function speak(root, text, { signal, send, tone = 'trailer' } = {}, media = require('./media.cjs')) {
+async function speak(root, text, { signal, send, tone = 'trailer', voice = DEFAULT_VOICE, speed = DEFAULT_SPEED } = {}, media = require('./media.cjs')) {
   const clean = String(text || '').trim();
   if (!clean) throw Error('No hay título que leer');
   if (!TONES.includes(tone)) tone = 'trailer';
-  const hash = hashOf(clean, tone);
+  const selected = voiceOf(voice); speed = speedOf(speed);
+  const hash = hashOf(clean, tone, selected.key, speed);
   const file = fileFor(root, hash);
-  const done = async () => ({ text: clean, hash, voice: VOICE.key, duration: Math.round((await validatedSpeech(media,file,signal)).duration * 1000) / 1000, file });
+  const done = async () => ({ text: clean, hash, voice: selected.key, duration: Math.round((await validatedSpeech(media,file,signal)).duration * 1000) / 1000, file });
   if (fs.existsSync(file)) {try{return await done();}catch(error){if(signal?.aborted)throw error;fs.rmSync(file,{force:true});}}
   if (pendingSpeech.has(file)) return pendingSpeech.get(file);
   const task = (async () => {
-    await install(root, signal, send, media);
-    const p = paths(root);
+    await install(root, signal, send, media, selected.key);
+    const p = paths(root, selected.key);
     const temp = media.temporary(root);
     try {
-      const raw = await runPiper(p.exe, p.model, spokenText(clean), path.join(temp, 'voz.wav'), signal);
+      const raw = await runPiper(p.exe, p.model, spokenText(clean), path.join(temp, 'voz.wav'), signal, speed);
       fs.mkdirSync(cacheDir(root), { recursive: true });
       const partial = file.replace(/\.m4a$/, '.parcial.m4a');
       await media.command(media.toolPath('ffmpeg'), ['-hide_banner', '-loglevel', 'error', '-y', '-i', raw, '-af', TONE_FILTER[tone],
@@ -262,7 +289,7 @@ async function prepare(root, id, { signal, send = () => {},sectionIds=null } = {
   for (const [i, section] of missing.entries()) {
     send({ stage: 'prepare', percent: 5, message: 'Narrador · «' + narratorText(section) + '» (' + (i + 1) + '/' + missing.length + ')' });
     try {
-      const n = await speak(root, narratorText(section), { signal, tone: toneOf(project), send: m => send({ stage: 'prepare', percent: 5, message: m.message }) }, media);
+      const n = await speak(root, narratorText(section), { signal, ...optionsOf(project), send: m => send({ stage: 'prepare', percent: 5, message: m.message }) }, media);
       store.setNarration(root, { id, sectionId: section.id, narration: { text: n.text, hash: n.hash, voice: n.voice, duration: n.duration } });
     } catch (error) {
       if (signal?.aborted) throw error;
@@ -273,4 +300,4 @@ async function prepare(root, id, { signal, send = () => {},sectionIds=null } = {
   return { project: store.read(root, id), warning };
 }
 
-module.exports = { TONES, toneOf, TONE_FILTER, START, TAIL, MAX, VOICE, PIPER, narratorText, wants, current, transitionLength, status, install, speak, prepare, fileFor, hashOf, VOICE_FILTER, spokenText, validatedSpeech };
+module.exports = { VOICES, DEFAULT_VOICE, DEFAULT_SPEED, preferences, savePreferences, optionsOf, catalog, projectHash, speedOf, TONES, toneOf, TONE_FILTER, START, TAIL, MAX, VOICE, PIPER, narratorText, wants, current, transitionLength, status, install, speak, prepare, fileFor, hashOf, VOICE_FILTER, spokenText, validatedSpeech };

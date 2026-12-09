@@ -188,6 +188,9 @@ function read(root, id) {
   const legacyMusic = project.settings?.music?.transitionEnabled === undefined;
   project.settings = mergeSettings(defaults(), project.settings || {});
   if (legacyMusic) project.settings.music.enabled = false;
+  const narrator = require('./direct-narrator.cjs');
+  const prefs = narrator.preferences(root);
+  Object.assign(project.settings.transitions, { narratorVoice: prefs.voice, narratorSpeed: prefs.speed });
   project.memes ||= [];
   // Proyectos con subsecciones dentro del texto de una sección aún sin grabar:
   // se separan en partes una sola vez (las secciones ya grabadas no se tocan).
@@ -221,6 +224,9 @@ function read(root, id) {
     if (section.auto === undefined) section.auto = null;
     if (section.transition && !section.transition.image) section.transition.image = 'auto';
     if (section.transition && section.transition.narrator === undefined) Object.assign(section.transition, { narrator: true, music: 'trailer', narration: null });
+    // No reutilizar una locución de otra voz o velocidad (ni mostrar su duración antigua).
+    const n = section.transition?.narration;
+    if (n && n.hash !== narrator.projectHash(project, n.text)) section.transition.narration = null;
   }
   return project;
 }
@@ -267,6 +273,8 @@ function createProject(root, { title } = {}) {
   const project = { schema: 1, kind: 'direct-long', id, title: clean, createdAt: now(), updatedAt: now(), script: null,
     manualFinishVersion: 1, sections: [], settings: defaults(), images: [], audio: [], memes: [], exports: [], youtube: { title: clean, description: '', privacy: 'private', tags: [], madeForKids: false } };
   for (const sub of ['Tomas', 'Imagenes', 'Audio', 'Exportaciones', 'Temporales']) fs.mkdirSync(path.join(projectDir(root, id), sub), { recursive: true });
+  const prefs = require('./direct-narrator.cjs').preferences(root);
+  Object.assign(project.settings.transitions, { narratorVoice: prefs.voice, narratorSpeed: prefs.speed });
   return write(root, project);
 }
 
@@ -463,7 +471,7 @@ function saveSettings(root, { id, settings = {}, youtube }) {
   }
   if (settings.transitions) {
     const t = { ...s.transitions, ...settings.transitions };
-    s.transitions = { enabled: t.enabled !== false, duration: clamp(t.duration, 2, 10, 4), narrator: t.narrator !== false, tone: pick(t.tone, ['grave', 'documental', 'trailer'], 'grave'), cardStyle:pick(t.cardStyle,['auto','electric','manga','epic','neon'],'auto'),cardIntensity:clamp(t.cardIntensity,0,100,75),cardPhoto:t.cardPhoto!==false };
+    s.transitions = { narratorVoice: t.narratorVoice, narratorSpeed: t.narratorSpeed, enabled: t.enabled !== false, duration: clamp(t.duration, 2, 10, 4), narrator: t.narrator !== false, tone: pick(t.tone, ['grave', 'documental', 'trailer'], 'grave'), cardStyle:pick(t.cardStyle,['auto','electric','manga','epic','neon'],'auto'),cardIntensity:clamp(t.cardIntensity,0,100,75),cardPhoto:t.cardPhoto!==false };
   }
   if (settings.voice) { const x = { ...s.voice, ...settings.voice }; s.voice = { gain: clamp(x.gain, 0.3, 3, 1), profile: pick(x.profile, ['original', 'natural', 'locutor', 'limpia', 'podcast', 'exterior'], 'natural'), enhance: x.enhance !== false }; }
   if (settings.autopilot) { const x = { ...s.autopilot, ...settings.autopilot }; s.autopilot = { enabled: x.enabled === true, export: x.export !== false, publish: x.publish === true, images: x.images !== false, cuts: x.cuts !== false, transcribe: x.transcribe === true }; }
