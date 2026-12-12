@@ -1,5 +1,5 @@
 'use strict';
-const {contextBridge,ipcRenderer} = require('electron');
+const {contextBridge,ipcRenderer,webUtils} = require('electron');
 const allowed = new Set([
   'projects:list','projects:create','projects:get','projects:save','projects:delete',
   'scene:remove-border','scene:photo-clip','scene:animate','assets:import','assets:paste-image','assets:rename','assets:delete','assets:record','assets:import-logo','settings:get','settings:set',
@@ -10,6 +10,7 @@ const allowed = new Set([
   'direct:call','match:call','match-live:call'
 ]);
 contextBridge.exposeInMainWorld('studio', {
+  pathForFile: file => webUtils.getPathForFile(file),
   call: (name,args) => {
     if(!allowed.has(name)) return Promise.reject(new Error('Acción no permitida'));
     return ipcRenderer.invoke(name,args);

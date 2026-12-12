@@ -44,6 +44,7 @@ const memeSuggest = require('./direct-meme-suggest.cjs');
 const memeSplit = require('./direct-meme-split.cjs');
 const align = require('./direct-align.cjs');
 const formats = require('./direct-formats.cjs');
+const finalChapters = require('./direct-final-chapters.cjs');
 
 const TYPES = { '.webm': 'video/webm', '.mp4': 'video/mp4', '.m4a': 'audio/mp4', '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.ogg': 'audio/ogg', '.flac': 'audio/flac', '.aac': 'audio/aac',
   '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.srt': 'text/plain; charset=utf-8', '.txt': 'text/plain; charset=utf-8' };
@@ -168,7 +169,7 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
     if(transcriptTimer||backgroundTranscript||!transcriptQueue.size)return;
     transcriptTimer=setTimeout(async()=>{
       transcriptTimer=null;
-      if(exportJob||montageJob||packJob||transcribeJob||masters.running||pilot.running||warmJob||transcriptFlights.size){scheduleTranscripts();return;}
+      if(exportJob||montageJob||packJob||transcribeJob||chapterJob||masters.running||pilot.running||warmJob||transcriptFlights.size){scheduleTranscripts();return;}
       const [key,next]=transcriptQueue.entries().next().value;transcriptQueue.delete(key);backgroundTranscript=true;
       try{const p=directStore.read(root,next.id),s=p.sections.find(x=>x.id===next.sectionId);if(s?.take&&!s.intro)await ensureTranscript(next.id,s,{threads:2});}
       catch{}finally{backgroundTranscript=false;scheduleTranscripts();}
@@ -207,6 +208,7 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
     return result;
   }
   let transcribeJob = null;
+  let chapterJob = null;
   let montageJob = null;
   let packJob = null;
   const lastAlign = new Map();
@@ -638,6 +640,21 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
     'open.folder': ({ id }) => shell.openPath(directStore.projectDir(root, id)),
     'open.export': ({ id, file }) => { shell.showItemInFolder(directStore.resolveFile(root, id, file)); return true; },
 
+    // Capítulos del MP4 devuelto por un editor externo: nunca sustituye las exportaciones.
+    'chapters.get': ({ id }) => finalChapters.read(root,id),
+    'chapters.import': async ({ id, source }) => {
+      if(chapterJob||transcribeJob||exportJob||montageJob||packJob)throw Error('Hay otro proceso en curso');
+      directStore.read(root,id);
+      const [file]=source?[source]:await pick({title:'Seleccionar el video definitivo del editor',properties:['openFile'],filters:[{name:'Video MP4',extensions:['mp4']}]});
+      if(!file)return null;
+      if(chapterJob||transcribeJob||exportJob||montageJob||packJob)throw Error('Hay otro proceso en curso');
+      chapterJob=finalChapters.analyze({root,id,source:file,media,intel,ai:editorAI,progress:(percent,message)=>send({kind:'final-chapters',id,percent,message})});
+      try{return await chapterJob;}finally{chapterJob=null;}
+    },
+    'chapters.save': ({id,version,changes}) => {
+      if(chapterJob)throw Error('Espera a que termine el análisis');
+      return finalChapters.revise(root,id,version,changes);
+    },
     // Guion
     'script.file': async () => {
       const [file] = await pick({ title: 'Importar guion', properties: ['openFile'],
@@ -986,7 +1003,7 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
       return { ...result, layouts: auto.applyMarks(project, current, result.layouts), project };
     },
     'intel.transcribe': async ({ id, sectionIds }) => {
-      if (transcribeJob) throw Error('Ya hay una transcripción en curso');
+      if (transcribeJob || chapterJob) throw Error('Ya hay una transcripción en curso');
       transcribeJob = (async () => {
         const project = directStore.read(root, id);
         const targets = project.sections.filter(s => s.take && (!sectionIds || sectionIds.includes(s.id)));
