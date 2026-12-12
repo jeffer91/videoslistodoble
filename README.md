@@ -476,3 +476,8 @@ npm run test:desktop
 ~~~
 
 GitHub Actions instala y prueba la aplicación de Windows con dispositivos audiovisuales simulados. También prueba el enlace con el navegador móvil, los controles y la transferencia WebRTC con reconexión. En un equipo real, comprueba la cámara, el micrófono y la calidad del MP4 con sus propios medios. Las pruebas de publicación simulan las respuestas de las plataformas sin producir publicaciones reales.
+
+
+### Capítulos del video definitivo (edición externa)
+
+En **Videos largos directos → Exportar y publicar → Capítulos inteligentes de YouTube**, selecciona o arrastra el MP4 que te devuelve tu editor. La app guarda una copia dentro del proyecto, transcribe el audio con Whisper y busca frases del guion y de las transcripciones originales. Las subsecciones no crean capítulos nuevos. Las coincidencias dudosas se muestran para revisión; los capítulos no detectados quedan sin tiempo. Los tiempos se basan en voz (si existe, título narrado), no en una detección visual de la cartela: verifica con el reproductor y usa su posición actual si hace falta. Con la IA del editor conectada se sugieren títulos a partir del texto; sin conexión se conservan los del proyecto. El video no se envía a la IA. Confirma cada capítulo, guarda y valida; solo se copia/exporta el TXT cuando empieza en 00:00, hay al menos tres capítulos, los tiempos están ordenados y cada capítulo dura 10 segundos o más. Se guardan las versiones en la carpeta Capítulos finales. No modifica ni publica el video automáticamente.
