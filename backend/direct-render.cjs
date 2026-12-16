@@ -828,6 +828,7 @@ async function exportProjectOnce(root, id, { quality = 'final', signal = new Abo
       size: fs.statSync(destination).size, chapters: chapters.chapters.map(({ sectionId, group, ...c }) => c), chaptersText: chapters.text, chaptersValid: chapters.valid,
       chapterProblems: chapters.problems, missing, burnedSubtitles: Boolean(project.settings.subtitles.enabled && project.settings.subtitles.burn),
       ctas: ctaCount, reactions: funCount, engine: engine.name, reusedAudio: Boolean(audioResult?.cached), reusedSegments: engine.hits, renderedSegments: engine.misses, fingerprint:require('./direct-rhythm.cjs').fingerprint(project), pieces: timeline.map(t => ({ kind: t.kind, sectionId: t.section.id, start: t.start, duration: t.duration, ...(t.kind==='section'?{baseStart:t.baseStart,ranges:t.ranges}:t.kind==='meme'?{draftId:t.draftId,clipId:t.clip.id,sourceTime:t.sourceTime}:{}) })) };
+    if(quality==='final'&&!preview)entry.visualTimeline=require('./direct-retention.cjs').snapshot(timeline,project);
     if (preview && only) {
       const latest = directStore.read(root, id);
       const first = latest.sections.find(s => groupKey(s) === only);

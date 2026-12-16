@@ -1,0 +1,3 @@
+'use strict';
+const test=require('node:test'),assert=require('node:assert/strict'),R=require('../backend/direct-retention.cjs');
+test('retención usa tiempo exportado incluyendo transición y cortes',()=>{const s={id:'s',take:{duration:10},layouts:[{start:0,end:5,layout:'B',imageId:'p'},{start:5,end:10,layout:'A'}]};const t=R.snapshot([{kind:'transition',start:0,duration:3},{kind:'section',section:s,start:3,duration:8,ranges:[{start:0,frames:120},{start:6,frames:120}]}],{images:[{id:'p'}]});assert.equal(t[0].type,'transicion');assert.equal(t[1].start,3);assert.equal(t.at(-1).end,11);assert.equal(t.at(-1).type,'camara');assert.equal(R.measure([[0.1,1],[0.5,0.8]],t,11).foto.points,1);});

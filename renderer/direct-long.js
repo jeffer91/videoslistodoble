@@ -544,7 +544,7 @@
       '<li>Videos de los que aprendió la retención: ' + (b.videosLearned || 0) + '</li>' +
       (b.favorites?.length ? '<li>Fuentes que más eliges: ' + b.favorites.map(f => esc(f.domain)).join(', ') + '</li>' : '') + '</ul>' +
       '<p class="dl-note">Aprende cuando eliges otra foto, cambias un efecto o apruebas «🖼 Imágenes» (las fotos aprobadas pasan a tu banco para los próximos videos).</p>' +
-      btn('brain-retention', '📈 Aprender de la retención de este video en YouTube', 'secondary') + btn('brain-reset', 'Olvidar lo aprendido (el banco se queda)', 'secondary') + '</section></div>';
+      '<h3>Estadísticas de YouTube</h3><p>'+esc(a.youtube?.channel?.label||'Canal no conectado')+'</p><p class="dl-note">Conexión compartida con Estadísticas mediante autorización de Google. Aprende del montaje exportado, no del proyecto modificado. Las correlaciones no prueban causalidad.</p>'+btn('brain-retention-channel','Sincronizar retención del canal','secondary')+btn('brain-retention', 'Aprender de este video', 'secondary') + (S.retentionReport?'<p class="dl-note">Medidos: '+S.retentionReport.measured+' · pendientes: '+S.retentionReport.pending+' · sin mapa: '+S.retentionReport.missing+' · errores: '+S.retentionReport.errors.length+'</p>':'')+btn('brain-reset', 'Olvidar lo aprendido (el banco se queda)', 'secondary') + '</section></div>';
   }
 
   function narratorSettings() {
@@ -1437,6 +1437,7 @@
     if (action === 'ai-pull') { toast('Bajando el modelo en Ollama (puede tardar)…'); await call('ai.ollama.pull', {}); S.ai = await call('ai.status'); render(); return toast('✔ IA local lista'); }
     if (action === 'whisper-small') { target.disabled = true; toast('Descargando Whisper «small» (una sola vez)…'); await call('whisper.install', { model: 'small' }); S.ai = await call('ai.status'); render(); return toast('✔ Whisper listo'); }
     if (action === 'brain-reset') { if (!confirm('¿Olvidar lo aprendido? Tu banco de fotos se conserva.')) return; await call('brain.reset'); S.ai = await call('ai.status'); return render(); }
+    if(action==='brain-retention-channel'){target.disabled=true;try{S.retentionReport=await call('brain.retention.channel');S.ai=await call('ai.status');render();return toast('Retención sincronizada: '+S.retentionReport.measured+' videos');}finally{target.disabled=false;}}
     if (action === 'brain-retention') { const r = await call('brain.retention', { id: S.project.id }); S.ai = await call('ai.status'); render(); return toast('📈 Aprendido: algo nuevo cada ' + r.rhythm + ' s'); }
     if (action === 'tab') {
       if (Recorder.busy()) throw Error('Detén la grabación antes de cambiar de pestaña');

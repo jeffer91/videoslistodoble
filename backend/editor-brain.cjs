@@ -63,24 +63,20 @@ function create(root) {
    * Retención de un video publicado: `curve` = [[ratio 0-1, audienceWatchRatio]], `timeline` = tramos
    * del video con su tipo ({start,end,type}). Donde la curva cae fuerte, suma al tipo que había.
    */
-  function learnRetention(videoId, curve, timeline, duration) {
-    const b = read();
-    if (!curve?.length || b.retention.checked[videoId]) return b;
-    for (let i = 1; i < curve.length; i++) {
-      const drop = curve[i - 1][1] - curve[i][1];
-      if (drop < 0.03) continue;
-      const t = curve[i][0] * duration;
-      const seg = timeline.find(x => t >= x.start && t < x.end);
-      const type = seg?.type || 'quieto';
-      b.retention.drops[type] = (b.retention.drops[type] || 0) + drop;
+  function learnRetention(videoId,curve,timeline,duration,views=null){
+    const b=read();
+    if(!curve?.length||!timeline?.length||!(duration>0))return b;
+    b.retention.reports||={};
+    b.retention.reports[videoId]={views,duration,buckets:require('./direct-retention.cjs').measure(curve,timeline,duration),checkedAt:new Date().toISOString()};
+    b.retention.checked[videoId]=new Date().toISOString();
+    // Repetir la consulta reemplaza la medición. No adaptar ritmo con muestras pequeñas.
+    const samples=Object.values(b.retention.reports).filter(x=>x.views>=100);
+    if(samples.length>=3){
+      const sum=k=>samples.reduce((a,r)=>a+(r.buckets[k]?.drop||0),0),secs=k=>samples.reduce((a,r)=>a+(r.buckets[k]?.seconds||0),0);
+      const camera=sum('camara')/Math.max(1,secs('camara')),photo=sum('foto')/Math.max(1,secs('foto'));
+      if(secs('camara')>=30&&secs('foto')>=30)b.rhythm=camera>photo*1.35?4.5:5;
     }
-    b.retention.checked[videoId] = new Date().toISOString();
-    const d = b.retention.drops, total = Object.values(d).reduce((a, x) => a + x, 0) || 1;
-    // Si la gente se va en tramos quietos o largos en cámara, más cambios; si no, se relaja un poco.
-    const bored = ((d.quieto || 0) + (d.camara || 0) + (d.opinion || 0)) / total;
-    b.rhythm = Math.max(3.5, Math.min(7, +(bored > 0.55 ? b.rhythm - 0.5 : bored < 0.3 ? b.rhythm + 0.25 : b.rhythm).toFixed(2)));
-    write(b);
-    return b;
+    write(b);return b;
   }
 
   // ── Banco de fotos verificadas ─────────────────────────────────────────
@@ -141,7 +137,7 @@ function create(root) {
     const b = read();
     const fav = Object.entries(b.domains).sort((x, y) => (y[1].chosen - y[1].rejected) - (x[1].chosen - x[1].rejected)).slice(0, 5).map(([d, s]) => ({ domain: d, ...s }));
     const people = new Set(b.bank.map(x => x.whoName));
-    return { examples: (b.examples || []).length, events: b.events, rhythm: b.rhythm, photoLength: photoLength(), favorites: fav, bank: b.bank.length, people: people.size, videosLearned: Object.keys(b.retention.checked).length };
+    return { examples: (b.examples || []).length, events: b.events, rhythm: b.rhythm, photoLength: photoLength(), favorites: fav, bank: b.bank.length, people: people.size, videosLearned: Object.keys(b.retention.reports||{}).length, retentionReports:Object.entries(b.retention.reports||{}).map(([videoId,x])=>({videoId,views:x.views,checkedAt:x.checkedAt,buckets:x.buckets})) };
   }
   function reset() { const b = read(); write({ ...blank(), bank: b.bank }); return summary(); }
 

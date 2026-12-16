@@ -847,7 +847,7 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
       return smart.pick({ root, directStore, fetcher: smartFetcher() }, { id, sectionId, autoId, index: Number(index) });
     },
     // ── 🧠 IA del editor ──
-    'ai.status': () => ({ ...editorAI.status(), memes: memes.summary(), whisper: (() => { const w = intel.whisperConfig(root); return { ready: w.ready, model: w.model ? path.basename(w.model) : null }; })(), brain: brain.summary() }),
+    'ai.status': () => ({ ...editorAI.status(), youtube:youtube.status(), memes: memes.summary(), whisper: (() => { const w = intel.whisperConfig(root); return { ready: w.ready, model: w.model ? path.basename(w.model) : null }; })(), brain: brain.summary() }),
     'ai.key': ({ provider, key }) => { const r = editorAI.setKey(provider, key); if ((provider === 'giphy' || provider === 'klipy') && key) fillMemes(); return r; },
     /** Conectar sin escribir: lee la clave que copiaste (Gemini «AIza…», Groq «gsk_…», GIPHY/Klipy) y la guarda. */
     'ai.clipboard': async ({ expect } = {}) => {
@@ -892,23 +892,27 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
     'brain.record': e => { brain.record(e || {}); return true; },
     /** Aprende de la retención de tus videos publicados (YouTube Analytics, gratis). */
     'brain.retention': async ({ id }) => {
-      const project = directStore.read(root, id);
-      const videoId = project.youtube?.lastUpload?.id;
-      if (!videoId) throw Error('Publica este video primero: la retención llega 1–2 días después');
-      const curve = await youtube.retention(videoId);
-      if (!curve.length) throw Error('YouTube aún no tiene datos de retención de este video');
-      const timeline = [];
-      let acc = 0;
-      for (const s of project.sections.filter(x => x.take)) {
-        const kept = require('../renderer/direct-layout.js').kept(s.cuts, s.take.duration);
-        for (const r of kept) {
-          const len = r.end - r.start;
-          const l = (s.layouts || []).find(x => x.start <= r.start + 0.1 && x.end > r.start);
-          timeline.push({ start: acc, end: acc + len, type: l?.imageId ? 'foto' : /opini|creo/i.test(s.text) ? 'opinion' : len > 8 ? 'quieto' : 'camara' });
-          acc += len;
-        }
-      }
-      return brain.learnRetention(videoId, curve, timeline, acc) && brain.summary();
+      if(!youtube.status().connected)throw Error('Conecta YouTube desde Estadísticas o Exportar y publicar.');
+      const project=directStore.read(root,id),upload=project.youtube?.lastUpload;
+      if(!upload?.id)throw Error('Publica este video primero.');
+      const entry=(project.exports||[]).find(e=>e.file===upload.file);
+      if(!entry?.visualTimeline?.length)throw Error('Este video no tiene mapa visual de exportación. Los nuevos videos exportados guardarán el mapa.');
+      const report=await youtube.retentionReport(upload.id);
+      if(!report.curve.length)throw Error('YouTube aún no tiene datos de retención.');
+      brain.learnRetention(upload.id,report.curve,entry.visualTimeline,entry.duration,report.views);
+      return brain.summary();
+    },
+    'brain.retention.channel': async () => {
+      if(!youtube.status().connected)throw Error('Conecta YouTube desde Estadísticas o Exportar y publicar.');
+      const C=require('./channel-library.cjs'),known=new Map();
+      for(const x of C.history(root).filter(x=>x.type==='published'&&x.network==='youtube'&&x.videoId&&!x.role))known.set(x.videoId,x);
+      const report={measured:0,pending:0,missing:0,errors:[],remaining:0},candidates=[];
+      for(const x of known.values()){try{const p=directStore.read(root,x.projectId),u=p.youtube?.lastUpload,e=(p.exports||[]).find(e=>e.file===(x.exportFile||(u?.id===x.videoId?u.file:null)));if(e?.visualTimeline?.length)candidates.push({x,e});else report.missing++;}catch{report.missing++;}}
+      const prior=new Map(brain.summary().retentionReports.map(x=>[x.videoId,x.checkedAt]));
+      candidates.sort((a,b)=>String(prior.get(a.x.videoId)||'').localeCompare(String(prior.get(b.x.videoId)||'')));
+      report.remaining=Math.max(0,candidates.length-12);
+      for(const {x,e} of candidates.slice(0,12)){try{const r=await youtube.retentionReport(x.videoId);if(!r.curve.length){report.pending++;continue;}brain.learnRetention(x.videoId,r.curve,e.visualTimeline,e.duration,r.views);report.measured++;}catch(error){report.errors.push(x.videoId+': '+error.message);}}
+      return {...report,brain:brain.summary(),connection:youtube.status()};
     },
     /**
      * «🌐 Google»: abre Google Imágenes dentro de la app con la búsqueda del momento. Clic derecho
