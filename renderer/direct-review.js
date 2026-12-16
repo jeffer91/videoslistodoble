@@ -553,6 +553,7 @@
       const current=plan.find(x=>x.sectionId===c.id);
       const pick=window.DirectWave?.state?.planSelection,slot=pick?.sectionId===c.id?current?.slots.find(s=>s.order===pick.order&&s.kind==='image'&&s.status!=='placed'):null;
       const reviewCount=current?.slots.filter(s=>s.review&&s.review.status!=='compatible').length||0;
+      const importedTypes=current?.slots.filter(s=>s.kind==='image'&&s.imageId).reduce((a,s)=>{if(s.assetType==='IA')a.ia++;else if(s.assetType==='REAL')a.real++;else a.unknown++;return a;},{ia:0,real:0,unknown:0});
       const slotPanel=slot?'<div class="rv-pack"><strong>'+esc(slot.name)+'</strong><p class="dl-note">'+esc(slot.query||slot.text||'Foto pendiente')+'</p><div class="rv-pack-row">'+btn('rv-slot-file','Elegir foto','secondary')+btn('rv-slot-paste','Pegar foto','secondary')+'</div></div>':'';
       const missing = plan.reduce((n,x)=>n+Math.max(0,x.need-x.have),0);
       const total = plan.reduce((n,x)=>n+x.need,0);
@@ -561,7 +562,7 @@
         btn('rv-pack-import','Importar ZIP de esta parte','secondary',disabled) +
         btn('rv-pack-clear','Quitar fotos de esta parte','danger',R.busy || c.steps?.imagenes || !c.imageIds.some(id=>imageOf(id)?.kind!=='video') ? 'disabled' : '') + '</div>' +
         '<small>'+(current?'Disponibles: '+current.have+' · Sin colocar: '+current.unplaced+' · Cámara: '+current.camera+' · Gráficos: '+current.graphics:'')+'</small>'+(current&&current.have?btn('rv-pack-place','Reorganizar imágenes de esta parte','secondary',disabled):'')+'<small>'+(current?'Plan por subsección':'')+'</small><small>'+(plan.length?'Video completo: '+(total-missing)+'/'+total+' imágenes · '+missing+' pendientes':'')+'</small></div>';
-      return pack + '<p class="dl-note">Un prompt para todas las imágenes de esta subsección. Importa tu ZIP; no se buscan fotos automáticamente.</p>'+(reviewCount?'<p class="dl-note">'+reviewCount+' imágenes pendientes de confirmar visualmente.</p>':'')+slotPanel+
+      return pack + '<p class="dl-note">Un prompt para todas las imágenes de esta subsección. Importa tu ZIP; no se buscan fotos automáticamente.</p>'+(reviewCount?'<p class="dl-note">'+reviewCount+' imágenes pendientes de confirmar visualmente.</p>':'')+ (importedTypes?'<small class="dl-note">Reales declaradas: '+importedTypes.real+' · Anime/IA declaradas: '+importedTypes.ia+' · Sin declarar: '+importedTypes.unknown+'</small>':'')+slotPanel+
         (window.DirectWave ? window.DirectWave.trayHtml(c, S) : '');
     }
     const opened=R.mmLegacyOpen===legacyKey();

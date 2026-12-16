@@ -108,7 +108,7 @@ function requirements(project) {
 function summaryPlan(project){
   return requirements(project).map(x=>({sectionId:x.sectionId,code:x.code,need:x.count,have:x.have,placed:x.placed,unplaced:x.unplaced,recorded:x.recorded,missing:x.missing,
     graphics:x.slots.filter(s=>s.kind==='graphic').length,camera:x.slots.filter(s=>s.kind==='camera').length,
-    slots:x.slots.map(s=>({...s,name:s.kind==='image'?x.code+'_'+pad(s.order)+'.jpg':'',imageId:x.assigned.get(s.order)||null,review:project.images.find(i=>i.id===x.assigned.get(s.order))?.source?.visualCheck||null,status:s.kind!=='image'?s.kind:x.placedMap.has(s.order)?'placed':x.assigned.has(s.order)?'unplaced':'missing'}))}));
+    slots:x.slots.map(s=>({...s,name:s.kind==='image'?x.code+'_'+pad(s.order)+'.jpg':'',imageId:x.assigned.get(s.order)||null,assetType:project.images.find(i=>i.id===x.assigned.get(s.order))?.source?.assetType||null,review:project.images.find(i=>i.id===x.assigned.get(s.order))?.source?.visualCheck||null,status:s.kind!=='image'?s.kind:x.placedMap.has(s.order)?'placed':x.assigned.has(s.order)?'unplaced':'missing'}))}));
 }
 // Un recurso distinto por intervalo, en orden del nombre; se respeta el tiempo final sin cortes.
 function packLayouts(project, section) {

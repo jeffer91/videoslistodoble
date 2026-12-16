@@ -718,7 +718,7 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
       }
       if (!files.length) return { canceled: true, project: directStore.read(root, id) };
       send({ kind: 'images', id, message: 'Repartiendo las imágenes por partes…', percent: 10 });
-      const before=directStore.read(root,id);if(imagePack.freezePlan(before,sectionId))directStore.write(root,before);
+      const before=directStore.read(root,id),current=before.sections.find(s=>s.id===sectionId);if(!current?.take||current.take.id!==selected.take?.id||current.approved||current.steps?.imagenes||!require('../renderer/direct-sequence.js').allowed(before.sections,sectionId))throw Error('La subsección cambió. Vuelve a generar su prompt.');if(imagePack.freezePlan(before,sectionId))directStore.write(root,before);
       const result = await imagePack.importPack(directStore.read(root, id), files, {
         saveImage: async (input,name,tags,context)=>{
           const checker=require('./direct-image-check.cjs'),check=await checker.inspect(editorAI,input,{...context?.slot,videoTitle:initial.title,sectionTitle:selected.title,sectionText:selected.text});
@@ -727,14 +727,14 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
           const latest=directStore.read(root,id),s=latest.sections.find(x=>x.id===context?.sectionId);
           const old=latest.images.find(i=>s?.imageIds.includes(i.id)&&i.source?.contentHash===hash&&i.name===name);
           if(old)return old;
-          return (await directStore.saveImage(root,id,input,{name,tags,source:{provider:'propia',slotOrigin:'import',license:'Imagen proporcionada por el usuario',attribution:'',contentHash:hash,visualCheck:check,assetType:context?.manifest?.tipo||'sin declarar',assetReference:context?.manifest?.fuente||''}})).image;
+          return (await directStore.saveImage(root,id,input,{name,tags:[...new Set([...(tags||[]),...(context?.slot?.query?[visual.tag(context.slot.query)]:[])])],source:{provider:'propia',slotOrigin:'import',license:'Imagen proporcionada por el usuario',attribution:'',contentHash:hash,visualCheck:check,assetType:context?.manifest?.tipo||'sin declarar',assetReference:context?.manifest?.fuente||''}})).image;
         },
         // Una foto nueva con el mismo código y número (P03_01…) sustituye a la anterior de esa parte.
         assign: async (sectionId, entries) => {
           const project = directStore.read(root, id);
           const index = project.sections.findIndex(x => x.id === sectionId);
           const s = project.sections[index];
-          if (!s || s.approved || s.steps?.imagenes) return;
+          if (!s || s.approved || s.steps?.imagenes || s.take?.id!==selected.take?.id) throw Error('Cambió la subsección durante la importación');
           const keep = s.imageIds; // Importación aditiva; nunca quitar una imagen existente.
           directStore.updateSection(root, { id, sectionId, patch: { imageIds: [...new Set([...keep, ...entries.map(e => e.id)])] } });
         }

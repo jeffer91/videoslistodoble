@@ -93,7 +93,7 @@ async function server(routes) {
 const jpeg = (w, h, color, mark = '') => sharp({ create: { width: w, height: h, channels: 3, background: color } })
   .composite([{ input: Buffer.from('<svg width="' + w + '" height="' + h + '"><circle cx="' + (w * 0.7) + '" cy="' + (h * 0.4) + '" r="' + (h * 0.18) + '" fill="#e8b48c"/><text x="20" y="80" font-size="60" fill="#fff">' + mark + '</text></svg>') }]).jpeg({ quality: 85 }).toBuffer();
 
-test('búsqueda inteligente de una sección: pone fotos grandes con contexto y «🔄 Otra» las cambia', { timeout: 120000 }, async () => {
+test('búsqueda legada encuentra candidatas pero la política externa impide su montaje', { timeout: 120000 }, async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'smart-'));
   store.ensureRoot(root);
   let s;
@@ -131,32 +131,16 @@ test('búsqueda inteligente de una sección: pone fotos grandes con contexto y �
     assert.ok(r.people.some(x => x.name === 'Lionel Messi' && x.birth === 1987), 'Wikidata: el futbolista, no el mesero');
     assert.ok(queries.some(q => /Lionel Messi (FC )?Barcelona .*2009/.test(q)), 'Búsqueda con club y año: ' + queries.join(' | '));
     const sec = r.project.sections[0];
-    const auto = sec.layouts.filter(l => l.autoId);
-    assert.ok(auto.length >= 3, 'Al menos 3 fotos puestas (' + auto.length + ')');
-    for (const l of auto) {
-      const img = r.project.images.find(i => i.id === l.imageId);
-      assert.ok(Math.max(img.width, img.height) >= 1600, 'Foto grande: ' + img.width + '×' + img.height);
-      assert.ok(!/getty/.test(img.source.url), 'Sin marca de agua');
-      assert.ok(window_ok(l.layout, img));
+    const auto=sec.layouts.filter(l=>l.autoId);
+    assert.equal(auto.length,0,'El montaje actual no admite imágenes automáticas');
+    assert.ok(r.placed.length>0,'La búsqueda legada encontró candidatas en el servidor simulado');
+    assert.ok(!sec.layouts.some(l=>l.imageId),'Las candidatas nunca ocupan los intervalos');
+    const spec=require('../backend/direct-image-pack.cjs').requirements(r.project)[0];
+    assert.equal(spec.have,0);
+    for(const img of r.project.images.filter(i=>i.source?.slotOrigin==='search')){
+      assert.ok(Math.max(img.width,img.height)>=1600);
+      assert.ok(!/getty|small/.test(img.source?.url||''));
     }
-    assert.equal(new Set(auto.map(l => l.imageId)).size, auto.length, 'Sin repetir');
-    assert.ok(!r.project.images.some(i => /small/.test(i.source?.url || '')), 'Las pequeñas se descartan');
-    const pano = r.project.images.find(i => /panoramica/.test(i.source?.url || ''));
-    if (pano) assert.ok(pano.crop && pano.crop.w < 0.9, 'La panorámica se recorta sola');
-    assert.ok(sec.autoImages.length >= 3 && sec.autoImages[0].candidates.length >= 0);
-    // 🔄 Otra: mismo tiempo, otra foto.
-    const target = auto[0];
-    const before = target.imageId;
-    const swapped = await smart.another({ root, directStore, fetcher }, { id: p.id, sectionId: sec.id, autoId: target.autoId }).catch(e => ({ error: e.message }));
-    if (!swapped.error) {
-      const now = swapped.project.sections[0].layouts.find(l => l.autoId === target.autoId);
-      assert.notEqual(now.imageId, before);
-      assert.equal(now.start, target.start);
-    } else assert.match(swapped.error, /No quedan más fotos/);
-    // Una segunda búsqueda reemplaza lo automático (no se duplica).
-    const again = await smart.fillSection({ root, directStore, media, fetcher, searchFn }, { id: p.id, sectionId: sec.id });
-    const ids = again.project.sections[0].layouts.filter(l => l.autoId);
-    assert.ok(ids.length <= auto.length + 1);
   } finally { s?.srv.close(); fs.rmSync(root, { recursive: true, force: true }); }
 });
 

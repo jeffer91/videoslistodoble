@@ -133,12 +133,10 @@ test('motor de búsqueda legado: respeta el plan visual compartido y no añade e
     assert.equal(r.timing, 'transcripción');
     assert.equal(r.ai, 'gemini');
     const sec = r.project.sections[0];
-    const photo = sec.layouts.find(l => l.autoId);
     const spec=require('../backend/direct-image-pack.cjs').requirements(r.project)[0];
-    assert.ok(photo,'El motor legado puede colocar una candidata');
-    assert.ok(spec.slots.some(t=>t.kind==='image'&&Math.abs(t.sourceStart-photo.start)<.15&&Math.abs(t.sourceEnd-photo.end)<.15),'La foto respeta el intervalo del plan compartido');
-    const img=r.project.images.find(i=>i.id===photo.imageId);
-    assert.match(img.source.title,/Boca Juniors 1983/);
+    assert.ok(r.placed.length>0,'El motor legado encontró una candidata en las fuentes simuladas');
+    assert.ok(!sec.layouts.some(l=>l.imageId),'La política de imágenes externas no deja colocar candidatos del buscador');
+    assert.equal(spec.have,0);
     assert.ok(!sec.reactions.some(x=>x.trigger==='orquesta-dato'||x.trigger==='tension'),'Las imágenes no añaden extras por su cuenta');
     // Revisión, enganche y miniaturas.
     const rev = extras.review(r.project);
