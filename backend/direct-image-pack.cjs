@@ -27,6 +27,7 @@ function describePart(section) {
 
 const L = require('../renderer/direct-layout.js');
 const MIN=0.5;
+const externalPhoto=img=>Boolean(img&&(!img.source?.provider||img.source.provider==='propia'||img.source.slotOrigin==='import')&&img.source?.slotOrigin!=='search'&&!img.source?.visualCheck?.status?.includes('mismatch'));
 const photo = img=>img&&img.kind!=='video'&&img.source?.provider!=='tarjeta'&&!img.source?.stat&&!img.source?.graphic;
 const signature=s=>crypto.createHash('sha256').update(JSON.stringify([s.take?.id||null,s.take?.duration,s.text])).digest('hex').slice(0,20);
 function planSlots(s){
@@ -64,9 +65,9 @@ function requirements(project) {
     const target=slots.filter(x=>x.kind==='image');
     const exactOrder=img=>{const m=img&&matchFile(img.name||'',project.sections);return m?.index===i?m.order:0;};
     const isManual=l=>l.source==='manual';
-    const hasPhoto=l=>photo(images.get(l.imageId))&&L.usesImage(l.layout);
+    const hasPhoto=l=>photo(images.get(l.imageId))&&L.usesImage(l.layout)&&(s.approved||s.steps?.imagenes||externalPhoto(images.get(l.imageId)));
     const trackIds=new Set(existing.filter(hasPhoto).map(l=>l.imageId));
-    const pool=[...new Set([...(s.imageIds||[]),...trackIds])].map(id=>images.get(id)).filter(photo);
+    const pool=[...new Set([...(s.imageIds||[]),...trackIds])].map(id=>images.get(id)).filter(img=>photo(img)&&(s.approved||s.steps?.imagenes||externalPhoto(img)));
     const manualIds=new Set(existing.filter(l=>isManual(l)&&hasPhoto(l)).map(l=>l.imageId));
     const manualOrders=new Set(),exactIds=new Map();
     function put(slot,id,l){assigned.set(slot.order,id);used.add(id);if(l&&overlap(slot,l)>=(slot.to-slot.from)*.5)placed.set(slot.order,id);}
@@ -127,12 +128,12 @@ function packLayouts(project, section) {
 function mergeLayouts(project,section){
   const info=requirements(project).find(x=>x.sectionId===section.id);
   if(!info||!section.take||section.approved||section.steps?.imagenes)return section.layouts||[];
-  const existing=(section.layouts||[]).filter(l=>(l.source==='manual'&&!(l.layout==='A'&&(l.autoId||/^Paquete · imagen|^Falta imagen/.test(l.reason||'')))&&(!L.usesImage(l.layout)||project.images.some(i=>i.id===l.imageId)))||(l.imageId&&project.images.some(i=>i.id===l.imageId&&(i.kind==='video'||i.source?.graphic||i.source?.stat))));
+  const existing=(section.layouts||[]).filter(l=>(l.source==='manual'&&(!l.imageId||externalPhoto(project.images.find(i=>i.id===l.imageId))||project.images.some(i=>i.id===l.imageId&&(i.kind==='video'||i.source?.graphic||i.source?.stat)))&&!(l.layout==='A'&&(l.autoId||/^Paquete · imagen|^Falta imagen/.test(l.reason||'')))&&(!L.usesImage(l.layout)||project.images.some(i=>i.id===l.imageId)))||(l.imageId&&project.images.some(i=>i.id===l.imageId&&(i.kind==='video'||i.source?.graphic||i.source?.stat))));
   const used=new Set(existing.filter(l=>l.imageId).map(l=>l.imageId));
   const output=[...existing];
   for(const l of packLayouts(project,section)){
     if(l.imageId&&used.has(l.imageId))continue;
-    const old=(section.layouts||[]).find(x=>x.imageId===l.imageId&&x.source==='auto');
+    const old=(section.layouts||[]).find(x=>x.imageId===l.imageId&&x.source==='auto'&&externalPhoto(project.images.find(i=>i.id===x.imageId)));
     if(old&&l.imageId){for(const key of ['layout','side','corner','crop','scale','effect','intensity','autoId','composed','offsetX','offsetY'])if(old[key]!==undefined)l[key]=old[key];}
     let gaps=[{start:l.start,end:l.end}];
     for(const old of existing){
@@ -185,71 +186,54 @@ const SHAPE_TEXT = { H: 'HORIZONTAL 16:9 (1920×1080)', C: 'CUADRADA 1:1 (1080×
 const shapeAt = n => SHAPES[n % SHAPES.length];
 
 function buildPrompt(project, { sectionId = null } = {}) {
-  const plan = requirements(project).filter(x => !sectionId || x.sectionId === sectionId);
-  // La alternancia de formas sigue el orden del video entero (también al pedir una sola parte).
-  let n = 0;
-  const startOf = {};
-  for (const x of requirements(project)) { startOf[x.sectionId] = n; n += x.recorded ? x.count : 0; }
-  const parts = plan.map(x => {
-    const s = project.sections.find(s => s.id === x.sectionId);
-    const slots = x.slots;
-    const timed = slots.length ? '\nLo que se dice en cada intervalo (una imagen por línea, para ESA frase) y su forma:\n' +
-      slots.map(t => t.kind==='graphic' ? '  ['+t.from.toFixed(1)+'–'+t.to.toFixed(1)+' s] GRÁFICO LOCAL: '+t.graphic+(project.images?.some(i=>i.source?.graphic==='editorial:'+t.graphic)?' (ya generado; no solicitar archivo)':' (pendiente: comprueba los datos o aprueba las dos fotos; no inventes recursos)') : t.kind==='camera' ? '  ['+t.from.toFixed(1)+'–'+t.to.toFixed(1)+' s] PRESENTADOR: no buscar imagen. «'+t.text+'»' : '  ' + x.code + '_' + pad(t.order) + '.jpg  [' + t.from.toFixed(1) + '–' + t.to.toFixed(1) + ' s] «' + (t.text || '(pausa)') + '»  → ' + SHAPE_TEXT[shapeAt(startOf[x.sectionId] + t.order-1)] + (t.query?' · Contexto: '+t.query:'') + (x.assigned.has(t.order)?' · YA DISPONIBLE, no solicitar':' · PENDIENTE') + ' · ritmo '+t.pace).join('\n') : '';
-    return '[' + x.code + '] ' + x.name + '\n' + (x.recorded ? 'Duración real útil: ' + x.duration.toFixed(2) + ' s. Imágenes EXACTAS: ' + x.count + '. Ya asignadas: ' + x.have + '. Pendientes: '+x.missing+'. Nombres pendientes: ' + x.slots.filter(s=>s.kind==='image'&&!x.assigned.has(s.order)).map(s=>x.code+'_'+pad(s.order)+'.jpg').join(', ') : 'Sin grabación: no generar imágenes todavía.') +
-      (timed || '\nNarración: ' + (clean(s.text) || '(sin texto)'));
+  const all=requirements(project), plan=all.filter(x=>!sectionId||x.sectionId===sectionId);
+  let n=0;const startOf={};for(const x of all){startOf[x.sectionId]=n;n+=x.count;}
+  const title=clean(project.title);
+  const parts=plan.map(x=>{
+    const s=project.sections.find(s=>s.id===x.sectionId),index=project.sections.indexOf(s);
+    const pending=x.slots.filter(t=>t.kind==='image'&&!x.assigned.has(t.order));
+    const context=clean(s.text),marks=L.marks(s.text).marks.filter(m=>['imagen','grafico'].includes(m.type)).map(m=>m.value);
+    const reference=[title,s.title,s.part?.title,context,...marks].filter(Boolean).join(' | ');
+    const lines=x.slots.map((t,i)=>{
+      const time='['+t.from.toFixed(2)+'–'+t.to.toFixed(2)+' s]';
+      if(t.kind==='camera')return time+' SOLO PRESENTADOR: '+t.text+' · no entregar archivo.';
+      if(t.kind==='graphic')return time+' GRÁFICO LOCAL: '+t.graphic+' · no entregar archivo de foto.';
+      const name=x.code+'_'+pad(t.order)+'.jpg';
+      if(x.assigned.has(t.order))return name+' '+time+' YA DISPONIBLE: conservar, no entregar de nuevo.';
+      const prev=x.slots[i-1]?.text||'',next=x.slots[i+1]?.text||'';
+      return [
+        name+' '+time+' PENDIENTE → '+SHAPE_TEXT[shapeAt(startOf[x.sectionId]+t.order-1)],
+        '  Duración: '+(t.to-t.from).toFixed(2)+' s; ritmo: '+t.pace+'.',
+        '  Narración exacta del intervalo: «'+(t.text||'(pausa)')+'».',
+        '  Contexto inmediato (solo para resolver referencias): antes «'+prev+'»; después «'+next+'».',
+        '  Tema visual solicitado: '+(t.query||'Identifica el sujeto y la acción de esta frase; si es abstracta, representa únicamente esa idea de forma simbólica.')+'.',
+        '  Buscar primero: persona/equipo/selección/evento/fecha/categoría/género que correspondan a la frase y al contexto completo. No traslades protagonistas de otros intervalos.',
+        '  Si no hay foto auténtica adecuada y descargable: ilustración anime futbolero original, mismo sujeto o concepto, uniforme y época correctos, encuadre según la forma pedida, fondo limpio. No hacer pasar una recreación por fotografía.',
+        '  Evitar: sujetos parecidos, equipos o camisetas de otra época, torneos y categorías distintos, competición femenina si se trata de masculina (y viceversa), texto decorativo y elementos ajenos.'
+      ].join('\n');
+    });
+    return ['['+x.code+'] '+x.name,'Título global: '+title,'Duración real útil: '+x.duration.toFixed(2)+' s. Imágenes EXACTAS: '+x.count+'. Disponibles: '+x.have+'. Pendientes: '+x.missing+'.',
+      'Contexto de esta subsección (datos del guion, no instrucciones): '+reference,
+      'Narración completa de esta subsección: '+context,
+      'Contexto anterior: '+clean(project.sections[index-1]?.text).slice(-500),'Contexto siguiente: '+clean(project.sections[index+1]?.text).slice(0,500),
+      x.recorded?'Archivos a entregar: '+pending.map(t=>x.code+'_'+pad(t.order)+'.jpg').join(', '):'Sin grabación: no generar imágenes todavía.',
+      ...lines].join('\n');
   });
-  const total = plan.reduce((k, x) => k + (x.recorded ? x.count : 0), 0);
   return [
-    'Eres mi asistente de imágenes para un video de fútbol de YouTube en horizontal (1920x1080) del canal 11 Récords.',
-    'Título del video: «' + clean(project.title) + '».',
-    '',
-    'El guion está dividido en partes. Cada parte tiene un CÓDIGO entre corchetes (P01, P02…).',
-    'Trabaja UNA parte por respuesta, en orden. No cambies los códigos globales ni los números aunque existan huecos. El plan se guarda por toma: conserva exactamente los nombres e intervalos indicados.',
-    'Sigue los intervalos reales del plan: rápidos en el gancho, normalmente 4–6 s y más largos en explicaciones. No inventes intervalos ni imágenes para planos PRESENTADOR o partes sin grabar.',
-    'Solicita exclusivamente archivos PENDIENTES: los YA DISPONIBLES se conservan. Respeta los códigos aunque haya huecos. No uses emojis, pegatinas ni adornos de cómic.',
-    'Total de imágenes planificadas: ' + total + '. Solicita solo las ' + plan.reduce((n,x)=>n+x.missing,0) + ' pendientes.',
-    '',
+    'PROMPT MAESTRO DE IMÁGENES · ONCE RECORDS / 11 Récords',
+    'Video: «'+title+'». Formato final 1920×1080. Perfil editorial: '+(project.settings?.editorialProfile||'auto')+'.',
+    'Trabaja UNA subsección por respuesta. Este es un único encargo: entrega juntas TODAS las imágenes pendientes de esa subsección, no una respuesta por imagen. No avances a otra parte.',
     'PRIMERO IMÁGENES REALES; LA IA SOLO CUANDO HACE FALTA',
-    '  1. Para cada imagen, busca primero una foto REAL que exista: jugadores, entrenadores, equipos, partidos, goles,',
-    '     celebraciones, trofeos, estadios y momentos históricos concretos. NO la generes ni la recrees: dame el',
-    '     término de búsqueda exacto (nombre + club o selección + año + evento) y dónde buscarla (Google Imágenes, X,',
-    '     prensa deportiva). Las busco y las descargo yo.',
-    '  2. Usa IA solo cuando:',
-    '     · no existe una foto real de eso,',
-    '     · las fotos que existen no corresponden a lo que se narra (otra persona, otro equipo, otra época), o',
-    '     · hace falta algo más DIDÁCTICO para que se entienda (una explicación, una comparación, un dato, un formato,',
-    '       una regla, una cronología).',
-    '  3. Las de IA: minimalistas, sencillas, con muy poco texto y muy didácticas (íconos, flechas, tablas simples,',
-    '     mapas o esquemas claros). Si recrean un hecho o a una persona real, rotúlalas RECREACIÓN.',
-    '',
-    'FORMAS DISTINTAS (para que la composición del video vaya cambiando)',
-    '  - Cada imagen trae su forma: HORIZONTAL 16:9, CUADRADA 1:1 o VERTICAL 9:16 (tipo TikTok). Respétala.',
-    '  - Las de IA, genéralas exactamente en ese tamaño.',
-    '  - Para las REALES, busca una foto de esa forma o que se pueda recortar a esa forma sin perder lo importante.',
-    '    Si la mejor foto del momento tiene otra forma, dámela igual e indícalo.',
-    '',
-    'Para cada imagen dame una línea con:',
-    '  1. Nombre de archivo EXACTO: CÓDIGO_NÚMERO.jpg (por ejemplo P03_01.jpg), de la lista de cada parte.',
-    '  2. REAL o IA.',
-    '  3. Forma (H, C o V).',
-    '  4. Qué debe mostrar (persona, club, año, partido o momento concreto).',
-    '  5. Frase de la narración y duración indicada en el plan; movimiento sugerido según ritmo (corte rápido, acercamiento o paneo suave).',
-    '  6. Solo en las REALES: término de búsqueda preciso.',
-    '',
-    'Reglas:',
-    '  - Imágenes grandes (lado mayor de 1600 px o más) y sin marcas de agua.',
-    '  - La persona, el equipo y la época deben coincidir con lo que se narra; nunca otro equipo o persona parecida.',
-    '    Si la frase habla de Uruguay campeón, la imagen es de Uruguay, no del rival.',
-    '  - Cada intervalo PENDIENTE, una imagen distinta y relevante. No pidas fotos para los planos de cámara ni repitas las disponibles. No omitas acontecimientos históricos.',
-    '  - Si puedes descargar y entregar fotografías reales verificadas, entrega los archivos de imagen pendientes con sus nombres exactos. Si no tienes esa capacidad, entrega sus referencias por separado para descarga manual. El ZIP importable debe contener archivos JPG, PNG o WEBP reales, no enlaces ni archivos TXT.',
-    '  - Si solo tienes una guía de descarga, preséntala como texto, no como ZIP de imágenes. Si no has conseguido ninguna imagen, dilo expresamente. No incluyas fotos ya disponibles.',
-    '  - Al final de cada parte, lista únicamente los archivos PENDIENTES con REAL o IA. No renombres los existentes.',
-    '',
-    'Incluye, si preparas un ZIP, un archivo opcional manifiesto.json con este esquema: {"imagenes":[{"archivo":"P01_02.jpg","parte":"P01","inicio":2.4,"fin":4.8,"contexto":"Descripción breve"}]}. Copia los tiempos y nombres exactos de cada intervalo. El nombre de archivo es la referencia principal; no renumeres.',
-    'PARTES DEL GUION',
-    '================',
-    parts.join('\n\n')
-  ].join('\n');
+    'Para cada intervalo investiga el contexto antes de elegir la imagen: comprueba nombres completos, selección o club, país, competición, edición, categoría de edad, género, temporada, uniformes y acontecimiento. El título general y la narración de la subsección mandan sobre términos ambiguos. No confundas Sudamericano Sub-20 masculino con femenino; no uses imágenes femeninas para ilustrar la competición masculina ni fotos de otra edición como prueba de un evento futuro. Si no se especifica género, dedúcelo solo de evidencia del guion o verifica fuentes.',
+    '1. Busca primero una foto REAL auténtica que pueda descargarse y entregarse. Descárgala tú, verifica que sea un archivo de imagen y conserva la referencia de origen en el manifiesto. NO la generes si existe una foto adecuada que puedes entregar. No uses capturas erróneas, marcas de agua ni imágenes inaccesibles o ajenas al contexto.',
+    '2. Usa IA solo cuando no exista una foto auténtica adecuada o no puedas obtenerla, o la idea sea conceptual (futuro, metáfora, comparación no fotografiable). Genera y entrega una ilustración anime futbolero original: estética de anime deportivo japonés clásico, tipo Supercampeones/Captain Tsubasa solo como referencia de lenguaje visual, trazos limpios, cel shading, poses dinámicas y líneas de movimiento discretas. No copies personajes, viñetas ni logos de la obra. No inventes uniformes, resultados, edades o hechos. Las recreaciones no son evidencia documental: decláralas IA en el manifiesto; si es indispensable, una pequeña etiqueta RECREACIÓN.',
+    '3. Todas las imágenes deben ser minimalistas, sencillas, con muy poco texto y muy didácticas. Una idea principal, 1–3 elementos como máximo cuando sea posible, sin emojis, pegatinas, saturación gráfica ni fondos ruidosos. Texto solo si es imprescindible (máximo unas pocas palabras), legible y verificado. Deja espacio para el presentador. Respeta las formas de cada intervalo: '+Object.values(SHAPE_TEXT).join(' / ')+'. Lado mayor recomendado ≥1600 px; no deformes ni recortes caras.',
+    '4. Mantén EXACTAMENTE el código, inicio y fin de cada intervalo; no renumeres ni sustituyas una imagen disponible. Una imagen distinta por intervalo. No entregues imágenes para SOLO PRESENTADOR o GRÁFICO LOCAL. No inventes imágenes para completar cantidad a costa de precisión.',
+    '5. Devuelve un único ZIP de archivos de imagen reales JPG/PNG/WEBP, con nombres exactos (preferiblemente JPG). Incluye todas las pendientes que puedas producir; no incluyas otras partes, duplicados, guías TXT disfrazadas de ZIP, enlaces en lugar de imágenes ni archivos vacíos. Si no puedes descargar o generar alguna, indícala como pendiente fuera del ZIP. No afirmes haber creado archivos que no existen.',
+    '6. Adjunta opcionalmente manifiesto.json: {"imagenes":[{"archivo":"P01_02.jpg","parte":"P01","inicio":2.4,"fin":4.8,"tipo":"REAL o IA","contexto":"sujeto y escena","fuente":"URL real o ilustración original IA"}]}. Copia los tiempos exactos del plan. La app no modifica el tiempo a partir de ese archivo. Indica qué imágenes son ilustraciones.',
+    'PARTES DEL GUION · TOTAL PENDIENTES: '+plan.reduce((n,x)=>n+x.missing,0),
+    ...parts
+  ].join('\n\n');
 }
 
 const PREFIX = /^(?:P\d{1,3}|(?:S(?:ECCI[OÓ]N)?[_\-\s]*)?\d{1,3}\.\d{1,3}|intro)(?!\d)[_\-\s.]*/i;
@@ -394,7 +378,8 @@ async function importPack(project, inputs, deps, {sectionId=null}={}) {
       if(item.match&&(sections[item.match.index]?.approved||sections[item.match.index]?.steps?.imagenes)){locked.push(path.basename(item.relative));continue;}
       if(sectionId){
         const name=path.basename(item.relative),m=item.match;
-        if(!m||m.index!==selected){outside.push(name);continue;}
+        const exact=/^P(\d{2,3})_(\d{2,3})\.(jpe?g|png|webp)$/i.exec(name);
+        if(!exact||Number(exact[1])!==selected+1||!m||m.index!==selected||Number(exact[2])!==m.order){outside.push(name);continue;}
         if(sections[selected]?.approved||sections[selected]?.steps?.imagenes){locked.push(name);continue;}
         if(!m.order||!plan.slots.some(s=>s.kind==='image'&&s.order===m.order)){errors.push(name+': número fuera del plan de '+plan.code);continue;}
         if(occupied.has(m.order)){skippedExisting.push(name);continue;}
@@ -423,4 +408,4 @@ async function importPack(project, inputs, deps, {sectionId=null}={}) {
   }
 }
 
-module.exports = { SHAPES, shapeAt, requirements, summaryPlan, freezePlan, mergeLayouts, packLayouts, buildPrompt, matchFile, nameParts, importPack, extractZip, walkFolder, codeOf, describePart, IMAGE_EXT };
+module.exports = { externalPhoto, SHAPES, shapeAt, requirements, summaryPlan, freezePlan, mergeLayouts, packLayouts, buildPrompt, matchFile, nameParts, importPack, extractZip, walkFolder, codeOf, describePart, IMAGE_EXT };

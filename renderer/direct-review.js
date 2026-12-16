@@ -557,17 +557,11 @@
       const missing = plan.reduce((n,x)=>n+Math.max(0,x.need-x.have),0);
       const total = plan.reduce((n,x)=>n+x.need,0);
       const pack = '<div class="rv-pack"><strong>'+(current?current.code+' · '+current.placed+'/'+current.need+' colocadas · '+current.missing+' por conseguir':R.imagePlanError?'No se pudo calcular el plan de esta parte':'Imágenes · calculando esta parte')+'</strong>' +(R.imagePlanError?'<p class="dl-note">'+esc(R.imagePlanError)+'</p>'+btn('rv-pack-retry','Reintentar','secondary'):'')+
-        '<div class="rv-pack-row">' + btn('rv-pack-prompt-part','Copiar prompt de esta parte','rv-pack-btn',disabled) +
-        btn('rv-pack-prompt','Copiar prompt de todo el video','secondary',disabled) +
+        '<div class="rv-pack-row">' + btn('rv-pack-prompt-part','Copiar prompt maestro de esta subsección','rv-pack-btn',disabled) +
         btn('rv-pack-import','Importar ZIP de esta parte','secondary',disabled) +
-        btn('rv-pack-import-all','Importar todo el video','secondary',disabled) +
         btn('rv-pack-clear','Quitar fotos de esta parte','danger',R.busy || c.steps?.imagenes || !c.imageIds.some(id=>imageOf(id)?.kind!=='video') ? 'disabled' : '') + '</div>' +
         '<small>'+(current?'Disponibles: '+current.have+' · Sin colocar: '+current.unplaced+' · Cámara: '+current.camera+' · Gráficos: '+current.graphics:'')+'</small>'+(current&&current.have?btn('rv-pack-place','Reorganizar imágenes de esta parte','secondary',disabled):'')+'<small>'+(current?'Plan por subsección':'')+'</small><small>'+(plan.length?'Video completo: '+(total-missing)+'/'+total+' imágenes · '+missing+' pendientes':'')+'</small></div>';
-      return pack + (reviewCount?'<p class="dl-note">'+reviewCount+' fotografías pendientes de confirmar visualmente.</p>':'') + slotPanel + '<div class="rv-smart">' + btn('rv-smart', '🔎 Búsqueda inteligente', 'rv-auto', R.busy ? 'disabled' : 'title="Busca fotos grandes para toda la sección según el guion (quién, club, año) y las pone en la pista"') +
-          '<small>' + (autoN ? autoN + ' puestas · 🔄 para cambiar' : 'Llena la sección; tú corriges') + '</small></div>' +
-        '<div class="rv-choice">' + btn('rv-img-paste', '📋 Pegar', '', 'title="Pega una imagen copiada (también con Ctrl+V)"') + btn('rv-img-upload', '📁 Examinar…', 'secondary', 'title="Elige fotos de tu PC (varias a la vez)"') +
-          btn('wv-video', '🎞 Clip', 'secondary', 'title="Saca tramos de hasta 4 s de un video (sin sonido)"') + '</div>' +
-        '<div class="rv-search"><input id="rv-search-q" placeholder="Buscar en internet" value="' + esc(R.search?.query || '') + '">' + btn('rv-search', '🔎', 'secondary') + '</div>' + search +
+      return pack + '<p class="dl-note">Un prompt para todas las imágenes de esta subsección. Importa tu ZIP; no se buscan fotos automáticamente.</p>'+(reviewCount?'<p class="dl-note">'+reviewCount+' imágenes pendientes de confirmar visualmente.</p>':'')+slotPanel+
         (window.DirectWave ? window.DirectWave.trayHtml(c, S) : '');
     }
     const opened=R.mmLegacyOpen===legacyKey();
@@ -1179,7 +1173,7 @@
       return;
     }
     if (action === 'rv-pack-prompt' || action === 'rv-pack-prompt-part') {
-      const r = await api.call('images.prompt', { id: p.id, sectionId: action === 'rv-pack-prompt-part' ? c.id : null });
+      R.imageJob=true;let r;try{r=await api.call('images.prompt',{id:p.id,sectionId:c.id});}finally{R.imageJob=false;}
       if(r.project) S.project=r.project;
       api.toast('Prompt copiado: '+r.missing+' imágenes pendientes · '+r.available+' disponibles · '+r.parts+' partes'+(r.pending?' · '+r.pending+' sin grabar':'')+'. Trabaja una parte a la vez.');
       return api.render();
@@ -1202,11 +1196,11 @@
       target.disabled = true;
       try {
         R.imageJob=true;
-        const r = await api.call('images.bulk', { id: p.id, sectionId: action==='rv-pack-import'?c.id:null });
+        const r = await api.call('images.bulk', { id: p.id, sectionId:c.id });
         S.project = r.project;
         if (r.canceled) return;
         const pending=(r.plan||[]).reduce((n,x)=>n+x.missing,0);
-        const scope=action==='rv-pack-import'?(r.plan?.[0]?.code||'Esta parte'):'Video completo';
+        const scope=r.plan?.[0]?.code||'Esta parte';
         const suffix=' · '+scope+': '+(r.plan||[]).reduce((n,x)=>n+x.placed,0)+' colocadas · '+(r.plan||[]).reduce((n,x)=>n+x.unplaced,0)+' sin colocar · '+pending+' por conseguir';
         const extras=[r.skippedExisting?.length?r.skippedExisting.length+' ya disponibles, conservadas':'',r.outside?.length?r.outside.length+' de otras partes o sin código, omitidas':'',r.locked?.length?r.locked.length+' aprobadas, omitidas':'',...(r.notes||[])].filter(Boolean).join(' · ');
         if(r.imageFiles===0&&r.emptyZips?.length)api.toast('El ZIP no contiene imágenes compatibles (JPG, PNG o WEBP). No se modificó ninguna foto.'+suffix,true);

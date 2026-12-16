@@ -343,13 +343,10 @@
       (b.effect === 'duotono' ? '<label class="rv-duo" title="Colores del club">🎨 <input type="color" id="wv-duo1" value="' + esc(b.duo1 || '#0a1c5a') + '"><input type="color" id="wv-duo2" value="' + esc(b.duo2 || '#f5c83c') + '"></label>' : '') +
       ((DRAWN.includes(b.effect) && len < 4) ? '<span class="warn" title="El dibujo se ve mejor con 4 s o más">✏️ alárgala a 4 s</span>' : '') +
       btn('wv-crop', '✂ Recortar', 'secondary', 'title="Recorta a mano"') +
-      (b.autoId ? (() => { const it = (part()?.autoImages || []).find(x => x.id === b.autoId); return it?.confidence === 'media' ? '<span class="wv-conf warn" title="' + esc(it.why || '') + '">⚠ Revisar: ' + esc(it.why || '') + '</span>' : it?.confidence === 'alta' ? '<span class="wv-conf" title="' + esc(it.why || '') + '">✔ ' + esc(it.why || '') + '</span>' : ''; })() : '') +
-      (b.autoId ? btn('wv-other', '🔄 Otra', 'secondary', 'title="Cambia por la siguiente mejor foto de este momento (mismo tiempo)"') +
-        btn('wv-choose', W.pick === b.autoId ? '🖼 Cerrar' : '🖼 Elegir', 'secondary', 'title="Ver todas las fotos que encontró para este momento y elegir una"') +
-        btn('wv-google', '🌐 Google', 'secondary', 'title="Abre Google Imágenes con esta búsqueda: clic derecho en la foto → Usar en este momento"') : '') + btn('wv-more', W.more ? '⋯ Menos' : '⋯', 'secondary', 'title="Intensidad, tiempos exactos y partir"') +
+      '' + btn('wv-more', W.more ? '⋯ Menos' : '⋯', 'secondary', 'title="Intensidad, tiempos exactos y partir"') +
       btn('wv-del', '🗑', 'secondary', 'title="Quitar esta foto (Supr)" aria-label="Quitar esta foto"') +
       (len > 5 ? '<span class="warn" id="wv-long" title="Más de 5 s con la misma imagen puede cansar">⚠ ' + s1(len) + ' s</span>' : '') +
-      (isClip(image) && len > image.duration + 0.05 ? '<span class="warn">El clip dura ' + s1(image.duration) + ' s: se repetirá</span>' : '') + more + pickHtml(b) + '</div>';
+      (isClip(image) && len > image.duration + 0.05 ? '<span class="warn">El clip dura ' + s1(image.duration) + ' s: se repetirá</span>' : '') + more + '</div>';
   }
 
   /** Tira de candidatas del momento (lo que encontró la búsqueda): un clic y se pone en ese tiempo. */
@@ -366,14 +363,13 @@
   /** Bandeja de fotos: primero las de la parte, luego otras del proyecto sin usar. */
   function trayHtml(p) {
     const used = new Set(S.project.sections.flatMap(x => (x.layouts || []).map(l => l.imageId)).filter(Boolean));
-    const own = (p.imageIds || []).map(imageOf).filter(Boolean);
-    const others = S.project.images.filter(i => !own.includes(i) && !used.has(i.id) && !i.source?.stat).slice(0, Math.max(0, 24 - own.length));
-    const list = [...own, ...others];
+    const own = (p.imageIds || []).map(imageOf).filter(i=>i&&(p.approved||p.steps?.imagenes||!i.source?.provider||i.source.provider==='propia'||i.source.slotOrigin==='import'||i.kind==='video'||i.source?.graphic||i.source?.stat)&&i.source?.slotOrigin!=='search');
+    const list=own;
     return '<div class="rv-tray" id="rv-tray">' + (list.length ? list.map(i => '<span class="rv-tray-item' + (isClip(i) ? ' clip' : '') + '"><img class="rv-tray-img' + (used.has(i.id) ? ' used' : '') + '" data-image="' + esc(i.id) + '" src="' + D().fileUrl(i.file) + '" alt="' + esc(i.name || 'Imagen') + '" title="' + esc((i.name || 'Imagen') + ' · arrástrala a la pista') + '" draggable="false">' +
       (isClip(i) ? '<small class="rv-tray-dur">🎞 ' + s1(i.duration) + ' s</small>' : '') + (i.crop ? '<small class="rv-tray-shape">' + L.FAMILY_NAMES[familyFor({}, i)] + '</small>' : '') +
       '<button class="rv-tray-crop" data-dl="wv-crop-img" data-image="' + esc(i.id) + '" title="Recortar">✂</button>' +
       ((p.imageIds || []).includes(i.id) ? '<button class="rv-tray-drop" data-dl="rv-img-drop" data-image="' + esc(i.id) + '" title="Quitar de la bandeja">✕</button>' : '') + '</span>').join('') :
-      '<small class="rv-tray-empty">Pega, examina o busca fotos: aparecen aquí y las arrastras a la pista.</small>') + '</div>';
+      '<small class="rv-tray-empty">Importa el ZIP de esta subsección. Las imágenes se colocan por su código.</small>') + '</div>';
   }
 
   /** Pone una foto en el momento `t`: si allí solo se ve al presentador, crea un bloque «Los dos» de ~4 s. */
