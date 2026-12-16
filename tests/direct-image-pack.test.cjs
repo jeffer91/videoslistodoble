@@ -246,3 +246,23 @@ test('el ZIP exacto desplaza una foto automática larga, no la manual, y se recu
  const out=pack.mergeLayouts(p,s);assert.deepEqual(out.map(x=>[x.start,x.end,x.imageId]),[[0,5,'b1'],[5,10,'b2'],[10,15,'b3'],[15,20,'manual']]);assert.deepEqual(out.at(-1),s.layouts[1]);
  s.layouts=out;assert.equal(pack.requirements(p)[1].placed,4);
 });
+
+test('un prompt maestro solo de la subsección activa, con contexto, descarga real y anime minimalista',()=>{
+ const s={...sections[1],text:'Sudamericano Sub-20 masculino 2027. Paraguay busca el título. [IMAGEN: Selección masculina de Paraguay Sub-20]',take:{id:'t',duration:12},cuts:[],imageIds:[],layouts:[]};
+ const p={title:'Sudamericano Sub-20 masculino 2027',sections:[sections[0],s,sections[2]],images:[]};
+ const prompt=pack.buildPrompt(p,{sectionId:s.id});
+ assert.match(prompt,/\[P02\]/);assert.doesNotMatch(prompt,/\[P01\]|\[P03\]/);assert.match(prompt,/entrega juntas TODAS/);assert.match(prompt,/Descárgala tú/);assert.match(prompt,/Supercampeones/);assert.match(prompt,/minimalistas/);assert.match(prompt,/masculino con femenino/);assert.match(prompt,/P02_01\.jpg/);
+});
+test('fotos automáticas antiguas no ocupan slots ni se reutilizan',()=>{
+ const s={...sections[1],take:{id:'t',duration:10},cuts:[],imageIds:['old','own'],layouts:[{start:0,end:5,layout:'B',source:'auto',imageId:'old'}]};
+ const p={sections:[sections[0],s],images:[{id:'old',name:'P02_01.jpg',source:{provider:'bing',slotOrigin:'search'}},{id:'own',name:'P02_02.jpg',source:{provider:'propia',slotOrigin:'import'}}]};
+ const q=pack.requirements(p)[1];assert.equal(q.missing,1);assert.equal(q.assigned.get(2),'own');assert.equal(q.assigned.has(1),false);assert.deepEqual(pack.mergeLayouts(p,s).map(l=>l.imageId),[null,'own']);
+});
+test('manifiesto opcional valida el tiempo sin cambiar el montaje',async()=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'pack-manifest-'));
+ try{const zip=path.join(dir,'fotos.zip');fs.writeFileSync(zip,makeZip([['P02_01.jpg','x'],['P02_02.jpg','y'],['manifiesto.json',JSON.stringify({imagenes:[{archivo:'P02_01.jpg',parte:'P02',inicio:0,fin:5,tipo:'IA'},{archivo:'P02_02.jpg',parte:'P02',inicio:0,fin:5,tipo:'REAL'}]})]]));
+ const s={...sections[1],take:{id:'t',duration:10},cuts:[],imageIds:[],layouts:[]},p={sections:[sections[0],s],images:[]};
+ const saved=[];const r=await pack.importPack(p,[zip],{saveImage:async(_,name,tags,ctx)=>{saved.push([name,ctx.manifest.tipo]);return{id:name}},assign:async()=>{}},{sectionId:s.id});
+ assert.deepEqual(saved,[['P02_01.jpg','IA']]);assert.equal(r.added,1);assert.ok(r.errors.some(x=>x.includes('manifiesto no coincide')));
+ }finally{fs.rmSync(dir,{recursive:true,force:true});}
+});

@@ -234,7 +234,7 @@
       check('ps-enabled', st.autopilot.enabled, 'Procesar cada toma al guardarla') +
       check('ps-cuts', st.autopilot.cuts, 'Cortar silencios (se detectan por el sonido)') +
       check('ps-transcribe', st.autopilot.transcribe, 'Transcribir con Whisper (opcional: subtítulos y quitar frases repetidas)') +
-      check('ps-images', st.autopilot.images, 'Buscar imágenes: primero en tu biblioteca, luego en internet') +
+      '<p class="dl-note">Imágenes: exclusivamente mediante el prompt y ZIP de cada subsección.</p>' +
       '<p class="dl-note">El piloto nunca une ni exporta el video: eso se hace al final, cuando pulses «Exportar».</p>' +
       '<h3>Grabación</h3>' + check('ps-autostop', st.recording.autoStop, 'Detener sola al terminar el texto y dejar de hablar (siempre pasa a revisión; nunca graba lo siguiente sin que pulses «Grabar»)') +
       '<h3>Llamados a la acción</h3>' + check('ps-cta', st.cta.enabled, 'Mostrar «Suscríbete», «Dale like» y la pregunta para comentar') +
@@ -251,7 +251,7 @@
       const v = id => root.querySelector('#' + id);
       try {
         setProject(await call('settings.save', { id: S.project.id, settings: {
-          autopilot: { enabled: v('ps-enabled').checked, cuts: v('ps-cuts').checked, transcribe: v('ps-transcribe').checked, images: v('ps-images').checked, export: false, publish: false },
+          autopilot: { enabled: v('ps-enabled').checked, cuts: v('ps-cuts').checked, transcribe: v('ps-transcribe').checked, images: false, export: false, publish: false },
           recording: { continuous: false, autoStop: v('ps-autostop').checked },
           cta: { enabled: v('ps-cta').checked, reminders: v('ps-reminders').checked, endscreen: v('ps-endscreen').checked, endscreenDuration: Number(v('ps-end-dur').value), endscreenImage: v('ps-end-image').value },
           voice: { profile: v('ps-voice').value } } }));
@@ -403,7 +403,7 @@
     return '<div class="dl-tcard"><div class="dl-card-thumb" data-card="' + id + '"><span class="dl-card-wait">Preparando cartela…</span></div>' +
       '<div class="dl-card-side"><strong>Cartela de transición</strong><small class="dl-card-info" data-card-info="' + id + '"></small>' +
       '<label class="dl-field">Fondo<select data-card-image="' + id + '">' + photoOptions(s.transition.image || 'auto') + '</select></label>' +
-      '<div class="dl-row wrap">' + btn('card-find', '🔍 Buscar foto', 'secondary', 'data-id="' + id + '" title="Usa la primera marca [IMAGEN: …] de la sección, o el personaje o el título"') +
+      '<div class="dl-row wrap">' +
       btn('card-upload', 'Subir foto', 'secondary', 'data-id="' + id + '"') + '</div></div></div>';
   }
 

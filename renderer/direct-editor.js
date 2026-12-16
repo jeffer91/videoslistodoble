@@ -121,14 +121,7 @@
     return '<section class="dl-panel"><h2>Imágenes de la sección</h2>' +
       '<div class="dl-thumbs">' + (mine.length ? mine.map(i => '<figure><img src="' + window.DirectLong.fileUrl(i.file) + '" alt="" loading="lazy"><figcaption>' + esc(i.name) + '<small>' + esc(i.source?.provider || '') + '</small></figcaption>' +
         '<div class="dl-row">' + btn('ed-select-image', 'Usar en el tramo', 'secondary', 'data-id="' + esc(i.id) + '"') + btn('ed-remove-image', '✕', 'danger', 'data-id="' + esc(i.id) + '" title="Quitar"') + '</div></figure>').join('') : '<p class="dl-note">Aún no hay imágenes en esta sección.</p>') + '</div>' +
-      '<div class="dl-row wrap">' + btn('ed-own-images', 'Subir fotos propias', 'secondary') + btn('ed-paste-image', 'Pegar imagen', 'secondary') + btn('ed-entities', 'Detectar menciones', 'secondary') + '</div>' +
-      (ent ? '<div class="dl-chips">' + ent.entities.map(e => '<button class="dl-chip" data-dl="ed-entity" data-q="' + esc(e.name) + '">' + esc(e.name) + ' <small>' + esc(e.type) + '</small></button>').join('') + (ent.entities.length ? '' : '<span class="dl-note">No se detectaron nombres.</span>') + '</div>' +
-        (ent.titles.length ? '<p class="dl-note">Títulos sugeridos: ' + ent.titles.map(esc).join(' · ') + '</p>' : '') : '') +
-      '<div class="dl-row"><input id="ed-q" placeholder="Buscar: «Harry Kane Bayern 2024»" value="' + esc(search?.query || '') + '">' + btn('ed-search', 'Buscar') + '</div>' +
-      (search ? '<p class="dl-note">' + esc(search.note || '') + '</p><div class="dl-results">' + (search.results.length ? search.results.map(r => '<figure>' + (r.thumb ? '<img src="' + esc(r.thumb) + '" alt="" loading="lazy">' : '<div class="dl-nothumb">Vista previa no disponible</div>') + '<figcaption><strong>' + esc(r.label || r.site || 'Imagen') + '</strong>' +
-        '<small>' + (r.width ? r.width + '×' + r.height + ' · ' : '') + esc(r.site || '') + '</small></figcaption>' +
-        '<div class="dl-row">' + btn('ed-use-image', 'Usar', '', 'data-title="' + esc(r.title) + '"') + btn('ed-open-source', 'Fuente', 'secondary', 'data-url="' + esc(r.pageUrl) + '"') + '</div></figure>').join('') : '<p class="dl-note">Sin resultados. Prueba con otras palabras o sube tus fotos.</p>') + '</div>' : '') +
-      '<p class="dl-note">Busca en Google, Bing, DuckDuckGo, Yandex y sitios deportivos (requiere internet). Tú eliges cuáles usar.</p></section>';
+      '<p class="dl-note">Para importar imágenes, vuelve a la edición por subsecciones y usa el prompt maestro y el ZIP.</p></section>';
   }
 
   /** Duración real de la cartela: con narrador se alarga para que quepa la voz (como al exportar). */

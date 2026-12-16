@@ -294,7 +294,7 @@ function extractZip(zipFile, outDir, { exts = IMAGE_EXT, limits = LIMITS } = {})
         const ext = path.extname(name).toLowerCase();
         const unsafe = name.startsWith('/') || /^[a-z]:/i.test(name) || name.split('/').includes('..');
         const isLink = ((entry.externalFileAttributes >>> 16) & 0o170000) === 0o120000;
-        if (unsafe || isLink || !exts.has(ext) || /(^|\/)(__MACOSX|\.)/.test(name)) {
+        if (unsafe || isLink || !exts.has(ext) || (ext==='.json'&&(path.basename(name).toLowerCase()!=='manifiesto.json'||entry.uncompressedSize>256*1024)) || /(^|\/)(__MACOSX|\.)/.test(name)) {
           if (!/(^|\/)(__MACOSX\/|\.)/.test(name)) skipped.push(name + (unsafe ? ': ruta no permitida' : ': formato no admitido'));
           return zip.readEntry();
         }
@@ -361,10 +361,14 @@ async function importPack(project, inputs, deps, {sectionId=null}={}) {
       const ext = path.extname(input).toLowerCase();
       if (ext === '.zip') {
         try {
-          const { files, skipped } = await extractZip(input, temp);
-          if(!files.length)emptyZips.push(path.basename(input));
-          const prefix = relative.slice(0, -ext.length);
-          files.forEach(f => pending.push({ ...f, relative: prefix + '/' + f.relative }));
+          const { files, skipped } = await extractZip(input,temp,{exts:new Set([...IMAGE_EXT,'.json'])});
+          const photos=files.filter(f=>IMAGE_EXT.has(path.extname(f.relative).toLowerCase()));
+          if(!photos.length)emptyZips.push(path.basename(input));
+          const manifests=files.filter(f=>path.basename(f.relative).toLowerCase()==='manifiesto.json');
+          const meta=new Map();
+          if(manifests.length===1){try{const m=manifests[0];if(fs.statSync(m.file).size>256*1024)throw Error('demasiado grande');const rows=JSON.parse(fs.readFileSync(m.file,'utf8')).imagenes;if(!Array.isArray(rows))throw Error('formato inválido');for(const row of rows){if(typeof row?.archivo!=='string')continue;const key=row.archivo.toLowerCase();if(meta.has(key))throw Error('archivo repetido');meta.set(key,row);}}catch(e){meta.clear();errors.push('Manifiesto: '+e.message+'; se usará el plan local.');}}
+          const prefix=relative.slice(0,-ext.length);
+          photos.forEach(f=>pending.push({...f,relative:prefix+'/'+f.relative,manifest:meta.get(path.basename(f.relative).toLowerCase())}));
           errors.push(...skipped.filter(s=>!/(^|\/)manifiesto\.json: formato no admitido$/i.test(s)).map(s => path.basename(input) + ' › ' + s));
         } catch (error) { errors.push(path.basename(input) + ': ' + error.message); }
       } else if (IMAGE_EXT.has(ext)) pending.push({ file: input, relative });
@@ -385,8 +389,9 @@ async function importPack(project, inputs, deps, {sectionId=null}={}) {
         if(occupied.has(m.order)){skippedExisting.push(name);continue;}
       }
       if(!sectionId&&item.match){const sec=sections[item.match.index],info=plans.get(sec.id);if(info?.recorded){const used=occupiedByPart.get(sec.id);if(!info.slots.some(s=>s.kind==='image'&&s.order===item.match.order)){errors.push(path.basename(item.relative)+': número fuera del plan de '+info.code);continue;}if(used.has(item.match.order)){skippedExisting.push(path.basename(item.relative));continue;}}}
+      if(sectionId&&item.manifest){const t=plan.slots.find(s=>s.kind==='image'&&s.order===item.match.order),m=item.manifest;if((m.parte&&String(m.parte).toUpperCase()!==plan.code)||(Number.isFinite(m.inicio)&&Math.abs(m.inicio-t.from)>.11)||(Number.isFinite(m.fin)&&Math.abs(m.fin-t.to)>.11)){errors.push(path.basename(item.relative)+': manifiesto no coincide con el intervalo guardado');continue;}}
       let image;
-      try { const base=path.basename(item.relative),m=item.match,byName=matchFile(base,sections); const name=m&&plans.get(sections[m.index].id)?.recorded&&(!byName||byName.index!==m.index||byName.order!==m.order)?codeOf(m.index)+'_'+pad(m.order)+'_'+base:base; image = await deps.saveImage(fs.readFileSync(item.file),name,item.match?.keywords || [],m?{sectionId:sections[m.index].id,order:m.order,slot:plans.get(sections[m.index].id)?.slots.find(s=>s.order===m.order&&s.kind==='image')}:null); }
+      try { const base=path.basename(item.relative),m=item.match,byName=matchFile(base,sections); const name=m&&plans.get(sections[m.index].id)?.recorded&&(!byName||byName.index!==m.index||byName.order!==m.order)?codeOf(m.index)+'_'+pad(m.order)+'_'+base:base; image = await deps.saveImage(fs.readFileSync(item.file),name,item.match?.keywords || [],m?{sectionId:sections[m.index].id,order:m.order,slot:plans.get(sections[m.index].id)?.slots.find(s=>s.order===m.order&&s.kind==='image'),manifest:item.manifest?{tipo:/^IA$/i.test(item.manifest.tipo)?'IA':/^REAL$/i.test(item.manifest.tipo)?'REAL':'sin declarar',fuente:String(item.manifest.fuente||'').slice(0,500)}:null}:null); }
       catch (error) { errors.push(path.basename(item.relative) + ': ' + error.message); continue; }
       if (!item.match) { unmatched.push(path.basename(item.relative)); continue; }
       const id = sections[item.match.index].id;

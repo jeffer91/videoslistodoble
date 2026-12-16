@@ -169,7 +169,7 @@ function defaults() {
     music: { enabled: false, volume: 0.22, ducking: true, defaultMood: 'epica', transitionEnabled: true, transitionVolume: 0.25 },
     transitions: { enabled: true, duration: 4, narrator: true, tone: 'trailer', cardStyle:'auto',cardIntensity:75,cardPhoto:true },
     voice: { gain: 1, profile: 'natural', enhance: true },
-    autopilot: { enabled: false, export: false, publish: false, images: true, cuts: true, transcribe: false },
+    autopilot: { enabled: false, export: false, publish: false, images: false, cuts: true, transcribe: false },
     cta: { enabled: true, reminders: true, endscreen: true, endscreenDuration: 20, every: 3, endscreenImage: 'auto' },
     // Ritmo: nunca más de `seconds` sin un cambio en pantalla (3 intenso · 4 normal · 5 tranquilo).
     rhythm: { seconds: 4 },
@@ -191,6 +191,7 @@ function read(root, id) {
   project.settings = mergeSettings(defaults(), project.settings || {});
   // Videos largos directos: la narración no lleva música de fondo. Se conserva el audio original y los efectos.
   project.settings.music.enabled = false;
+  project.settings.autopilot.images=false;
   const narrator = require('./direct-narrator.cjs');
   const prefs = narrator.preferences(root);
   Object.assign(project.settings.transitions, { narratorVoice: prefs.voice, narratorSpeed: prefs.speed });
@@ -936,7 +937,7 @@ async function refreshFocus(root, id, signal) {
 /** ¿Hay fotos sin mapa o bloques automáticos sin componer? */
 function needsFocus(project) {
   const ids = new Set(project.images.filter(i => !i.focus && /\.(jpe?g|png|webp)$/i.test(i.file || '')).map(i => i.id));
-  return project.sections.some(s => (s.layouts || []).some(l => compose().REPLACED.includes(l.effect) || (l.imageId && compose().CUTTING.includes(l.layout)) || l.source === 'auto' && l.imageId && Layout.usesImage(l.layout) && (!l.composed || l.composed === 'aprox' || ids.has(l.imageId))));
+  return project.sections.some(s => !s.approved&&!s.steps?.imagenes&&(s.layouts||[]).some(l=>l.source==='auto'&&(compose().REPLACED.includes(l.effect)||(l.imageId&&compose().CUTTING.includes(l.layout))||(l.imageId&&Layout.usesImage(l.layout)&&(!l.composed||l.composed==='aprox'||ids.has(l.imageId))))));
 }
 
 async function importImageFile(root, id, file) {

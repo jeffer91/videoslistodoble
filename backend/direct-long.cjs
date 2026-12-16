@@ -94,7 +94,6 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
     if (memes.summary().provider) fillMemes();
   }, 15000);
   // En largos directos no se descargan fotos automáticamente. El usuario aporta el ZIP.
-  function queueSearch() {}
   /** El momento automático que cambias: su foto anterior cuenta como «no me gustó» de ese sitio. */
   function rejectAuto(id, sectionId, autoId) {
     try {
@@ -496,7 +495,7 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
     const mark = (state) => { const p = directStore.read(root, id); const s = p.sections.find(x => x.id === sectionId); if (s) { s.auto = { state, at: new Date().toISOString(), notes }; directStore.write(root, p); } return p; };
     let project = directStore.read(root, id);
     let section = project.sections.find(s => s.id === sectionId);
-    if (!section?.take || section.approved) return;
+    if (!section?.take || section.approved || !require('../renderer/direct-sequence.js').allowed(project.sections,sectionId)) return;
     const settings = project.settings.autopilot;
     mark('trabajando');
     step('Preparando la toma de «' + section.title + '»', 5);
@@ -728,7 +727,7 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
           const latest=directStore.read(root,id),s=latest.sections.find(x=>x.id===context?.sectionId);
           const old=latest.images.find(i=>s?.imageIds.includes(i.id)&&i.source?.contentHash===hash&&i.name===name);
           if(old)return old;
-          return (await directStore.saveImage(root,id,input,{name,tags,source:{provider:'propia',slotOrigin:'import',license:'Imagen proporcionada por el usuario',attribution:'',contentHash:hash,visualCheck:check}})).image;
+          return (await directStore.saveImage(root,id,input,{name,tags,source:{provider:'propia',slotOrigin:'import',license:'Imagen proporcionada por el usuario',attribution:'',contentHash:hash,visualCheck:check,assetType:context?.manifest?.tipo||'sin declarar',assetReference:context?.manifest?.fuente||''}})).image;
         },
         // Una foto nueva con el mismo código y número (P03_01…) sustituye a la anterior de esa parte.
         assign: async (sectionId, entries) => {
@@ -1107,7 +1106,7 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
       directStore.saveSettings(root, { id, settings: {
         ...(seconds ? { rhythm: { seconds } } : {}),
         subtitles: { enabled: true, burn: true }, transitions: { enabled: true, narrator: true },
-        cta: { enabled: true, reminders: true }, autopilot: { enabled: true, images: true, cuts: true } } });
+        cta: { enabled: true, reminders: true }, autopilot: { enabled: true, images: false, cuts: true } } });
       project = directStore.read(root, id);
       // Rehacer lo automático (lo manual se respeta dentro del piloto).
       // Las secciones aprobadas no se tocan.
@@ -1134,13 +1133,13 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
     'edit.section': async ({ id, sectionId, force = false }) => {
       while (pilot.running) await new Promise(r => setTimeout(r, 500));
       let project = directStore.read(root, id);
-      const parts = directStore.groupOf(project, sectionId);
+      const parts = project.sections.filter(s=>s.id===sectionId&&require('../renderer/direct-sequence.js').allowed(project.sections,s.id));
       if (parts.some(p => p.approved)) throw Error('Esta sección ya está aprobada. Pulsa «Editar de nuevo» para cambiarla');
       if (!parts.some(p => p.take)) throw Error('Graba esta sección primero');
       const title = parts[0].title;
       for (const [i, p] of parts.filter(x => x.take).entries()) {
         send({ kind: 'edit', id, sectionId, state: 'working', percent: Math.round(70 * i / parts.length), message: 'Editando «' + title + '»' + (p.part ? ' · ' + p.part.label : '') });
-        if (force && !p.steps?.imagenes && p.layouts.every(l=>l.source==='auto')) directStore.updateSection(root, { id, sectionId: p.id, patch: { layouts: [] } });
+        // No se eliminan composiciones existentes al editar una parte.
         await autopilotSection(id, p.id);
       }
       // Reacciones solo de esta sección (las del resto no se tocan).

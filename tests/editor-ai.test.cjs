@@ -103,7 +103,7 @@ test('cerebro: aprende fuentes, efectos, duración y ritmo; banco de fotos por j
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
-test('búsqueda con transcripción + plan de la IA: fotos donde dice la IA, rótulo de dato, redoble y zooms en huecos', { timeout: 120000 }, async () => {
+test('motor de búsqueda legado: respeta el plan visual compartido y no añade extras automáticos', { timeout: 120000 }, async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'plan-'));
   store.ensureRoot(root);
   try {
@@ -134,15 +134,12 @@ test('búsqueda con transcripción + plan de la IA: fotos donde dice la IA, rót
     assert.equal(r.ai, 'gemini');
     const sec = r.project.sections[0];
     const photo = sec.layouts.find(l => l.autoId);
-    assert.ok(photo && Math.abs(photo.start - 1) < 0.01, 'La foto va donde dijo la IA');
-    const img = r.project.images.find(i => i.id === photo.imageId);
-    assert.match(img.source.title, /Boca Juniors 1983/, 'El ojo de la IA y la época eligen a Gareca jugador');
-    const datoCard = sec.layouts.find(l => l.rhythm && l.imageId && r.project.images.find(i => i.id === l.imageId)?.source?.kind === 'dato');
-    assert.ok(datoCard && datoCard.layout === 'S1', 'El dato recompone la pantalla (tú a un lado, la tarjeta en el hueco), no tapa tu cara');
-    assert.ok(!sec.layouts.some(l => l !== datoCard && l.imageId && l.start < datoCard.end - 0.15 && l.end > datoCard.start + 0.15), 'No pisa otra foto');
-    assert.ok(sec.reactions.some(x => x.trigger === 'orquesta-dato' && x.sound === 'dato'), 'Con su sonido');
-    assert.ok(sec.reactions.some(x => x.trigger === 'tension' && x.sound === 'redoble'), 'Redoble antes de «Y entonces»');
-    assert.ok(sec.layouts.some(l => l.rhythm && l.layout === 'A'), 'Zoom a la cara en los huecos largos');
+    const spec=require('../backend/direct-image-pack.cjs').requirements(r.project)[0];
+    assert.ok(photo,'El motor legado puede colocar una candidata');
+    assert.ok(spec.slots.some(t=>t.kind==='image'&&Math.abs(t.sourceStart-photo.start)<.15&&Math.abs(t.sourceEnd-photo.end)<.15),'La foto respeta el intervalo del plan compartido');
+    const img=r.project.images.find(i=>i.id===photo.imageId);
+    assert.match(img.source.title,/Boca Juniors 1983/);
+    assert.ok(!sec.reactions.some(x=>x.trigger==='orquesta-dato'||x.trigger==='tension'),'Las imágenes no añaden extras por su cuenta');
     // Revisión, enganche y miniaturas.
     const rev = extras.review(r.project);
     assert.ok(rev.items.some(x => /falta aprobar/.test(x.text)));

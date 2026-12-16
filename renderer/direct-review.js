@@ -548,7 +548,7 @@
       const autoN = (c.autoImages || []).filter(a => a.imageId).length;
       // Imágenes de TODO el video: un prompt para el asistente y una sola subida (fotos o ZIP).
       // Grande mientras el proyecto no tiene fotos (el momento de añadirlas); luego una línea compacta.
-      const disabled = R.busy ? 'disabled' : '';
+      const disabled = R.busy||R.imageJob||c.steps?.imagenes ? 'disabled' : '';
       const plan=R.imagePlanFor===p.id+'|'+p.updatedAt?(R.imagePlan||[]):[];
       const current=plan.find(x=>x.sectionId===c.id);
       const pick=window.DirectWave?.state?.planSelection,slot=pick?.sectionId===c.id?current?.slots.find(s=>s.order===pick.order&&s.kind==='image'&&s.status!=='placed'):null;
@@ -930,9 +930,9 @@
     const g = R.mode === 'secciones' ? currentGroup() : null;
     const c = R.mode === 'secciones' ? cur() : null;
     if (action === 'rv-edit-section') {
-      const manual = partsOf(g).some(x => x.layouts.some(l => l.source !== 'auto'));
+      const manual = c.layouts.some(l => l.source !== 'auto');
       const force = manual && confirm('Cambiaste la distribución a mano. ¿Rehacerla también? (Aceptar = rehacer todo; Cancelar = conservar tus cambios)');
-      return runSection(g.id, force);
+      return runSection(c.id, false);
     }
     if (action === 'rv-approve') {
       if(R.busy||!canVisit(c.id)||!Seq.stepAllowed(c,R.tab))return;
