@@ -2,7 +2,7 @@
 const L = require('../renderer/direct-layout.js');
 const auto = require('./direct-auto.cjs');
 const fold = s => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'');
-const hasContext = s => L.marks(s.text).marks.some(m => ['ritmo','camara'].includes(m.type)) ||
+const hasContext = s => L.marks(s.text).marks.some(m => ['ritmo','camara','grafico'].includes(m.type)) ||
   Boolean(s.take?.id && s.transcript?.takeId === s.take.id && s.transcript.words?.length);
 const tag = s => 'visual:' + fold(s).replace(/\s+/g,' ').trim().slice(0,72);
 function toSource(kept,t){let at=0;for(const r of kept){const len=r.end-r.start;if(t<=at+len+1e-7)return r.start+Math.max(0,Math.min(len,t-at));at+=len;}return kept.at(-1)?.end||0;}
@@ -27,13 +27,17 @@ function slots(s) {
   }
   const directives=marks.filter(m=>m.type==='ritmo').sort((a,b)=>a.at-b.at);
   const imageMarks=marks.filter(m=>m.type==='imagen');
-  const boundary=[...cameras.flatMap(c=>[c.from,c.to]),...directives.map(m=>m.at),...imageMarks.map(m=>m.at)].map(x=>Math.round(x*30)/30).filter(x=>x>0.5&&x<total-0.5).sort((a,b)=>a-b);
+  const graphicMarks=marks.filter(m=>m.type==='grafico');
+  const boundary=[...cameras.flatMap(c=>[c.from,c.to]),...directives.map(m=>m.at),...imageMarks.map(m=>m.at),...graphicMarks.map(m=>m.at)].map(x=>Math.round(x*30)/30).filter(x=>x>0.5&&x<total-0.5).sort((a,b)=>a-b);
   const out=[]; let a=0, order=0;
   while(a<total-1e-6){
     const camera=cameras.find(c=>a>=c.from-0.05&&a<c.to-0.05);
     const directive=directives.filter(m=>m.at<=a+0.05).at(-1);
-    const pace=fold(directive?.value || (s.intro&&a<12?'rapido':'normal'));
-    const step=camera?camera.to-a:pace==='rapido'?2.4:pace==='lento'?6.5:5;
+    const nearby=fold(textAt(a,Math.min(total,a+5)));
+    const inferred=s.intro&&a<18?'rapido':/\b(pero ojo|lo increible|nadie esperaba|sorpresa|record|de repente)\b/.test(nearby)?'rapido':/\b(porque|significa|comparacion|trayectoria|recuerdo|emocion)\b/.test(nearby)?'lento':'normal';
+    const pace=fold(directive?.value || inferred);
+    const graphic=graphicMarks.find(m=>m.at>=a-0.08&&m.at<a+0.1);
+    const step=camera?camera.to-a:graphic?6:pace==='rapido'?2.4:pace==='lento'?6.5:4.6+(out.length%3)*0.5;
     const next=boundary.find(t=>t>a+0.5);
     let b=Math.min(total,a+step,next??total);
     if(!camera && b<total && (!next || b<next-0.1)){
@@ -43,7 +47,7 @@ function slots(s) {
     if(total-b<0.5)b=total;
     b=Math.min(total,Math.max(a+1/30,Math.round(b*30)/30));
     const explicit=imageMarks.find(m=>m.at>=a-0.07&&m.at<b-0.01);
-    out.push({from:a,to:b,text:textAt(a,b),kind:camera?'camera':'image',order:camera?null:++order,pace,query:explicit?.value||''});
+    out.push({from:a,to:b,text:textAt(a,b),kind:camera?'camera':graphic?'graphic':'image',order:camera||graphic?null:++order,pace,query:explicit?.value||'',graphic:graphic?.value||''});
     a=b;
   }
   return out;

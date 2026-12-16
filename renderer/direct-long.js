@@ -458,6 +458,7 @@
       '<li><code>[MÚSICA: épica | emotiva | tensión | ambiental]</code> música de la sección</li><li><code>[TRANSICIÓN: estadio | túnel | césped | luces | gráfico | movimiento]</code></li>' +
       '<li><code>[COMPOSICIÓN: A–E]</code> fuerza una distribución</li><li><code>[PREGUNTA: ¿Kane ganará la Champions?]</code> tarjeta «Comenta» y primer comentario en YouTube</li>' +
       '<li><code>[CTA: suscribir | like | comentar]</code> llamado a la acción en ese momento</li></ul></details>' +
+      '<label class="dl-field">Tipo de video<select id="dl-script-profile"><option value="auto">Automático · '+esc(window.DirectProfiles.get(p.title).name)+'</option>'+Object.entries(window.DirectProfiles.profiles).map(([k,v])=>'<option value="'+k+'"'+(S.scriptProfile===k?' selected':'')+'>'+esc(v.name)+'</option>').join('')+'</select></label>' +
       '<div class="dl-row wrap">' + btn('script-file', 'Subir documento') + btn('copy-template', '📋 Copiar formato del guion', 'secondary', 'title="Copia las instrucciones y el formato exacto para pedir el guion a Claude"') + '</div>' +
       '<p class="dl-note">«Copiar formato» copia las instrucciones con el tema de este proyecto. Pégalas en Claude y sube o pega aquí el guion que te devuelva.</p>' +
       '<label class="dl-field">O pega el guion completo, una sección o un párrafo<textarea id="dl-paste" rows="8" placeholder="━━━━━━━━━━━━━━━━━━\nSECCIÓN 01 · EL COMIENZO\n━━━━━━━━━━━━━━━━━━\n\nDurante años…"></textarea></label>' +
@@ -1623,10 +1624,11 @@
   }
 
   const RULE = '━━━━━━━━━━━━━━━━━━';
-  function scriptTemplate(topic) {
+  function scriptTemplate(topic, selected = 'auto') {
     const tema = String(topic || '').trim() || '<TEMA>';
     return ['Escribe el guion de un video largo para el canal de fútbol Once Records sobre: ' + tema + '.',
       '',
+      'PERFIL EDITORIAL: '+window.DirectProfiles.get(tema,selected).name+'. '+window.DirectProfiles.get(tema,selected).guide,
       'REGLAS DE FORMATO (obligatorias, el guion se importa automáticamente):',
       '1. Empieza con un gancho de 2-3 frases ANTES de la SECCIÓN 01, sin encabezado (será la introducción).',
       '2. Divide el resto en secciones numeradas. Cada sección empieza exactamente con estas tres líneas:',
@@ -1652,6 +1654,8 @@
       '[CÁMARA: primer plano] en unas pocas opiniones, preguntas o afirmaciones: reserva 4–6 s solo para el presentador. No pongas IMAGEN en esa misma frase;',
       'Sugiere movimiento según el contenido: acercamiento breve para una revelación, paneo suave en equipos/estadios, movimiento lento en historia; sin efectos estridentes ni cambios mecánicos.',
       '[DATO: cifra y concepto] para cada estadística importante (ej. [DATO: 44 goles]);',
+      'GRÁFICOS LOCALES: solo datos comprobados. [GRÁFICO: ficha | Nombre | Edad=19 años | Club=Equipo | Posición=Delantero]; [GRÁFICO: barras | Goles por año | 2024=12 | 2025=14]; [GRÁFICO: linea | Valor en millones EUR | 2024=8 | 2025=12]; [GRÁFICO: cronologia | Trayectoria | 2022=Debut | 2025=Nuevo club]; [GRÁFICO: comparacion | Goles en 2025 | Jugador A=12 | Jugador B=15]. Usa datos reales, no los de ejemplo. Máximo 4 filas.',
+      'Para comparar dos fotos aprobadas usa [GRÁFICO: fotos | Comparación | Jugador A=consulta exacta de imagen | Jugador B=consulta exacta de imagen]. No inventes fotos ni datos.',
       '[COMPOSICIÓN: A|B|C|D|E] solo si quieres forzar una distribución concreta;',
       '[CTA: suscribir] hacia el primer minuto y [CTA: comentar] al final;',
       '[PREGUNTA: pregunta para los comentarios] una sola vez, cerca del final.',
@@ -1687,7 +1691,7 @@
   }
 
   async function copyTemplate() {
-    const text = scriptTemplate(S.project?.title);
+    const text = scriptTemplate(S.project?.title,q('#dl-script-profile')?.value || S.scriptProfile || 'auto');
     try { await copyText(text); toast('Formato copiado' + (S.project?.title ? ' con el tema «' + S.project.title + '»' : '') + '. Pégalo en Claude.'); }
     catch { const root = modal('<h2>Formato del guion para Claude</h2><p class="dl-note">No se pudo copiar automáticamente. Selecciona el texto y cópialo con Ctrl+C.</p><textarea rows="16" readonly>' + esc(text) + '</textarea><div class="dl-row"><button class="secondary" id="dl-modal-close">Cerrar</button></div>'); root.querySelector('#dl-modal-close').onclick = closeModal; root.querySelector('textarea')?.select(); }
   }
@@ -1827,6 +1831,7 @@
     if (t.id === 'dl-photofx-volume') return run(settingsPatch(['photoFx', 'volume'], Number(t.value)));
     if (t.id === 'dl-music-default') return run(settingsPatch(['music', 'defaultMood'], t.value));
     if (t.id === 'dl-voice') return run(settingsPatch(['voice', 'gain'], Number(t.value)));
+    if(t.id==='dl-script-profile'){S.scriptProfile=t.value;return;}
     if (t.id === 'dl-ai-on') { call('ai.options', { enabled: t.checked }).then(a => { S.ai = { ...S.ai, ...a }; }).catch(e => toast(e.message, true)); return; }
     if (t.id === 'dl-voice-enhance') return run(settingsPatch(['voice', 'enhance'], t.checked));
     if(t.id==='dl-card-style')return run(settingsPatch(['transitions','cardStyle'],t.value));

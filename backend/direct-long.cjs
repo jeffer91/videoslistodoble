@@ -258,6 +258,23 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
       }
       map[key] = image.id;
     }
+    for(const mark of Layout.marks(section.text).marks.filter(m=>m.type==='grafico')){
+      const data=graphics.parseEditorial(mark.value);if(!data)continue;
+      const key='editorial:'+mark.value;
+      let image=project.images.find(i=>i.source?.graphic===key);
+      if(!image){
+        let photos=[];
+        if(data.kind==='fotos'){
+          photos=data.rows.map(row=>{const entry=library.list(root).find(x=>x.approved&&x.tags?.includes(visual.tag(row.value)));return entry?{key:entry.id,file:library.resolve(root,entry.id)}:null;});
+          if(photos.some(x=>!x||!fs.existsSync(x.file))||photos[0].key===photos[1].key)continue;
+        }
+        const file=await graphics.editorialCard(root,data,photos);
+        const saved=await directStore.saveImage(root,project.id,file,{name:'Gráfico · '+data.title,source:{provider:'Once Records',graphic:key,license:'Gráfico original',attribution:''}});
+        image=saved.image;project=saved.project;
+      }
+      const fresh=project.sections.find(s=>s.id===section.id);
+      if(!fresh.imageIds.includes(image.id))project=directStore.updateSection(root,{id:project.id,sectionId:section.id,patch:{imageIds:[...fresh.imageIds,image.id]}});
+    }
     return { map, project: directStore.read(root, project.id) };
   }
 
@@ -724,6 +741,7 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
       let project = directStore.read(root, id);
       // Reutiliza solo coincidencias explícitas y aprobadas; nunca pisa montajes aprobados o manuales.
       const used=new Set(project.images.map(x=>x.libraryId).filter(Boolean));
+      for(const sec of project.sections.filter(s=>(!sectionId||s.id===sectionId)&&s.take&&!s.approved&&!s.steps?.imagenes&&!s.layouts.some(l=>l.source!=='auto'))){if(Layout.marks(sec.text).marks.some(m=>m.type==='grafico'))project=(await statImages(project,sec)).project;}
       for(const part of imagePack.requirements(project).filter(x=>!sectionId||x.sectionId===sectionId)){
         const sec=project.sections.find(s=>s.id===part.sectionId);
         if(sec.approved||sec.steps?.imagenes||sec.layouts.some(l=>l.source!=='auto'))continue;
@@ -739,7 +757,7 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
           project=directStore.updateSection(root,{id,sectionId:sec.id,patch:{imageIds:[...new Set([...latest.imageIds,image.id])]}});
         }
         const fresh=project.sections.find(x=>x.id===sec.id);
-        if(reused&&fresh.take)project=directStore.updateSection(root,{id,sectionId:sec.id,patch:{layouts:imagePack.packLayouts(project,fresh)}});
+        if((reused||part.slots.some(x=>x.kind==='graphic'))&&fresh.take)project=directStore.updateSection(root,{id,sectionId:sec.id,patch:{layouts:imagePack.packLayouts(project,fresh)}});
       }
       const plan = imagePack.requirements(project).filter(x => !sectionId || x.sectionId === sectionId);
       const text = imagePack.buildPrompt(project, { sectionId });

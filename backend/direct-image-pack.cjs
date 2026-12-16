@@ -61,9 +61,9 @@ function packLayouts(project, section) {
   if (!info?.slots.length) return [];
   const byOrder = new Map([...info.assigned].map(([order,id])=>[order,project.images.find(x=>x.id===id)]));
   return info.slots.map((slot,i) => {
-    const image = slot.kind==='image' ? byOrder.get(slot.order) : null;
+    const image = slot.kind==='image' ? byOrder.get(slot.order) : slot.kind==='graphic' ? project.images.find(x=>x.source?.graphic==='editorial:'+slot.graphic) : null;
     const effect = slot.pace==='rapido' ? ['aparecer','deslizar'][i%2] : slot.pace==='lento' ? ['in','out','pan'][i%3] : ['aparecer','in','deslizar','pan'][i%4];
-    return { start: visual.toSource(ranges,slot.from), end: visual.toSource(ranges,slot.to), layout: image ? ['B','C','D'][i%3] : 'A', imageId: image?.id || null, source: 'auto', side: i%2 ? 'right' : 'left', effect: image?effect:'aparecer', punch: image?1:slot.kind==='camera'?1.15:i%2?1.2:1, reason: slot.kind==='camera'?'Dirección visual · primer plano':image?'Paquete · imagen '+slot.order:'Falta imagen '+info.code+'_'+pad(slot.order) };
+    return { start: visual.toSource(ranges,slot.from), end: visual.toSource(ranges,slot.to), layout: image ? (slot.kind==='graphic'?'H2':(image.width&&image.height?Layout.FAMILIES[Layout.familyOf(image.width/image.height)]:['B','C','D'])[i%3]) : 'A', imageId: image?.id || null, source: 'auto', side: i%2 ? 'right' : 'left', effect: image?effect:'aparecer', punch: image?1:slot.kind==='camera'?1.15:i%2?1.2:1, reason: slot.kind==='camera'?'Dirección visual · primer plano':slot.kind==='graphic'?(image?'Gráfico deportivo':'Gráfico pendiente de datos o fotos'):image?'Paquete · imagen '+slot.order:'Falta imagen '+info.code+'_'+pad(slot.order) };
   });
 }
 
@@ -112,7 +112,7 @@ function buildPrompt(project, { sectionId = null } = {}) {
     const s = project.sections.find(s => s.id === x.sectionId);
     const slots = x.slots;
     const timed = slots.length ? '\nLo que se dice en cada intervalo (una imagen por línea, para ESA frase) y su forma:\n' +
-      slots.map(t => t.kind==='camera' ? '  ['+t.from.toFixed(1)+'–'+t.to.toFixed(1)+' s] PRESENTADOR: no buscar imagen. «'+t.text+'»' : '  ' + x.code + '_' + pad(t.order) + '.jpg  [' + t.from.toFixed(1) + '–' + t.to.toFixed(1) + ' s] «' + (t.text || '(pausa)') + '»  → ' + SHAPE_TEXT[shapeAt(startOf[x.sectionId] + t.order-1)] + (t.query?' · Contexto: '+t.query:'') + (x.assigned.has(t.order)?' · YA DISPONIBLE, no solicitar':' · PENDIENTE') + ' · ritmo '+t.pace).join('\n') : '';
+      slots.map(t => t.kind==='graphic' ? '  ['+t.from.toFixed(1)+'–'+t.to.toFixed(1)+' s] GRÁFICO LOCAL: '+t.graphic+' (no solicitar archivo)' : t.kind==='camera' ? '  ['+t.from.toFixed(1)+'–'+t.to.toFixed(1)+' s] PRESENTADOR: no buscar imagen. «'+t.text+'»' : '  ' + x.code + '_' + pad(t.order) + '.jpg  [' + t.from.toFixed(1) + '–' + t.to.toFixed(1) + ' s] «' + (t.text || '(pausa)') + '»  → ' + SHAPE_TEXT[shapeAt(startOf[x.sectionId] + t.order-1)] + (t.query?' · Contexto: '+t.query:'') + (x.assigned.has(t.order)?' · YA DISPONIBLE, no solicitar':' · PENDIENTE') + ' · ritmo '+t.pace).join('\n') : '';
     return '[' + x.code + '] ' + x.name + '\n' + (x.recorded ? 'Duración real útil: ' + x.duration.toFixed(2) + ' s. Imágenes EXACTAS: ' + x.count + '. Ya asignadas: ' + x.have + '. Nombres: ' + Array.from({length:x.count}, (_,i) => x.code+'_'+pad(i+1)+'.jpg').join(', ') : 'Sin grabación: no generar imágenes todavía.') +
       (timed || '\nNarración: ' + (clean(s.text) || '(sin texto)'));
   });

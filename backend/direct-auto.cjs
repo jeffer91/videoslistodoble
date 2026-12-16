@@ -358,6 +358,9 @@ function applyMarks(project, section, layouts) {
     } else if (mark.type === 'dato') {
       const image = project.images.find(i => i.source?.stat === statKey(markStat(mark.value)));
       if (image) Object.assign(seg, { imageId: image.id, layout: 'B', reason: 'Guion: dato «' + mark.value + '»' });
+    } else if(mark.type==='grafico') {
+      const image=project.images.find(i=>i.source?.graphic==='editorial:'+mark.value);
+      if(image)Object.assign(seg,{imageId:image.id,layout:'H2',reason:'Gráfico deportivo · '+mark.value.slice(0,60)});
     } else if (mark.type === 'composicion') {
       const letter = (/\b([A-E])\b/i.exec(mark.value) || [])[1];
       if (letter) Object.assign(seg, { layout: letter.toUpperCase(), reason: 'Guion: composición ' + letter.toUpperCase() });
