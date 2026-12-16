@@ -85,7 +85,7 @@ function apply(project, section, { seconds = project.settings.rhythm?.seconds ||
   const duration = section.take.duration;
   const ranges = Layout.kept(section.cuts, duration);
   const visual=require('./direct-visual-plan.cjs');
-  if(visual.hasContext(section)){
+  if(visual.hasDirectives(section)){
     const plan=visual.slots(section),base=Layout.fill(section.layouts,duration),assigned=new Set();
     const layouts=plan.map((slot,i)=>{
       const start=visual.toSource(ranges,slot.from),end=visual.toSource(ranges,slot.to);
@@ -94,7 +94,7 @@ function apply(project, section, { seconds = project.settings.rhythm?.seconds ||
       const picked=slot.kind==='image'?candidates.find(x=>!project.images.find(y=>y.id===x.l.imageId)?.source?.graphic)?.l:null;
       if(picked)assigned.add(picked.imageId);
       if(graphic)return {start,end,layout:'H2',imageId:graphic.id,source:'auto',effect:'aparecer',composed:true,reason:'Gráfico deportivo'};
-      if(picked)return {...picked,start,end,source:'auto',effect:slot.pace==='rapido'?['aparecer','deslizar'][i%2]:['aparecer','brillo','deslizar'][i%3]};
+      if(picked)return {...picked,start,end,reason:picked.reason||'Foto contextual',source:'auto',effect:slot.pace==='rapido'?['aparecer','deslizar'][i%2]:['aparecer','brillo','deslizar'][i%3]};
       return {start,end,layout:'A',imageId:null,source:'auto',punch:slot.kind==='camera'?1.15:1,reason:slot.kind==='camera'?'Dirección visual · primer plano':slot.kind==='graphic'?'Gráfico pendiente':'Sin foto adecuada'};
     }).filter(l=>l.end-l.start>=0.5);
     return {layouts,notes,changed:true,used:[...assigned]};

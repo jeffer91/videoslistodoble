@@ -1041,5 +1041,12 @@
     if (network && GUIDES[network]) setTimeout(() => wizard(network), 0);
   }
 
-  window.Statistics = { load, page, openConnections };
+  function startPanel(){
+    const a=accounts.youtube, videos=rows.filter(r=>r.network==='youtube');
+    return '<section class="panel st-panel"><h2>YouTube · Canal conectado</h2><p>'+(!loaded?'Comprobando cuenta…':a?esc(a.label||'YouTube')+' · '+videos.length+' publicaciones sincronizadas':'Conecta tu canal antes de empezar un proyecto.')+'</p>'+
+      '<p class="st-note">Consulta todo el canal, incluso publicaciones hechas fuera de Studio. La conexión se comparte con exportación y publicación.</p><div class="row wrap">'+
+      (a?action('st-test','Probar conexión','youtube','')+action('st-sync','Sincronizar canal','youtube')+action('st-wizard','Cambiar cuenta','youtube'):action('st-wizard','Conectar YouTube','youtube',''))+
+      btn('statistics','Ver estadísticas del canal','secondary')+'</div></section>';
+  }
+  window.Statistics = { load, page, openConnections, startPanel };
 })();

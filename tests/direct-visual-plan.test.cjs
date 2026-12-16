@@ -18,6 +18,6 @@ test('el ritmo automático respeta un primer plano aunque la foto original lo cu
  const s={id:'a',text:'[RITMO: rápido] Estos jugadores cambian el fútbol. [CÁMARA: primer plano] Yo creo que son excelentes. [RITMO: lento] Aquí están sus cifras.',take:{id:'t',duration:24},cuts:[],imageIds:['x'],layouts:[{start:0,end:24,layout:'B',imageId:'x',source:'auto'}]};
  const p={sections:[s],images:[{id:'x',name:'foto'}],settings:{rhythm:{seconds:4}}};
  const camera=V.cameraRanges(s);assert.ok(camera.length);
- const result=rhythm.apply(p,s);assert.ok(result.layouts.some(l=>l.reason.includes('primer plano')));
+ const result=rhythm.apply(p,s);assert.ok(result.layouts.some(l=>l.reason?.includes('primer plano')));
  for(const c of camera)assert.ok(result.layouts.filter(l=>l.start<c.end-0.05&&l.end>c.start+0.05).every(l=>!l.imageId));
 });

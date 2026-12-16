@@ -2,7 +2,8 @@
 const L = require('../renderer/direct-layout.js');
 const auto = require('./direct-auto.cjs');
 const fold = s => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'');
-const hasContext = s => L.marks(s.text).marks.some(m => ['ritmo','camara','grafico'].includes(m.type)) ||
+const hasDirectives = s => L.marks(s.text).marks.some(m => ['ritmo','camara','grafico'].includes(m.type));
+const hasContext = s => hasDirectives(s) ||
   Boolean(s.take?.id && s.transcript?.takeId === s.take.id && s.transcript.words?.length);
 const tag = s => 'visual:' + require('node:crypto').createHash('sha256').update(fold(s).replace(/\s+/g,' ').trim()).digest('hex');
 const legacyTag=s=>'visual:'+fold(s).replace(/\s+/g,' ').trim().slice(0,72);
@@ -55,4 +56,4 @@ function slots(s) {
   return out;
 }
 function cameraRanges(s){const kept=L.kept(s.cuts||[],s.take?.duration||0);return slots(s).filter(x=>x.kind==='camera').map(x=>({start:toSource(kept,x.from),end:toSource(kept,x.to)}));}
-module.exports={slots,hasContext,cameraRanges,toSource,tag,matchesTag};
+module.exports={slots,hasDirectives,hasContext,cameraRanges,toSource,tag,matchesTag};

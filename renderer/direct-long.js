@@ -451,14 +451,17 @@
   function scriptTab() {
     const p = S.project;
     const preview = S.preview;
+    const budget=window.DirectProfiles.budget(p.settings.scriptBudget),wordCount=t=>window.DirectLayout.tokens(window.DirectLayout.stripMarks(t||'')).length;
+    const actual=p.sections.reduce((n,s)=>n+wordCount(s.text),0);
+    const controls='<div class="dl-row wrap"><label class="dl-field">Minutos objetivo<input type="number" id="dl-budget-minutes" min="3" max="30" value="'+budget.minutes+'"></label><label class="dl-field">Palabras/minuto<input type="number" id="dl-budget-wpm" min="100" max="220" value="'+budget.wpm+'"></label><label class="dl-field">Segundos de intro, transiciones y ending<input type="number" id="dl-budget-overhead" min="0" max="180" value="'+budget.overhead+'"></label></div><p class="dl-note">Presupuesto: <b>'+budget.words+' palabras narrables</b> · guion: '+actual+' · estimación total '+clock(actual/budget.wpm*60+budget.overhead)+'. Las marcas no cuentan.</p>';
     const importer = '<section class="dl-panel"><h2>Importar guion</h2><p class="dl-note">PDF, Word (.docx), texto (.txt) o Markdown (.md). Los separadores ━━━ y los encabezados «SECCIÓN 01 · TÍTULO» se reconocen solos y no pasan al teleprompter.</p>' +
       '<p class="dl-note">Para grabar en tomas cortas, divide una sección con líneas <code>▸ SUBSECCIÓN 1.1 · TÍTULO</code>, <code>▸ SUBSECCIÓN 1.2 · …</code> (1.x en la sección 01, 2.x en la 02). Cada subsección se graba, se aprueba y se edita por separado (ruido, imágenes, cortes); se unen solo al exportar. El título no se lee ni sale en el video.</p>' +
       '<details class="dl-marks"><summary>Marcas para automatizar el video</summary><p class="dl-note">Escríbelas dentro del texto, donde deben ocurrir. No se leen en el teleprompter.</p><ul>' +
       '<li><code>[IMAGEN: Harry Kane Bayern 2024]</code> muestra esa foto en ese momento</li><li><code>[DATO: 44 goles]</code> crea un gráfico de la cifra</li>' +
-      '<li><code>[MÚSICA: épica | emotiva | tensión | ambiental]</code> música de la sección</li><li><code>[TRANSICIÓN: estadio | túnel | césped | luces | gráfico | movimiento]</code></li>' +
+      '<li>Sin música de fondo durante la narración.</li><li><code>[TRANSICIÓN: estadio | túnel | césped | luces | gráfico | movimiento]</code></li>' +
       '<li><code>[COMPOSICIÓN: A–E]</code> fuerza una distribución</li><li><code>[PREGUNTA: ¿Kane ganará la Champions?]</code> tarjeta «Comenta» y primer comentario en YouTube</li>' +
       '<li><code>[CTA: suscribir | like | comentar]</code> llamado a la acción en ese momento</li></ul></details>' +
-      '<label class="dl-field">Tipo de video<select id="dl-script-profile"><option value="auto">Automático · '+esc(window.DirectProfiles.get(p.title).name)+'</option>'+Object.entries(window.DirectProfiles.profiles).map(([k,v])=>'<option value="'+k+'"'+(p.settings.editorialProfile===k?' selected':'')+'>'+esc(v.name)+'</option>').join('')+'</select></label>' +
+      controls + '<label class="dl-field">Tipo de video<select id="dl-script-profile"><option value="auto">Automático · '+esc(window.DirectProfiles.get(p.title).name)+'</option>'+Object.entries(window.DirectProfiles.profiles).map(([k,v])=>'<option value="'+k+'"'+(p.settings.editorialProfile===k?' selected':'')+'>'+esc(v.name)+'</option>').join('')+'</select></label>' +
       '<div class="dl-row wrap">' + btn('script-file', 'Subir documento') + btn('copy-template', '📋 Copiar formato del guion', 'secondary', 'title="Copia las instrucciones y el formato exacto para pedir el guion a Claude"') + '</div>' +
       '<p class="dl-note">«Copiar formato» copia las instrucciones con el tema de este proyecto. Pégalas en Claude y sube o pega aquí el guion que te devuelva.</p>' +
       '<label class="dl-field">O pega el guion completo, una sección o un párrafo<textarea id="dl-paste" rows="8" placeholder="━━━━━━━━━━━━━━━━━━\nSECCIÓN 01 · EL COMIENZO\n━━━━━━━━━━━━━━━━━━\n\nDurante años…"></textarea></label>' +
@@ -478,7 +481,7 @@
         btn('section-down', '↓', 'secondary', 'data-id="' + esc(s.id) + '" ' + (i < p.sections.length - 1 ? '' : 'disabled') + ' title="Bajar"') +
         btn('section-remove', '✕', 'danger', 'data-id="' + esc(s.id) + '" title="Eliminar sección"') + '</div></div>' +
         '<textarea data-field="text" rows="5" aria-label="Texto narrable">' + esc(s.text) + '</textarea>' +
-        '<small>' + s.text.split(/\s+/).filter(Boolean).length + ' palabras · ≈ ' + clock(s.text.split(/\s+/).filter(Boolean).length / 2.5) + ' de lectura' + partsNote(s.text) + (s.take ? ' · grabada (' + clock(s.take.duration) + ')' : '') + '</small>' + cardBlock(s) + '</article>').join('') :
+        '<small>' + wordCount(s.text) + ' palabras · ≈ ' + clock(wordCount(s.text)*60/budget.wpm) + ' de lectura' + partsNote(s.text) + (s.take ? ' · grabada (' + clock(s.take.duration) + ')' : '') + '</small>' + cardBlock(s) + '</article>').join('') :
         '<p class="dl-note">Aún no hay secciones. Importa o pega tu guion.</p>') + '</section>';
     return '<div class="dl-two">' + '<div>'+importer+animeSettings(p)+'</div>' + list + '</div>';
   }
@@ -566,13 +569,12 @@
     const music = p.audio.filter(a => a.kind === 'music');
     return '<div class="dl-two">' +
       '<section class="dl-panel"><h2>Música de fondo</h2>' +
-      '<label class="dl-check"><input type="checkbox" id="dl-music-on" ' + (m.enabled ? 'checked' : '') + '> Música durante la narración</label>' +
+      '<p class="dl-note">Música de fondo desactivada para todos los videos largos directos.</p>' +
       '<label class="dl-check"><input type="checkbox" id="dl-transition-music-on" ' + (m.transitionEnabled !== false ? 'checked' : '') + '> Música de las transiciones</label>' +
       '<label class="dl-field">Volumen de las transiciones <output>' + Math.round((m.transitionVolume ?? 0.25) * 100) + '%</output><input type="range" id="dl-transition-music-volume" min="0" max="0.6" step="0.01" value="' + (m.transitionVolume ?? 0.25) + '"></label>' +
       '<label class="dl-check"><input type="checkbox" id="dl-intro-audio" ' + (p.settings.clips?.introAudio === true ? 'checked' : '') + '> Audio original del intro del canal</label>' +
       '<p class="dl-note">La música de fondo, la de las transiciones y el audio del intro son independientes. No se cambia el archivo original ni el audio del ending.</p>' +
-      '<label class="dl-check"><input type="checkbox" id="dl-ducking" ' + (m.ducking ? 'checked' : '') + '> Ducking automático: baja la música mientras hablas</label>' +
-      '<label class="dl-field">Volumen general de la música <output>' + Math.round(m.volume * 100) + '%</output><input type="range" id="dl-music-volume" min="0" max="0.6" step="0.01" value="' + m.volume + '"></label>' +
+      
       '<label class="dl-field">Sonidos de los efectos de foto (lápiz, tijera, cámara…) <output>' + Math.round((S.project.settings.photoFx?.volume ?? 1) * 100) + '%</output><input type="range" id="dl-photofx-volume" min="0" max="2" step="0.05" value="' + (S.project.settings.photoFx?.volume ?? 1) + '"></label>' +
       '<label class="dl-field">Estilo por defecto<select id="dl-music-default">' + ['epica', 'emotiva', 'tension', 'ambiental'].map(k => '<option value="' + k + '"' + (m.defaultMood === k ? ' selected' : '') + '>' + MOODS[k] + '</option>').join('') + '</select></label>' +
       '<h3>Por sección</h3><table class="dl-table"><thead><tr><th>Sección</th><th>Música</th><th>Volumen</th></tr></thead><tbody>' +
@@ -758,7 +760,7 @@
         '<p class="dl-note">Conecta tu canal con la autorización oficial de Google. Necesitas un proyecto de Google Cloud con YouTube Data API v3 y un cliente OAuth de tipo «App de escritorio». Es la misma conexión de Estadísticas → Conexiones.</p>' +
         '<div class="dl-row wrap">' + btn('yt-guide', 'Abrir Google Cloud', 'secondary', 'data-url="https://console.cloud.google.com/apis/library/youtube.googleapis.com"') + btn('yt-guide', 'Crear cliente OAuth', 'secondary', 'data-url="https://console.cloud.google.com/apis/credentials"') + '</div>' +
         '<label class="dl-field">ID de cliente OAuth<input id="dl-yt-id" placeholder="…apps.googleusercontent.com"></label><label class="dl-field">Secreto de cliente<input id="dl-yt-secret" type="password" autocomplete="off"></label>' + btn('yt-connect', 'Autorizar en el navegador') + '</details>') +
-      '<div class="dl-row between"><h3>Datos del video</h3>' + btn('yt-suggest', 'Rellenar automáticamente', 'secondary') + '</div>' +
+      '<div class="dl-row wrap">'+btn('thumbs-prompts','Tres propuestas de miniatura','secondary')+'</div>'+ '<div class="dl-row between"><h3>Datos del video</h3>' + btn('yt-suggest', 'Rellenar automáticamente', 'secondary') + '</div>' +
       '<label class="dl-field">Título<input id="dl-yt-title" maxlength="100" value="' + esc(p.youtube.title || p.title) + '"></label>' +
       '<label class="dl-field">Descripción<textarea id="dl-yt-desc" rows="5" maxlength="4000">' + esc(p.youtube.description || '') + '</textarea></label>' +
       '<p class="dl-note">Se añadirán automáticamente los capítulos y los créditos de las imágenes con licencia.</p>' +
@@ -1430,6 +1432,7 @@
     if (action === 'review-go') { S.sectionId = target.dataset.section; S.tab = 'edicion'; return render(); }
     if (action === 'hook-suggest') { target.disabled = true; S.hook = await call('hook.suggest', { id: S.project.id }); return render(); }
     if (action === 'hook-apply') { S.project = await call('hook.apply', { id: S.project.id, hook: S.hook }); render(); return toast('✨ Enganche puesto al inicio'); }
+    if(action==='thumbs-prompts'){const plans=window.DirectProfiles.thumbnailPlans(S.project.title,S.project.settings.editorialProfile);const box=modal('<h2>Miniaturas y publicación</h2>'+plans.map((x,i)=>'<section class="dl-panel"><h3>'+esc(x.name)+'</h3><p>'+esc(x.title)+' · '+esc(x.text)+'</p><p>'+esc(x.composition)+'</p><textarea rows="5" readonly>'+esc(x.prompt)+'</textarea><button data-thumb-copy="'+i+'">Copiar prompt</button></section>').join('')+'<button id="dl-modal-close">Cerrar</button>');box.querySelector('#dl-modal-close').onclick=closeModal;box.querySelectorAll('[data-thumb-copy]').forEach(b=>b.onclick=()=>copyText(plans[Number(b.dataset.thumbCopy)].prompt).then(()=>toast('Prompt copiado')));return;}
     if (action === 'thumbs-make') { target.disabled = true; toast('Creando miniaturas…'); S.thumbs = await call('thumbs.make', { id: S.project.id, text: S.hook?.text || '' }); S.thumbPick = S.thumbs[0]; return render(); }
     if (action === 'thumb-pick') { S.thumbPick = target.dataset.name; return render(); }
     if (action === 'ai-test') { const t = await call('ai.test', { provider: target.dataset.p }); S.ai = await call('ai.status'); render(); return toast(t.ok ? '✔ Funciona' + (t.model ? ' (' + t.model + ')' : '') : 'No respondió bien', !t.ok); }
@@ -1625,7 +1628,8 @@
   }
 
   const RULE = '━━━━━━━━━━━━━━━━━━';
-  function scriptTemplate(topic, selected = 'auto') {
+  function scriptTemplate(topic, selected = 'auto', config={}) {
+    const budget=window.DirectProfiles.budget(config);
     const tema = String(topic || '').trim() || '<TEMA>';
     return ['Escribe el guion de un video largo para el canal de fútbol Once Records sobre: ' + tema + '.',
       '',
@@ -1639,16 +1643,17 @@
       '   Cada subsección empieza con una línea propia, con el número de la sección, un punto y el número de la subsección:',
       '   ▸ SUBSECCIÓN 1.1 · TÍTULO CORTO',
       '   En la SECCIÓN 01 van 1.1, 1.2, 1.3…; en la SECCIÓN 02, 2.1, 2.2…; y así sucesivamente, sin saltos. Una sección corta (menos de 45 segundos) puede llevar una sola subsección.',
-      '   La introducción (el gancho) no lleva subsecciones. Pon las marcas [MÚSICA] y [TRANSICIÓN] antes de la primera subsección.',
+      '   La introducción (el gancho) no lleva subsecciones. Pon la marca [TRANSICIÓN] antes de la primera subsección. No uses marcas de música.',
       '5. Frases cortas, fáciles de leer en teleprompter. Nada de viñetas, tablas, negritas ni markdown.',
-      'DURACIÓN: objetivo de 8 minutos para el video final, incluidas intro, transiciones y ending. Escribe unas 1.000–1.100 palabras narrables a 150 palabras/minuto; reduce si hay muchas secciones. No alargues para rellenar.',
+      'DURACIÓN: objetivo de '+budget.minutes+' minutos, con '+budget.overhead+' s de recursos no narrados. Escribe unas '+budget.words+' palabras narrables a '+budget.wpm+' palabras/minuto.',
+      window.DirectProfiles.retentionGuide(config),
       'Investiga y verifica nombres completos, clubes, temporadas, cifras y valores de mercado con fecha y moneda; no inventes datos. Prioriza información concreta y evita repetir ideas.',
       'DIRECCIÓN VISUAL: arranca con un gancho de montaje rápido, luego alterna fotografías relevantes y breves planos del presentador. No uses emojis, pegatinas ni textos decorativos. Cada fotografía debe aportar información distinta; no pidas imágenes solo para llenar tiempo.',
       '6. Cada subsección debe poder leerse sola: que no termine a mitad de una idea y que la siguiente empiece con una frase que enlace bien.',
       '7. Responde SOLO con el guion: sin introducciones, notas ni comentarios tuyos.',
       '',
       'MARCAS (van entre corchetes dentro del texto, justo donde deben ocurrir; no se leen en voz alta):',
-      '[MÚSICA: épica|emotiva|tensión|ambiental] al inicio de cada sección;',
+      'Sin música de fondo. Conserva la voz y no insertes marcas de música;',
       '[TRANSICIÓN: estadio|túnel|césped|luces|gráfico|movimiento] al inicio de cada sección;',
       '[IMAGEN: jugador, club o estadio y año] justo antes de la frase correspondiente; especifica contexto, época y acontecimiento;',
       '[RITMO: rápido] en el gancho (1,5–3 s por imagen); [RITMO: normal] al desarrollar (4–6 s); [RITMO: lento] en explicaciones o emoción (6–8 s). Dura hasta la siguiente marca dentro de la toma;',
@@ -1666,7 +1671,7 @@
       '',
       RULE, 'SECCIÓN 01 · EL COMIENZO', RULE,
       '',
-      '[MÚSICA: épica] [TRANSICIÓN: estadio]',
+      '[TRANSICIÓN: estadio]',
       '',
       '▸ SUBSECCIÓN 1.1 · LA FAMILIA',
       'Texto narrable de la primera parte… [IMAGEN: Estadio Azteca 1986] Más texto…',
@@ -1676,7 +1681,7 @@
       '',
       RULE, 'SECCIÓN 02 · SIGUIENTE TÍTULO', RULE,
       '',
-      '[MÚSICA: tensión] [TRANSICIÓN: túnel]',
+      '[TRANSICIÓN: túnel]',
       '',
       '▸ SUBSECCIÓN 2.1 · TÍTULO CORTO',
       'Texto narrable…',
@@ -1692,7 +1697,7 @@
   }
 
   async function copyTemplate() {
-    const text = scriptTemplate(S.project?.title,q('#dl-script-profile')?.value || S.project?.settings?.editorialProfile || 'auto');
+    const text = scriptTemplate(S.project?.title,q('#dl-script-profile')?.value || S.project?.settings?.editorialProfile || 'auto',S.project?.settings?.scriptBudget);
     try { await copyText(text); toast('Formato copiado' + (S.project?.title ? ' con el tema «' + S.project.title + '»' : '') + '. Pégalo en Claude.'); }
     catch { const root = modal('<h2>Formato del guion para Claude</h2><p class="dl-note">No se pudo copiar automáticamente. Selecciona el texto y cópialo con Ctrl+C.</p><textarea rows="16" readonly>' + esc(text) + '</textarea><div class="dl-row"><button class="secondary" id="dl-modal-close">Cerrar</button></div>'); root.querySelector('#dl-modal-close').onclick = closeModal; root.querySelector('textarea')?.select(); }
   }
@@ -1832,6 +1837,7 @@
     if (t.id === 'dl-photofx-volume') return run(settingsPatch(['photoFx', 'volume'], Number(t.value)));
     if (t.id === 'dl-music-default') return run(settingsPatch(['music', 'defaultMood'], t.value));
     if (t.id === 'dl-voice') return run(settingsPatch(['voice', 'gain'], Number(t.value)));
+    if(t.id.startsWith('dl-budget-')){const k=t.id.slice(10);call('settings.save',{id:S.project.id,settings:{scriptBudget:{[k]:Number(t.value)}}}).then(p=>{S.project=p;render();}).catch(e=>toast(e.message,true));return;}
     if(t.id==='dl-script-profile'){call('settings.save',{id:S.project.id,settings:{editorialProfile:t.value}}).then(p=>{S.project=p;}).catch(e=>toast(e.message,true));return;}
     if (t.id === 'dl-ai-on') { call('ai.options', { enabled: t.checked }).then(a => { S.ai = { ...S.ai, ...a }; }).catch(e => toast(e.message, true)); return; }
     if (t.id === 'dl-voice-enhance') return run(settingsPatch(['voice', 'enhance'], t.checked));

@@ -640,7 +640,7 @@ function render(){
  const waveLeft=$('#edit-wave-scroll')?.scrollLeft||0;
  const oldVideo=$('#speaker-preview'),oldAsset=oldVideo?.dataset.asset;
  const wasPlaying=Boolean(oldVideo&&!oldVideo.paused&&!oldVideo.ended),oldTime=Number(oldVideo?.currentTime)||0;
- el.innerHTML=page==='guided'?Guided.scenePage():page==='dashboard'?Guided.dashboard():page==='calendar'?StudioWorkflow.page('dashboard'):page==='home'?home():page==='weeks'?weeksPage():page==='global-library'?globalLibraryPage():page==='project-library'?projectLibraryPage():page==='record-card'&&window.Factory?Factory.recordCardPage():page==='project'?sceneView():page==='review'?reviewPage():page==='week'?weeklyPage():page==='settings'?settingsPage():page==='legacy'?titlebar('Editor web original','Copia exacta de Videoshort v20; disponible para referencia sin persistencia de proyectos.')+'<iframe title="Editor original" src="../legacy/index.html" style="width:100%;height:75vh;border:1px solid #31543b;background:white;border-radius:13px"></iframe>':(StudioWorkflow.page(page)||home());
+ el.innerHTML=page==='guided'?Guided.scenePage():page==='dashboard'?(window.Statistics?.startPanel()||'')+Guided.dashboard():page==='calendar'?StudioWorkflow.page('dashboard'):page==='home'?home():page==='weeks'?weeksPage():page==='global-library'?globalLibraryPage():page==='project-library'?projectLibraryPage():page==='record-card'&&window.Factory?Factory.recordCardPage():page==='project'?sceneView():page==='review'?reviewPage():page==='week'?weeklyPage():page==='settings'?settingsPage():page==='legacy'?titlebar('Editor web original','Copia exacta de Videoshort v20; disponible para referencia sin persistencia de proyectos.')+'<iframe title="Editor original" src="../legacy/index.html" style="width:100%;height:75vh;border:1px solid #31543b;background:white;border-radius:13px"></iframe>':(StudioWorkflow.page(page)||home());
  document.querySelectorAll('.nav').forEach(n=>n.classList.toggle('active',n.dataset.action===(page==='project'?'home':page==='week'?'weeks':page)));
  const sidebar=$('#sidebar-project'),title=$('#sidebar-project-title');
  if(sidebar)sidebar.hidden=!state.project||['dashboard','guided','review','week'].includes(page);
@@ -1408,4 +1408,4 @@ window.studio.onProgress(detail=>{
   const banner=$('#view .panel:last-child');if(banner&&state.status)banner.dataset.progress=state.status;
  }
 });
-(async()=>{try{state.settings=await api('settings:get');await loadLibrary();render()}catch(e){$('#view').innerHTML='<div class="warning">No se pudo iniciar la aplicación: '+esc(e.message)+'</div>'}})();
+(async()=>{try{state.settings=await api('settings:get');await loadLibrary();render();window.Statistics?.load().then(()=>{if(state.page==='dashboard')render();}).catch(e=>notice('Estadísticas: '+e.message,true));}catch(e){$('#view').innerHTML='<div class="warning">No se pudo iniciar la aplicación: '+esc(e.message)+'</div>'}})();

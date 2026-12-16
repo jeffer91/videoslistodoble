@@ -174,6 +174,7 @@ function defaults() {
     // Ritmo: nunca más de `seconds` sin un cambio en pantalla (3 intenso · 4 normal · 5 tranquilo).
     rhythm: { seconds: 4 },
     editorialProfile:'auto',
+    scriptBudget:{minutes:8,wpm:150,overhead:50},
     // Detector de silencios: suave (solo pausas largas), normal o fuerte (ritmo ágil).
     silence: { mode: 'normal' },
     // Intro y ending del canal (de la biblioteca de clips): { id, name, file, duration, hasAudio } o null.
@@ -188,7 +189,8 @@ function read(root, id) {
   // los ajustes explícitos guardados desde esta versión se conservan.
   const legacyMusic = project.settings?.music?.transitionEnabled === undefined;
   project.settings = mergeSettings(defaults(), project.settings || {});
-  if (legacyMusic) project.settings.music.enabled = false;
+  // Videos largos directos: la narración no lleva música de fondo. Se conserva el audio original y los efectos.
+  project.settings.music.enabled = false;
   const narrator = require('./direct-narrator.cjs');
   const prefs = narrator.preferences(root);
   Object.assign(project.settings.transitions, { narratorVoice: prefs.voice, narratorSpeed: prefs.speed });
@@ -457,6 +459,7 @@ function moveSection(root, { id, sectionId, delta }) {
 function saveSettings(root, { id, settings = {}, youtube }) {
   const project = read(root, id);
   const s = project.settings;
+  if(settings.scriptBudget){const b={...s.scriptBudget,...settings.scriptBudget};s.scriptBudget={minutes:clamp(b.minutes,3,30,8),wpm:clamp(b.wpm,100,220,150),overhead:clamp(b.overhead,0,Math.min(180,b.minutes*60-60),50)};}
   if(settings.editorialProfile!==undefined)s.editorialProfile=pick(settings.editorialProfile,['auto',...Object.keys(require('../renderer/direct-profiles.js').profiles)],'auto');
   if (settings.background) s.background = { style: pick(settings.background.style, BACKGROUNDS, s.background.style),
     imageId: settings.background.imageId && project.images.some(i => i.id === settings.background.imageId) ? settings.background.imageId : null };
@@ -469,7 +472,7 @@ function saveSettings(root, { id, settings = {}, youtube }) {
   if (settings.photoFx) s.photoFx = { volume: clamp({ ...s.photoFx, ...settings.photoFx }.volume, 0, 2, 1) };
   if (settings.music) {
     const x = { ...s.music, ...settings.music };
-    s.music = { enabled: x.enabled === true, volume: clamp(x.volume, 0, 1, 0.22), ducking: x.ducking !== false, defaultMood: pick(x.defaultMood, MOODS, 'epica'),
+    s.music = { enabled: false, volume: clamp(x.volume, 0, 1, 0.22), ducking: x.ducking !== false, defaultMood: pick(x.defaultMood, MOODS, 'epica'),
       transitionEnabled: x.transitionEnabled !== false, transitionVolume: clamp(x.transitionVolume, 0, 1, 0.25) };
   }
   if (settings.transitions) {

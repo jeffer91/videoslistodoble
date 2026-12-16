@@ -459,7 +459,7 @@ async function renderAudio(ctx, timeline, total, output) {
     }
   }
   ctx.audioPrepare?.('Preparando música y efectos',1);
-  const backgroundMusic = project.settings.music.enabled === true;
+  const backgroundMusic = false; // Voz sin música de fondo, también en proyectos anteriores.
   const transitionMusic = project.settings.music.transitionEnabled !== false;
   const hasNarratedTransition = timeline.some(x => x.kind === 'transition' && x.narration);
   const ducking = (backgroundMusic && project.settings.music.ducking) || (transitionMusic && hasNarratedTransition);
