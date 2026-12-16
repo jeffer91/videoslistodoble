@@ -229,3 +229,12 @@ test('plan guardado conserva códigos al cortar la toma',()=>{
  assert.equal(pack.freezePlan(p,s.id),true);s.cuts=[{start:0,end:5}];
  assert.deepEqual(pack.requirements(p)[0].slots.map(x=>x.order),[2,3,4]);assert.equal(pack.freezePlan(p,s.id),false);
 });
+
+test('importación completa no vuelve a guardar una foto ya asignada',async()=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'pack-global-existing-'));
+ try{const zip=path.join(dir,'fotos.zip');fs.writeFileSync(zip,makeZip([['P01_01.jpg','existente'],['P01_02.jpg','nueva']]));
+ const p={sections:[{...sections[0],take:{id:'t',duration:20},cuts:[],imageIds:['old'],layouts:[]}],images:[{id:'old',name:'P01_01.jpg'}]};
+ const saved=[];const r=await pack.importPack(p,[zip],{saveImage:async(_,name)=>{saved.push(name);return{id:name}},assign:async()=>{}});
+ assert.deepEqual(saved,['P01_02.jpg']);assert.deepEqual(r.skippedExisting,['P01_01.jpg']);
+ }finally{fs.rmSync(dir,{recursive:true,force:true});}
+});

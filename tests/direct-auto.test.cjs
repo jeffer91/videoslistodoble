@@ -57,7 +57,7 @@ test('llamados a la acción: por la voz, por marcas, manuales, recordatorios y d
   assert.ok(types(plan.s1).includes('suscribir:voz') && types(plan.s1).includes('like:voz'));
   assert.ok(types(plan.s1).includes('comentar:guion'));
   assert.ok(types(plan.s2).includes('like:manual'));
-  assert.ok(plan.s2.some(c => c.source === 'automático' && c.type === 'comentar' && /Haaland/.test(c.text)), 'Recordatorio final con la pregunta');
+  assert.ok(!plan.s2.some(c => c.source === 'automático' && c.type === 'comentar'), 'No duplica la pregunta explícita del guion');
   assert.ok(!plan.s1.some(c => c.source === 'automático' && c.type === 'suscribir'), 'No repite «Suscríbete» si ya se dijo cerca del minuto 1:30');
   s1.ctaOff = [plan.s1.find(c => c.type === 'like').id];
   assert.ok(!auto.plannedCtas(project, { s1: 4, s2: 110 }).s1.some(c => c.type === 'like'));

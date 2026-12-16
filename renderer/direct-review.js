@@ -546,6 +546,8 @@
       const disabled = R.busy ? 'disabled' : '';
       const plan=R.imagePlanFor===p.id+'|'+p.updatedAt?(R.imagePlan||[]):[];
       const current=plan.find(x=>x.sectionId===c.id);
+      const pick=window.DirectWave?.state?.planSelection,slot=pick?.sectionId===c.id?current?.slots.find(s=>s.order===pick.order&&s.kind==='image'&&s.status!=='placed'):null;
+      const slotPanel=slot?'<div class="rv-pack"><strong>'+esc(slot.name)+'</strong><p class="dl-note">'+esc(slot.query||slot.text||'Foto pendiente')+'</p><div class="rv-pack-row">'+btn('rv-slot-file','Elegir foto','secondary')+btn('rv-slot-paste','Pegar foto','secondary')+'</div></div>':'';
       const missing = plan.reduce((n,x)=>n+Math.max(0,x.need-x.have),0);
       const total = plan.reduce((n,x)=>n+x.need,0);
       const pack = '<div class="rv-pack"><strong>'+(current?current.code+' · '+current.placed+'/'+current.need+' colocadas · '+current.missing+' por conseguir':R.imagePlanError?'No se pudo calcular el plan de esta parte':'Imágenes · calculando esta parte')+'</strong>' +(R.imagePlanError?'<p class="dl-note">'+esc(R.imagePlanError)+'</p>'+btn('rv-pack-retry','Reintentar','secondary'):'')+
@@ -555,7 +557,7 @@
         btn('rv-pack-import-all','Importar todo el video','secondary',disabled) +
         btn('rv-pack-clear','Eliminar todas las imágenes','danger',R.busy || !p.images.some(x=>x.kind!=='video') ? 'disabled' : '') + '</div>' +
         '<small>'+(current?'Disponibles: '+current.have+' · Sin colocar: '+current.unplaced+' · Cámara: '+current.camera+' · Gráficos: '+current.graphics:'')+'</small>'+(current?.unplaced?btn('rv-pack-place','Ubicar imágenes disponibles','secondary',disabled):'')+'<small>'+(current?'Plan por subsección':'')+'</small><small>'+(plan.length?'Video completo: '+(total-missing)+'/'+total+' imágenes · '+missing+' pendientes':'')+'</small></div>';
-      return pack + '<div class="rv-smart">' + btn('rv-smart', '🔎 Búsqueda inteligente', 'rv-auto', R.busy ? 'disabled' : 'title="Busca fotos grandes para toda la sección según el guion (quién, club, año) y las pone en la pista"') +
+      return pack + slotPanel + '<div class="rv-smart">' + btn('rv-smart', '🔎 Búsqueda inteligente', 'rv-auto', R.busy ? 'disabled' : 'title="Busca fotos grandes para toda la sección según el guion (quién, club, año) y las pone en la pista"') +
           '<small>' + (autoN ? autoN + ' puestas · 🔄 para cambiar' : 'Llena la sección; tú corriges') + '</small></div>' +
         '<div class="rv-choice">' + btn('rv-img-paste', '📋 Pegar', '', 'title="Pega una imagen copiada (también con Ctrl+V)"') + btn('rv-img-upload', '📁 Examinar…', 'secondary', 'title="Elige fotos de tu PC (varias a la vez)"') +
           btn('wv-video', '🎞 Clip', 'secondary', 'title="Saca tramos de hasta 4 s de un video (sin sonido)"') + '</div>' +
@@ -1207,6 +1209,7 @@
         return api.render();
       } finally { target.disabled=false; }
     }
+    if(action==='rv-slot-file'||action==='rv-slot-paste'){const pick=window.DirectWave?.state?.planSelection;if(!pick||pick.sectionId!==c.id)return;target.disabled=true;try{S.project=await api.call('images.slot.import',{id:p.id,sectionId:c.id,order:pick.order,paste:action==='rv-slot-paste'});R.imagePlanFor=null;R.summary=null;window.DirectWave.state.planSelection=null;}finally{target.disabled=false;}return api.render();}
     if(action==='rv-pack-place'){target.disabled=true;try{S.project=await api.call('images.place',{id:p.id,sectionId:c.id});R.imagePlanFor=null;R.summary=null;api.toast('Ubicación actualizada sin modificar tus composiciones existentes.');}finally{target.disabled=false;}return api.render();}
     if(action==='rv-pack-retry'){R.imagePlanFailed=null;R.imagePlanFor=null;loadImagePlan();return refreshPanel();}
     if (action === 'rv-pack-import' || action === 'rv-pack-import-all') {

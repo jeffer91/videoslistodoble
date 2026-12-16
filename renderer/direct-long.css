@@ -804,3 +804,8 @@ details.dl-panel video,.dl-export video{width:100%;border-radius:12px;background
 .rv-mm-browser-preview{display:grid;gap:8px;align-content:start;padding:10px;border:1px solid #526a59;border-radius:8px;min-width:0;background:#101d16}
 .rv-mm-browser-preview video{width:100%;max-height:35vh;aspect-ratio:16/9;object-fit:contain;background:#000}.rv-mm-browser-empty{color:#a8c0b1;font-size:13px;padding:12px}
 @media(max-width:660px){.rv-mm-browser-content{grid-template-columns:1fr}.rv-mm-browser-grid{max-height:32vh}.rv-mm-browser-preview video{max-height:20vh}}
+
+/* Pausar para revisar: se ve la foto completa, aunque el efecto comience transparente. */
+.rv-st-img.rv-st-inspecting.fxb-aparecer,.rv-st-img.rv-st-inspecting.fxb-deslizar,.rv-st-img.rv-st-inspecting.fxb-brillo{animation:none!important;opacity:1!important;transform:none!important}
+.rv-st-img.rv-st-inspecting.fxb-brillo::after{display:none}
+#rv-wave .rv-plan-pending{cursor:pointer;z-index:2;justify-content:center;min-width:12px}

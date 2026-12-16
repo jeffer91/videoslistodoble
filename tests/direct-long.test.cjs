@@ -1147,7 +1147,7 @@ test('audio de directos: fondo e intro apagados, transiciones independientes y a
     assert.match(captured.graph, /atrim=0:2\.0000.*\[sting0\]/);
     project = directStore.saveSettings(root, { id: project.id, settings: { music: { enabled: true, transitionEnabled: false }, clips: { introAudio: true } } });
     project = directStore.read(root, project.id);
-    assert.equal(project.settings.music.enabled, true);
+    assert.equal(project.settings.music.enabled, false, 'La narración permanece sin música por decisión editorial');
     assert.equal(project.settings.music.transitionEnabled, false);
     assert.equal(project.settings.clips.introAudio, true);
     assert.equal(project.settings.clips.intro.id, intro.id);

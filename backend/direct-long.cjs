@@ -774,6 +774,19 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
       return directStore.clearImages(root,{id});
     },
     'images.plan': ({id})=>imagePack.summaryPlan(directStore.read(root,id)),
+    'images.slot.import': async ({id,sectionId,order,paste=false})=>{
+      let p=directStore.read(root,id),s=p.sections.find(x=>x.id===sectionId);
+      if(!s?.take||s.approved||s.steps?.imagenes)throw Error('Reabre el paso Imágenes de esta parte');
+      if(imagePack.freezePlan(p,sectionId))directStore.write(root,p);
+      let plan=imagePack.requirements(p).find(x=>x.sectionId===sectionId);
+      const target=plan.slots.find(x=>x.kind==='image'&&x.order===Number(order));if(!target)throw Error('Este intervalo ya no está en el plan');
+      if(plan.assigned.has(target.order))return directStore.updateSection(root,{id,sectionId,patch:{layouts:imagePack.mergeLayouts(p,s)}});
+      let input;if(paste){const picture=clipboard.readImage();if(picture.isEmpty())throw Error('Copia primero una imagen');input=picture.toPNG();}else{[input]=await pick({title:'Elegir foto para '+plan.code+'_'+String(order).padStart(2,'0'),properties:['openFile'],filters:[{name:'Imágenes',extensions:['jpg','jpeg','png','webp','gif','bmp','tif','tiff','avif']}]});if(!input)return p;}
+      p=directStore.read(root,id);s=p.sections.find(x=>x.id===sectionId);plan=imagePack.requirements(p).find(x=>x.sectionId===sectionId);if(!s?.take||s.approved||s.steps?.imagenes||!plan?.slots.some(x=>x.kind==='image'&&x.order===Number(order))||plan.assigned.has(Number(order)))throw Error('El intervalo cambió: vuelve a seleccionarlo');
+      const saved=await directStore.saveImage(root,id,input,{name:plan.code+'_'+String(order).padStart(2,'0')+'.jpg',tags:target.query?[visual.tag(target.query)]:[]});
+      p=directStore.read(root,id);s=p.sections.find(x=>x.id===sectionId);if(s.approved||s.steps?.imagenes)throw Error('La parte fue aprobada durante la importación');
+      p=directStore.updateSection(root,{id,sectionId,patch:{imageIds:[...s.imageIds,saved.image.id]}});s=p.sections.find(x=>x.id===sectionId);return directStore.updateSection(root,{id,sectionId,patch:{layouts:imagePack.mergeLayouts(p,s)}});
+    },
     'images.place': ({id,sectionId})=>{const p=directStore.read(root,id),s=p.sections.find(s=>s.id===sectionId);if(!s?.take||s.approved||s.steps?.imagenes)throw Error('Reabre el paso Imágenes de esta parte');return directStore.updateSection(root,{id,sectionId,patch:{layouts:imagePack.mergeLayouts(p,s)}});},
     'images.bulk': async ({ id, sectionId=null }) => {
       const initial=directStore.read(root,id),selected=sectionId?initial.sections.find(s=>s.id===sectionId):null;

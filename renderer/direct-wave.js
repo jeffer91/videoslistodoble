@@ -267,7 +267,7 @@
     if(!document.getElementById('rv-wave')?.classList.contains('rv-step-imagenes'))return '';
     const v=tl(p),plan=W.imagePlans?.find(x=>x.sectionId===p.id);
     if(!plan)return '';
-    return plan.slots.filter(s=>s.kind==='image'&&s.status!=='placed').map(s=>{const left=v.X(s.sourceStart),right=v.X(s.sourceEnd);if(right-left<.001)return '';const title=s.name+' · '+(s.query||s.text||'Imagen pendiente');return '<button type="button" data-dl="wv-plan-slot" data-start="'+s.sourceStart+'" data-query="'+esc(s.query||s.text||'')+'" class="rv-blk rv-plan-pending" style="left:'+(left*100)+'%;width:'+((right-left)*100)+'%;border:1px dashed #d4aa48;background:rgba(212,170,72,.12);color:inherit;z-index:0" title="'+esc(title)+'"><small>'+esc(s.name.replace('.jpg',''))+' · '+(s.status==='unplaced'?'Ubicar':'Pendiente')+'</small></button>';}).join('');
+    return plan.slots.filter(s=>s.kind==='image'&&s.status!=='placed').map(s=>{const left=v.X(s.sourceStart),right=v.X(s.sourceEnd);if(right-left<.001)return '';const title=s.name+' · '+(s.query||s.text||'Imagen pendiente');return '<button type="button" data-dl="wv-plan-slot" data-start="'+s.sourceStart+'" data-order="'+s.order+'" data-query="'+esc(s.query||s.text||'')+'" class="rv-blk rv-plan-pending" style="left:'+(left*100)+'%;width:'+((right-left)*100)+'%;border:1px dashed #d4aa48;background:rgba(212,170,72,.12);color:inherit;z-index:0" title="'+esc(title)+'"><small>'+esc(s.name.replace('.jpg',''))+' · '+(s.status==='unplaced'?'Ubicar':'Pendiente')+'</small></button>';}).join('');
   }
   function legacyTracksHtml(p) {
     const v = tl(p), at = selectedBlock(p)?.start;
@@ -622,6 +622,7 @@
     }
     // El movimiento de la foto sigue al video (también en pausa y al saltar).
     const img = imageOf(seg.imageId) && isClip(imageOf(seg.imageId)) ? imgBox.querySelector('video') : imgBox.querySelector('img');
+    imgBox.classList.toggle('rv-st-inspecting',v.paused);
     if (img && imgBox.style.display !== 'none') {
       img.style.animationDelay = (-(t - seg.start)) + 's';
       img.style.animationPlayState = v.paused ? 'paused' : 'running';
@@ -850,7 +851,7 @@
     const p = part();
     if (!p) return;
     const sel = selection(p), v = live();
-    if(action==='wv-plan-slot'){if(v){v.pause();v.currentTime=Number(target.dataset.start)||0;tick();}const q=document.getElementById('rv-search-q');if(q){q.value=target.dataset.query||'';q.focus();}return;}
+    if(action==='wv-plan-slot'){if(v){v.pause();v.currentTime=L.skip(L.kept(p.cuts,p.take.duration),Number(target.dataset.start)||0);tick();}const q=document.getElementById('rv-search-q');if(q)q.value=target.dataset.query||'';W.planSelection={sectionId:p.id,order:Number(target.dataset.order),query:target.dataset.query||''};onChange();return;}
     if (action === 'wv-zoom') {
       const step = Number(target.dataset.step);
       W.zoom = step ? WaveZoom.clampZoom(W.zoom + step) : 1;

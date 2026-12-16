@@ -221,6 +221,7 @@ function buildPrompt(project, { sectionId = null } = {}) {
     '  - Si solo tienes una guía de descarga, preséntala como texto, no como ZIP de imágenes. Si no has conseguido ninguna imagen, dilo expresamente. No incluyas fotos ya disponibles.',
     '  - Al final de cada parte, lista únicamente los archivos PENDIENTES con REAL o IA. No renombres los existentes.',
     '',
+    'Incluye, si preparas un ZIP, un archivo opcional manifiesto.json con este esquema: {"imagenes":[{"archivo":"P01_02.jpg","parte":"P01","inicio":2.4,"fin":4.8,"contexto":"Descripción breve"}]}. Copia los tiempos y nombres exactos de cada intervalo. El nombre de archivo es la referencia principal; no renumeres.',
     'PARTES DEL GUION',
     '================',
     parts.join('\n\n')
@@ -341,6 +342,8 @@ async function importPack(project, inputs, deps, {sectionId=null}={}) {
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), '11records-pack-'));
   const pending = [], errors = [], unmatched = [], emptyZips=[], skippedExisting=[], outside=[], locked=[];
   const plan=sectionId?requirements(project).find(x=>x.sectionId===sectionId):null;
+  const plans=new Map(requirements(project).map(x=>[x.sectionId,x]));
+  const occupiedByPart=new Map([...plans].map(([id,x])=>[id,new Set(x.assigned.keys())]));
   const occupied=new Set(plan?[...plan.assigned.keys()]:[]);
   const selected=sectionId?sections.findIndex(s=>s.id===sectionId):-1;
   try {
@@ -354,7 +357,7 @@ async function importPack(project, inputs, deps, {sectionId=null}={}) {
           if(!files.length)emptyZips.push(path.basename(input));
           const prefix = relative.slice(0, -ext.length);
           files.forEach(f => pending.push({ ...f, relative: prefix + '/' + f.relative }));
-          errors.push(...skipped.map(s => path.basename(input) + ' › ' + s));
+          errors.push(...skipped.filter(s=>!/(^|\/)manifiesto\.json: formato no admitido$/i.test(s)).map(s => path.basename(input) + ' › ' + s));
         } catch (error) { errors.push(path.basename(input) + ': ' + error.message); }
       } else if (IMAGE_EXT.has(ext)) pending.push({ file: input, relative });
       else errors.push(path.basename(input) + ': formato no admitido');
@@ -372,14 +375,16 @@ async function importPack(project, inputs, deps, {sectionId=null}={}) {
         if(!m.order||!plan.slots.some(s=>s.kind==='image'&&s.order===m.order)){errors.push(name+': número fuera del plan de '+plan.code);continue;}
         if(occupied.has(m.order)){skippedExisting.push(name);continue;}
       }
+      if(!sectionId&&item.match){const sec=sections[item.match.index],info=plans.get(sec.id);if(info?.recorded){const used=occupiedByPart.get(sec.id);if(!info.slots.some(s=>s.kind==='image'&&s.order===item.match.order)){errors.push(path.basename(item.relative)+': número fuera del plan de '+info.code);continue;}if(used.has(item.match.order)){skippedExisting.push(path.basename(item.relative));continue;}}}
       let image;
-      try { const name=sectionId&&item.match?codeOf(item.match.index)+'_'+pad(item.match.order)+'_'+path.basename(item.relative):path.basename(item.relative); image = await deps.saveImage(fs.readFileSync(item.file), sectionId&&matchFile(path.basename(item.relative),sections)?.index!==item.match?.index?name:path.basename(item.relative), item.match?.keywords || []); }
+      try { const base=path.basename(item.relative),m=item.match,byName=matchFile(base,sections); const name=m&&plans.get(sections[m.index].id)?.recorded&&(!byName||byName.index!==m.index||byName.order!==m.order)?codeOf(m.index)+'_'+pad(m.order)+'_'+base:base; image = await deps.saveImage(fs.readFileSync(item.file),name,item.match?.keywords || []); }
       catch (error) { errors.push(path.basename(item.relative) + ': ' + error.message); continue; }
       if (!item.match) { unmatched.push(path.basename(item.relative)); continue; }
       const id = sections[item.match.index].id;
       if (!bySection.has(id)) bySection.set(id, []);
       bySection.get(id).push({ id: image.id, order: item.match.order });
       if(sectionId)occupied.add(item.match.order);
+      occupiedByPart.get(id)?.add(item.match.order);
     }
     for (const [sectionId, ids] of bySection) await deps.assign(sectionId, ids);
     const parts = [...bySection].map(([sectionId, ids]) => {
