@@ -182,7 +182,7 @@
   // ── Marcas del guion: [IMAGEN: …], [DATO: …], [MÚSICA: …], [PREGUNTA: …], [CTA: …] ─
   const MARK_TYPES = { imagen: 'imagen', foto: 'imagen', dato: 'dato', estadistica: 'dato', musica: 'musica', pregunta: 'pregunta', cta: 'cta', llamado: 'cta',
     composicion: 'composicion', plano: 'composicion', transicion: 'transicion', subseccion: 'subseccion', camara: 'camara', ritmo: 'ritmo', grafico: 'grafico' };
-  const MARK = /\[\s*([A-Za-zÁÉÍÓÚáéíóúÑñ]+)\s*:\s*([^\]\n]{1,200})\]/g;
+  const MARK = /\[\s*([A-Za-zÁÉÍÓÚáéíóúÑñ]+)\s*:\s*([^\]\n]{1,600})\]/g;
   const fold = value => String(value || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
 
   // Encabezado de subsección dentro de una sección: «▸ SUBSECCIÓN 1.2 · LA FAMILIA».

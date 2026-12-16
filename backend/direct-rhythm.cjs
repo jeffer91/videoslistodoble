@@ -39,7 +39,7 @@ function longestStill(section) {
 }
 
 const isEmotive = section => section.audio?.mood === 'emotiva' || auto.sectionDirectives(section).mood === 'emotiva';
-const isStat = image => Boolean(image?.source?.stat);
+const isStat = image => Boolean(image?.source?.stat || image?.source?.graphic);
 
 /** Imágenes que esta sección puede usar sin repetir ninguna del resto del proyecto. */
 function poolFor(project, section) {
@@ -84,6 +84,21 @@ function apply(project, section, { seconds = project.settings.rhythm?.seconds ||
   if (section.layouts.some(l => l.source !== 'auto')) return { layouts: section.layouts, notes: ['Se respetó tu composición manual'], changed: false };
   const duration = section.take.duration;
   const ranges = Layout.kept(section.cuts, duration);
+  const visual=require('./direct-visual-plan.cjs');
+  if(visual.hasContext(section)){
+    const plan=visual.slots(section),base=Layout.fill(section.layouts,duration),assigned=new Set();
+    const layouts=plan.map((slot,i)=>{
+      const start=visual.toSource(ranges,slot.from),end=visual.toSource(ranges,slot.to);
+      const candidates=base.filter(l=>l.imageId&&!assigned.has(l.imageId)&&Layout.usesImage(l.layout)).map(l=>({l,overlap:Math.min(slot.to,Layout.mapTime(ranges,l.end))-Math.max(slot.from,Layout.mapTime(ranges,l.start))})).filter(x=>x.overlap>0.3).sort((a,b)=>b.overlap-a.overlap);
+      const graphic=slot.kind==='graphic'?project.images.find(x=>x.source?.graphic==='editorial:'+slot.graphic):null;
+      const picked=slot.kind==='image'?candidates.find(x=>!project.images.find(y=>y.id===x.l.imageId)?.source?.graphic)?.l:null;
+      if(picked)assigned.add(picked.imageId);
+      if(graphic)return {start,end,layout:'H2',imageId:graphic.id,source:'auto',effect:'aparecer',composed:true,reason:'Gráfico deportivo'};
+      if(picked)return {...picked,start,end,source:'auto',effect:slot.pace==='rapido'?['aparecer','deslizar'][i%2]:['aparecer','brillo','deslizar'][i%3]};
+      return {start,end,layout:'A',imageId:null,source:'auto',punch:slot.kind==='camera'?1.15:1,reason:slot.kind==='camera'?'Dirección visual · primer plano':slot.kind==='graphic'?'Gráfico pendiente':'Sin foto adecuada'};
+    }).filter(l=>l.end-l.start>=0.5);
+    return {layouts,notes,changed:true,used:[...assigned]};
+  }
   const words = section.transcript?.takeId === section.take.id ? section.transcript.words : [];
   const emotive = isEmotive(section);
   const pool = poolFor(project, section);

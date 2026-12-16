@@ -272,12 +272,13 @@ test('sugerencias de Extras, tono del narrador, mejora de voz y foto de la panta
     assert.notEqual(narrator.hashOf('Sección 1', 'grave'), narrator.hashOf('Sección 1', 'documental'));
     assert.equal(narrator.toneOf(project), 'trailer');
     assert.equal(narrator.VOICE.key, 'es_MX-claude-high');
-    assert.ok(/asetrate=48000\*0\.92,aresample=48000,atempo=1\.086957/.test(narrator.TONE_FILTER.grave));
-    assert.ok(/asetrate=48000\*0\.9,aresample=48000,atempo=1\.111111/.test(narrator.TONE_FILTER.trailer));
-    assert.ok(narrator.TONE_FILTER.trailer.includes('equalizer=f=105'));
-    assert.ok(narrator.TONE_FILTER.trailer.includes('aecho='));
+    // El narrador actual conserva el timbre natural de la voz elegida, sin pitch artificial ni eco.
+    for(const tone of ['grave','documental','trailer']){
+      assert.equal(narrator.TONE_FILTER[tone],narrator.VOICE_FILTER);
+      assert.doesNotMatch(narrator.TONE_FILTER[tone],/asetrate=|aecho=/);
+      assert.match(narrator.TONE_FILTER[tone],/loudnorm=I=-16/);
+    }
     assert.equal(narrator.spokenText('Formato Sudamericano Sub-20 2027'), 'Formato Sudamericano Sub veinte, dos mil veintisiete.');
-    assert.notEqual(narrator.TONE_FILTER.trailer,narrator.TONE_FILTER.documental);
     // Pantalla final: la foto más grande usada (no las tarjetas).
     const big = await directStore.saveImage(root, p.id, await jpeg(2400, 1600, '#123456'), { name: 'grande', source: { provider: 'bing', license: 'x' } });
     const small = await directStore.saveImage(root, p.id, await jpeg(1000, 800, '#654321'), { name: 'chica', source: { provider: 'bing', license: 'x' } });

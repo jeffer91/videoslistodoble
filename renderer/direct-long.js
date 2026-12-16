@@ -458,7 +458,7 @@
       '<li><code>[MÚSICA: épica | emotiva | tensión | ambiental]</code> música de la sección</li><li><code>[TRANSICIÓN: estadio | túnel | césped | luces | gráfico | movimiento]</code></li>' +
       '<li><code>[COMPOSICIÓN: A–E]</code> fuerza una distribución</li><li><code>[PREGUNTA: ¿Kane ganará la Champions?]</code> tarjeta «Comenta» y primer comentario en YouTube</li>' +
       '<li><code>[CTA: suscribir | like | comentar]</code> llamado a la acción en ese momento</li></ul></details>' +
-      '<label class="dl-field">Tipo de video<select id="dl-script-profile"><option value="auto">Automático · '+esc(window.DirectProfiles.get(p.title).name)+'</option>'+Object.entries(window.DirectProfiles.profiles).map(([k,v])=>'<option value="'+k+'"'+(S.scriptProfile===k?' selected':'')+'>'+esc(v.name)+'</option>').join('')+'</select></label>' +
+      '<label class="dl-field">Tipo de video<select id="dl-script-profile"><option value="auto">Automático · '+esc(window.DirectProfiles.get(p.title).name)+'</option>'+Object.entries(window.DirectProfiles.profiles).map(([k,v])=>'<option value="'+k+'"'+(p.settings.editorialProfile===k?' selected':'')+'>'+esc(v.name)+'</option>').join('')+'</select></label>' +
       '<div class="dl-row wrap">' + btn('script-file', 'Subir documento') + btn('copy-template', '📋 Copiar formato del guion', 'secondary', 'title="Copia las instrucciones y el formato exacto para pedir el guion a Claude"') + '</div>' +
       '<p class="dl-note">«Copiar formato» copia las instrucciones con el tema de este proyecto. Pégalas en Claude y sube o pega aquí el guion que te devuelva.</p>' +
       '<label class="dl-field">O pega el guion completo, una sección o un párrafo<textarea id="dl-paste" rows="8" placeholder="━━━━━━━━━━━━━━━━━━\nSECCIÓN 01 · EL COMIENZO\n━━━━━━━━━━━━━━━━━━\n\nDurante años…"></textarea></label>' +
@@ -1692,7 +1692,7 @@
   }
 
   async function copyTemplate() {
-    const text = scriptTemplate(S.project?.title,q('#dl-script-profile')?.value || S.scriptProfile || 'auto');
+    const text = scriptTemplate(S.project?.title,q('#dl-script-profile')?.value || S.project?.settings?.editorialProfile || 'auto');
     try { await copyText(text); toast('Formato copiado' + (S.project?.title ? ' con el tema «' + S.project.title + '»' : '') + '. Pégalo en Claude.'); }
     catch { const root = modal('<h2>Formato del guion para Claude</h2><p class="dl-note">No se pudo copiar automáticamente. Selecciona el texto y cópialo con Ctrl+C.</p><textarea rows="16" readonly>' + esc(text) + '</textarea><div class="dl-row"><button class="secondary" id="dl-modal-close">Cerrar</button></div>'); root.querySelector('#dl-modal-close').onclick = closeModal; root.querySelector('textarea')?.select(); }
   }
@@ -1832,7 +1832,7 @@
     if (t.id === 'dl-photofx-volume') return run(settingsPatch(['photoFx', 'volume'], Number(t.value)));
     if (t.id === 'dl-music-default') return run(settingsPatch(['music', 'defaultMood'], t.value));
     if (t.id === 'dl-voice') return run(settingsPatch(['voice', 'gain'], Number(t.value)));
-    if(t.id==='dl-script-profile'){S.scriptProfile=t.value;return;}
+    if(t.id==='dl-script-profile'){call('settings.save',{id:S.project.id,settings:{editorialProfile:t.value}}).then(p=>{S.project=p;}).catch(e=>toast(e.message,true));return;}
     if (t.id === 'dl-ai-on') { call('ai.options', { enabled: t.checked }).then(a => { S.ai = { ...S.ai, ...a }; }).catch(e => toast(e.message, true)); return; }
     if (t.id === 'dl-voice-enhance') return run(settingsPatch(['voice', 'enhance'], t.checked));
     if(t.id==='dl-card-style')return run(settingsPatch(['transitions','cardStyle'],t.value));

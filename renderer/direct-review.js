@@ -544,19 +544,15 @@
       // Imágenes de TODO el video: un prompt para el asistente y una sola subida (fotos o ZIP).
       // Grande mientras el proyecto no tiene fotos (el momento de añadirlas); luego una línea compacta.
       const disabled = R.busy ? 'disabled' : '';
-      const plan = p.sections.map((s,i) => {
-        const need = s.take?.duration > 0 ? Math.ceil(Math.round(DirectLayout.keptDuration(s.cuts || [],s.take.duration)*30)/150) : 0;
-        const have = new Set(s.imageIds.filter(id=>p.images.some(x=>x.id===id && x.kind!=='video'))).size;
-        return { code:'P'+String(i+1).padStart(2,'0'), need, have, recorded:!!s.take };
-      });
+      const plan = R.summaryFor===p.id+'|'+p.updatedAt ? (R.summary?.imagePlan||[]) : [];
       const missing = plan.reduce((n,x)=>n+Math.max(0,x.need-x.have),0);
       const total = plan.reduce((n,x)=>n+x.need,0);
-      const pack = '<div class="rv-pack"><strong>Imágenes · '+total+' necesarias · '+missing+' faltantes</strong>' +
+      const pack = '<div class="rv-pack"><strong>'+(plan.length?'Imágenes · '+total+' necesarias · '+missing+' faltantes':'Imágenes · calculando plan visual')+'</strong>' +
         '<div class="rv-pack-row">' + btn('rv-pack-prompt-part','Copiar prompt de esta parte','rv-pack-btn',disabled) +
         btn('rv-pack-prompt','Copiar prompt de todo el video','secondary',disabled) +
         btn('rv-pack-import','Examinar imágenes / ZIP','secondary',disabled) +
         btn('rv-pack-clear','Eliminar todas las imágenes','danger',R.busy || !p.images.some(x=>x.kind!=='video') ? 'disabled' : '') + '</div>' +
-        '<small>Una imagen cada 5 s de grabación útil · '+plan.map(x=>x.code+' '+(x.recorded ? x.have+'/'+x.need : 'sin grabar')).join(' · ')+'</small></div>';
+        '<small>Ritmo según narración · '+plan.map(x=>x.code+' '+(x.recorded ? x.have+'/'+x.need : 'sin grabar')).join(' · ')+'</small></div>';
       return pack + '<div class="rv-smart">' + btn('rv-smart', '🔎 Búsqueda inteligente', 'rv-auto', R.busy ? 'disabled' : 'title="Busca fotos grandes para toda la sección según el guion (quién, club, año) y las pone en la pista"') +
           '<small>' + (autoN ? autoN + ' puestas · 🔄 para cambiar' : 'Llena la sección; tú corriges') + '</small></div>' +
         '<div class="rv-choice">' + btn('rv-img-paste', '📋 Pegar', '', 'title="Pega una imagen copiada (también con Ctrl+V)"') + btn('rv-img-upload', '📁 Examinar…', 'secondary', 'title="Elige fotos de tu PC (varias a la vez)"') +

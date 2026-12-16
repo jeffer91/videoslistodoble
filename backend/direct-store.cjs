@@ -173,6 +173,7 @@ function defaults() {
     cta: { enabled: true, reminders: true, endscreen: true, endscreenDuration: 20, every: 3, endscreenImage: 'auto' },
     // Ritmo: nunca más de `seconds` sin un cambio en pantalla (3 intenso · 4 normal · 5 tranquilo).
     rhythm: { seconds: 4 },
+    editorialProfile:'auto',
     // Detector de silencios: suave (solo pausas largas), normal o fuerte (ritmo ágil).
     silence: { mode: 'normal' },
     // Intro y ending del canal (de la biblioteca de clips): { id, name, file, duration, hasAudio } o null.
@@ -455,6 +456,7 @@ function moveSection(root, { id, sectionId, delta }) {
 function saveSettings(root, { id, settings = {}, youtube }) {
   const project = read(root, id);
   const s = project.settings;
+  if(settings.editorialProfile!==undefined)s.editorialProfile=pick(settings.editorialProfile,['auto',...Object.keys(require('../renderer/direct-profiles.js').profiles)],'auto');
   if (settings.background) s.background = { style: pick(settings.background.style, BACKGROUNDS, s.background.style),
     imageId: settings.background.imageId && project.images.some(i => i.id === settings.background.imageId) ? settings.background.imageId : null };
   if (settings.subtitles) {

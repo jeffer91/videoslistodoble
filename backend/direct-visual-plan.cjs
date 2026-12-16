@@ -4,7 +4,9 @@ const auto = require('./direct-auto.cjs');
 const fold = s => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'');
 const hasContext = s => L.marks(s.text).marks.some(m => ['ritmo','camara','grafico'].includes(m.type)) ||
   Boolean(s.take?.id && s.transcript?.takeId === s.take.id && s.transcript.words?.length);
-const tag = s => 'visual:' + fold(s).replace(/\s+/g,' ').trim().slice(0,72);
+const tag = s => 'visual:' + require('node:crypto').createHash('sha256').update(fold(s).replace(/\s+/g,' ').trim()).digest('hex');
+const legacyTag=s=>'visual:'+fold(s).replace(/\s+/g,' ').trim().slice(0,72);
+const matchesTag=(tags,s)=>Boolean(s&&tags?.some(t=>t===tag(s)||t===legacyTag(s)));
 function toSource(kept,t){let at=0;for(const r of kept){const len=r.end-r.start;if(t<=at+len+1e-7)return r.start+Math.max(0,Math.min(len,t-at));at+=len;}return kept.at(-1)?.end||0;}
 function slots(s) {
   if (!s.take?.duration) return [];
@@ -53,4 +55,4 @@ function slots(s) {
   return out;
 }
 function cameraRanges(s){const kept=L.kept(s.cuts||[],s.take?.duration||0);return slots(s).filter(x=>x.kind==='camera').map(x=>({start:toSource(kept,x.from),end:toSource(kept,x.to)}));}
-module.exports={slots,hasContext,cameraRanges,toSource,tag};
+module.exports={slots,hasContext,cameraRanges,toSource,tag,matchesTag};

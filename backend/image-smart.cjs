@@ -282,7 +282,7 @@ async function fillSection(deps, { id, groupKey, sectionId }) {
   let project = directStore.read(root, id);
   const target = project.sections.find(s => s.id === sectionId);
   const key = groupKey || target?.group || sectionId;
-  const parts = project.sections.filter(s => s.take && (s.id === key || s.group === key || s.id === sectionId || (target?.group && s.group === target.group)));
+  const parts = project.sections.filter(s => s.take && !s.approved && !s.steps?.imagenes && (s.id === key || s.group === key || s.id === sectionId || (target?.group && s.group === target.group)));
   if (!parts.length) throw Error('Graba esta sección antes de buscar imágenes');
   // Personas de todo el guion de la sección (+ título del proyecto) en Wikidata.
   const names = new Map();
@@ -356,10 +356,16 @@ async function fillSection(deps, { id, groupKey, sectionId }) {
     effects = layouts.filter(l => l.imageId).map(l => l.effect);
     for (const m of chosen) {
       const queries = m.kind === 'partido' ? [m.query, [m.team, m.opponent, m.year].filter(Boolean).join(' '), [m.team, m.opponent].join(' ')].filter((q, i, a) => q && a.indexOf(q) === i) : (m.onTopic
-        ? [m.query, [m.who, m.opponent, m.year].filter(Boolean).join(' '), [m.who, m.team, topic.goals ? 'goles' : '', m.year].filter(Boolean).join(' '), [m.who, m.team, m.year].filter(Boolean).join(' ')]
+        ? [m.query, [m.who, m.opponent, m.year].filter(Boolean).join(' '), [m.who, m.team, topic?.goals ? 'goles' : '', m.year].filter(Boolean).join(' '), [m.who, m.team, m.year].filter(Boolean).join(' ')]
         : [m.query, [m.who, m.club].filter(Boolean).join(' '), [m.who, m.club, m.era?.past && m.era.from ? m.era.from : m.year].filter(Boolean).join(' '), m.era?.role === 'entrenador' ? m.who + ' entrenador' : m.who]).filter((q, i, a) => q && a.indexOf(q) === i);
+      const localLibrary=require('./direct-library.cjs'),V=require('./direct-visual-plan.cjs');
+      const local=localLibrary.list(root).filter(x=>x.approved&&V.matchesTag(x.tags,m.query)&&!usedUrls.has('biblioteca:'+x.id)).slice(0,2)
+        .map(x=>({url:'biblioteca:'+x.id,file:localLibrary.resolve(root,x.id),title:x.name,engine:'biblioteca',ok:true,confidence:'alta',why:'foto aprobada, contexto exacto',score:100}));
+      const banked = [...local,...(deps.brain?.bankFind({who:m.who,club:m.club||m.team,year:m.year,role:m.era?.role,from:m.era?.from,to:m.era?.to})||[])
+        .filter(x=>!usedUrls.has('banco:'+x.hash)).slice(0,2)
+        .map(x=>({url:'banco:'+x.hash,file:x.path,title:x.title||x.whoName,page:x.url,engine:'banco',ok:true,confidence:'alta',why:'de tu banco de fotos aprobadas',score:99}))];
       const lists = [];
-      for (const q of m.kind === 'tarjeta' ? [] : queries) {
+      for (const q of m.kind === 'tarjeta' || banked.some(x=>require('node:fs').existsSync(x.file)) ? [] : queries) {
         const r = await searchFn(q, { want: 24 });
         lists.push(r.results);
         for (const p of r.problems || []) if (p.captcha) notes.push('captcha:' + p.engine + ':' + p.url);
@@ -369,9 +375,6 @@ async function fillSection(deps, { id, groupKey, sectionId }) {
       const cands = merge(lists).filter(c => !usedUrls.has(c.url)).map(c => ({ ...c, ...relevance(c, m, Object.values(people)) })).filter(c => c.ok)
         .map(c => ({ ...c, score: score(c, m, Object.values(people)) + (c.confidence === 'alta' ? 4 : 0) })).sort((a, b) => b.score - a.score).slice(0, 14);
       // Banco: fotos que ya aprobaste de esa persona y época van primero.
-      const banked = (deps.brain?.bankFind({ who: m.who, club: m.club || m.team, year: m.year, role: m.era?.role, from: m.era?.from, to: m.era?.to }) || [])
-        .filter(x => !usedUrls.has('banco:' + x.hash) && ![...known].some(h => h === x.hash)).slice(0, 2)
-        .map(x => ({ url: 'banco:' + x.hash, file: x.path, title: x.title || x.whoName, page: x.url, engine: 'banco', ok: true, confidence: 'alta', why: 'de tu banco de fotos aprobadas', score: 99 }));
       for (const c of cands) c.score += deps.brain?.sourceBonus(c.page || c.url) || 0;
       cands.sort((a, b) => b.score - a.score);
       // Ojo de la IA: mira las mejores miniaturas y elige la que encaja (o ninguna).
@@ -399,6 +402,9 @@ async function fillSection(deps, { id, groupKey, sectionId }) {
           if (!got || (got.d.big < 1600 && d.big > got.d.big)) got = { c, d };
           if (d.big >= 1600) break;
         } catch {}
+      }
+      if(!got&&banked.length&&!lists.length&&m.kind!=='tarjeta'){
+        for(const q of queries.slice(0,2)){const r=await searchFn(q,{want:24});for(const candidate of (r.results||[]).map(c=>({...c,...relevance(c,m,Object.values(people))})).filter(c=>c.ok&&!usedUrls.has(c.url)).slice(0,4)){try{const d=await download(candidate,{fetcher});if([...known].some(h=>distance(h,d.hash)<=6))continue;got={c:candidate,d};break;}catch{}}if(got)break;}
       }
       const autoId = 'ai' + Math.random().toString(36).slice(2, 10);
       if (!got && m.kind === 'partido') { notes.push('Sin foto del partido: ' + m.query); continue; }

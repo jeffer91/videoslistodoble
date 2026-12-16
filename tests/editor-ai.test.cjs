@@ -93,8 +93,13 @@ test('cerebro: aprende fuentes, efectos, duración y ritmo; banco de fotos por j
     assert.equal(b.bankFind({ who: 'Ricardo Gareca', role: 'entrenador', year: 2022 }).length, 0, 'Otra época: no');
     const r0 = b.rhythm();
     b.learnRetention('v1', [[0, 1], [0.3, 0.95], [0.4, 0.7], [0.6, 0.66], [0.7, 0.5]], [{ start: 0, end: 30, type: 'foto' }, { start: 30, end: 100, type: 'quieto' }], 100);
-    assert.ok(b.rhythm() < r0, 'La gente se fue en tramos quietos: más cambios');
-    assert.equal(b.summary().videosLearned, 1);
+    assert.equal(b.rhythm(),r0,'Una muestra sin vistas no cambia el ritmo');
+    assert.equal(b.summary().videosLearned,1);
+    const curve=[[0,1],[0.25,0.99],[0.4,0.7],[0.6,0.66],[0.7,0.5]], timeline=[{start:0,end:30,type:'foto'},{start:30,end:100,type:'camara'}];
+    for(const id of ['v2','v3','v4'])b.learnRetention(id,curve,timeline,100,150);
+    assert.ok(b.rhythm()<r0,'Tres videos con suficientes vistas permiten ajuste conservador');
+    b.learnRetention('v4',curve,timeline,100,200);
+    assert.equal(b.summary().videosLearned,4,'Volver a sincronizar no duplica un video');
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 

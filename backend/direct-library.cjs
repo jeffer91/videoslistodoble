@@ -34,7 +34,7 @@ function resolve(root, id) {
 async function add(root, input, { name = 'Foto', tags = [], source = null, approved = false } = {}) {
   const items = list(root);
   const hash = require('node:crypto').createHash('sha256').update(Buffer.isBuffer(input)?input:fs.readFileSync(input)).digest('hex');
-  const same = items.find(x => x.hash===hash || (source?.pageUrl && x.source?.pageUrl===source.pageUrl));
+  const same = items.find(x => x.hash===hash || (source?.url && x.source?.url===source.url));
   if (same) { same.tags = cleanTags([...cleanTags(tags),...same.tags]); if(approved)same.approved=true; save(root, items); return same; }
   const sharp = require('sharp');
   const id = randomUUID();
@@ -47,6 +47,8 @@ async function add(root, input, { name = 'Foto', tags = [], source = null, appro
   save(root, items);
   return item;
 }
+
+function approve(root,id,tags=[]){const items=list(root),item=items.find(x=>x.id===id);if(!item||!fs.existsSync(path.join(dir(root),item.file)))return null;item.approved=true;item.tags=cleanTags([...cleanTags(tags),...(item.tags||[])]);save(root,items);return item;}
 
 function retag(root, { id, tags, name }) {
   const items = list(root);
@@ -80,4 +82,4 @@ function used(root, id) {
   if (item) { item.uses = (item.uses || 0) + 1; save(root, items); }
 }
 
-module.exports = { list, add, retag, remove, find, resolve, used, dir };
+module.exports = { list, add, approve, retag, remove, find, resolve, used, dir };

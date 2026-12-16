@@ -65,8 +65,9 @@ function audioSimilar(a,b){
  return false;
 }
 function recordPublished(root,project,entry,upload){
- if(upload?.privacy!=='public'||!upload.id||!entry?.resourceUsage)return;
- for(const m of entry.resourceUsage)if(m.clipId)event(root,{...m,type:'published',network:'youtube',projectId:project.id,projectTitle:project.title,exportFile:entry.file,videoId:upload.id,key:'youtube|'+upload.id+'|'+m.clipId});
+ if(upload?.privacy!=='public'||!upload.id||!entry)return;
+ if(entry.visualTimeline?.length)event(root,{type:'visual-published',network:'youtube',projectId:project.id,projectTitle:project.title,exportFile:entry.file,videoId:upload.id,key:'youtube|'+upload.id+'|visual'});
+ for(const m of entry.resourceUsage||[])if(m.clipId)event(root,{...m,type:'published',network:'youtube',projectId:project.id,projectTitle:project.title,exportFile:entry.file,videoId:upload.id,key:'youtube|'+upload.id+'|'+m.clipId});
 }
 // Una publicación se vincula a la versión exacta del archivo, nunca a la edición actual.
 function recordNetwork(root,job){

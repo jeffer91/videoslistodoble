@@ -122,7 +122,7 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
       } catch {}
       for (const l of (sec.layouts || []).filter(x => x.imageId && Layout.usesImage(x.layout))) {
         const img = p.images.find(i => i.id === l.imageId);
-        if (!img || img.source?.provider === 'tarjeta') continue;
+        if (!img || img.source?.provider === 'tarjeta' || img.source?.stat || img.source?.graphic) continue;
         brain.record({ type: 'keep', url: img.source?.pageUrl || img.source?.url, effect: l.effect });
         brain.record({ type: 'length', length: l.end - l.start });
         const item = (sec.autoImages || []).find(a => a.id === l.autoId);
@@ -130,7 +130,7 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
         const slot=match?.index===p.sections.indexOf(sec)?visual.slots(sec).find(x=>x.order===match.order):null;
         const query=slot?.query || item?.query || '';
         const file=directStore.resolveFile(root,id,img.file);
-        if(img.kind!=='video' && fs.existsSync(file)) await library.add(root,file,{name:img.name,tags:[...(query?[visual.tag(query)]:[]),...(img.tags||[])],source:img.source,approved:true}).catch(()=>null);
+        if(img.kind!=='video' && fs.existsSync(file)){const tags=[...(query?[visual.tag(query)]:[]),...(img.tags||[])];const saved=(img.libraryId?library.approve(root,img.libraryId,tags):null)||await library.add(root,file,{name:img.name,tags,source:img.source,approved:true}).catch(()=>null);if(saved){const current=directStore.read(root,id),photo=current.images.find(i=>i.id===img.id);if(photo&&!photo.libraryId){photo.libraryId=saved.id;directStore.write(root,current);}}}
         if (item?.who) {
           const f = directStore.resolveFile(root, id, img.file);
           if (fs.existsSync(f)) brain.bankAdd({ who: item.who, club: item.era?.club || item.club || item.team, year: item.year || item.era?.from || null, role: item.era?.role, buffer: fs.readFileSync(f), source: img.source || {} });
@@ -265,7 +265,7 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
       if(!image){
         let photos=[];
         if(data.kind==='fotos'){
-          photos=data.rows.map(row=>{const entry=library.list(root).find(x=>x.approved&&x.tags?.includes(visual.tag(row.value)));return entry?{key:entry.id,file:library.resolve(root,entry.id)}:null;});
+          photos=data.rows.map(row=>{const entry=library.list(root).find(x=>x.approved&&visual.matchesTag(x.tags,row.value));return entry?{key:entry.id,file:library.resolve(root,entry.id)}:null;});
           if(photos.some(x=>!x||!fs.existsSync(x.file))||photos[0].key===photos[1].key)continue;
         }
         const file=await graphics.editorialCard(root,data,photos);
@@ -489,9 +489,11 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
   async function composeSection(id, sectionId, notes = [], force = false) {
     let project = directStore.read(root, id);
     let section = project.sections.find(s => s.id === sectionId);
+    if(section.approved||section.steps?.imagenes){notes.push('Se respetaron las imágenes aprobadas');return project;}
     if (force) project = directStore.updateSection(root, { id, sectionId, patch: { layouts: [] } });
     section = project.sections.find(s => s.id === sectionId);
     if (section.layouts.length && section.layouts.some(l => l.source !== 'auto')) { notes.push('Se respetó tu composición manual'); return project; }
+    if(Layout.marks(section.text).marks.some(m=>m.type==='grafico')){project=(await statImages(project,section)).project;section=project.sections.find(s=>s.id===sectionId);}
     const named = section.imageIds.some(id => { const image=project.images.find(x=>x.id===id); const m=image && imagePack.matchFile(image.name || '',project.sections); return m?.index===project.sections.indexOf(section) && m.order>0; });
     if (named && section.take) return directStore.updateSection(root,{id,sectionId,patch:{layouts:imagePack.packLayouts(project,section)}});
     const stats = await statImages(project, section);
@@ -599,7 +601,7 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
     step('Componiendo la sección', 80);
     project = directStore.read(root, id);
     section = project.sections.find(s => s.id === sectionId);
-    if (!section.layouts.length || section.layouts.every(l => l.source === 'auto')) {
+    if (!section.steps?.imagenes && (!section.layouts.length || section.layouts.every(l => l.source === 'auto'))) {
       const stats = await statImages(project, section);
       project = stats.project;
       section = project.sections.find(s => s.id === sectionId);
@@ -747,7 +749,7 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
         if(sec.approved||sec.steps?.imagenes||sec.layouts.some(l=>l.source!=='auto'))continue;
         let reused=0;
         for(const slot of part.slots.filter(x=>x.kind==='image'&&x.query&&!part.assigned.has(x.order))){
-          const own=library.list(root).find(x=>x.approved&&!used.has(x.id)&&x.tags?.includes(visual.tag(slot.query))&&fs.existsSync(library.resolve(root,x.id)));
+          const own=library.list(root).find(x=>x.approved&&!used.has(x.id)&&visual.matchesTag(x.tags,slot.query)&&fs.existsSync(library.resolve(root,x.id)));
           if(!own)continue;
           const name=part.code+'_'+String(slot.order).padStart(2,'0')+'.jpg';
           const saved=await directStore.saveImage(root,id,library.resolve(root,own.id),{name,tags:own.tags,source:own.source});
@@ -830,8 +832,10 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
     'image.crop': data => directStore.setImageCrop(root, data),
     // 🔎 Búsqueda inteligente: llena la sección con fotos ubicadas según el guion.
     'images.smart': async ({ id, sectionId }) => {
+      const before=directStore.read(root,id);const target=before.sections.find(s=>s.id===sectionId);if(target?.approved||target?.steps?.imagenes)throw Error('Reabre el paso Imágenes antes de modificarlo.');
       const r = await smart.fillSection({ root, directStore, media, send: d => send({ kind: 'images', id, message: d.stage, percent: d.percent }), fetcher: smartFetcher(),
         ai: editorAI, brain, memes, transcribe: transcriberFor(id) }, { id, sectionId });
+      let latest=r.project;for(const sec of latest.sections.filter(s=>s.id===sectionId&&s.take&&!s.approved&&!s.steps?.imagenes&&Layout.marks(s.text).marks.some(m=>m.type==='grafico'))){latest=(await statImages(latest,sec)).project;const current=latest.sections.find(s=>s.id===sec.id);latest=directStore.updateSection(root,{id,sectionId:sec.id,patch:{layouts:rhythm.apply(latest,current,{sectionIndex:latest.sections.indexOf(current)}).layouts}});}r.project=latest;
       const captcha = r.notes.find(n => n.startsWith('captcha:'));
       return { ...r, captcha: captcha ? { engine: captcha.split(':')[1], url: captcha.split(':').slice(2).join(':') } : null, notes: r.notes.filter(n => !n.startsWith('captcha:')) };
     },
@@ -905,7 +909,8 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
     'brain.retention.channel': async () => {
       if(!youtube.status().connected)throw Error('Conecta YouTube desde Estadísticas o Exportar y publicar.');
       const C=require('./channel-library.cjs'),known=new Map();
-      for(const x of C.history(root).filter(x=>x.type==='published'&&x.network==='youtube'&&x.videoId&&!x.role))known.set(x.videoId,x);
+      for(const x of C.history(root).filter(x=>['published','visual-published'].includes(x.type)&&x.network==='youtube'&&x.videoId&&(!x.role||x.type==='visual-published')))known.set(x.videoId,x);
+      for(const p of directStore.listProjects(root)){const u=p.youtube;if(u?.id&&u.privacy==='public'&&!known.has(u.id))known.set(u.id,{videoId:u.id,projectId:p.id,exportFile:u.file});}
       const report={measured:0,pending:0,missing:0,errors:[],remaining:0},candidates=[];
       for(const x of known.values()){try{const p=directStore.read(root,x.projectId),u=p.youtube?.lastUpload,e=(p.exports||[]).find(e=>e.file===(x.exportFile||(u?.id===x.videoId?u.file:null)));if(e?.visualTimeline?.length)candidates.push({x,e});else report.missing++;}catch{report.missing++;}}
       const prior=new Map(brain.summary().retentionReports.map(x=>[x.videoId,x.checkedAt]));
@@ -1240,7 +1245,7 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
       send({ kind: 'edit', id, state: 'listo', percent: 100, message: 'Edición automática lista: revisa y cambia lo que quieras', project: latest });
       return { project: latest, preview, summary: rhythm.summary(latest) };
     },
-    'edit.summary': ({ id }) => rhythm.summary(directStore.read(root, id)),
+    'edit.summary': ({ id }) => { const project=directStore.read(root,id);return {...rhythm.summary(project),imagePlan:imagePack.requirements(project).map(x=>({code:x.code,need:x.count,have:x.have,recorded:x.recorded,missing:x.missing,graphics:x.slots.filter(s=>s.kind==='graphic').length,camera:x.slots.filter(s=>s.kind==='camera').length}))}; },
     // ── Edición por secciones ────────────────────────────────────────────
     /** Edita sola una sección (con sus subsecciones) y prepara su vista previa. */
     'edit.section': async ({ id, sectionId, force = false }) => {
@@ -1285,13 +1290,13 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
         M.refreshCoverage(project,lib);directStore.write(root,project);C.syncMontage(root,project);
       }
       // Al aprobar las imágenes, el cerebro aprende lo que dejaste y guarda las fotos en tu banco.
-      if (data.approved !== false && data.step === 'imagenes') learnImages(data.id, data.sectionId).catch(() => {});
+      if (data.approved !== false && (!data.step || data.step === 'imagenes')) await learnImages(data.id, data.sectionId).catch(() => {});
       // El corte inteligente aprende al aprobar la limpieza.
       if (data.approved !== false && (!data.step || data.step === 'limpiar')) {
         const summary = await learnFromApproval(data.id, data.sectionId).catch(() => null);
         if (summary) return { ...directStore.read(root, data.id), learned: summary };
       }
-      return project;
+      return directStore.read(root,data.id);
     },
     // 🧠 Lo que aprendí: reglas en palabras sencillas, precisión, olvidar y arrancar.
     'learn.status': async ({ mic = '', mode = 'normal' } = {}) => {
