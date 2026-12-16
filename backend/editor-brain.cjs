@@ -105,6 +105,9 @@ function create(root) {
     return read().bank.filter(x => x.who === w || (sur.length > 3 && x.who.split(' ').at(-1) === sur && x.who.split(' ')[0] === w.split(' ')[0]))
       .map(x => {
         let s = 0;
+        if (club && (!x.club || !plain(x.club).includes(plain(club).split(' ')[0]))) return {...x,score:-99};
+        if (year && (!x.year || Math.abs(x.year-year)>1)) return {...x,score:-99};
+        if (role && x.role && role!==x.role) return {...x,score:-99};
         if (club && x.club && plain(x.club).includes(plain(club).split(' ')[0])) s += 3;
         const y = year || (from && to ? (from + to) / 2 : from);
         if (y && x.year) s += Math.abs(x.year - y) <= 2 ? 3 : (from && to && x.year >= from - 1 && x.year <= to + 1) ? 3 : -4;

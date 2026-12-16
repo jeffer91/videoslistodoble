@@ -1,0 +1,8 @@
+'use strict';
+const test=require('node:test'),assert=require('node:assert/strict');
+const V=require('../backend/direct-visual-plan.cjs'), L=require('../renderer/direct-layout.js'), P=require('../backend/direct-image-pack.cjs');
+test('ritmo variable, cámara sin archivo, continuidad y nombres compatibles',()=>{
+ const s={id:'a',intro:true,title:'Gancho',text:'[RITMO: rápido] Estos jugadores cambian el fútbol. [CÁMARA: primer plano] Para mí es sorprendente. [RITMO: lento] Ahora analizamos los datos con calma.',take:{id:'t',duration:24},cuts:[],imageIds:[],layouts:[]};
+ const x=V.slots(s);assert.ok(x.some(z=>z.kind==='camera'));assert.ok(x.some(z=>z.kind==='image'&&z.to-z.from<3));assert.equal(x[0].from,0);assert.equal(x.at(-1).to,24);assert.ok(x.every((z,i)=>!i||z.from===x[i-1].to));assert.ok(!L.stripMarks(s.text).includes('CÁMARA'));
+ const p={title:'Prueba',sections:[s],images:[]};assert.equal(P.requirements(p)[0].count,x.filter(z=>z.kind==='image').length);assert.match(P.buildPrompt(p),/PRESENTADOR: no buscar imagen/);assert.equal(P.packLayouts(p,s).length,x.length);
+});

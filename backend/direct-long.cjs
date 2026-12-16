@@ -39,6 +39,7 @@ const library = require('./direct-library.cjs');
 const rhythm = require('./direct-rhythm.cjs');
 const fun = require('./direct-fun.cjs');
 const imagePack = require('./direct-image-pack.cjs');
+const visual = require('./direct-visual-plan.cjs');
 const memePack = require('./direct-meme-pack.cjs');
 const memeSuggest = require('./direct-meme-suggest.cjs');
 const memeSplit = require('./direct-meme-split.cjs');
@@ -111,12 +112,12 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
   async function learnImages(id, sectionId) {
     const p = directStore.read(root, id);
     const group = p.sections.find(s => s.id === sectionId)?.part?.group;
-    for (const sec of p.sections.filter(s => s.id === sectionId || (group && s.part?.group === group))) {
+    for (const sec of p.sections.filter(s => s.id === sectionId && (s.steps?.imagenes || s.approved))) {
       // Ejemplo de tu estilo para el orquestador: lo que quedó en cada momento.
       try {
         const lines = sec.transcript?.words?.length ? ctx.linesFromWords(sec.transcript.words) : ctx.sentencesOf(sec.text).map((x, i) => ({ start: i * 4, end: i * 4 + 4, text: x.text }));
         const kindOf = l => { const img = p.images.find(i => i.id === l.imageId); return img?.source?.provider === 'tarjeta' ? img.source.kind || 'tarjeta' : l.imageId ? 'foto' : 'camara'; };
-        brain.addExample({ title: sec.title, lines, items: [...(sec.layouts || []).filter(l => l.imageId).map(l => ({ start: l.start, kind: kindOf(l), what: (p.images.find(i => i.id === l.imageId)?.name || '').slice(0, 40) })),
+        brain.addExample({ title: sec.title, lines, items: [...(sec.layouts || []).map(l => ({ start: l.start, kind: kindOf(l), what: (p.images.find(i => i.id === l.imageId)?.name || '').slice(0, 40) })),
           ...(sec.reactions || []).filter(r => r.kind === 'meme').map(r => ({ start: r.start, kind: 'meme' }))].sort((a, b) => a.start - b.start) });
       } catch {}
       for (const l of (sec.layouts || []).filter(x => x.imageId && Layout.usesImage(x.layout))) {
@@ -125,6 +126,11 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
         brain.record({ type: 'keep', url: img.source?.pageUrl || img.source?.url, effect: l.effect });
         brain.record({ type: 'length', length: l.end - l.start });
         const item = (sec.autoImages || []).find(a => a.id === l.autoId);
+        const match=imagePack.matchFile(img.name||'',p.sections);
+        const slot=match?.index===p.sections.indexOf(sec)?visual.slots(sec).find(x=>x.order===match.order):null;
+        const query=slot?.query || item?.query || '';
+        const file=directStore.resolveFile(root,id,img.file);
+        if(img.kind!=='video' && fs.existsSync(file)) await library.add(root,file,{name:img.name,tags:[...(query?[visual.tag(query)]:[]),...(img.tags||[])],source:img.source,approved:true}).catch(()=>null);
         if (item?.who) {
           const f = directStore.resolveFile(root, id, img.file);
           if (fs.existsSync(f)) brain.bankAdd({ who: item.who, club: item.era?.club || item.club || item.team, year: item.year || item.era?.from || null, role: item.era?.role, buffer: fs.readFileSync(f), source: img.source || {} });
@@ -714,8 +720,26 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
       return { added, errors, project: directStore.read(root, id) };
     },
     // 📦 Imágenes de todo el video: prompt único y subida de una vez (fotos o ZIP).
-    'images.prompt': ({ id, sectionId }) => {
-      const project = directStore.read(root, id);
+    'images.prompt': async ({ id, sectionId }) => {
+      let project = directStore.read(root, id);
+      // Reutiliza solo coincidencias explícitas y aprobadas; nunca pisa montajes aprobados o manuales.
+      const used=new Set(project.images.map(x=>x.libraryId).filter(Boolean));
+      for(const part of imagePack.requirements(project).filter(x=>!sectionId||x.sectionId===sectionId)){
+        const sec=project.sections.find(s=>s.id===part.sectionId);
+        if(sec.approved||sec.steps?.imagenes||sec.layouts.some(l=>l.source!=='auto'))continue;
+        for(const slot of part.slots.filter(x=>x.kind==='image'&&x.query&&!part.assigned.has(x.order))){
+          const own=library.list(root).find(x=>x.approved&&!used.has(x.id)&&x.tags?.includes(visual.tag(slot.query))&&fs.existsSync(library.resolve(root,x.id)));
+          if(!own)continue;
+          const name=part.code+'_'+String(slot.order).padStart(2,'0')+'.jpg';
+          const saved=await directStore.saveImage(root,id,library.resolve(root,own.id),{name,tags:own.tags,source:own.source});
+          const image=saved.project.images.find(x=>x.id===saved.image.id); image.libraryId=own.id;
+          directStore.write(root,saved.project); library.used(root,own.id);used.add(own.id);
+          const latest=directStore.read(root,id).sections.find(x=>x.id===sec.id);
+          project=directStore.updateSection(root,{id,sectionId:sec.id,patch:{imageIds:[...new Set([...latest.imageIds,image.id])]}});
+        }
+        const fresh=project.sections.find(x=>x.id===sec.id);
+        if(fresh.imageIds.length&&fresh.take)project=directStore.updateSection(root,{id,sectionId:sec.id,patch:{layouts:imagePack.packLayouts(project,fresh)}});
+      }
       const plan = imagePack.requirements(project).filter(x => !sectionId || x.sectionId === sectionId);
       const text = imagePack.buildPrompt(project, { sectionId });
       clipboard.writeText(text);
@@ -751,7 +775,7 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
           const project = directStore.read(root, id);
           const index = project.sections.findIndex(x => x.id === sectionId);
           const s = project.sections[index];
-          if (!s) return;
+          if (!s || s.approved || s.steps?.imagenes) return;
           const orders = new Set(entries.map(e => e.order).filter(Boolean));
           const keep = s.imageIds.filter(imageId => {
             const old = project.images.find(i => i.id === imageId);
@@ -765,7 +789,7 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
       const notes = [];
       for (const part of result.parts) {
         const s = directStore.read(root, id).sections.find(x => x.id === part.sectionId);
-        if (s?.take) {
+        if (s?.take && !s.approved && !s.steps?.imagenes) {
           try {
             const project = directStore.read(root,id);
             const section = project.sections.find(x=>x.id===part.sectionId);

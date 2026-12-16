@@ -9,6 +9,7 @@ const os = require('node:os');
 const path = require('node:path');
 const crypto = require('node:crypto');
 
+const visual = require('./direct-visual-plan.cjs');
 const IMAGE_EXT = new Set(['.jpg', '.jpeg', '.png', '.webp', '.gif', '.bmp', '.tif', '.tiff', '.avif']);
 const LIMITS = { entries: 400, file: 60 * 1024 * 1024, total: 1536 * 1024 * 1024 };
 
@@ -29,9 +30,12 @@ function requirements(project) {
   return project.sections.map((s, i) => {
     const recorded = Number(s.take?.duration) > 0;
     const duration = recorded ? Layout.keptDuration(s.cuts || [], s.take.duration) : 0;
-    const count = recorded ? Math.ceil(Math.round(duration * 30) / 150) : 0;
-    const have = new Set((s.imageIds || []).filter(id => (project.images || []).some(x => x.id === id && x.kind !== 'video'))).size;
-    return { sectionId: s.id, code: codeOf(i), name: describePart(s), recorded, duration, count, have, missing: Math.max(0, count - have) };
+    const slots = recorded ? visual.slots(s) : [];
+    const count = slots.filter(x=>x.kind==='image').length;
+    const assigned = new Map();
+    for (const id of s.imageIds || []) { const img=(project.images||[]).find(x=>x.id===id); const m=img&&matchFile(img.name||'',project.sections); if(img&&img.kind!=='video'&&m?.index===i&&m.order>0&&m.order<=count)assigned.set(m.order,id); }
+    const have = assigned.size;
+    return { sectionId: s.id, code: codeOf(i), name: describePart(s), recorded, duration, count, have, missing: Math.max(0, count - have), slots, assigned };
   });
 }
 
@@ -47,16 +51,10 @@ function packLayouts(project, section) {
     .filter(x => x.image.kind !== 'video' && x.match?.index === index && x.match.order > 0)
     .sort((a,b) => a.match.order - b.match.order);
   const byOrder = new Map(pool.map(x => [x.match.order, x.image]));
-  const toSource = t => { let at = 0; for (const r of ranges) { const len = r.end-r.start; if (t <= at+len+1e-7) return r.start + Math.max(0, Math.min(len,t-at)); at+=len; } return ranges.at(-1).end; };
-  const frames = Math.round(info.duration * 30);
-  // Intervalos de cinco segundos; si sobra menos de medio segundo, redistribuye
-  // los intervalos para que el normalizador no descarte el último recurso.
-  const remainder = frames % 150;
-  const balance = remainder > 0 && remainder < 15;
-  const boundaries = Array.from({length:info.count+1}, (_,i) => (balance ? Math.round(frames*i/info.count) : Math.min(frames,i*150))/30);
-  return boundaries.slice(0,-1).map((t,i) => {
-    const image = byOrder.get(i+1);
-    return { start: toSource(t), end: toSource(boundaries[i+1]), layout: image ? ['B','C','D'][i%3] : 'A', imageId: image?.id || null, source: 'auto', side: i%2 ? 'right' : 'left', effect: ['aparecer','deslizar','brillo'][i%3], punch: image ? 1 : i%2 ? 1.2 : 1, reason: image ? 'Paquete · imagen '+(i+1) : 'Falta imagen '+info.code+'_'+pad(i+1) };
+  return info.slots.map((slot,i) => {
+    const image = slot.kind==='image' ? byOrder.get(slot.order) : null;
+    const effect = slot.pace==='rapido' ? ['aparecer','deslizar'][i%2] : slot.pace==='lento' ? ['in','out','pan'][i%3] : ['aparecer','in','deslizar','pan'][i%4];
+    return { start: visual.toSource(ranges,slot.from), end: visual.toSource(ranges,slot.to), layout: image ? ['B','C','D'][i%3] : 'A', imageId: image?.id || null, source: 'auto', side: i%2 ? 'right' : 'left', effect: image?effect:'aparecer', punch: image?1:slot.kind==='camera'?1.15:i%2?1.2:1, reason: slot.kind==='camera'?'Dirección visual · primer plano':image?'Paquete · imagen '+slot.order:'Falta imagen '+info.code+'_'+pad(slot.order) };
   });
 }
 
@@ -103,9 +101,9 @@ function buildPrompt(project, { sectionId = null } = {}) {
   for (const x of requirements(project)) { startOf[x.sectionId] = n; n += x.recorded ? x.count : 0; }
   const parts = plan.map(x => {
     const s = project.sections.find(s => s.id === x.sectionId);
-    const slots = x.recorded ? intervalTexts(s, x.count, x.duration) : [];
+    const slots = x.slots;
     const timed = slots.length ? '\nLo que se dice en cada intervalo (una imagen por línea, para ESA frase) y su forma:\n' +
-      slots.map((t, i) => '  ' + x.code + '_' + pad(i + 1) + '.jpg  [' + mmss(t.from) + '–' + mmss(t.to) + ']  «' + (t.text || '(pausa)') + '»  → ' + SHAPE_TEXT[shapeAt(startOf[x.sectionId] + i)]).join('\n') : '';
+      slots.map(t => t.kind==='camera' ? '  ['+t.from.toFixed(1)+'–'+t.to.toFixed(1)+' s] PRESENTADOR: no buscar imagen. «'+t.text+'»' : '  ' + x.code + '_' + pad(t.order) + '.jpg  [' + t.from.toFixed(1) + '–' + t.to.toFixed(1) + ' s] «' + (t.text || '(pausa)') + '»  → ' + SHAPE_TEXT[shapeAt(startOf[x.sectionId] + t.order-1)] + (t.query?' · Contexto: '+t.query:'') + (x.assigned.has(t.order)?' · YA DISPONIBLE, no solicitar':' · PENDIENTE') + ' · ritmo '+t.pace).join('\n') : '';
     return '[' + x.code + '] ' + x.name + '\n' + (x.recorded ? 'Duración real útil: ' + x.duration.toFixed(2) + ' s. Imágenes EXACTAS: ' + x.count + '. Ya asignadas: ' + x.have + '. Nombres: ' + Array.from({length:x.count}, (_,i) => x.code+'_'+pad(i+1)+'.jpg').join(', ') : 'Sin grabación: no generar imágenes todavía.') +
       (timed || '\nNarración: ' + (clean(s.text) || '(sin texto)'));
   });
@@ -116,7 +114,8 @@ function buildPrompt(project, { sectionId = null } = {}) {
     '',
     'El guion está dividido en partes. Cada parte tiene un CÓDIGO entre corchetes (P01, P02…).',
     'Trabaja UNA parte por respuesta, en orden. No cambies los códigos globales.',
-    'Una imagen por cada 5 segundos de grabación útil (redondeando hacia arriba), en el orden de la narración y sin repetir imágenes. No inventes cantidades para partes sin grabación.',
+    'Sigue los intervalos reales del plan: rápidos en el gancho, normalmente 4–6 s y más largos en explicaciones. No inventes intervalos ni imágenes para planos PRESENTADOR o partes sin grabar.',
+    'Solicita exclusivamente archivos PENDIENTES: los YA DISPONIBLES se conservan. Respeta los códigos aunque haya huecos. No uses emojis, pegatinas ni adornos de cómic.',
     'Total de imágenes de este prompt: ' + total + '.',
     '',
     'PRIMERO IMÁGENES REALES; LA IA SOLO CUANDO HACE FALTA',
@@ -143,14 +142,14 @@ function buildPrompt(project, { sectionId = null } = {}) {
     '  2. REAL o IA.',
     '  3. Forma (H, C o V).',
     '  4. Qué debe mostrar (persona, club, año, partido o momento concreto).',
-    '  5. Frase de la narración donde aparece (cada nombre trae lo que se dice exactamente en sus 5 segundos).',
+    '  5. Frase de la narración y duración indicada en el plan; movimiento sugerido según ritmo (corte rápido, acercamiento o paneo suave).',
     '  6. Solo en las REALES: término de búsqueda preciso.',
     '',
     'Reglas:',
     '  - Imágenes grandes (lado mayor de 1600 px o más) y sin marcas de agua.',
     '  - La persona, el equipo y la época deben coincidir con lo que se narra; nunca otro equipo o persona parecida.',
     '    Si la frase habla de Uruguay campeón, la imagen es de Uruguay, no del rival.',
-    '  - Cada intervalo, una imagen distinta y relevante. No omitas acontecimientos históricos.',
+    '  - Cada intervalo PENDIENTE, una imagen distinta y relevante. No pidas fotos para los planos de cámara ni repitas las disponibles. No omitas acontecimientos históricos.',
     '  - Entrégame en un ZIP solo las imágenes de IA, con sus nombres exactos. Las reales las añado yo con el nombre',
     '    que indiques, y la app las ordena todas juntas.',
     '  - Al final de cada parte, dame la lista completa de nombres con REAL o IA para no perder ninguna.',

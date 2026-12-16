@@ -31,17 +31,18 @@ function resolve(root, id) {
 }
 
 /** Añade una foto (ruta o buffer). Si ya existe la misma fuente, solo amplía sus etiquetas. */
-async function add(root, input, { name = 'Foto', tags = [], source = null } = {}) {
+async function add(root, input, { name = 'Foto', tags = [], source = null, approved = false } = {}) {
   const items = list(root);
-  const same = source?.pageUrl && items.find(x => x.source?.pageUrl === source.pageUrl);
-  if (same) { same.tags = cleanTags([...same.tags, ...cleanTags(tags)]); save(root, items); return same; }
+  const hash = require('node:crypto').createHash('sha256').update(Buffer.isBuffer(input)?input:fs.readFileSync(input)).digest('hex');
+  const same = items.find(x => x.hash===hash || (source?.pageUrl && x.source?.pageUrl===source.pageUrl));
+  if (same) { same.tags = cleanTags([...cleanTags(tags),...same.tags]); if(approved)same.approved=true; save(root, items); return same; }
   const sharp = require('sharp');
   const id = randomUUID();
   const file = id + '.jpg';
   const info = await sharp(input, { limitInputPixels: 120e6 }).rotate().resize({ width: 3840, height: 3840, fit: 'inside', withoutEnlargement: true })
     .flatten({ background: '#000000' }).jpeg({ quality: 92, progressive: false, mozjpeg: false }).toFile(path.join(dir(root), file));
   const item = { id, file, name: String(name).slice(0, 160), tags: cleanTags(tags), width: info.width, height: info.height, addedAt: new Date().toISOString(),
-    source: source || { provider: 'propia', license: 'Foto propia del usuario', attribution: '' }, uses: 0 };
+    source: source || { provider: 'propia', license: 'Foto propia del usuario', attribution: '' }, uses: 0, hash, approved };
   items.push(item);
   save(root, items);
   return item;

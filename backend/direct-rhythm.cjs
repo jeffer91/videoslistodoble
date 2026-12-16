@@ -109,6 +109,8 @@ function apply(project, section, { seconds = project.settings.rhythm?.seconds ||
   };
   for (const segment of base) {
     const length = outLength(ranges, segment.start, segment.end);
+    const camera = require('./direct-visual-plan.cjs').cameraRanges(section);
+    if(camera.some(c=>segment.start>=c.start-0.05&&segment.end<=c.end+0.05)){push({...segment,layout:'A',imageId:null,punch:1.15,source:'auto',reason:'Dirección visual · primer plano'});continue;}
     const common = { side: segment.side || 'left', corner: segment.corner || 'br', scale: segment.scale || 1, offsetX: 0, offsetY: 0, background: segment.background || '', zoom: true, source: 'auto' };
     const original = { ...common, ...segment, source: 'auto', filler: undefined, punch: segment.punch || 1 };
     delete original.filler;

@@ -16,7 +16,7 @@ const ctx = require('./image-context.cjs');
 const cards = require('./image-cards.cjs');
 
 const SOFT = ['aparecer', 'deslizar', 'brillo']; // suaves: la foto siempre entera (sin agrandarla)
-const FANCY = ['pegatina', 'foco', 'marcador', 'periodico', 'polaroid', 'cromo', 'var', 'sale', 'duotono', 'pelicula', 'tinta', 'mosaico', 'lapiz', 'pintura', 'destacado', 'impacto'];
+const FANCY = ['foco', 'marcador', 'periodico', 'polaroid', 'cromo', 'var', 'sale', 'duotono', 'pelicula', 'tinta', 'mosaico', 'lapiz', 'pintura', 'destacado', 'impacto'];
 const DRAWN = ['lapiz', 'pintura'];
 const BAD_WORDS = /\b(logo|escudo|crest|badge|vector|clipart|icon|icono|png ?transparent|silhouette|cartoon|drawing|dibujo|fifa ?\d{2}|efootball|pes ?20\d\d|wallpaper ?hd ?4k ?free)\b/i;
 const norm = s => Layout.normalize(String(s || '').replace(/[_\-./]+/g, ' ')).replace(/\s+/g, ' ');
@@ -327,7 +327,8 @@ async function fillSection(deps, { id, groupKey, sectionId }) {
     if (exact) timing = 'transcripción';
     const manual = (part.layouts || []).filter(l => l.imageId && Layout.usesImage(l.layout) && !l.autoId);
     const kept = Layout.kept(part.cuts, duration);
-    const busy = manual.map(l => ({ start: l.start, end: l.end }));
+    const camera = require('./direct-visual-plan.cjs').cameraRanges(part);
+    const busy = [...manual.map(l => ({ start: l.start, end: l.end })), ...camera];
     // 2) Entender: plan del director con IA (si hay); si no, las reglas.
     let plan = null;
     if (deps.ai?.available()) {
@@ -336,10 +337,10 @@ async function fillSection(deps, { id, groupKey, sectionId }) {
       const group = project.sections.find(x => x.part?.group === part.part?.group && !(x.part?.index > 0));
       const facts = topic?.who ? [topic.name, topic.team && 'equipo ' + topic.team, topic.opponent && 'rival ' + topic.opponent, topic.competition, topic.year, topic.score && 'resultado ' + topic.score].filter(Boolean).join(', ') : '';
       plan = await deps.ai.plan({ project, section: { ...part, groupTitle: group?.title }, lines, rhythm: deps.brain?.rhythm() || 5, examples: deps.brain?.examplesFor(part.text) || [], prefs: deps.brain?.prefs() || '', facts }).catch(error => { notes.push(error.message); return null; });
-      if (plan) aiUsed = plan.provider;
+      if (plan) { aiUsed = plan.provider; for(const m of plan.moments.filter(x=>x.kind==='camara')) if(m.end>m.start)busy.push({start:m.start,end:m.end}); }
     }
     const rules = ctx.moments(part, { people, base: topic?.who || base, timeAt, duration, topic }).map(m => ({ ...m, team: m.onTopic ? topic.team : null }));
-    const length = deps.brain?.photoLength() || 6;
+    const length = part.intro ? 2.6 : Math.max(4,Math.min(7,deps.brain?.photoLength() || 5));
     // Fotos del partido (sin persona): una o dos por sección cuando se habla de un partido concreto.
     if (topic?.match && topic.team && topic.opponent) {
       const mid = rules.filter(r => r.onTopic).map(r => r.at);
@@ -351,7 +352,7 @@ async function fillSection(deps, { id, groupKey, sectionId }) {
     if (plan) planned.push({ part: part.id, moments: plan.moments });
     if (!chosen.length) { notes.push('Sin momentos con foto en «' + (part.title || '') + '»'); continue; }
     const autoList = [];
-    const layouts = (part.layouts || []).filter(l => !l.autoId && !l.rhythm); // lo de una búsqueda anterior se reemplaza
+    const layouts = (part.layouts || []).filter(l => !l.autoId && !l.rhythm && !camera.some(c=>l.source==='auto'&&l.start<c.end&&l.end>c.start)); // lo de una búsqueda anterior se reemplaza
     effects = layouts.filter(l => l.imageId).map(l => l.effect);
     for (const m of chosen) {
       const queries = m.kind === 'partido' ? [m.query, [m.team, m.opponent, m.year].filter(Boolean).join(' '), [m.team, m.opponent].join(' ')].filter((q, i, a) => q && a.indexOf(q) === i) : (m.onTopic
@@ -432,8 +433,8 @@ async function fillSection(deps, { id, groupKey, sectionId }) {
       const mood = cards.overlayOf(m.sentence), feel = cards.emotionOf(m.sentence);
       const lastFx = effects.at(-1);
       let effect = nextEffect(effects), emotion = null;
-      if (mood && lastFx !== mood && got.c.confidence === 'alta' && Math.random() < 0.6) effect = mood;
-      else if (feel && lastFx !== 'anime' && Math.random() < 0.35) { effect = 'anime'; emotion = feel; }
+      if (m.end-m.start<=3) effect = lastFx==='aparecer'?'deslizar':'aparecer';
+      else if (m.end-m.start>=6) effect = lastFx==='in'?'pan':'in';
       effects.push(effect);
       layouts.push({ start: m.start, end: m.end, layout, side: Math.random() < 0.5 ? 'left' : 'right', corner: 'br', scale: 1, imageId: image.id, effect, ...(emotion ? { emotion } : {}), intensity: 'normal', source: 'auto', reason: m.sentence.slice(0, 150), autoId });
       autoList.push({ id: autoId, ...info(m), imageId: image.id, confidence: got.c.confidence, why: got.c.why, candidates: cands.filter(c => c.url !== got.c.url).slice(0, 14) });
@@ -441,7 +442,7 @@ async function fillSection(deps, { id, groupKey, sectionId }) {
       addToPart(part.id, image.id);
     }
     // 3) Ritmo: datos dichos en rótulo, redoble antes de revelaciones y zooms a tu cara en los huecos largos.
-    const extra = await orchestrate({ ...deps, fetcher }, { id, part, words, timeAt, plan: plan?.moments || [], layouts, duration, kept, every: deps.brain?.rhythm() || 5, topic, first: pi === 0 });
+    const extra = await orchestrate({ ...deps, fetcher }, { id, part, words, timeAt, plan: plan?.moments || [], layouts, duration, kept, every: deps.brain?.rhythm() || 5, topic, first: pi === 0, camera:busy.filter(c=>!manual.some(m=>m.start===c.start&&m.end===c.end)) });
     directStore.updateSection(root, { id, sectionId: part.id, patch: { layouts: [...layouts, ...extra.layouts].sort((a, b) => a.start - b.start),
       reactions: [...(directStore.read(root, id).sections.find(x => x.id === part.id).reactions || []).filter(r => !(r.source === 'auto' && /^(dato|tension|orquesta|meme)/.test(r.trigger || ''))), ...extra.reactions] } });
     directStore.setAutoImages(root, { id, sectionId: part.id, list: autoList });
@@ -457,21 +458,17 @@ async function fillSection(deps, { id, groupKey, sectionId }) {
  * sonido; redoble antes de las revelaciones; zooms a tu cara en los huecos largos. Reglas duras:
  * nada encima de otra foto, mismo tipo separado (emoji 8 s, meme 25 s), algo nuevo cada ~`every` s.
  */
-async function orchestrate(deps, { id, part, words, timeAt, plan, layouts, duration, kept, every = 5, topic = null, first = false }) {
+async function orchestrate(deps, { id, part, words, timeAt, plan, layouts, duration, kept, every = 5, topic = null, first = false, camera = [] }) {
   const { root, directStore, fetcher, memes } = deps;
   const lines = words?.length ? ctx.linesFromWords(words) : ctx.sentencesOf(part.text).map(x => ({ start: timeAt(x.index), end: timeAt(x.index + x.text.length), text: x.text }));
   const wants = [];
   // 1) Lo que pide el plan de la IA.
-  for (const m of plan.filter(x => ['dato', 'emoji', 'pegatina', 'escudo', 'marcador', 'meme'].includes(x.kind))) wants.push({ at: m.start, kind: m.kind, text: m.text, team: m.club || m.opponent, why: m.why || 'plan de la IA', prio: 3 });
+  for (const m of plan.filter(x => ['dato', 'escudo', 'marcador', 'meme'].includes(x.kind))) wants.push({ at: m.start, kind: m.kind, text: m.text, team: m.club || m.opponent, why: m.why || 'plan de la IA', prio: 3 });
   // 2) Reglas sobre lo que dijiste.
   const seenTeams = new Set();
   for (const l of lines) {
     const nums = cards.numbersIn(l.text);
     if (nums.length) { const mins = /\ben (apenas |solo )?(\d+) minutos/i.exec(l.text); wants.push({ at: l.start + 0.5, kind: 'dato', number: nums[0].n, label: nums[0].label, extra: mins ? 'en ' + mins[2] + "'" : '', why: 'dijiste una cifra', prio: 2 }); }
-    const st = cards.stickerFor(l.text);
-    if (st) wants.push({ at: l.start + 0.3, kind: 'pegatina', text: st, why: 'momento fuerte', prio: 2 });
-    const em = cards.emojiFor(l.text);
-    if (em) wants.push({ at: l.end - 1.2, kind: 'emoji', text: em, why: 'emoción de la frase', prio: 1 });
     for (const team of ctx.teamsIn(l.text).filter(x => !ctx.COUNTRIES.includes(x) || /selecci[oó]n/i.test(l.text))) if (!seenTeams.has(team)) { seenTeams.add(team); wants.push({ at: l.start + 0.4, kind: 'escudo', team, why: 'nombraste a ' + team, prio: 1 }); }
     if (memes && (/\bjaja|rid[ií]cul|se cay[oó]|fall[oó]|verg[uü]enza|pap[eé]l[oó]n|no puede ser|nadie lo esperaba|imag[ií]nate|incre[ií]ble|lloraron|se burl/i.test(l.text) || cards.emotionOf(l.text) === 'sorpresa')) wants.push({ at: l.end, kind: 'meme', sentence: l.text, why: 'momento para meme', prio: 1 });
   }
@@ -480,7 +477,7 @@ async function orchestrate(deps, { id, part, words, timeAt, plan, layouts, durat
   const GAP = { dato: 8, emoji: 8, pegatina: 10, escudo: 6, marcador: 30, meme: 25 };
   const SOUND = { dato: 'dato', emoji: 'pop', pegatina: 'impacto', escudo: 'whoosh', marcador: 'impacto' };
   const outL = [], outR = [];
-  const busy = () => [...layouts.filter(l => l.imageId), ...outL];
+  const busy = () => [...layouts.filter(l => l.imageId), ...camera, ...outL];
   const fits = (a, b) => !busy().some(x => a < x.end - 0.15 && b > x.start + 0.15) && kept.some(r => a >= r.start - 0.05 && a < r.end);
   const spaced = (kind, a) => ![...outL, ...outR].some(x => (x.kind === kind && Math.abs(x.start - a) < GAP[kind]) || Math.abs(x.start - a) < 2.5);
   for (const w of wants.sort((a, b) => b.prio - a.prio || a.at - b.at)) {
@@ -557,8 +554,8 @@ async function localImage(file) {
 async function planMoments(list, { root, fetcher, people, rules, busy, duration, length }) {
   const out = [];
   for (const p of list) {
-    let start = Math.max(0, p.start), end = Math.min(duration, Math.max(p.end, start + Math.min(length, 3.5)));
-    if (end - start > length + 1.5) end = start + length;
+    let start = Math.max(0, p.start), end = Math.min(duration, Math.max(p.end, start + Math.min(length, 1.5)));
+    if (end - start > 8) end = start + 8;
     if ([...busy, ...out].some(x => start < x.end - 0.2 && end > x.start + 0.2)) continue;
     const key = Layout.normalize(p.who || '');
     let person = people[key] || Object.values(people).find(x => p.who && Layout.normalize(x.name).endsWith(key.split(' ').at(-1) || '#')) || null;

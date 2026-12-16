@@ -12,7 +12,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const PROVIDERS = ['gemini', 'groq', 'ollama'];
-const KINDS = ['foto', 'partido', 'marcador', 'escudo', 'dato', 'emoji', 'pegatina', 'meme', 'tarjeta', 'camara'];
+const KINDS = ['foto', 'partido', 'marcador', 'escudo', 'dato', 'meme', 'tarjeta', 'camara'];
 /** Reconoce qué clave hay en el portapapeles (Gemini «AIza…», Groq «gsk_…», GIPHY/Klipy 32+ caracteres). */
 function detectKey(text) {
   const t = String(text || '').trim();
@@ -170,10 +170,10 @@ function create(root, vault = null, { fetcher = (...a) => fetch(...a) } = {}) {
       'Video: «' + project.title + '». Sección: «' + (section.groupTitle || section.title) + '»' + (section.part ? ' · subsección «' + section.title + '»' : '') + '.',
       'Lo que dice el presentador, con segundos:',
       ...lines.map(l => '[' + l.start.toFixed(1) + '-' + l.end.toFixed(1) + '] ' + l.text),
-      'Reglas: algo nuevo cada ~' + rhythm + ' s; la imagen entra ~1 s antes de que se nombre; ~5-6 s cada imagen; en opiniones, preguntas al público o llamados a suscribirse va el presentador en cámara (kind "camara").',
+      'Reglas: gancho rápido 1,5–3 s por imagen, desarrollo 4–6 s, explicaciones 6–8 s. Reserva pocos planos de cámara exclusivos de 4–6 s para opiniones, preguntas y revelaciones. No uses emojis ni pegatinas.',
       'Para cada persona indica la ÉPOCA exacta de la que se habla (club y años de esa etapa, si era jugador o entrenador) y si es un partido concreto, el rival y el año.',
-      'kind: "foto" (foto real de la persona), "partido" (foto del partido/equipo, sin persona concreta), "marcador" (resultado con escudos), "escudo" (escudo de un equipo nombrado), "dato" (cifra dicha, en "text"), "emoji" (uno: 😱🔥😭🐐👑⚽🤯😂😡🤔😍🥳🏆👀💯💀😢🙌👏😮🤬🧤🚨⭐💥😎🤣😳💪, en "text"), "pegatina" (palabra corta: GOLAZO, HISTÓRICO, REMONTADA…, en "text"), "meme" (situación graciosa o emotiva, describe la situación en "text"), "tarjeta" (si no existe foto), "camara".',
-      'Mezcla variada: foto, partido/marcador/escudo, dato, emoji o pegatina; meme como mucho cada 25 s; emoji cada 8 s como mucho. Nada repetido seguido.',
+      'kind: "foto" (foto real), "partido", "marcador", "escudo", "dato", "meme" (solo si aporta), "tarjeta" (didáctica si no existe foto), "camara" (presentador exclusivo).',
+      'Mezcla fotografías, partidos, estadísticas y cámara; evita adornos, no rellenes por obligación y no repitas imágenes. Meme como máximo cada 25 s.',
       facts ? 'Datos verificados: ' + facts : '',
       prefs ? 'Preferencias del editor (aprendidas): ' + prefs : '',
       ...(examples.length ? ['Ejemplos de cómo edita este canal (imítalo):', ...examples] : []),
@@ -184,7 +184,7 @@ function create(root, vault = null, { fetcher = (...a) => fetch(...a) } = {}) {
     // Segunda pasada: un revisor corrige repeticiones, huecos, épocas y saturación.
     if (r?.data?.momentos?.length) {
       const review = await ask('Eres el revisor de edición de un video de fútbol. Corrige este plan: quita repeticiones seguidas del mismo tipo, rellena huecos de más de ' + (rhythm + 1) +
-        ' s con algo nuevo, revisa que cada persona sea de la época correcta, no más de un meme cada 25 s ni un emoji cada 8 s, nada encima de opiniones (camara). Devuelve el plan corregido con el mismo formato JSON.\n' +
+        ' s con algo nuevo, revisa que cada persona sea de la época correcta, no más de un meme cada 25 s ni emojis, pegatinas o cómics, nada encima de opiniones (camara). Devuelve el plan corregido con el mismo formato JSON.\n' +
         'Frases: ' + lines.map(l => '[' + l.start.toFixed(1) + '] ' + l.text).join(' | ').slice(0, 5000) + '\nPlan: ' + JSON.stringify(r.data).slice(0, 8000)).catch(() => null);
       if (Array.isArray(review?.data?.momentos) && review.data.momentos.length >= Math.ceil(r.data.momentos.length / 2)) r = { ...r, data: review.data, reviewed: true };
     }
