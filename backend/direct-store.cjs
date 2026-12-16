@@ -900,7 +900,7 @@ async function saveImage(root, id, input, { name, source, tags } = {}) {
   const latest = read(root, id);
   const image = { id: imageId, file: relative, name: text(name || 'Imagen', 160), width: info.width, height: info.height, addedAt: now(),
     source: source || { provider: 'propia', license: 'Imagen propia del usuario', attribution: '' }, ...(focus ? { focus } : {}) };
-  if (Array.isArray(tags) && tags.length) image.tags = tags.map(t => text(t, 40)).filter(Boolean).slice(0, 12);
+  if (Array.isArray(tags) && tags.length) image.tags = tags.map(t => text(t, 100)).filter(Boolean).slice(0, 12);
   latest.images.push(image);
   write(root, latest);
   return { image, project: latest, wasEmpty: !project.images.length };
@@ -1030,7 +1030,8 @@ function removeImage(root, { id, imageId }) {
   project.images = project.images.filter(i => i.id !== imageId);
   for (const s of project.sections) {
     s.imageIds = s.imageIds.filter(x => x !== imageId);
-    for (const l of s.layouts) if (l.imageId === imageId) l.imageId = null;
+    s.layouts=s.layouts.filter(l=>l.imageId!==imageId);
+    s.autoImages=(s.autoImages||[]).filter(x=>x.imageId!==imageId);
     if (s.transition?.image === imageId) s.transition.image = 'auto';
   }
   if (project.settings.background.imageId === imageId) project.settings.background.imageId = null;

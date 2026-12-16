@@ -282,7 +282,7 @@ async function fillSection(deps, { id, groupKey, sectionId }) {
   let project = directStore.read(root, id);
   const target = project.sections.find(s => s.id === sectionId);
   const key = groupKey || target?.group || sectionId;
-  const parts = project.sections.filter(s => s.take && !s.approved && !s.steps?.imagenes && (s.id === key || s.group === key || s.id === sectionId || (target?.group && s.group === target.group)));
+  const parts = project.sections.filter(s => s.take && !s.approved && !s.steps?.imagenes && (sectionId?s.id===sectionId:(s.id===key||s.group===key)));
   if (!parts.length) throw Error('Graba esta sección antes de buscar imágenes');
   // Personas de todo el guion de la sección (+ título del proyecto) en Wikidata.
   const names = new Map();
@@ -348,11 +348,20 @@ async function fillSection(deps, { id, groupKey, sectionId }) {
         query: [topic.team, 'vs', topic.opponent, topic.competition || '', topic.year || ''].filter(Boolean).join(' '), importance: 4, events: [], sentence: 'Partido ' + topic.team + ' vs ' + topic.opponent, onTopic: true, aliases: [], places: [] });
     }
     const fromPlan = plan ? await planMoments(plan.moments.filter(x => ['foto', 'tarjeta', 'partido'].includes(x.kind)), { root, fetcher, people, rules, busy, duration, length }) : null;
-    const chosen = fromPlan?.length ? fromPlan : ctx.place(rules, { duration, kept, busy, length, exact: Boolean(exact) || (part.take.prompter?.length >= 3) });
+    const suggested=fromPlan?.length?fromPlan:ctx.place(rules,{duration,kept,busy,length,exact:Boolean(exact)||(part.take.prompter?.length>=3)});
+    const pack=require('./direct-image-pack.cjs'),fresh=directStore.read(root,id);if(pack.freezePlan(fresh,part.id))directStore.write(root,fresh);
+    const spec=pack.requirements(fresh).find(x=>x.sectionId===part.id);
+    const chosen=spec.slots.filter(s=>s.kind==='image'&&!spec.assigned.has(s.order)).flatMap(s=>{
+      const start=s.sourceStart,end=s.sourceEnd,mid=(start+end)/2;
+      const candidate=suggested.filter(m=>m.start<end&&m.end>start).sort((a,b)=>Math.min(b.end,end)-Math.max(b.start,start)-(Math.min(a.end,end)-Math.max(a.start,start)))[0]||rules.filter(m=>m.at>=start&&m.at<end).sort((a,b)=>Math.abs(a.at-mid)-Math.abs(b.at-mid))[0];
+      // No unrelated default player for a slot with no identifiable context.
+      const query=s.query||candidate?.query;if(!query)return [];
+      return [{...(candidate||{}),kind:candidate?.kind==='partido'?'partido':'foto',query,who:candidate?.who||'',sentence:s.text||candidate?.sentence||query,start,end,slotOrder:s.order,events:candidate?.events||[],aliases:candidate?.aliases||[],places:candidate?.places||[],onTopic:Boolean(candidate?.onTopic)}];
+    });
     if (plan) planned.push({ part: part.id, moments: plan.moments });
     if (!chosen.length) notes.push('Sin momentos con foto en «' + (part.title || '') + '»');
     const autoList = [];
-    const layouts = (part.layouts || []).filter(l => !l.autoId && !l.rhythm && !camera.some(c=>l.source==='auto'&&l.start<c.end&&l.end>c.start)); // lo de una búsqueda anterior se reemplaza
+    const layouts = pack.mergeLayouts(fresh,fresh.sections.find(s=>s.id===part.id)).filter(l=>l.imageId||l.source==='manual'); // lo de una búsqueda anterior se reemplaza
     effects = layouts.filter(l => l.imageId).map(l => l.effect);
     for (const m of chosen) {
       const queries = m.kind === 'partido' ? [m.query, [m.team, m.opponent, m.year].filter(Boolean).join(' '), [m.team, m.opponent].join(' ')].filter((q, i, a) => q && a.indexOf(q) === i) : (m.onTopic
@@ -406,9 +415,11 @@ async function fillSection(deps, { id, groupKey, sectionId }) {
       if(!got&&banked.length&&!lists.length&&m.kind!=='tarjeta'){
         for(const q of queries.slice(0,2)){const r=await searchFn(q,{want:24});for(const candidate of (r.results||[]).map(c=>({...c,...relevance(c,m,Object.values(people))})).filter(c=>c.ok&&!usedUrls.has(c.url)).slice(0,4)){try{const d=await download(candidate,{fetcher});if([...known].some(h=>distance(h,d.hash)<=6))continue;got={c:candidate,d};break;}catch{}}if(got)break;}
       }
+      if(got){const check=await require('./direct-image-check.cjs').inspect(deps.ai,got.d.buffer,{query:m.query,text:m.sentence});if(check.status==='mismatch'){notes.push('Foto incompatible: '+m.query);got=null;}else got.visualCheck=check;}
       const autoId = 'ai' + Math.random().toString(36).slice(2, 10);
       if (!got && m.kind === 'partido') { notes.push('Sin foto del partido: ' + m.query); continue; }
       if (!got) {
+        if(m.slotOrder){notes.push('Sin foto compatible para «'+m.query+'»');autoList.push({id:autoId,...info(m),candidates:cands.slice(0,10),imageId:null});continue;}
         // Sin foto buena: tarjeta propia o el jugador con gracia, en orden según la frase.
         const hasPerson = canPerson({ ...deps, id }, m, people);
         const list = cards.alternatives({ ...m, rival: rivalIn(m) }, { hasPerson });
@@ -426,8 +437,8 @@ async function fillSection(deps, { id, groupKey, sectionId }) {
         continue;
       }
       known.add(got.d.hash); usedUrls.add(got.c.url);
-      const saved = await directStore.saveImage(root, id, got.d.buffer, { name: (m.who + (m.year ? ' ' + m.year : '')).slice(0, 120),
-        source: { provider: got.c.engine, title: got.c.title, pageUrl: got.c.page, url: got.c.url, license: 'Sin verificar', attribution: '', query: m.query, year: m.year, hash: got.d.hash } });
+      const saved = await directStore.saveImage(root, id, got.d.buffer, { name: m.slotOrder?spec.code+'_'+String(m.slotOrder).padStart(2,'0')+'.jpg':(m.who + (m.year ? ' ' + m.year : '')).slice(0, 120),
+        source: { provider: got.c.engine, slotOrigin:'search',visualCheck:got.visualCheck,title: got.c.title, pageUrl: got.c.page, url: got.c.url, license: 'Sin verificar', attribution: '', query: m.query, year: m.year, hash: got.d.hash } });
       const image = saved.image;
       const crop = await smartCrop(got.d.buffer, image.width, image.height).catch(() => null);
       if (crop) directStore.setImageCrop(root, { id, imageId: image.id, crop });
@@ -448,10 +459,11 @@ async function fillSection(deps, { id, groupKey, sectionId }) {
       addToPart(part.id, image.id);
     }
     // 3) Ritmo: datos dichos en rótulo, redoble antes de revelaciones y zooms a tu cara en los huecos largos.
-    const extra = await orchestrate({ ...deps, fetcher }, { id, part, words, timeAt, plan: plan?.moments || [], layouts, duration, kept, every: deps.brain?.rhythm() || 5, topic, first: pi === 0, camera:busy.filter(c=>!manual.some(m=>m.start===c.start&&m.end===c.end)) });
+    const extra={layouts:[],reactions:[]}; // The shared plan owns all visual intervals; extras are edited separately.
     directStore.updateSection(root, { id, sectionId: part.id, patch: { layouts: [...layouts, ...extra.layouts].sort((a, b) => a.start - b.start),
       reactions: [...(directStore.read(root, id).sections.find(x => x.id === part.id).reactions || []).filter(r => !(r.source === 'auto' && /^(dato|tension|orquesta|meme)/.test(r.trigger || ''))), ...extra.reactions] } });
-    directStore.setAutoImages(root, { id, sectionId: part.id, list: autoList });
+    const after=directStore.read(root,id),sec=after.sections.find(x=>x.id===part.id);directStore.updateSection(root,{id,sectionId:part.id,patch:{layouts:pack.mergeLayouts(after,sec)}});
+    directStore.setAutoImages(root, { id, sectionId: part.id, list: [...(part.autoImages||[]).filter(x=>layouts.some(l=>l.autoId===x.id)),...autoList] });
   }
   send({ stage: 'Fotos listas', percent: 100 });
   return { project: directStore.read(root, id), placed, notes: [...new Set(notes)], people: Object.values(people).map(p => ({ name: p.name, birth: p.birth })),

@@ -62,30 +62,52 @@ function requirements(project) {
     });
     const assigned=new Map(),placed=new Map(),used=new Set();
     const target=slots.filter(x=>x.kind==='image');
-    // Existing images actually on the timeline take precedence over files merely in the tray.
+    const exactOrder=img=>{const m=img&&matchFile(img.name||'',project.sections);return m?.index===i?m.order:0;};
+    const isManual=l=>l.source==='manual';
+    const hasPhoto=l=>photo(images.get(l.imageId))&&L.usesImage(l.layout);
+    const trackIds=new Set(existing.filter(hasPhoto).map(l=>l.imageId));
+    const pool=[...new Set([...(s.imageIds||[]),...trackIds])].map(id=>images.get(id)).filter(photo);
+    const manualIds=new Set(existing.filter(l=>isManual(l)&&hasPhoto(l)).map(l=>l.imageId));
+    const manualOrders=new Set(),exactIds=new Map();
+    function put(slot,id,l){assigned.set(slot.order,id);used.add(id);if(l&&overlap(slot,l)>=(slot.to-slot.from)*.5)placed.set(slot.order,id);}
+    // Hand-edited blocks are protected, including a photo deliberately moved to another slot.
     for(const slot of target){
-      const candidates=existing.filter(l=>l.imageId&&L.usesImage(l.layout)&&images.has(l.imageId))
-        .map(l=>({l,img:images.get(l.imageId),coverage:overlap(slot,l)}))
-        .filter(x=>photo(x.img)&&!used.has(x.img.id)&&x.coverage>=(slot.to-slot.from)*.5)
-        .sort((a,b)=>b.coverage-a.coverage);
-      if(candidates.length){const id=candidates[0].img.id;placed.set(slot.order,id);assigned.set(slot.order,id);used.add(id);}
+      const choices=existing.filter(l=>isManual(l)&&hasPhoto(l)&&!used.has(l.imageId)&&overlap(slot,l)>=(slot.to-slot.from)*.5).sort((a,b)=>overlap(slot,b)-overlap(slot,a));
+      if(choices.length){put(slot,choices[0].imageId,choices[0]);manualOrders.add(slot.order);}
     }
-    // Never duplicate an already placed photograph merely because its filename points to a different slot.
-    const onTrack=new Set(existing.filter(l=>l.imageId&&L.usesImage(l.layout)).map(l=>l.imageId));
-    for(const id of s.imageIds||[]){
-      const img=images.get(id),m=img&&matchFile(img.name||'',project.sections);
-      if(photo(img)&&m?.index===i&&target.some(x=>x.order===m.order)&&!assigned.has(m.order)&&!used.has(id)&&!onTrack.has(id)){
-        assigned.set(m.order,id);used.add(id);
+    // Imported filename (or explicit slot assignment) takes precedence over previous automatic search.
+    for(const slot of target){
+      if(assigned.has(slot.order))continue;
+      const choices=pool.filter(img=>!used.has(img.id)&&!manualIds.has(img.id)&&exactOrder(img)===slot.order&&img.source?.slotOrigin!=='search'&&img.source?.visualCheck?.status!=='mismatch');
+      const img=choices.sort((a,b)=>String(b.addedAt||'').localeCompare(String(a.addedAt||'')))[0];
+      if(!img)continue;
+      exactIds.set(slot.order,img.id);
+      const on=existing.find(l=>l.imageId===img.id&&hasPhoto(l)&&Math.abs(L.mapTime(ranges,l.start)-slot.from)<.15&&Math.abs(L.mapTime(ranges,l.end)-slot.to)<.15);
+      put(slot,img.id,on);
+    }
+    // A search result belongs to its original moment, never to an unrelated empty slot.
+    for(const slot of target){
+      if(assigned.has(slot.order))continue;
+      const choices=existing.filter(l=>hasPhoto(l)&&!used.has(l.imageId)&&!manualIds.has(l.imageId))
+        .filter(l=>!exactOrder(images.get(l.imageId))||exactOrder(images.get(l.imageId))===slot.order)
+        .filter(l=>images.get(l.imageId).source?.visualCheck?.status!=='mismatch'&&overlap(slot,l)>=(slot.to-slot.from)*.5)
+        .sort((a,b)=>overlap(slot,b)-overlap(slot,a));
+      if(choices.length){
+        const l=choices[0],same=Math.abs(L.mapTime(ranges,l.start)-slot.from)<.15&&Math.abs(L.mapTime(ranges,l.end)-slot.to)<.15;
+        put(slot,l.imageId,same?l:null);
+      }else{
+        const img=pool.find(x=>!used.has(x.id)&&!manualIds.has(x.id)&&exactOrder(x)===slot.order&&x.source?.visualCheck?.status!=='mismatch');
+        if(img)put(slot,img.id,null);
       }
     }
     const count=target.length,have=assigned.size,placedCount=placed.size;
-    return {sectionId:s.id,code:codeOf(i),name:describePart(s),recorded,duration,count,have,placed:placedCount,unplaced:have-placedCount,missing:Math.max(0,count-have),slots,assigned,placedMap:placed};
+    return {sectionId:s.id,code:codeOf(i),name:describePart(s),recorded,duration,count,have,placed:placedCount,unplaced:have-placedCount,missing:Math.max(0,count-have),slots,assigned,placedMap:placed,manualOrders,exactIds};
   });
 }
 function summaryPlan(project){
   return requirements(project).map(x=>({sectionId:x.sectionId,code:x.code,need:x.count,have:x.have,placed:x.placed,unplaced:x.unplaced,recorded:x.recorded,missing:x.missing,
     graphics:x.slots.filter(s=>s.kind==='graphic').length,camera:x.slots.filter(s=>s.kind==='camera').length,
-    slots:x.slots.map(s=>({...s,name:s.kind==='image'?x.code+'_'+pad(s.order)+'.jpg':'',status:s.kind!=='image'?s.kind:x.placedMap.has(s.order)?'placed':x.assigned.has(s.order)?'unplaced':'missing'}))}));
+    slots:x.slots.map(s=>({...s,name:s.kind==='image'?x.code+'_'+pad(s.order)+'.jpg':'',imageId:x.assigned.get(s.order)||null,review:project.images.find(i=>i.id===x.assigned.get(s.order))?.source?.visualCheck||null,status:s.kind!=='image'?s.kind:x.placedMap.has(s.order)?'placed':x.assigned.has(s.order)?'unplaced':'missing'}))}));
 }
 // Un recurso distinto por intervalo, en orden del nombre; se respeta el tiempo final sin cortes.
 function packLayouts(project, section) {
@@ -105,11 +127,13 @@ function packLayouts(project, section) {
 function mergeLayouts(project,section){
   const info=requirements(project).find(x=>x.sectionId===section.id);
   if(!info||!section.take||section.approved||section.steps?.imagenes)return section.layouts||[];
-  const existing=(section.layouts||[]).filter(l=>l.source==='manual'||(l.imageId&&L.usesImage(l.layout)&&project.images.some(i=>i.id===l.imageId)));
+  const existing=(section.layouts||[]).filter(l=>(l.source==='manual'&&(!L.usesImage(l.layout)||project.images.some(i=>i.id===l.imageId)))||(l.imageId&&project.images.some(i=>i.id===l.imageId&&(i.kind==='video'||i.source?.graphic||i.source?.stat))));
   const used=new Set(existing.filter(l=>l.imageId).map(l=>l.imageId));
   const output=[...existing];
   for(const l of packLayouts(project,section)){
     if(l.imageId&&used.has(l.imageId))continue;
+    const old=(section.layouts||[]).find(x=>x.imageId===l.imageId&&x.source==='auto');
+    if(old&&l.imageId){for(const key of ['layout','side','corner','crop','scale','effect','intensity','autoId','composed','offsetX','offsetY'])if(old[key]!==undefined)l[key]=old[key];}
     let gaps=[{start:l.start,end:l.end}];
     for(const old of existing){
       gaps=gaps.flatMap(g=>old.end<=g.start||old.start>=g.end?[g]:[
@@ -343,8 +367,8 @@ async function importPack(project, inputs, deps, {sectionId=null}={}) {
   const pending = [], errors = [], unmatched = [], emptyZips=[], skippedExisting=[], outside=[], locked=[];
   const plan=sectionId?requirements(project).find(x=>x.sectionId===sectionId):null;
   const plans=new Map(requirements(project).map(x=>[x.sectionId,x]));
-  const occupiedByPart=new Map([...plans].map(([id,x])=>[id,new Set(x.assigned.keys())]));
-  const occupied=new Set(plan?[...plan.assigned.keys()]:[]);
+  const occupiedByPart=new Map([...plans].map(([id,x])=>[id,new Set([...x.manualOrders,...x.exactIds.keys()])]));
+  const occupied=sectionId?occupiedByPart.get(sectionId):new Set();
   const selected=sectionId?sections.findIndex(s=>s.id===sectionId):-1;
   try {
     for (const entry of inputs) {
@@ -377,7 +401,7 @@ async function importPack(project, inputs, deps, {sectionId=null}={}) {
       }
       if(!sectionId&&item.match){const sec=sections[item.match.index],info=plans.get(sec.id);if(info?.recorded){const used=occupiedByPart.get(sec.id);if(!info.slots.some(s=>s.kind==='image'&&s.order===item.match.order)){errors.push(path.basename(item.relative)+': número fuera del plan de '+info.code);continue;}if(used.has(item.match.order)){skippedExisting.push(path.basename(item.relative));continue;}}}
       let image;
-      try { const base=path.basename(item.relative),m=item.match,byName=matchFile(base,sections); const name=m&&plans.get(sections[m.index].id)?.recorded&&(!byName||byName.index!==m.index||byName.order!==m.order)?codeOf(m.index)+'_'+pad(m.order)+'_'+base:base; image = await deps.saveImage(fs.readFileSync(item.file),name,item.match?.keywords || []); }
+      try { const base=path.basename(item.relative),m=item.match,byName=matchFile(base,sections); const name=m&&plans.get(sections[m.index].id)?.recorded&&(!byName||byName.index!==m.index||byName.order!==m.order)?codeOf(m.index)+'_'+pad(m.order)+'_'+base:base; image = await deps.saveImage(fs.readFileSync(item.file),name,item.match?.keywords || [],m?{sectionId:sections[m.index].id,order:m.order,slot:plans.get(sections[m.index].id)?.slots.find(s=>s.order===m.order&&s.kind==='image')}:null); }
       catch (error) { errors.push(path.basename(item.relative) + ': ' + error.message); continue; }
       if (!item.match) { unmatched.push(path.basename(item.relative)); continue; }
       const id = sections[item.match.index].id;

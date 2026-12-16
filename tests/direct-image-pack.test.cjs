@@ -238,3 +238,11 @@ test('importación completa no vuelve a guardar una foto ya asignada',async()=>{
  assert.deepEqual(saved,['P01_02.jpg']);assert.deepEqual(r.skippedExisting,['P01_01.jpg']);
  }finally{fs.rmSync(dir,{recursive:true,force:true});}
 });
+
+test('el ZIP exacto desplaza una foto automática larga, no la manual, y se recupera al reimportar',async()=>{
+ const s={...sections[1],take:{id:'t',duration:20},cuts:[],imageIds:['auto','manual','b1','b2','b3'],layouts:[{id:'auto1',start:0,end:10,layout:'B',imageId:'auto',source:'auto'},{id:'manual1',start:15,end:20,layout:'B',imageId:'manual',source:'manual'}]};
+ const p={sections:[sections[0],s],images:[{id:'auto',name:'foto buscador'},{id:'manual',name:'m'},{id:'b1',name:'P02_01.jpg'},{id:'b2',name:'P02_02.jpg'},{id:'b3',name:'P02_03.jpg'}]};
+ const q=pack.requirements(p)[1];assert.equal(q.assigned.get(1),'b1');assert.equal(q.assigned.get(2),'b2');assert.equal(q.placed,1);
+ const out=pack.mergeLayouts(p,s);assert.deepEqual(out.map(x=>[x.start,x.end,x.imageId]),[[0,5,'b1'],[5,10,'b2'],[10,15,'b3'],[15,20,'manual']]);assert.deepEqual(out.at(-1),s.layouts[1]);
+ s.layouts=out;assert.equal(pack.requirements(p)[1].placed,4);
+});

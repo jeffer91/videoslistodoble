@@ -552,6 +552,7 @@
       const plan=R.imagePlanFor===p.id+'|'+p.updatedAt?(R.imagePlan||[]):[];
       const current=plan.find(x=>x.sectionId===c.id);
       const pick=window.DirectWave?.state?.planSelection,slot=pick?.sectionId===c.id?current?.slots.find(s=>s.order===pick.order&&s.kind==='image'&&s.status!=='placed'):null;
+      const reviewCount=current?.slots.filter(s=>s.review&&s.review.status!=='compatible').length||0;
       const slotPanel=slot?'<div class="rv-pack"><strong>'+esc(slot.name)+'</strong><p class="dl-note">'+esc(slot.query||slot.text||'Foto pendiente')+'</p><div class="rv-pack-row">'+btn('rv-slot-file','Elegir foto','secondary')+btn('rv-slot-paste','Pegar foto','secondary')+'</div></div>':'';
       const missing = plan.reduce((n,x)=>n+Math.max(0,x.need-x.have),0);
       const total = plan.reduce((n,x)=>n+x.need,0);
@@ -561,8 +562,8 @@
         btn('rv-pack-import','Importar ZIP de esta parte','secondary',disabled) +
         btn('rv-pack-import-all','Importar todo el video','secondary',disabled) +
         btn('rv-pack-clear','Eliminar todas las imágenes','danger',R.busy || !p.images.some(x=>x.kind!=='video') ? 'disabled' : '') + '</div>' +
-        '<small>'+(current?'Disponibles: '+current.have+' · Sin colocar: '+current.unplaced+' · Cámara: '+current.camera+' · Gráficos: '+current.graphics:'')+'</small>'+(current?.unplaced?btn('rv-pack-place','Ubicar imágenes disponibles','secondary',disabled):'')+'<small>'+(current?'Plan por subsección':'')+'</small><small>'+(plan.length?'Video completo: '+(total-missing)+'/'+total+' imágenes · '+missing+' pendientes':'')+'</small></div>';
-      return pack + slotPanel + '<div class="rv-smart">' + btn('rv-smart', '🔎 Búsqueda inteligente', 'rv-auto', R.busy ? 'disabled' : 'title="Busca fotos grandes para toda la sección según el guion (quién, club, año) y las pone en la pista"') +
+        '<small>'+(current?'Disponibles: '+current.have+' · Sin colocar: '+current.unplaced+' · Cámara: '+current.camera+' · Gráficos: '+current.graphics:'')+'</small>'+(current&&current.have?btn('rv-pack-place','Reorganizar imágenes de esta parte','secondary',disabled):'')+'<small>'+(current?'Plan por subsección':'')+'</small><small>'+(plan.length?'Video completo: '+(total-missing)+'/'+total+' imágenes · '+missing+' pendientes':'')+'</small></div>';
+      return pack + (reviewCount?'<p class="dl-note">'+reviewCount+' fotografías pendientes de confirmar visualmente.</p>':'') + slotPanel + '<div class="rv-smart">' + btn('rv-smart', '🔎 Búsqueda inteligente', 'rv-auto', R.busy ? 'disabled' : 'title="Busca fotos grandes para toda la sección según el guion (quién, club, año) y las pone en la pista"') +
           '<small>' + (autoN ? autoN + ' puestas · 🔄 para cambiar' : 'Llena la sección; tú corriges') + '</small></div>' +
         '<div class="rv-choice">' + btn('rv-img-paste', '📋 Pegar', '', 'title="Pega una imagen copiada (también con Ctrl+V)"') + btn('rv-img-upload', '📁 Examinar…', 'secondary', 'title="Elige fotos de tu PC (varias a la vez)"') +
           btn('wv-video', '🎞 Clip', 'secondary', 'title="Saca tramos de hasta 4 s de un video (sin sonido)"') + '</div>' +

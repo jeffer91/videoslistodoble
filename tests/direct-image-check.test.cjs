@@ -1,0 +1,3 @@
+'use strict';
+const test=require('node:test'),assert=require('node:assert/strict'),C=require('../backend/direct-image-check.cjs');
+test('revisión visual usa píxeles y no afirma verificación si el proveedor no está disponible',async()=>{const buf=await require('sharp')({create:{width:100,height:100,channels:3,background:'red'}}).jpeg().toBuffer();assert.equal((await C.inspect(null,buf,{query:'Argentina'})).status,'unverified');const r=await C.inspect({available:()=>true,ask:async(prompt,args)=>{assert.ok(args.images[0].length);return {data:{status:'mismatch',reason:'Escudo diferente'}};}},buf,{query:'Argentina'});assert.equal(r.status,'mismatch');});
