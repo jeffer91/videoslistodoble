@@ -34,6 +34,20 @@ function requirements(project) {
     const count = slots.filter(x=>x.kind==='image').length;
     const assigned = new Map();
     for (const id of s.imageIds || []) { const img=(project.images||[]).find(x=>x.id===id); const m=img&&matchFile(img.name||'',project.sections); if(img&&img.kind!=='video'&&m?.index===i&&m.order>0&&m.order<=count)assigned.set(m.order,id); }
+    // Una foto ya encontrada y colocada por la búsqueda inteligente también cubre el intervalo.
+    if(recorded){
+      const kept=Layout.kept(s.cuts||[],s.take.duration);
+      const used=new Set(assigned.values());
+      for(const slot of slots.filter(x=>x.kind==='image'&&!assigned.has(x.order))){
+        const choices=(s.layouts||[]).filter(l=>l.imageId&&!used.has(l.imageId)&&Layout.usesImage(l.layout))
+          .map(l=>{const img=(project.images||[]).find(x=>x.id===l.imageId);
+            const overlap=Math.min(slot.to,Layout.mapTime(kept,l.end))-Math.max(slot.from,Layout.mapTime(kept,l.start));
+            return {img,overlap};})
+          .filter(x=>x.img&&x.img.kind!=='video'&&x.img.source?.provider!=='tarjeta'&&x.overlap>=(slot.to-slot.from)*0.5)
+          .sort((a,b)=>b.overlap-a.overlap);
+        if(choices.length){assigned.set(slot.order,choices[0].img.id);used.add(choices[0].img.id);}
+      }
+    }
     const have = assigned.size;
     return { sectionId: s.id, code: codeOf(i), name: describePart(s), recorded, duration, count, have, missing: Math.max(0, count - have), slots, assigned };
   });
@@ -44,13 +58,8 @@ function packLayouts(project, section) {
   const Layout = require('../renderer/direct-layout.js');
   const ranges = Layout.kept(section.cuts || [], section.take?.duration || 0);
   const info = requirements(project).find(x => x.sectionId === section.id);
-  if (!info?.count) return [];
-  const index = project.sections.indexOf(section);
-  const pool = (section.imageIds || []).map(id => project.images.find(x => x.id === id)).filter(Boolean)
-    .map(image => ({ image, match: matchFile(image.name || '', project.sections) }))
-    .filter(x => x.image.kind !== 'video' && x.match?.index === index && x.match.order > 0)
-    .sort((a,b) => a.match.order - b.match.order);
-  const byOrder = new Map(pool.map(x => [x.match.order, x.image]));
+  if (!info?.slots.length) return [];
+  const byOrder = new Map([...info.assigned].map(([order,id])=>[order,project.images.find(x=>x.id===id)]));
   return info.slots.map((slot,i) => {
     const image = slot.kind==='image' ? byOrder.get(slot.order) : null;
     const effect = slot.pace==='rapido' ? ['aparecer','deslizar'][i%2] : slot.pace==='lento' ? ['in','out','pan'][i%3] : ['aparecer','in','deslizar','pan'][i%4];
@@ -116,7 +125,7 @@ function buildPrompt(project, { sectionId = null } = {}) {
     'Trabaja UNA parte por respuesta, en orden. No cambies los códigos globales.',
     'Sigue los intervalos reales del plan: rápidos en el gancho, normalmente 4–6 s y más largos en explicaciones. No inventes intervalos ni imágenes para planos PRESENTADOR o partes sin grabar.',
     'Solicita exclusivamente archivos PENDIENTES: los YA DISPONIBLES se conservan. Respeta los códigos aunque haya huecos. No uses emojis, pegatinas ni adornos de cómic.',
-    'Total de imágenes de este prompt: ' + total + '.',
+    'Total de imágenes planificadas: ' + total + '. Solicita solo las ' + plan.reduce((n,x)=>n+x.missing,0) + ' pendientes.',
     '',
     'PRIMERO IMÁGENES REALES; LA IA SOLO CUANDO HACE FALTA',
     '  1. Para cada imagen, busca primero una foto REAL que exista: jugadores, entrenadores, equipos, partidos, goles,',
@@ -152,7 +161,7 @@ function buildPrompt(project, { sectionId = null } = {}) {
     '  - Cada intervalo PENDIENTE, una imagen distinta y relevante. No pidas fotos para los planos de cámara ni repitas las disponibles. No omitas acontecimientos históricos.',
     '  - Entrégame en un ZIP solo las imágenes de IA, con sus nombres exactos. Las reales las añado yo con el nombre',
     '    que indiques, y la app las ordena todas juntas.',
-    '  - Al final de cada parte, dame la lista completa de nombres con REAL o IA para no perder ninguna.',
+    '  - Al final de cada parte, lista únicamente los archivos PENDIENTES con REAL o IA. No renombres los existentes.',
     '',
     'PARTES DEL GUION',
     '================',

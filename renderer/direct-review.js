@@ -1185,8 +1185,9 @@
     }
     if (action === 'rv-pack-prompt' || action === 'rv-pack-prompt-part') {
       const r = await api.call('images.prompt', { id: p.id, sectionId: action === 'rv-pack-prompt-part' ? c.id : null });
-      api.toast('Prompt copiado: '+r.count+' imágenes · '+r.parts+' partes'+(r.pending?' · '+r.pending+' sin grabar':'')+'. Trabaja una parte a la vez.');
-      return;
+      if(r.project) S.project=r.project;
+      api.toast('Prompt copiado: '+r.missing+' imágenes pendientes · '+r.available+' disponibles · '+r.parts+' partes'+(r.pending?' · '+r.pending+' sin grabar':'')+'. Trabaja una parte a la vez.');
+      return api.render();
     }
     if (action === 'rv-pack-clear') {
       if (R.busy) return;

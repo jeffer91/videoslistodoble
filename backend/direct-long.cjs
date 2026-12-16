@@ -598,7 +598,7 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
       section = project.sections.find(s => s.id === sectionId);
       if (project.preview && (section.reactions || []).some(r => r.source === 'auto' || r.start > section.take.duration)) {
         const fresh = fun.plan(project)[sectionId] || [];
-        directStore.updateSection(root, { id, sectionId, patch: { reactions: fresh.filter(r => r.start <= section.take.duration) } });
+        directStore.updateSection(root, { id, sectionId, patch: { reactions: fresh.filter(r => r.start <= section.take.duration && !(r.source==='auto'&&r.kind==='texto')) } });
       }
     } else notes.push('Se respetó tu composición manual');
     const directives = auto.sectionDirectives(section);
@@ -727,23 +727,24 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
       for(const part of imagePack.requirements(project).filter(x=>!sectionId||x.sectionId===sectionId)){
         const sec=project.sections.find(s=>s.id===part.sectionId);
         if(sec.approved||sec.steps?.imagenes||sec.layouts.some(l=>l.source!=='auto'))continue;
+        let reused=0;
         for(const slot of part.slots.filter(x=>x.kind==='image'&&x.query&&!part.assigned.has(x.order))){
           const own=library.list(root).find(x=>x.approved&&!used.has(x.id)&&x.tags?.includes(visual.tag(slot.query))&&fs.existsSync(library.resolve(root,x.id)));
           if(!own)continue;
           const name=part.code+'_'+String(slot.order).padStart(2,'0')+'.jpg';
           const saved=await directStore.saveImage(root,id,library.resolve(root,own.id),{name,tags:own.tags,source:own.source});
           const image=saved.project.images.find(x=>x.id===saved.image.id); image.libraryId=own.id;
-          directStore.write(root,saved.project); library.used(root,own.id);used.add(own.id);
+          directStore.write(root,saved.project); library.used(root,own.id);used.add(own.id);reused++;
           const latest=directStore.read(root,id).sections.find(x=>x.id===sec.id);
           project=directStore.updateSection(root,{id,sectionId:sec.id,patch:{imageIds:[...new Set([...latest.imageIds,image.id])]}});
         }
         const fresh=project.sections.find(x=>x.id===sec.id);
-        if(fresh.imageIds.length&&fresh.take)project=directStore.updateSection(root,{id,sectionId:sec.id,patch:{layouts:imagePack.packLayouts(project,fresh)}});
+        if(reused&&fresh.take)project=directStore.updateSection(root,{id,sectionId:sec.id,patch:{layouts:imagePack.packLayouts(project,fresh)}});
       }
       const plan = imagePack.requirements(project).filter(x => !sectionId || x.sectionId === sectionId);
       const text = imagePack.buildPrompt(project, { sectionId });
       clipboard.writeText(text);
-      return { text, parts: plan.length, count: plan.reduce((n,x)=>n+x.count,0), pending: plan.filter(x=>!x.recorded).length };
+      return { text, project, parts: plan.length, count: plan.reduce((n,x)=>n+x.count,0), missing:plan.reduce((n,x)=>n+x.missing,0), available:plan.reduce((n,x)=>n+x.have,0), pending: plan.filter(x=>!x.recorded).length };
     },
     'images.clear': async ({ id }) => {
       if (pilot.current?.id === id || pilot.queue.some(x=>x.id===id)) throw Error('Espera a que termine el procesamiento de este video');
@@ -1210,7 +1211,7 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
       send({ kind: 'edit', id, state: 'working', percent: 72, message: 'Buscando momentos para reacciones y memes' });
       const reactions = fun.plan(directStore.read(root, id));
       const approved = new Set(directStore.read(root, id).sections.filter(s => s.approved).map(s => s.id));
-      for (const [sectionId, list] of Object.entries(reactions)) if (!approved.has(sectionId)) directStore.updateSection(root, { id, sectionId, patch: { reactions: list } });
+      for (const [sectionId, list] of Object.entries(reactions)) if (!approved.has(sectionId)) directStore.updateSection(root, { id, sectionId, patch: { reactions: list.filter(r=>!(r.source==='auto'&&r.kind==='texto')) } });
       send({ kind: 'edit', id, state: 'working', percent: 75, message: 'Preparando la vista previa del video completo' });
       const preview = await handlers['preview.render']({ id });
       const latest = directStore.read(root, id);
@@ -1234,7 +1235,7 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
       }
       // Reacciones solo de esta sección (las del resto no se tocan).
       const plan = fun.plan(directStore.read(root, id));
-      for (const p of parts) if (plan[p.id]) directStore.updateSection(root, { id, sectionId: p.id, patch: { reactions: plan[p.id] } });
+      for (const p of parts) if (plan[p.id]) directStore.updateSection(root, { id, sectionId: p.id, patch: { reactions: plan[p.id].filter(r=>!(r.source==='auto'&&r.kind==='texto')) } });
       send({ kind: 'edit', id, sectionId, state: 'working', percent: 75, message: 'Preparando la vista previa de «' + title + '»' });
       await handlers['preview.section']({ id, sectionId });
       project = directStore.read(root, id);

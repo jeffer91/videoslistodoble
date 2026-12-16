@@ -350,7 +350,7 @@ async function fillSection(deps, { id, groupKey, sectionId }) {
     const fromPlan = plan ? await planMoments(plan.moments.filter(x => ['foto', 'tarjeta', 'partido'].includes(x.kind)), { root, fetcher, people, rules, busy, duration, length }) : null;
     const chosen = fromPlan?.length ? fromPlan : ctx.place(rules, { duration, kept, busy, length, exact: Boolean(exact) || (part.take.prompter?.length >= 3) });
     if (plan) planned.push({ part: part.id, moments: plan.moments });
-    if (!chosen.length) { notes.push('Sin momentos con foto en «' + (part.title || '') + '»'); continue; }
+    if (!chosen.length) notes.push('Sin momentos con foto en «' + (part.title || '') + '»');
     const autoList = [];
     const layouts = (part.layouts || []).filter(l => !l.autoId && !l.rhythm && !camera.some(c=>l.source==='auto'&&l.start<c.end&&l.end>c.start)); // lo de una búsqueda anterior se reemplaza
     effects = layouts.filter(l => l.imageId).map(l => l.effect);
@@ -524,7 +524,7 @@ async function orchestrate(deps, { id, part, words, timeAt, plan, layouts, durat
   for (const l of lines) if (/\b(y entonces|pero ojo|atenci[oó]n|lo incre[ií]ble|el r[eé]cord (era|lo ten[ií]a)|nadie (lo )?esperaba|adivin[ae]|y lo que pas[oó]|hasta que)\b/i.test(l.text) && !outR.some(r => r.trigger === 'tension' && Math.abs(r.start - l.start) < 6))
     outR.push({ kind: 'sonido', text: '', sound: 'redoble', start: Math.max(0, l.start - 0.2), length: 1.8, source: 'auto', trigger: 'tension' });
   // Huecos largos sin cambios: plano / zoom alternados.
-  const all = [...layouts.filter(l => l.imageId || l.layout !== 'A'), ...outL].sort((a, b) => a.start - b.start);
+  const all = [...layouts.filter(l => l.imageId || l.layout !== 'A'), ...camera, ...outL].sort((a, b) => a.start - b.start);
   let cursor = 0, k = 0;
   const gaps = [];
   for (const l of [...all, { start: duration, end: duration }]) { if (l.start - cursor > every + 1.5) gaps.push([cursor, l.start]); cursor = Math.max(cursor, l.end); }

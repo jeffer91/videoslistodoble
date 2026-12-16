@@ -6,3 +6,9 @@ test('ritmo variable, cámara sin archivo, continuidad y nombres compatibles',()
  const x=V.slots(s);assert.ok(x.some(z=>z.kind==='camera'));assert.ok(x.some(z=>z.kind==='image'&&z.to-z.from<3));assert.equal(x[0].from,0);assert.equal(x.at(-1).to,24);assert.ok(x.every((z,i)=>!i||z.from===x[i-1].to));assert.ok(!L.stripMarks(s.text).includes('CÁMARA'));
  const p={title:'Prueba',sections:[s],images:[]};assert.equal(P.requirements(p)[0].count,x.filter(z=>z.kind==='image').length);assert.match(P.buildPrompt(p),/PRESENTADOR: no buscar imagen/);assert.equal(P.packLayouts(p,s).length,x.length);
 });
+
+test('reconoce una imagen ya colocada por búsqueda inteligente sin nombre de ZIP',()=>{
+ const s={id:'a',title:'Prueba',text:'Un gol en la final.',take:{id:'t',duration:10},cuts:[],imageIds:['existing'],layouts:[{start:0,end:5,layout:'B',imageId:'existing',source:'auto'}]};
+ const p={title:'Prueba',sections:[s],images:[{id:'existing',name:'Foto de la final.jpg'}]};
+ const plan=P.requirements(p)[0];assert.equal(plan.have,1);assert.equal(plan.missing,1);assert.match(P.buildPrompt(p),/YA DISPONIBLE/);assert.equal(P.packLayouts(p,s)[0].imageId,'existing');
+});
