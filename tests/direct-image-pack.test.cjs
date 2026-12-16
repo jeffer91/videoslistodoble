@@ -198,3 +198,21 @@ test('eliminar fotos del proyecto conserva grabación, cortes, audio y clips', (
     assert.ok(!fs.existsSync(ds.resolveFile(root,p.id,'Imagenes/foto.jpg'))); assert.ok(fs.existsSync(ds.resolveFile(root,p.id,'Imagenes/clip.jpg')));
   } finally {fs.rmSync(root,{recursive:true,force:true});}
 });
+
+test('ZIP de referencias sin fotos no importa nada ni toca las imágenes existentes',async()=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'pack-references-'));
+ try{const zip=path.join(dir,'P01_referencias.zip');fs.writeFileSync(zip,makeZip([['P01_guia_de_descarga.txt','solo enlaces']]));
+ const p={...project,sections:sections.map(s=>({...s,take:{duration:20},cuts:[],imageIds:[],layouts:[]})),images:[]};
+ const r=await pack.importPack(p,[zip],{saveImage:async()=>{throw Error('No debe guardar');},assign:async()=>{throw Error('No debe asignar');}},{sectionId:'a'});
+ assert.equal(r.added,0);assert.equal(r.imageFiles,0);assert.deepEqual(r.emptyZips,['P01_referencias.zip']);
+ }finally{fs.rmSync(dir,{recursive:true,force:true});}
+});
+test('importar una parte conserva fotos existentes e ignora las otras partes',async()=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'pack-scope-'));
+ try{const zip=path.join(dir,'imagenes.zip');fs.writeFileSync(zip,makeZip([['P01_01.jpg','old'],['P01_02.jpg','new'],['P02_01.jpg','other']]));
+ const p={...project,sections:sections.map((s,i)=>({...s,take:{duration:20},cuts:[],imageIds:i===0?['old']:[],layouts:[]})),images:[{id:'old',name:'P01_01.jpg'}]};
+ const saved=[],assigned=[];
+ const r=await pack.importPack(p,[zip],{saveImage:async(_,name)=>{saved.push(name);return{id:name}},assign:async(id)=>assigned.push(id)},{sectionId:'a'});
+ assert.deepEqual(saved,['P01_02.jpg']);assert.deepEqual(assigned,['a']);assert.deepEqual(r.skippedExisting,['P01_01.jpg']);assert.deepEqual(r.outside,['P02_01.jpg']);assert.equal(r.added,1);
+ }finally{fs.rmSync(dir,{recursive:true,force:true});}
+});

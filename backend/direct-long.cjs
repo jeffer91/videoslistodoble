@@ -772,10 +772,15 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
       if (choice.response !== 1) return { canceled:true, project:directStore.read(root,id) };
       return directStore.clearImages(root,{id});
     },
-    'images.bulk': async ({ id }) => {
+    'images.plan': ({id})=>imagePack.requirements(directStore.read(root,id)).map(x=>({sectionId:x.sectionId,code:x.code,need:x.count,have:x.have,recorded:x.recorded,missing:x.missing,graphics:x.slots.filter(s=>s.kind==='graphic').length,camera:x.slots.filter(s=>s.kind==='camera').length})),
+    'images.bulk': async ({ id, sectionId=null }) => {
+      const initial=directStore.read(root,id),selected=sectionId?initial.sections.find(s=>s.id===sectionId):null;
+      if(sectionId&&!selected)throw Error('Parte no encontrada');
+      if(selected&&(selected.approved||selected.steps?.imagenes))throw Error('Reabre el paso Imágenes de esta parte antes de importar.');
+      const scope=selected?imagePack.codeOf(initial.sections.indexOf(selected))+' · '+imagePack.describePart(selected):'todo el video';
       // Windows no permite elegir archivos y carpetas en el mismo diálogo: se pregunta primero.
-      const choice = (await dialog.showMessageBox(window(), { type: 'question', title: 'Subir las imágenes de todo el video',
-        message: '¿Qué quieres subir?', detail: 'Carpeta completa: incluye sus subcarpetas (P02, P03…) y los ZIP que tenga dentro.\nFotos o ZIP: eliges uno o varios archivos.',
+      const choice = (await dialog.showMessageBox(window(), { type: 'question', title: 'Subir imágenes de '+scope,
+        message: '¿Qué quieres subir?', detail: selected?'Solo se importarán imágenes pendientes con el código de esta parte. Las imágenes existentes se conservan.':'Carpeta completa: incluye sus subcarpetas (P02, P03…) y los ZIP que tenga dentro.\nFotos o ZIP: eliges uno o varios archivos.',
         buttons: ['Carpeta completa', 'Fotos o ZIP', 'Cancelar'], defaultId: 0, cancelId: 2 })).response;
       if (choice === 2) return { canceled: true, project: directStore.read(root, id) };
       let files;
@@ -784,7 +789,7 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
         files = folder ? imagePack.walkFolder(folder) : [];
         if (folder && !files.length) throw Error('Esa carpeta no tiene imágenes ni ZIP');
       } else {
-        files = await pick({ title: 'Subir las imágenes de todo el video', properties: ['openFile', 'multiSelections'],
+        files = await pick({ title: 'Subir imágenes de '+scope, properties: ['openFile', 'multiSelections'],
           filters: [{ name: 'Imágenes o ZIP', extensions: ['zip', 'jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp', 'tif', 'tiff', 'avif'] }] });
       }
       if (!files.length) return { canceled: true, project: directStore.read(root, id) };
@@ -805,7 +810,7 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
           });
           directStore.updateSection(root, { id, sectionId, patch: { imageIds: [...new Set([...keep, ...entries.map(e => e.id)])] } });
         }
-      });
+      },{sectionId});
       // Colocar en la pista las partes ya grabadas; una composición manual se respeta.
       const notes = [];
       for (const part of result.parts) {
@@ -821,7 +826,7 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
       }
       send({ kind: 'images', id, message: 'Imágenes repartidas', percent: 100 });
       const project = directStore.read(root,id);
-      return { ...result, notes, plan:imagePack.requirements(project), project };
+      return { ...result, notes, scope, plan:imagePack.requirements(project).filter(x=>!sectionId||x.sectionId===sectionId), project };
     },
     'image.paste': async ({ id }) => {
       const picture = clipboard.readImage();

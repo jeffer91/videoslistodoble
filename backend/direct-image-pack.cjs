@@ -159,8 +159,8 @@ function buildPrompt(project, { sectionId = null } = {}) {
     '  - La persona, el equipo y la época deben coincidir con lo que se narra; nunca otro equipo o persona parecida.',
     '    Si la frase habla de Uruguay campeón, la imagen es de Uruguay, no del rival.',
     '  - Cada intervalo PENDIENTE, una imagen distinta y relevante. No pidas fotos para los planos de cámara ni repitas las disponibles. No omitas acontecimientos históricos.',
-    '  - Entrégame en un ZIP solo las imágenes de IA, con sus nombres exactos. Las reales las añado yo con el nombre',
-    '    que indiques, y la app las ordena todas juntas.',
+    '  - Si puedes descargar y entregar fotografías reales verificadas, entrega los archivos de imagen pendientes con sus nombres exactos. Si no tienes esa capacidad, entrega sus referencias por separado para descarga manual. El ZIP importable debe contener archivos JPG, PNG o WEBP reales, no enlaces ni archivos TXT.',
+    '  - Si solo tienes una guía de descarga, preséntala como texto, no como ZIP de imágenes. Si no has conseguido ninguna imagen, dilo expresamente. No incluyas fotos ya disponibles.',
     '  - Al final de cada parte, lista únicamente los archivos PENDIENTES con REAL o IA. No renombres los existentes.',
     '',
     'PARTES DEL GUION',
@@ -278,10 +278,13 @@ function walkFolder(folder, max = LIMITS.entries) {
  * Se pasa el contenido en memoria: en Windows, sharp deja abierto el archivo de origen
  * y el temporal no se podría borrar (EPERM).
  */
-async function importPack(project, inputs, deps) {
+async function importPack(project, inputs, deps, {sectionId=null}={}) {
   const sections = project.sections;
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), '11records-pack-'));
-  const pending = [], errors = [], unmatched = [];
+  const pending = [], errors = [], unmatched = [], emptyZips=[], skippedExisting=[], outside=[], locked=[];
+  const plan=sectionId?requirements(project).find(x=>x.sectionId===sectionId):null;
+  const occupied=new Set(plan?[...plan.assigned.keys()]:[]);
+  const selected=sectionId?sections.findIndex(s=>s.id===sectionId):-1;
   try {
     for (const entry of inputs) {
       const input = typeof entry === 'string' ? entry : entry.file;
@@ -290,6 +293,7 @@ async function importPack(project, inputs, deps) {
       if (ext === '.zip') {
         try {
           const { files, skipped } = await extractZip(input, temp);
+          if(!files.length)emptyZips.push(path.basename(input));
           const prefix = relative.slice(0, -ext.length);
           files.forEach(f => pending.push({ ...f, relative: prefix + '/' + f.relative }));
           errors.push(...skipped.map(s => path.basename(input) + ' › ' + s));
@@ -302,6 +306,13 @@ async function importPack(project, inputs, deps) {
     matched.sort((a, b) => (a.match?.index ?? 1e9) - (b.match?.index ?? 1e9) || (a.match?.order ?? 0) - (b.match?.order ?? 0) ||
       a.relative.localeCompare(b.relative, 'es', { numeric: true }));
     for (const item of matched) {
+      if(sectionId){
+        const name=path.basename(item.relative),m=item.match;
+        if(!m||m.index!==selected){outside.push(name);continue;}
+        if(sections[selected]?.approved||sections[selected]?.steps?.imagenes){locked.push(name);continue;}
+        if(!m.order||m.order>plan.count){errors.push(name+': número fuera del plan de '+plan.code);continue;}
+        if(occupied.has(m.order)){skippedExisting.push(name);continue;}
+      }
       let image;
       try { image = await deps.saveImage(fs.readFileSync(item.file), path.basename(item.relative), item.match?.keywords || []); }
       catch (error) { errors.push(path.basename(item.relative) + ': ' + error.message); continue; }
@@ -309,13 +320,14 @@ async function importPack(project, inputs, deps) {
       const id = sections[item.match.index].id;
       if (!bySection.has(id)) bySection.set(id, []);
       bySection.get(id).push({ id: image.id, order: item.match.order });
+      if(sectionId)occupied.add(item.match.order);
     }
     for (const [sectionId, ids] of bySection) await deps.assign(sectionId, ids);
     const parts = [...bySection].map(([sectionId, ids]) => {
       const index = sections.findIndex(s => s.id === sectionId);
       return { sectionId, code: codeOf(index), name: describePart(sections[index]), count: ids.length };
     });
-    return { parts, added: parts.reduce((n, p) => n + p.count, 0), unmatched, errors };
+    return { parts, added: parts.reduce((n, p) => n + p.count, 0), unmatched, errors, emptyZips, skippedExisting, outside, locked, imageFiles:pending.length };
   } finally {
     // Limpieza sin bloquear el resultado: si Windows retiene un archivo, se reintenta luego.
     try { fs.rmSync(temp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); }
