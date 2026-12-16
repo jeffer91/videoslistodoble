@@ -156,7 +156,7 @@ function composeList(images, layouts) {
     if (!image) return l;
     let next = l;
     // Las composiciones antiguas (B, C, D) recortaban la foto para llenar su hueco: se cambian siempre, también si eran a mano.
-    if(image.source?.graphic){const next={...l,layout:'H2',composed:true,effect:'aparecer'};if(l.layout!=='H2'||l.composed!==true||l.effect!=='aparecer')changed=true;return next;}
+    if(image.source?.graphic&&l.source==='auto'){const next={...l,layout:'H2',composed:true,effect:'aparecer'};if(l.layout!=='H2'||l.composed!==true||l.effect!=='aparecer')changed=true;return next;}
     const pending = CUTTING.includes(l.layout) || (l.source === 'auto' && (!l.composed || (l.composed === 'aprox' && parseFocus(image.focus))));
     if (pending) {
       const pick = choose(image, l, recent, uses);

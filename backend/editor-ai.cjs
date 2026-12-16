@@ -171,6 +171,7 @@ function create(root, vault = null, { fetcher = (...a) => fetch(...a) } = {}) {
       'Lo que dice el presentador, con segundos:',
       ...lines.map(l => '[' + l.start.toFixed(1) + '-' + l.end.toFixed(1) + '] ' + l.text),
       'Perfil editorial: '+require('../renderer/direct-profiles.js').get(project.title,project.settings?.editorialProfile).guide,
+      'Referencia de cadencia aprendida: '+rhythm+' s para planos normales; adapta al contexto, sin acortar cámara o gráficos por obligación.',
       'Reglas: gancho rápido 1,5–3 s por imagen, desarrollo 4–6 s, explicaciones 6–8 s. Reserva pocos planos de cámara exclusivos de 4–6 s para opiniones, preguntas y revelaciones. No uses emojis ni pegatinas.',
       'Para cada persona indica la ÉPOCA exacta de la que se habla (club y años de esa etapa, si era jugador o entrenador) y si es un partido concreto, el rival y el año.',
       'kind: "foto" (foto real), "partido", "marcador", "escudo", "dato", "meme" (solo si aporta), "tarjeta" (didáctica si no existe foto), "camara" (presentador exclusivo).',

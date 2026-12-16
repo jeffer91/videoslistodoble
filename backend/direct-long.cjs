@@ -615,7 +615,7 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
       // Si el proyecto ya pasó por «Editar automáticamente», las reacciones de esta parte se rehacen para la toma nueva.
       project = directStore.read(root, id);
       section = project.sections.find(s => s.id === sectionId);
-      if (project.preview && (section.reactions || []).some(r => r.source === 'auto' || r.start > section.take.duration)) {
+      if (!section.steps?.extras && project.preview && (section.reactions || []).some(r => r.source === 'auto' || r.start > section.take.duration)) {
         const fresh = fun.plan(project)[sectionId] || [];
         directStore.updateSection(root, { id, sectionId, patch: { reactions: fresh.filter(r => r.start <= section.take.duration && !(r.source==='auto'&&r.kind==='texto')) } });
       }
@@ -1228,7 +1228,7 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
       project = directStore.read(root, id);
       // Rehacer lo automático (lo manual se respeta dentro del piloto).
       // Las secciones aprobadas no se tocan.
-      for (const s of project.sections) if (s.take && !s.approved && s.layouts.every(l => l.source === 'auto')) directStore.updateSection(root, { id, sectionId: s.id, patch: { layouts: [] } });
+      for (const s of project.sections) if (s.take && !s.approved && !s.steps?.imagenes && s.layouts.every(l => l.source === 'auto')) directStore.updateSection(root, { id, sectionId: s.id, patch: { layouts: [] } });
       const recorded = directStore.read(root, id).sections.filter(s => s.take && !s.approved);
       for (const [i, s] of recorded.entries()) {
         send({ kind: 'edit', id, state: 'working', percent: Math.round(70 * i / recorded.length), message: 'Editando ' + (i + 1) + '/' + recorded.length + ' · «' + (s.part ? s.title + ' ' + s.part.label : s.title) + '»' });
@@ -1237,7 +1237,7 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
       // Diversión: unos pocos momentos con reacciones o memes (las manuales se conservan).
       send({ kind: 'edit', id, state: 'working', percent: 72, message: 'Buscando momentos para reacciones y memes' });
       const reactions = fun.plan(directStore.read(root, id));
-      const approved = new Set(directStore.read(root, id).sections.filter(s => s.approved).map(s => s.id));
+      const approved = new Set(directStore.read(root, id).sections.filter(s => s.approved||s.steps?.extras).map(s => s.id));
       for (const [sectionId, list] of Object.entries(reactions)) if (!approved.has(sectionId)) directStore.updateSection(root, { id, sectionId, patch: { reactions: list.filter(r=>!(r.source==='auto'&&r.kind==='texto')) } });
       send({ kind: 'edit', id, state: 'working', percent: 75, message: 'Preparando la vista previa del video completo' });
       const preview = await handlers['preview.render']({ id });
@@ -1257,12 +1257,12 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
       const title = parts[0].title;
       for (const [i, p] of parts.filter(x => x.take).entries()) {
         send({ kind: 'edit', id, sectionId, state: 'working', percent: Math.round(70 * i / parts.length), message: 'Editando «' + title + '»' + (p.part ? ' · ' + p.part.label : '') });
-        if (force) directStore.updateSection(root, { id, sectionId: p.id, patch: { layouts: [] } });
+        if (force && !p.steps?.imagenes && p.layouts.every(l=>l.source==='auto')) directStore.updateSection(root, { id, sectionId: p.id, patch: { layouts: [] } });
         await autopilotSection(id, p.id);
       }
       // Reacciones solo de esta sección (las del resto no se tocan).
       const plan = fun.plan(directStore.read(root, id));
-      for (const p of parts) if (plan[p.id]) directStore.updateSection(root, { id, sectionId: p.id, patch: { reactions: plan[p.id].filter(r=>!(r.source==='auto'&&r.kind==='texto')) } });
+      for (const p of parts) if (plan[p.id]&&!p.steps?.extras) directStore.updateSection(root, { id, sectionId: p.id, patch: { reactions: plan[p.id].filter(r=>!(r.source==='auto'&&r.kind==='texto')) } });
       send({ kind: 'edit', id, sectionId, state: 'working', percent: 75, message: 'Preparando la vista previa de «' + title + '»' });
       await handlers['preview.section']({ id, sectionId });
       project = directStore.read(root, id);

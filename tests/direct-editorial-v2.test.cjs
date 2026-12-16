@@ -15,3 +15,9 @@ test('gráficos se generan como PNG real y contienen dos fotos cuando correspond
   assert.ok(left[0]>left[2]&&right[2]>right[0]);
  }finally{fs.rmSync(root,{recursive:true,force:true});}
 });
+
+test('el perfil editorial permanece al volver a abrir el proyecto',()=>{
+ const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),D=require('../backend/direct-store.cjs'),store=require('../backend/store.cjs');
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'perfil-'));
+ try{store.ensureRoot(root);const p=D.createProject(root,{title:'Prueba'});D.saveSettings(root,{id:p.id,settings:{editorialProfile:'noticias'}});assert.equal(D.read(root,p.id).settings.editorialProfile,'noticias');}finally{fs.rmSync(root,{recursive:true,force:true});}
+});

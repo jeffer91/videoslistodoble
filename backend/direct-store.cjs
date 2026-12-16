@@ -242,6 +242,7 @@ function mergeSettings(target, source) {
   for (const [key, value] of Object.entries(source || {})) {
     if (value && typeof value === 'object' && !Array.isArray(value) && target[key] && typeof target[key] === 'object') target[key] = { ...target[key], ...value };
   }
+  if(typeof source?.editorialProfile==='string')target.editorialProfile=pick(source.editorialProfile,['auto',...Object.keys(require('../renderer/direct-profiles.js').profiles)],'auto');
   return target;
 }
 
