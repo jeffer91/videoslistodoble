@@ -374,6 +374,7 @@ function updateSection(root, { id, sectionId, patch = {} }) {
     s.layouts = compose().gentleEffects(compose().composeList(project.images, s.layouts).layouts).layouts.map(l=>manual.get(l.id)||l);
   }
   if (patch.imageIds !== undefined) s.imageIds = [...new Set((patch.imageIds || []).filter(x => project.images.some(i => i.id === x)))];
+  if(patch.imageIds!==undefined||patch.layouts!==undefined){const attached=new Set([...s.imageIds,...s.layouts.map(l=>l.imageId)]);s.autoImages=(s.autoImages||[]).filter(a=>!a.imageId||attached.has(a.imageId));}
   if (patch.transition) {
     const t = { ...s.transition, ...patch.transition };
     s.transition = { enabled: t.enabled !== false, style: pick(t.style, TRANSITION_STYLES, 'auto'), duration: clamp(t.duration, 2, 10, 4),
@@ -921,9 +922,12 @@ async function refreshFocus(root, id, signal) {
   for (const image of project.images) if (maps[image.id]) image.focus = maps[image.id];
   let changed = Object.keys(maps).length > 0;
   for (const s of project.sections) {
+    if(s.approved||s.steps?.imagenes)continue;
+    const manual=new Map((s.layouts||[]).filter(l=>l.source==='manual').map(l=>[l.id,l]));
     const r = compose().composeList(project.images, s.layouts || []);
     const g = compose().gentleEffects(r.layouts);
-    if (r.changed || g.changed) { s.layouts = g.layouts; changed = true; }
+    const next=g.layouts.map(l=>manual.get(l.id)||l);
+    if(JSON.stringify(next)!==JSON.stringify(s.layouts||[])){s.layouts=next;changed=true;}
   }
   if (changed) write(root, project);
   return { analyzed: Object.keys(maps).length, project };

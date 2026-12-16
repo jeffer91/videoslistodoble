@@ -95,7 +95,7 @@
   },true);
   function html(state) {
     S = state;closeQuick();closeBrowser();
-    const p = project();
+    const p = project();cur();if(!p.sections.every(Seq.done))R.mode='secciones';
     if (!p.sections.some(s => s.take)) return '<div class="dl-empty"><h2>Primero graba y aprueba alguna parte</h2>' + btn('tab', 'Ir a Grabación', '', 'data-tab="grabacion"') + '</div>';
     const preview = p.preview;
     const seconds = p.settings.rhythm?.seconds || 4;
@@ -561,7 +561,7 @@
         btn('rv-pack-prompt','Copiar prompt de todo el video','secondary',disabled) +
         btn('rv-pack-import','Importar ZIP de esta parte','secondary',disabled) +
         btn('rv-pack-import-all','Importar todo el video','secondary',disabled) +
-        btn('rv-pack-clear','Eliminar todas las imágenes','danger',R.busy || !p.images.some(x=>x.kind!=='video') ? 'disabled' : '') + '</div>' +
+        btn('rv-pack-clear','Quitar fotos de esta parte','danger',R.busy || c.steps?.imagenes || !c.imageIds.some(id=>imageOf(id)?.kind!=='video') ? 'disabled' : '') + '</div>' +
         '<small>'+(current?'Disponibles: '+current.have+' · Sin colocar: '+current.unplaced+' · Cámara: '+current.camera+' · Gráficos: '+current.graphics:'')+'</small>'+(current&&current.have?btn('rv-pack-place','Reorganizar imágenes de esta parte','secondary',disabled):'')+'<small>'+(current?'Plan por subsección':'')+'</small><small>'+(plan.length?'Video completo: '+(total-missing)+'/'+total+' imágenes · '+missing+' pendientes':'')+'</small></div>';
       return pack + (reviewCount?'<p class="dl-note">'+reviewCount+' fotografías pendientes de confirmar visualmente.</p>':'') + slotPanel + '<div class="rv-smart">' + btn('rv-smart', '🔎 Búsqueda inteligente', 'rv-auto', R.busy ? 'disabled' : 'title="Busca fotos grandes para toda la sección según el guion (quién, club, año) y las pone en la pista"') +
           '<small>' + (autoN ? autoN + ' puestas · 🔄 para cambiar' : 'Llena la sección; tú corriges') + '</small></div>' +
@@ -845,6 +845,7 @@
 
   async function click(action, target) {
     const p = project();
+    if(R.imageJob)return api.toast('Espera a que termine la importación de esta subsección.',true);
     const s = target.dataset.section ? p.sections.find(x => x.id === target.dataset.section) : null;
     const layouts = () => s.layouts.map(l => ({ ...l }));
     if(action.startsWith('rv-mm-')){
@@ -1187,19 +1188,20 @@
       if (R.busy) return;
       target.disabled=true;
       try {
-        const r=await api.call('images.clear',{id:p.id});
+        const r=await api.call('images.clear.part',{id:p.id,sectionId:c.id});
         if (r.canceled) return;
         S.project=r.project; R.summary=null; R.search=null;
         api.toast(r.removed+' imágenes eliminadas. Puedes importar de nuevo.'+(r.errors.length?' '+r.errors.length+' archivos no se pudieron borrar.':''),!!r.errors.length);
         return api.render();
       } finally { target.disabled=false; }
     }
-    if(action==='rv-slot-file'||action==='rv-slot-paste'){const pick=window.DirectWave?.state?.planSelection;if(!pick||pick.sectionId!==c.id)return;target.disabled=true;try{S.project=await api.call('images.slot.import',{id:p.id,sectionId:c.id,order:pick.order,paste:action==='rv-slot-paste'});R.imagePlanFor=null;R.summary=null;window.DirectWave.state.planSelection=null;}finally{target.disabled=false;}return api.render();}
+    if(action==='rv-slot-file'||action==='rv-slot-paste'){const pick=window.DirectWave?.state?.planSelection;if(!pick||pick.sectionId!==c.id)return;target.disabled=true;R.imageJob=true;try{S.project=await api.call('images.slot.import',{id:p.id,sectionId:c.id,order:pick.order,paste:action==='rv-slot-paste'});R.imagePlanFor=null;R.summary=null;window.DirectWave.state.planSelection=null;}finally{R.imageJob=false;target.disabled=false;}return api.render();}
     if(action==='rv-pack-place'){target.disabled=true;try{S.project=await api.call('images.place',{id:p.id,sectionId:c.id});R.imagePlanFor=null;R.summary=null;api.toast('Ubicación actualizada sin modificar tus composiciones existentes.');}finally{target.disabled=false;}return api.render();}
     if(action==='rv-pack-retry'){R.imagePlanFailed=null;R.imagePlanFor=null;loadImagePlan();return refreshPanel();}
     if (action === 'rv-pack-import' || action === 'rv-pack-import-all') {
       target.disabled = true;
       try {
+        R.imageJob=true;
         const r = await api.call('images.bulk', { id: p.id, sectionId: action==='rv-pack-import'?c.id:null });
         S.project = r.project;
         if (r.canceled) return;
@@ -1211,7 +1213,7 @@
         else if(!r.added)api.toast('No se añadieron imágenes'+(extras?' · '+extras:'')+(r.errors?.length?' · '+r.errors[0]:'')+suffix,true);
         else api.toast(r.added+' imágenes añadidas'+(extras?' · '+extras:'')+suffix+(r.errors?.length?' · '+r.errors.length+' archivos omitidos':''),!!r.errors?.length);
         R.summary=null;R.imagePlanFor=null;R.imagePlanFailed=null;R.imagePlanError=null;window.DirectWave?.setImagePlan(r.plan||[]);
-      } finally { target.disabled = false; }
+      } finally { R.imageJob=false;target.disabled = false; }
       return api.render();
     }
     if (action === 'rv-img-upload') {
@@ -1254,7 +1256,7 @@
     if (action === 'rv-img-drop') {
       const id = target.dataset.image;
       for (const x of [c]) {
-        const layouts = x.layouts.map(l => l.imageId === id ? { ...l, layout: 'A', imageId: null, punch: 1, source: 'manual' } : l);
+        const layouts = x.layouts.filter(l => l.imageId !== id);
         S.project = await api.call('section.update', { id: p.id, sectionId: x.id, patch: { imageIds: x.imageIds.filter(i => i !== id), layouts } });
       }
       R.summary = null; return api.render();

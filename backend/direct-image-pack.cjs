@@ -57,7 +57,7 @@ function requirements(project) {
     const slots=planSlots(s).map(x=>{
       if(x.kind!=='image')return x;
       // A deliberate camera-only edit (not automatic placeholder) overrides that part of the plan.
-      const camera=existing.some(l=>l.source==='manual'&&l.layout==='A'&&overlap(x,l)>=(x.to-x.from)*.85);
+      const camera=existing.some(l=>l.source==='manual'&&l.layout==='A'&&!l.autoId&&!/^Paquete · imagen|^Falta imagen/.test(l.reason||'')&&overlap(x,l)>=(x.to-x.from)*.85);
       return camera?{...x,kind:'camera',order:null}:x;
     });
     const assigned=new Map(),placed=new Map(),used=new Set();
@@ -127,7 +127,7 @@ function packLayouts(project, section) {
 function mergeLayouts(project,section){
   const info=requirements(project).find(x=>x.sectionId===section.id);
   if(!info||!section.take||section.approved||section.steps?.imagenes)return section.layouts||[];
-  const existing=(section.layouts||[]).filter(l=>(l.source==='manual'&&(!L.usesImage(l.layout)||project.images.some(i=>i.id===l.imageId)))||(l.imageId&&project.images.some(i=>i.id===l.imageId&&(i.kind==='video'||i.source?.graphic||i.source?.stat))));
+  const existing=(section.layouts||[]).filter(l=>(l.source==='manual'&&!(l.layout==='A'&&(l.autoId||/^Paquete · imagen|^Falta imagen/.test(l.reason||'')))&&(!L.usesImage(l.layout)||project.images.some(i=>i.id===l.imageId)))||(l.imageId&&project.images.some(i=>i.id===l.imageId&&(i.kind==='video'||i.source?.graphic||i.source?.stat))));
   const used=new Set(existing.filter(l=>l.imageId).map(l=>l.imageId));
   const output=[...existing];
   for(const l of packLayouts(project,section)){

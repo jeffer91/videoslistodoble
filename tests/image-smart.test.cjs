@@ -190,7 +190,7 @@ test('tarjetas propias: todas se dibujan a 1920×1080 y el orden sigue a la fras
   assert.ok(!cards.alternatives({ sentence: 'Un día cualquiera' }).some(k => k.startsWith('foto:')), 'Sin foto del jugador, no hay cabezón');
 });
 
-test('sin fotos en internet: pone tarjetas o el jugador con gracia y «🔄 Otra» recorre las alternativas', { timeout: 180000 }, async () => {
+test('sin fotos en internet: conserva los intervalos pendientes sin inventar imágenes', { timeout: 180000 }, async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'alt-'));
   store.ensureRoot(root);
   let s;
@@ -218,24 +218,11 @@ test('sin fotos en internet: pone tarjetas o el jugador con gracia y «🔄 Otra
     const r = await smart.fillSection({ root, directStore, media, fetcher, searchFn }, { id: p.id, sectionId: raw.sections[0].id });
     const sec = r.project.sections[0];
     const auto = sec.layouts.filter(l => l.autoId);
-    assert.ok(auto.length >= 3, 'Aun sin fotos hay algo cada pocos segundos (' + auto.length + ')');
-    const kinds = r.placed.map(x => x.kind);
-    assert.ok(kinds.includes('comparativa'), 'Las cifras salen como comparativa: ' + kinds.join(', '));
-    assert.ok(kinds.includes('mapa') || kinds.includes('fecha'), 'La final en Roma sale como mapa o fecha: ' + kinds.join(', '));
-    for (const l of auto) {
-      const img = r.project.images.find(i => i.id === l.imageId);
-      assert.equal(img.source.provider, 'tarjeta');
-      assert.deepEqual([img.width, img.height], [1920, 1080]);
-    }
-    if (process.env.DBG) console.log(JSON.stringify({ placed: r.placed, fx: auto.map(l => [l.start, l.effect, l.reason]) }));
-    assert.ok(auto.some(l => l.effect === 'confeti'), 'El campeón trae confeti');
-    // 🔄 Otra: pasa a la siguiente alternativa, mismo tiempo.
-    const first = auto[0], item = sec.autoImages.find(a => a.id === first.autoId);
-    const next = await smart.another({ root, directStore, fetcher }, { id: p.id, sectionId: sec.id, autoId: first.autoId });
-    assert.notEqual(next.kind, item.alternatives[item.alt]);
-    const now = next.project.sections[0].layouts.find(l => l.autoId === first.autoId);
-    assert.notEqual(now.imageId, first.imageId);
-    assert.equal(now.start, first.start);
+    assert.equal(auto.length,0,'No sustituye una foto real por una recreación');
+    assert.equal(r.placed.length,0);
+    const plan=require('../backend/direct-image-pack.cjs').requirements(r.project)[0];
+    assert.ok(plan.missing>0);
+    assert.ok(r.notes.some(n=>/Sin foto/.test(n)));
     // Con una foto del jugador en la biblioteca, ya puede salir el cabezón.
     await directStore.saveImage(root, p.id, await jpeg(1600, 1200, '#335577'), { name: 'Lionel Messi', source: { provider: 'bing', query: 'Lionel Messi', license: 'Sin verificar' } });
     const fun = await smart.makeAlternative({ root, directStore, id: p.id, fetcher }, 'foto:cabezon', { who: 'Lionel Messi', sentence: 'x' }, {});

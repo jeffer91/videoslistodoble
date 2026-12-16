@@ -127,7 +127,7 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
         brain.record({ type: 'length', length: l.end - l.start });
         const item = (sec.autoImages || []).find(a => a.id === l.autoId);
         const match=imagePack.matchFile(img.name||'',p.sections);
-        const slot=match?.index===p.sections.indexOf(sec)?visual.slots(sec).find(x=>x.order===match.order):null;
+        const slot=match?.index===p.sections.indexOf(sec)?imagePack.requirements(p).find(x=>x.sectionId===sec.id)?.slots.find(x=>x.order===match.order):null;
         const query=slot?.query || item?.query || '';
         const file=directStore.resolveFile(root,id,img.file);
         if(img.kind!=='video' && fs.existsSync(file)){const tags=[...(query?[visual.tag(query)]:[]),...(img.tags||[])];const saved=(img.libraryId?library.approve(root,img.libraryId,tags):null)||await library.add(root,file,{name:img.name,tags,source:img.source,approved:true}).catch(()=>null);if(saved){const current=directStore.read(root,id),photo=current.images.find(i=>i.id===img.id);if(photo&&!photo.libraryId){photo.libraryId=saved.id;directStore.write(root,current);}}}
@@ -492,10 +492,10 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
     if(section.approved||section.steps?.imagenes){notes.push('Se respetaron las imágenes aprobadas');return project;}
     if (force) project = directStore.updateSection(root, { id, sectionId, patch: { layouts: [] } });
     section = project.sections.find(s => s.id === sectionId);
-    if (section.layouts.length && section.layouts.some(l => l.source !== 'auto')) { notes.push('Se respetó tu composición manual'); return project; }
+    if (section.layouts.length && section.layouts.some(l => l.source !== 'auto')) { notes.push('Se respetó tu composición manual'); return directStore.updateSection(root,{id,sectionId,patch:{layouts:imagePack.mergeLayouts(project,section)}}); }
     if(Layout.marks(section.text).marks.some(m=>m.type==='grafico')){project=(await statImages(project,section)).project;section=project.sections.find(s=>s.id===sectionId);}
     const named = section.imageIds.some(id => { const image=project.images.find(x=>x.id===id); const m=image && imagePack.matchFile(image.name || '',project.sections); return m?.index===project.sections.indexOf(section) && m.order>0; });
-    if (named && section.take) return directStore.updateSection(root,{id,sectionId,patch:{layouts:imagePack.packLayouts(project,section)}});
+    if ((named||section.imagePlan) && section.take) return directStore.updateSection(root,{id,sectionId,patch:{layouts:imagePack.mergeLayouts(project,section)}});
     const stats = await statImages(project, section);
     project = stats.project;
     section = project.sections.find(s => s.id === sectionId);
@@ -768,6 +768,18 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
       clipboard.writeText(text);
       return { text, project, parts: plan.length, count: plan.reduce((n,x)=>n+x.count,0), missing:plan.reduce((n,x)=>n+x.missing,0), available:plan.reduce((n,x)=>n+x.have,0), pending: plan.filter(x=>!x.recorded).length };
     },
+    'images.clear.part':async({id,sectionId})=>{
+      const p=directStore.read(root,id),s=p.sections.find(x=>x.id===sectionId);
+      if(!s||s.approved||s.steps?.imagenes||!require('../renderer/direct-sequence.js').allowed(p.sections,sectionId))throw Error('Reabre el paso Imágenes de esta parte');
+      const answer=await dialog.showMessageBox(window(),{type:'warning',title:'Quitar fotos de esta parte',message:'¿Quitar las fotografías de esta subsección?',detail:'Se liberan los intervalos de esta parte. Se mantienen grabaciones, biblioteca, fotos de otras partes y clips.',buttons:['Cancelar','Quitar fotos'],cancelId:0,defaultId:0});
+      if(answer.response!==1)return {canceled:true,project:p};
+      const latest=directStore.read(root,id),sec=latest.sections.find(x=>x.id===sectionId);
+      if(sec.approved||sec.steps?.imagenes)throw Error('La parte ya fue aprobada');
+      const photos=new Set(latest.images.filter(i=>i.kind!=='video').map(i=>i.id));
+      const removed=new Set([...sec.imageIds,...sec.layouts.map(l=>l.imageId)].filter(i=>photos.has(i)));
+      const project=directStore.updateSection(root,{id,sectionId,patch:{imageIds:sec.imageIds.filter(i=>!photos.has(i)),layouts:sec.layouts.filter(l=>!photos.has(l.imageId))}});
+      return {project,removed:removed.size,errors:[]};
+    },
     'images.clear': async ({ id }) => {
       if (pilot.current?.id === id || pilot.queue.some(x=>x.id===id)) throw Error('Espera a que termine el procesamiento de este video');
       const choice = await dialog.showMessageBox(window(), { type:'warning', title:'Eliminar todas las imágenes', message:'¿Eliminar todas las imágenes de este video?', detail:'Se eliminan las fotos y sus asignaciones. Se conservan guion, grabaciones, cortes, audio, clips y biblioteca global.', buttons:['Cancelar','Eliminar todas'], defaultId:0, cancelId:0 });
@@ -777,7 +789,7 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
     'images.plan': ({id})=>imagePack.summaryPlan(directStore.read(root,id)),
     'images.slot.import': async ({id,sectionId,order,paste=false})=>{
       let p=directStore.read(root,id),s=p.sections.find(x=>x.id===sectionId);
-      if(!s?.take||s.approved||s.steps?.imagenes)throw Error('Reabre el paso Imágenes de esta parte');
+      if(!s?.take||s.approved||s.steps?.imagenes||!require('../renderer/direct-sequence.js').allowed(p.sections,sectionId))throw Error('Reabre el paso Imágenes de esta parte');
       if(imagePack.freezePlan(p,sectionId))directStore.write(root,p);
       let plan=imagePack.requirements(p).find(x=>x.sectionId===sectionId);
       const target=plan.slots.find(x=>x.kind==='image'&&x.order===Number(order));if(!target)throw Error('Este intervalo ya no está en el plan');
@@ -793,6 +805,7 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
     'images.bulk': async ({ id, sectionId=null }) => {
       const initial=directStore.read(root,id),selected=sectionId?initial.sections.find(s=>s.id===sectionId):null;
       if(sectionId&&!selected)throw Error('Parte no encontrada');
+      if(sectionId&&!require('../renderer/direct-sequence.js').allowed(initial.sections,sectionId))throw Error('Completa las subsecciones anteriores');
       if(selected&&(selected.approved||selected.steps?.imagenes))throw Error('Reabre el paso Imágenes de esta parte antes de importar.');
       const scope=selected?imagePack.codeOf(initial.sections.indexOf(selected))+' · '+imagePack.describePart(selected):'todo el video';
       // Windows no permite elegir archivos y carpetas en el mismo diálogo: se pregunta primero.

@@ -829,7 +829,7 @@
     refresh();
   });
 
-  const snapshot = p => JSON.stringify({ cuts: p.cuts || [], layouts: p.layouts || [] });
+  const snapshot = p => JSON.stringify({ cuts: p.cuts || [], layouts: p.layouts || [],imageIds:p.imageIds||[] });
   /** Guarda un cambio (cortes y/o pantalla) dejando un paso para deshacer. */
   async function save(p, patch, label) {
     if (Array.isArray(patch)) patch = { cuts: patch };
@@ -964,7 +964,7 @@
       W.blk[p.id] = t;
       return saveLayouts(p, list, 'Bloque partido en ' + dec(t));
     }
-    if (action === 'wv-del') { list.splice(i, 1); delete W.blk[p.id]; return saveLayouts(p, list, 'Foto quitada: ahí sales tú'); }
+    if (action === 'wv-del') {const removed=seg.imageId;list.splice(i,1);delete W.blk[p.id];const keep=clean(list);return save(p,{layouts:keep,imageIds:removed&&!keep.some(l=>l.imageId===removed)?p.imageIds.filter(id=>id!==removed):p.imageIds},'Foto quitada. Intervalo liberado para una nueva imagen');}
   }
 
   /** Recorta la foto o clip de un bloque. Si su forma cambia de familia, se elige composición nueva. */

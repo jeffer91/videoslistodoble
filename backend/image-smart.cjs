@@ -459,9 +459,7 @@ async function fillSection(deps, { id, groupKey, sectionId }) {
       addToPart(part.id, image.id);
     }
     // 3) Ritmo: datos dichos en rótulo, redoble antes de revelaciones y zooms a tu cara en los huecos largos.
-    const extra={layouts:[],reactions:[]}; // The shared plan owns all visual intervals; extras are edited separately.
-    directStore.updateSection(root, { id, sectionId: part.id, patch: { layouts: [...layouts, ...extra.layouts].sort((a, b) => a.start - b.start),
-      reactions: [...(directStore.read(root, id).sections.find(x => x.id === part.id).reactions || []).filter(r => !(r.source === 'auto' && /^(dato|tension|orquesta|meme)/.test(r.trigger || ''))), ...extra.reactions] } });
+    directStore.updateSection(root, { id, sectionId: part.id, patch: { layouts:layouts.sort((a,b)=>a.start-b.start) } });
     const after=directStore.read(root,id),sec=after.sections.find(x=>x.id===part.id);directStore.updateSection(root,{id,sectionId:part.id,patch:{layouts:pack.mergeLayouts(after,sec)}});
     directStore.setAutoImages(root, { id, sectionId: part.id, list: [...(part.autoImages||[]).filter(x=>layouts.some(l=>l.autoId===x.id)),...autoList] });
   }
@@ -603,12 +601,12 @@ async function useImage(deps, { id, sectionId, autoId, buffer, source, confidenc
   const item = (sec?.autoImages || []).find(a => a.id === autoId);
   const layout0 = sec?.layouts.find(l => l.autoId === autoId);
   if (!layout0) throw Error('Ese momento ya no existe: vuelve a buscar la sección');
-  const saved = await directStore.saveImage(root, id, buffer, { name: (item?.who || item?.query || 'Foto').slice(0, 120), source: { license: 'Sin verificar', attribution: '', ...source, hash: await dhash(buffer).catch(() => null) } });
+  const old=project.images.find(i=>i.id===layout0.imageId);const saved = await directStore.saveImage(root, id, buffer, { name: old?.name|| (item?.who || item?.query || 'Foto').slice(0, 120), source: { license: 'Sin verificar', attribution: '', ...source,slotOrigin:'search',visualCheck:{status:'unverified',reason:'Candidata elegida manualmente; confirmar contexto'}, hash: await dhash(buffer).catch(() => null) } });
   const crop = await smartCrop(buffer, saved.image.width, saved.image.height).catch(() => null);
   if (crop) directStore.setImageCrop(root, { id, imageId: saved.image.id, crop });
   const pr = directStore.read(root, id);
   const s2 = pr.sections.find(s => s.id === sectionId);
-  if (!s2.imageIds.includes(saved.image.id)) { s2.imageIds.push(saved.image.id); directStore.write(root, pr); }
+  if (!s2.imageIds.includes(saved.image.id)) { if(!s2.layouts.some(l=>l.imageId===layout0.imageId&&l.autoId!==autoId))s2.imageIds=s2.imageIds.filter(i=>i!==layout0.imageId);s2.imageIds.push(saved.image.id); directStore.write(root, pr); }
   const fam = Layout.familyOf(Layout.cropRatio(saved.image.width, saved.image.height, crop));
   const layouts = s2.layouts.map(l => l.autoId === autoId ? { ...l, imageId: saved.image.id, crop: null, layout: Layout.familyOfLayout(l.layout) === fam ? l.layout : Layout.FAMILIES[fam][0] } : l);
   directStore.updateSection(root, { id, sectionId, patch: { layouts } });
