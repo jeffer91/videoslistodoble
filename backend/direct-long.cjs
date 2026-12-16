@@ -269,7 +269,7 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
           if(photos.some(x=>!x||!fs.existsSync(x.file))||photos[0].key===photos[1].key)continue;
         }
         const file=await graphics.editorialCard(root,data,photos);
-        const saved=await directStore.saveImage(root,project.id,file,{name:'Gráfico · '+data.title,source:{provider:'Once Records',graphic:key,license:'Gráfico original',attribution:''}});
+        const saved=await directStore.saveImage(root,project.id,file,{name:'Gráfico · '+data.title,source:{provider:'Once Records',graphic:key,editorial:data,license:'Gráfico original',attribution:''}});
         image=saved.image;project=saved.project;
       }
       const fresh=project.sections.find(s=>s.id===section.id);
@@ -903,9 +903,10 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
       if(!entry?.visualTimeline?.length)throw Error('Este video no tiene mapa visual de exportación. Los nuevos videos exportados guardarán el mapa.');
       const report=await youtube.retentionReport(upload.id);
       if(!report.curve.length)throw Error('YouTube aún no tiene datos de retención.');
-      brain.learnRetention(upload.id,report.curve,entry.visualTimeline,entry.duration,report.views);
+      brain.learnRetention(upload.id,report.curve,entry.visualTimeline,entry.duration,report.views,entry.editorialProfile||require('../renderer/direct-profiles.js').detect(project.title));
       return brain.summary();
     },
+    'brain.channel.categories':()=>brain.channelCategories(publishing.stats().filter(r=>r.network==='youtube'&&r.format!=='short')),
     'brain.retention.channel': async () => {
       if(!youtube.status().connected)throw Error('Conecta YouTube desde Estadísticas o Exportar y publicar.');
       const C=require('./channel-library.cjs'),known=new Map();
@@ -916,7 +917,7 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
       const prior=new Map(brain.summary().retentionReports.map(x=>[x.videoId,x.checkedAt]));
       candidates.sort((a,b)=>String(prior.get(a.x.videoId)||'').localeCompare(String(prior.get(b.x.videoId)||'')));
       report.remaining=Math.max(0,candidates.length-12);
-      for(const {x,e} of candidates.slice(0,12)){try{const r=await youtube.retentionReport(x.videoId);if(!r.curve.length){report.pending++;continue;}brain.learnRetention(x.videoId,r.curve,e.visualTimeline,e.duration,r.views);report.measured++;}catch(error){report.errors.push(x.videoId+': '+error.message);}}
+      for(const {x,e} of candidates.slice(0,12)){try{const r=await youtube.retentionReport(x.videoId);if(!r.curve.length){report.pending++;continue;}brain.learnRetention(x.videoId,r.curve,e.visualTimeline,e.duration,r.views,e.editorialProfile||'auto');report.measured++;}catch(error){report.errors.push(x.videoId+': '+error.message);}}
       return {...report,brain:brain.summary(),connection:youtube.status()};
     },
     /**

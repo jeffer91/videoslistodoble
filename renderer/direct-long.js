@@ -1661,6 +1661,7 @@
       'Sugiere movimiento según el contenido: acercamiento breve para una revelación, paneo suave en equipos/estadios, movimiento lento en historia; sin efectos estridentes ni cambios mecánicos.',
       '[DATO: cifra y concepto] para cada estadística importante (ej. [DATO: 44 goles]);',
       'GRÁFICOS LOCALES: solo datos comprobados. [GRÁFICO: ficha | Nombre | Edad=19 años | Club=Equipo | Posición=Delantero]; [GRÁFICO: barras | Goles por año | 2024=12 | 2025=14]; [GRÁFICO: linea | Valor en millones EUR | 2024=8 | 2025=12]; [GRÁFICO: cronologia | Trayectoria | 2022=Debut | 2025=Nuevo club]; [GRÁFICO: comparacion | Goles en 2025 | Jugador A=12 | Jugador B=15]. Usa datos reales, no los de ejemplo. Máximo 4 filas.',
+      'IDENTIDAD VISUAL: plantillas Once Records en verde oscuro/dorado. [GRÁFICO: ranking | Clasificación | 1=Nombre | 2=Nombre]; [GRÁFICO: marcador | Partido y fecha | Local=2 | Visitante=1]; [GRÁFICO: tactica | Esquema explicado | Zona A=Movimiento verificado | Zona B=Movimiento verificado]. No simules escudos ni banderas: usa recursos reales aprobados mediante IMAGEN. No inventes posiciones tácticas.',
       'Para comparar dos fotos aprobadas usa [GRÁFICO: fotos | Comparación | Jugador A=consulta exacta de imagen | Jugador B=consulta exacta de imagen]. No inventes fotos ni datos.',
       '[COMPOSICIÓN: A|B|C|D|E] solo si quieres forzar una distribución concreta;',
       '[CTA: suscribir] hacia el primer minuto y [CTA: comentar] al final;',

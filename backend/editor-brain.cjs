@@ -57,17 +57,24 @@ function create(root) {
     return l.length >= 6 ? Math.max(3.5, Math.min(8, l[Math.floor(l.length / 2)])) : 6;
   }
   /** Cada cuántos segundos algo nuevo (aprende de la retención). */
-  const rhythm = () => read().rhythm || 5;
+  function categoryRhythm(profile){
+    const reports=Object.values(read().retention.reports||{}).filter(r=>r.profile===profile&&r.views>=100);
+    if(reports.length<3)return 5;
+    const total=(key,field)=>reports.reduce((n,r)=>n+(r.buckets[key]?.[field]||0),0);
+    if(total('camara','seconds')<30||total('foto','seconds')<30)return 5;
+    return total('camara','drop')/total('camara','seconds')>1.35*total('foto','drop')/total('foto','seconds')?4.5:5;
+  }
+  const rhythm = profile => profile&&profile!=='auto'?categoryRhythm(profile):read().rhythm||5;
 
   /**
    * Retención de un video publicado: `curve` = [[ratio 0-1, audienceWatchRatio]], `timeline` = tramos
    * del video con su tipo ({start,end,type}). Donde la curva cae fuerte, suma al tipo que había.
    */
-  function learnRetention(videoId,curve,timeline,duration,views=null){
+  function learnRetention(videoId,curve,timeline,duration,views=null,profile='auto'){
     const b=read();
     if(!curve?.length||!timeline?.length||!(duration>0))return b;
     b.retention.reports||={};
-    b.retention.reports[videoId]={views,duration,buckets:require('./direct-retention.cjs').measure(curve,timeline,duration),checkedAt:new Date().toISOString()};
+    b.retention.reports[videoId]={views,duration,profile,hook:curve.filter(x=>x[0]*duration<=30).at(-1)?.[1]??null,buckets:require('./direct-retention.cjs').measure(curve,timeline,duration),checkedAt:new Date().toISOString()};
     b.retention.checked[videoId]=new Date().toISOString();
     // Repetir la consulta reemplaza la medición. No adaptar ritmo con muestras pequeñas.
     const samples=Object.values(b.retention.reports).filter(x=>x.views>=100);
@@ -126,13 +133,25 @@ function create(root) {
       .map(({ e }) => '«' + e.title + '»: ' + e.text.slice(0, 400) + ' → ' + e.items.map(i => '[' + i.start.toFixed(1) + '] ' + i.kind + (i.what ? ' ' + i.what : '')).join(', '));
   }
   /** Preferencias aprendidas en una línea (para el orquestador). */
-  function prefs() {
+  function prefs(profile) {
     const b = read();
     const fx = Object.entries(b.effects).filter(([, x]) => x.changed > x.kept + 1).map(([k]) => k);
     const fav = Object.entries(b.domains).filter(([, x]) => x.chosen >= 3).map(([k]) => k).slice(0, 5);
-    return ['algo nuevo cada ' + b.rhythm + ' s', 'fotos de ~' + photoLength() + ' s', fx.length ? 'evita los efectos ' + fx.join(', ') : '', fav.length ? 'fuentes preferidas: ' + fav.join(', ') : ''].filter(Boolean).join('; ');
+    return ['algo nuevo cada ' + rhythm(profile) + ' s', 'fotos de ~' + photoLength() + ' s', fx.length ? 'evita los efectos ' + fx.join(', ') : '', fav.length ? 'fuentes preferidas: ' + fav.join(', ') : ''].filter(Boolean).join('; ');
   }
 
+  function channelCategories(rows=[]){
+    const P=require('../renderer/direct-profiles.js'),b=read(),reports=b.retention.reports||{},out={};
+    const seen=new Set();
+    for(const r of rows){const id=r.externalId||r.id;if(!id||seen.has(id))continue;seen.add(id);const profile=reports[id]?.profile&&reports[id].profile!=='auto'?reports[id].profile:P.detect(r.title);
+      const x=out[profile]||={profile,name:P.profiles[profile]?.name||profile,videos:0,measured:0,views:0,retentionSum:0,retentionN:0,ctrSum:0,ctrN:0,hookSum:0,hookN:0,visualVideos:0,rhythm:rhythm(profile)};
+      x.videos++;const m=r.metrics||{};if(m.views!=null&&Number.isFinite(Number(m.views)))x.views+=Number(m.views);
+      const retention=m.retention??m.averageViewPercentage;if(retention!=null&&Number.isFinite(Number(retention))){x.retentionSum+=Number(retention);x.retentionN++;}
+      const ctr=m.impressionsClickThroughRate;if(ctr!=null&&Number.isFinite(Number(ctr))){x.ctrSum+=Number(ctr);x.ctrN++;}
+      const v=reports[id];if(v){x.visualVideos++;if(v.hook!=null){x.hookSum+=v.hook;x.hookN++;}if(v.views>=100)x.measured++;}
+    }
+    return Object.values(out).map(x=>({...x,retention:x.retentionN?x.retentionSum/x.retentionN:null,ctr:x.ctrN?x.ctrSum/x.ctrN:null,hook:x.hookN?100*x.hookSum/x.hookN:null})); 
+  }
   function summary() {
     const b = read();
     const fav = Object.entries(b.domains).sort((x, y) => (y[1].chosen - y[1].rejected) - (x[1].chosen - x[1].rejected)).slice(0, 5).map(([d, s]) => ({ domain: d, ...s }));
@@ -141,7 +160,7 @@ function create(root) {
   }
   function reset() { const b = read(); write({ ...blank(), bank: b.bank }); return summary(); }
 
-  return { addExample, examplesFor, prefs, record, sourceBonus, effectWeight, photoLength, rhythm, learnRetention, bankAdd, bankFind, summary, reset, domainOf };
+  return { channelCategories, addExample, examplesFor, prefs, record, sourceBonus, effectWeight, photoLength, rhythm, learnRetention, bankAdd, bankFind, summary, reset, domainOf };
 }
 
 module.exports = { create, domainOf };

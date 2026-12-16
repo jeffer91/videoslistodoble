@@ -302,7 +302,9 @@ async function renderSegment(ctx, section, segment, index, output, outStart = nu
     // Ninguna imagen queda quieta: clip animado (lápiz, pintura, profundidad…) o movimiento de cámara.
     const span = Math.max(0.1, (segment.end ?? start + length) - (segment.start ?? start));
     const p0 = Math.min(1, Math.max(0, (start - (segment.start ?? start)) / span)), p1 = Math.min(1, p0 + length / span);
-    const clip = visual.clip ? null : motion.cached(root, image, segment.effect, span, motion.optionsOf(segment));
+    const editorial=visual.image.source?.editorial|| (visual.image.source?.graphic?.startsWith('editorial:')?graphics.parseEditorial(visual.image.source.graphic.slice(10)):null);
+    const editorialClip=editorial&&editorial.kind!=='tactica' ? await require('./direct-editorial-motion.cjs').clip(root,image,editorial,span,media,signal).catch(error=>{if(signal?.aborted)throw error;return null;}) : null;
+    const clip = editorialClip || (visual.clip ? null : motion.cached(root, image, segment.effect, span, motion.optionsOf(segment)));
     let source, gentle = null;
     if (visual.clip) {
       // Clip de video: siempre sin sonido (solo se toma su imagen) y sin deformar.
@@ -828,7 +830,7 @@ async function exportProjectOnce(root, id, { quality = 'final', signal = new Abo
       size: fs.statSync(destination).size, chapters: chapters.chapters.map(({ sectionId, group, ...c }) => c), chaptersText: chapters.text, chaptersValid: chapters.valid,
       chapterProblems: chapters.problems, missing, burnedSubtitles: Boolean(project.settings.subtitles.enabled && project.settings.subtitles.burn),
       ctas: ctaCount, reactions: funCount, engine: engine.name, reusedAudio: Boolean(audioResult?.cached), reusedSegments: engine.hits, renderedSegments: engine.misses, fingerprint:require('./direct-rhythm.cjs').fingerprint(project), pieces: timeline.map(t => ({ kind: t.kind, sectionId: t.section.id, start: t.start, duration: t.duration, ...(t.kind==='section'?{baseStart:t.baseStart,ranges:t.ranges}:t.kind==='meme'?{draftId:t.draftId,clipId:t.clip.id,sourceTime:t.sourceTime}:{}) })) };
-    if(quality==='final'&&!preview)entry.visualTimeline=require('./direct-retention.cjs').snapshot(timeline,project);
+    if(quality==='final'&&!preview){entry.visualTimeline=require('./direct-retention.cjs').snapshot(timeline,project);entry.editorialProfile=project.settings.editorialProfile==='auto'||!project.settings.editorialProfile?require('../renderer/direct-profiles.js').detect(project.title):project.settings.editorialProfile;}
     if (preview && only) {
       const latest = directStore.read(root, id);
       const first = latest.sections.find(s => groupKey(s) === only);

@@ -330,7 +330,7 @@ function endscreen(root, { title }) {
 function parseEditorial(value){
  const [raw,title,...entries]=String(value||'').split('|').map(x=>x.trim());
  const kind=String(raw||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
- if(!['ficha','barras','linea','cronologia','comparacion','fotos'].includes(kind)||!title)return null;
+ if(!['ficha','barras','linea','cronologia','comparacion','fotos','ranking','marcador','tactica','escudo','bandera'].includes(kind)||!title)return null;
  const rows=entries.slice(0,4).map(x=>{const at=x.indexOf('=');return at>0?{label:x.slice(0,at).trim().slice(0,55),value:x.slice(at+1).trim().slice(0,110)}:null;}).filter(x=>x?.label&&x.value);
  if(!rows.length||(['barras','linea','comparacion','fotos'].includes(kind)&&rows.length<2)||kind==='fotos'&&rows.length!==2)return null;
  if(['barras','linea'].includes(kind)&&!rows.every(r=>/^-?\d+(?:[.,]\d+)?$/.test(r.value)))return null;
@@ -352,6 +352,7 @@ function editorialCard(root,data,photos=[]){
  if(kind==='barras'){const x=v=>560+820*(v-min)/span,zero=x(0);rows.forEach((r,i)=>{const y=245+i*142;svg+=textLines(r.label,110,y+42,40,400,'Arial','#fff',1)+'<rect x="'+Math.min(zero,x(values[i]))+'" y="'+y+'" width="'+Math.max(2,Math.abs(x(values[i])-zero))+'" height="55" rx="8" fill="#70c69b"/>'+txt(r.value,1460,y+42,38,'#e9c46a','end');});}
  else{const points=rows.map((r,i)=>[175+i*1250/(rows.length-1),690-410*(values[i]-min)/span]);svg+='<path d="M175 690 H1425" stroke="#55866e" stroke-width="3"/><polyline points="'+points.map(q=>q.join(',')).join(' ')+'" fill="none" stroke="#70c69b" stroke-width="12"/>';points.forEach(([x,y],i)=>{svg+='<circle cx="'+x+'" cy="'+y+'" r="15" fill="#e9c46a"/>'+txt(rows[i].value,x,y-30,40,'#fff','middle')+txt(rows[i].label,x,780,32,'#e9c46a','middle');});}
  }else if(kind==='comparacion'){rows.forEach((r,i)=>{const x=110+(i%2)*730,y=220+Math.floor(i/2)*310;svg+='<rect x="'+x+'" y="'+y+'" width="650" height="265" rx="18" fill="#1c3d30"/>'+textLines(r.label,x+35,y+72,44,580,'Arial','#fff',2)+textLines(r.value,x+35,y+172,64,580,'Arial','#e9c46a',2);});}
+ else if(kind==='tactica'){svg+='<rect x="170" y="225" width="1260" height="600" rx="15" fill="#286449" stroke="#fff" stroke-width="3"/><path d="M800 225 V825 M170 385 H380 V665 H170 M1430 385 H1220 V665 H1430" fill="none" stroke="#fff" stroke-width="3"/><circle cx="800" cy="525" r="85" fill="none" stroke="#fff" stroke-width="3"/>';rows.forEach((r,i)=>{const x=380+(i%2)*840,y=360+Math.floor(i/2)*300;svg+='<circle cx="'+x+'" cy="'+y+'" r="48" fill="#e9c46a"/>'+textLines(r.label,x,y+10,25,100,'Arial','#10241d',1,'middle')+textLines(r.value,x,y+86,35,560,'Arial','#fff',2,'middle');});}
  else{rows.forEach((r,i)=>{const y=225+i*150;svg+='<rect x="110" y="'+y+'" width="1380" height="125" rx="15" fill="#1c3d30"/>'+textLines(r.label,150,y+50,40,420,'Arial','#e9c46a',2)+textLines(r.value,620,y+50,44,820,'Arial','#fff',2);});}
  return svg+'</svg>';
  });

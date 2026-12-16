@@ -34,7 +34,7 @@
   const view = { tab: 'summary', network: '', format: '', period: '', tag: '', search: '', sort: 'publishedAt', desc: true };
   let rows = [], status = {}, accounts = {}, loaded = false;
   let reader = null, readerTimer = null, readerSeen = '';
-  let central = null, cloud = {}, growthMetric = 'percent';
+  let central = null, cloud = {}, growthMetric = 'percent', editorialCategories=[];
 
   const flow = (action, data) => StudioWorkflow.flow(action, data);
 
@@ -138,6 +138,7 @@
       flow('statistics.list'), flow('statistics.status'), flow('statistics.accounts'), flow('statistics.browser.state'),
       flow('statistics.central'), flow('cloud.status')
     ]);
+    editorialCategories=await api('direct:call',{action:'brain.channel.categories',data:{}}).catch(()=>[]);
     loaded = true;
     if (reader && !reader.finished) watchReader();
   }
@@ -175,7 +176,7 @@
       (id === 'browser' && reader && !reader.finished ? ' <small class="st-live">en curso</small>' : '') + '</button>').join('') + '</nav>';
     const body = view.tab === 'central' ? centralTab() : view.tab === 'videos' ? videosTab() : view.tab === 'connections' ? connectionsTab()
       : view.tab === 'browser' ? browserTab() : summaryTab();
-    return '<div class="st">' + header + syncBar() + tabs + body + '</div>';
+    return '<div class="st">' + header + syncBar() + tabs + (view.tab==='summary'?categoryPanel():'') + body + '</div>';
   }
 
   function syncBar() {
@@ -1041,12 +1042,13 @@
     if (network && GUIDES[network]) setTimeout(() => wizard(network), 0);
   }
 
+  function categoryPanel(){return editorialCategories.length?'<details><summary>Aprendizaje por categoría de video</summary><div class="workflow-table"><table><thead><tr><th>Perfil</th><th>Videos</th><th>Retención media</th><th>Gancho 30 s</th><th>CTR</th><th>Montajes medidos</th></tr></thead><tbody>'+editorialCategories.map(c=>'<tr><td>'+esc(c.name)+'</td><td>'+c.videos+'</td><td>'+percent(c.retention)+'</td><td>'+percent(c.hook)+'</td><td>'+percent(c.ctr)+'</td><td>'+c.visualVideos+'</td></tr>').join('')+'</tbody></table></div><p class="st-note">Categorías inferidas por título cuando no hay perfil guardado. CTR solo si la fuente lo entrega; correlación no es causalidad.</p></details>':'';}
   function startPanel(){
     const a=accounts.youtube, videos=rows.filter(r=>r.network==='youtube');
     return '<section class="panel st-panel"><h2>YouTube · Canal conectado</h2><p>'+(!loaded?'Comprobando cuenta…':a?esc(a.label||'YouTube')+' · '+videos.length+' publicaciones sincronizadas':'Conecta tu canal antes de empezar un proyecto.')+'</p>'+
       '<p class="st-note">Consulta todo el canal, incluso publicaciones hechas fuera de Studio. La conexión se comparte con exportación y publicación.</p><div class="row wrap">'+
       (a?action('st-test','Probar conexión','youtube','')+action('st-sync','Sincronizar canal','youtube')+action('st-wizard','Cambiar cuenta','youtube'):action('st-wizard','Conectar YouTube','youtube',''))+
-      btn('statistics','Ver estadísticas del canal','secondary')+'</div></section>';
+      btn('statistics','Ver estadísticas del canal','secondary')+'</div>'+categoryPanel()+'</section>';
   }
   window.Statistics = { load, page, openConnections, startPanel };
 })();
