@@ -370,7 +370,8 @@ function updateSection(root, { id, sectionId, patch = {} }) {
   if (patch.layouts !== undefined) {
     s.layouts = normalizeLayouts(patch.layouts, s.take?.duration);
     // Cada foto automática recibe su composición según su forma y lo que tiene (sin tapar texto ni caras).
-    s.layouts = compose().gentleEffects(compose().composeList(project.images, s.layouts).layouts).layouts;
+    const manual=new Map(s.layouts.filter(l=>l.source==='manual').map(l=>[l.id,l]));
+    s.layouts = compose().gentleEffects(compose().composeList(project.images, s.layouts).layouts).layouts.map(l=>manual.get(l.id)||l);
   }
   if (patch.imageIds !== undefined) s.imageIds = [...new Set((patch.imageIds || []).filter(x => project.images.some(i => i.id === x)))];
   if (patch.transition) {

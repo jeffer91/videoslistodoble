@@ -263,6 +263,12 @@
         (cuts.length ? btn('wv-clear', 'Restaurar todos', 'secondary') : '') + '</div></div>';
   }
 
+  function pendingBlocks(p){
+    if(!document.getElementById('rv-wave')?.classList.contains('rv-step-imagenes'))return '';
+    const v=tl(p),plan=W.imagePlans?.find(x=>x.sectionId===p.id);
+    if(!plan)return '';
+    return plan.slots.filter(s=>s.kind==='image'&&s.status!=='placed').map(s=>{const left=v.X(s.sourceStart),right=v.X(s.sourceEnd);if(right-left<.001)return '';const title=s.name+' · '+(s.query||s.text||'Imagen pendiente');return '<button type="button" data-dl="wv-plan-slot" data-start="'+s.sourceStart+'" data-query="'+esc(s.query||s.text||'')+'" class="rv-blk rv-plan-pending" style="left:'+(left*100)+'%;width:'+((right-left)*100)+'%;border:1px dashed #d4aa48;background:rgba(212,170,72,.12);color:inherit;z-index:0" title="'+esc(title)+'"><small>'+esc(s.name.replace('.jpg',''))+' · '+(s.status==='unplaced'?'Ubicar':'Pendiente')+'</small></button>';}).join('');
+  }
   function legacyTracksHtml(p) {
     const v = tl(p), at = selectedBlock(p)?.start;
     const blocks = segments(p).map((x, i) => {
@@ -281,7 +287,7 @@
     const marks = [0, 1, ...segments(p).flatMap(x => [x.start, x.end]).map(t => v.X(t)), ...(p.reactions || []).filter(r => r.enabled !== false).map(r => v.X(r.start))].filter(x => x >= 0 && x <= 1).sort((a, b) => a - b);
     let bored = '';
     for (let i = 1; i < marks.length; i++) if ((marks[i] - marks[i - 1]) * v.out > 6) bored += '<span class="wv-bored" style="left:' + (100 * marks[i - 1]) + '%;width:' + (100 * (marks[i] - marks[i - 1])) + '%" title="' + s1((marks[i] - marks[i - 1]) * v.out) + ' s sin cambios: pon algo aquí o usa «🔎 Búsqueda inteligente»"></span>';
-    return '<div class="rv-track rv-track-img" data-track="img">' + (blocks || '<span class="rv-track-empty">Arrastra aquí una foto de la bandeja · donde no hay fotos sales tú</span>') + bored + '</div>';
+    return '<div class="rv-track rv-track-img" data-track="img">' + (blocks || (pendingBlocks(p)?'':'<span class="rv-track-empty">Arrastra aquí una foto de la bandeja · donde no hay fotos sales tú</span>')) + pendingBlocks(p) + bored + '</div>';
   }
 
   /** Meme clips occupy their real duration on the same visual track. */
@@ -302,7 +308,7 @@
     const memes=(v.montage?.memes||[]).map(m=>{const c=clips.get(m.draft.clipId);return '<div class="rv-meme-block" data-draft="'+esc(m.draft.id)+'" data-section="'+esc(p.id)+'" style="left:'+(100*m.start/v.out)+'%;width:'+(100*(m.end-m.start)/v.out)+'%" title="'+esc((c?.name||'Meme')+' · Arrastra a izquierda o derecha')+'"><img src="records://direct/clip/'+esc(c.id)+'.jpg" alt="" draggable="false"><button class="rv-meme-face" data-dl="rv-mm-select" data-draft="'+esc(m.draft.id)+'" data-section="'+esc(p.id)+'"><span>'+esc(c.name||'Meme')+'</span><small>'+s1(m.end-m.start)+' s</small></button><button class="rv-meme-arrow" data-dl="rv-mm-quick" data-draft="'+esc(m.draft.id)+'" data-section="'+esc(p.id)+'" aria-label="Elegir alternativa de meme" aria-haspopup="dialog" aria-expanded="false" title="Elegir entre tres memes">⌄</button></div>';}).join('');
     const marks=[0,1,...segments(p).flatMap(x=>[v.X(x.start),v.X(x.end)]),...(v.montage?.memes||[]).flatMap(m=>[m.start/v.out,m.end/v.out])].filter(x=>x>=0&&x<=1).sort((a,b)=>a-b);
     let bored='';for(let i=1;i<marks.length;i++)if((marks[i]-marks[i-1])*v.out>6)bored+='<span class="wv-bored" style="left:'+(100*marks[i-1])+'%;width:'+(100*(marks[i]-marks[i-1]))+'%"></span>';
-    return '<div class="rv-track rv-track-img" data-track="img">'+(blocks||(!memes?'<span class="rv-track-empty">Donde no hay fotos sales tú</span>':''))+bored+memes+'</div>';
+    return '<div class="rv-track rv-track-img" data-track="img">'+(blocks||(!memes&&!pendingBlocks(p)?'<span class="rv-track-empty">Donde no hay fotos sales tú</span>':''))+pendingBlocks(p)+bored+memes+'</div>';
   }
 
   /** Dibujo pequeño de una composición (con la forma real de la foto). */
@@ -844,6 +850,7 @@
     const p = part();
     if (!p) return;
     const sel = selection(p), v = live();
+    if(action==='wv-plan-slot'){if(v){v.pause();v.currentTime=Number(target.dataset.start)||0;tick();}const q=document.getElementById('rv-search-q');if(q){q.value=target.dataset.query||'';q.focus();}return;}
     if (action === 'wv-zoom') {
       const step = Number(target.dataset.step);
       W.zoom = step ? WaveZoom.clampZoom(W.zoom + step) : 1;
@@ -1037,5 +1044,5 @@
     togglePlay(W.insert?!W.insert.playing:v.paused);
   });
 
-  window.DirectWave = { bottom, trayHtml: (p, state) => { if (state) S = state; return trayHtml(p); }, deleteCut, tryCut, html, mount, refresh, handles, click, setBlockTime, saveLayouts, state: W, setCatalog, changeStep, seekMeme, pause:()=>togglePlay(false), seekOutput };
+  window.DirectWave = { setImagePlan:plan=>{W.imagePlans=plan;W.seg=null;refresh();}, bottom, trayHtml: (p, state) => { if (state) S = state; return trayHtml(p); }, deleteCut, tryCut, html, mount, refresh, handles, click, setBlockTime, saveLayouts, state: W, setCatalog, changeStep, seekMeme, pause:()=>togglePlay(false), seekOutput };
 })();

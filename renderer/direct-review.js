@@ -548,13 +548,13 @@
       const current=plan.find(x=>x.sectionId===c.id);
       const missing = plan.reduce((n,x)=>n+Math.max(0,x.need-x.have),0);
       const total = plan.reduce((n,x)=>n+x.need,0);
-      const pack = '<div class="rv-pack"><strong>'+(current?current.code+' · '+current.have+'/'+current.need+' imágenes · '+current.missing+' pendientes':R.imagePlanError?'No se pudo calcular el plan de esta parte':'Imágenes · calculando esta parte')+'</strong>' +(R.imagePlanError?'<p class="dl-note">'+esc(R.imagePlanError)+'</p>'+btn('rv-pack-retry','Reintentar','secondary'):'')+
+      const pack = '<div class="rv-pack"><strong>'+(current?current.code+' · '+current.placed+'/'+current.need+' colocadas · '+current.missing+' por conseguir':R.imagePlanError?'No se pudo calcular el plan de esta parte':'Imágenes · calculando esta parte')+'</strong>' +(R.imagePlanError?'<p class="dl-note">'+esc(R.imagePlanError)+'</p>'+btn('rv-pack-retry','Reintentar','secondary'):'')+
         '<div class="rv-pack-row">' + btn('rv-pack-prompt-part','Copiar prompt de esta parte','rv-pack-btn',disabled) +
         btn('rv-pack-prompt','Copiar prompt de todo el video','secondary',disabled) +
         btn('rv-pack-import','Importar ZIP de esta parte','secondary',disabled) +
         btn('rv-pack-import-all','Importar todo el video','secondary',disabled) +
         btn('rv-pack-clear','Eliminar todas las imágenes','danger',R.busy || !p.images.some(x=>x.kind!=='video') ? 'disabled' : '') + '</div>' +
-        '<small>'+(current?'Ritmo según narración · '+current.camera+' tramos de cámara · '+current.graphics+' gráficos':'')+'</small><small>'+(plan.length?'Video completo: '+(total-missing)+'/'+total+' imágenes · '+missing+' pendientes':'')+'</small></div>';
+        '<small>'+(current?'Disponibles: '+current.have+' · Sin colocar: '+current.unplaced+' · Cámara: '+current.camera+' · Gráficos: '+current.graphics:'')+'</small>'+(current?.unplaced?btn('rv-pack-place','Ubicar imágenes disponibles','secondary',disabled):'')+'<small>'+(current?'Plan por subsección':'')+'</small><small>'+(plan.length?'Video completo: '+(total-missing)+'/'+total+' imágenes · '+missing+' pendientes':'')+'</small></div>';
       return pack + '<div class="rv-smart">' + btn('rv-smart', '🔎 Búsqueda inteligente', 'rv-auto', R.busy ? 'disabled' : 'title="Busca fotos grandes para toda la sección según el guion (quién, club, año) y las pone en la pista"') +
           '<small>' + (autoN ? autoN + ' puestas · 🔄 para cambiar' : 'Llena la sección; tú corriges') + '</small></div>' +
         '<div class="rv-choice">' + btn('rv-img-paste', '📋 Pegar', '', 'title="Pega una imagen copiada (también con Ctrl+V)"') + btn('rv-img-upload', '📁 Examinar…', 'secondary', 'title="Elige fotos de tu PC (varias a la vez)"') +
@@ -810,7 +810,7 @@
     const id=project().id,version=project().updatedAt,key=id+'|'+version;
     if(R.imagePlanFor===key||R.imagePlanLoading===key||R.imagePlanFailed===key)return;
     R.imagePlanLoading=key;R.imagePlanError=null;
-    api.call('images.plan',{id}).then(plan=>{if(project()?.id!==id||project()?.updatedAt!==version)return;R.imagePlan=plan;R.imagePlanFor=key;R.imagePlanFailed=null;}).catch(error=>{if(project()?.id===id&&project()?.updatedAt===version){R.imagePlanFailed=key;R.imagePlanError=error.message;}}).finally(()=>{if(R.imagePlanLoading===key)R.imagePlanLoading=null;if(project()?.id===id&&project()?.updatedAt===version)refreshPanel();});
+    api.call('images.plan',{id}).then(plan=>{if(project()?.id!==id||project()?.updatedAt!==version)return;R.imagePlan=plan;R.imagePlanFor=key;R.imagePlanFailed=null;window.DirectWave?.setImagePlan(plan);}).catch(error=>{if(project()?.id===id&&project()?.updatedAt===version){R.imagePlanFailed=key;R.imagePlanError=error.message;}}).finally(()=>{if(R.imagePlanLoading===key)R.imagePlanLoading=null;if(project()?.id===id&&project()?.updatedAt===version)refreshPanel();});
   }
   function refreshPanel() {
     if(R.tab==='imagenes')loadImagePlan();
@@ -1207,6 +1207,7 @@
         return api.render();
       } finally { target.disabled=false; }
     }
+    if(action==='rv-pack-place'){target.disabled=true;try{S.project=await api.call('images.place',{id:p.id,sectionId:c.id});R.imagePlanFor=null;R.summary=null;api.toast('Ubicación actualizada sin modificar tus composiciones existentes.');}finally{target.disabled=false;}return api.render();}
     if(action==='rv-pack-retry'){R.imagePlanFailed=null;R.imagePlanFor=null;loadImagePlan();return refreshPanel();}
     if (action === 'rv-pack-import' || action === 'rv-pack-import-all') {
       target.disabled = true;
@@ -1216,12 +1217,12 @@
         if (r.canceled) return;
         const pending=(r.plan||[]).reduce((n,x)=>n+x.missing,0);
         const scope=action==='rv-pack-import'?(r.plan?.[0]?.code||'Esta parte'):'Video completo';
-        const suffix=' · '+scope+': '+pending+' pendientes';
+        const suffix=' · '+scope+': '+(r.plan||[]).reduce((n,x)=>n+x.placed,0)+' colocadas · '+(r.plan||[]).reduce((n,x)=>n+x.unplaced,0)+' sin colocar · '+pending+' por conseguir';
         const extras=[r.skippedExisting?.length?r.skippedExisting.length+' ya disponibles, conservadas':'',r.outside?.length?r.outside.length+' de otras partes o sin código, omitidas':'',r.locked?.length?r.locked.length+' aprobadas, omitidas':'',...(r.notes||[])].filter(Boolean).join(' · ');
         if(r.imageFiles===0&&r.emptyZips?.length)api.toast('El ZIP no contiene imágenes compatibles (JPG, PNG o WEBP). No se modificó ninguna foto.'+suffix,true);
         else if(!r.added)api.toast('No se añadieron imágenes'+(extras?' · '+extras:'')+(r.errors?.length?' · '+r.errors[0]:'')+suffix,true);
         else api.toast(r.added+' imágenes añadidas'+(extras?' · '+extras:'')+suffix+(r.errors?.length?' · '+r.errors.length+' archivos omitidos':''),!!r.errors?.length);
-        R.summary=null;R.imagePlanFor=null;R.imagePlanFailed=null;R.imagePlanError=null;
+        R.summary=null;R.imagePlanFor=null;R.imagePlanFailed=null;R.imagePlanError=null;window.DirectWave?.setImagePlan(r.plan||[]);
       } finally { target.disabled = false; }
       return api.render();
     }

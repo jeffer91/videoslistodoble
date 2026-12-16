@@ -216,3 +216,16 @@ test('importar una parte conserva fotos existentes e ignora las otras partes',as
  assert.deepEqual(saved,['P01_02.jpg']);assert.deepEqual(assigned,['a']);assert.deepEqual(r.skippedExisting,['P01_01.jpg']);assert.deepEqual(r.outside,['P02_01.jpg']);assert.equal(r.added,1);
  }finally{fs.rmSync(dir,{recursive:true,force:true});}
 });
+
+test('rellena solo huecos de la subsección y mantiene composiciones manuales exactas',()=>{
+ const s={...sections[1],take:{id:'t',duration:20},cuts:[],imageIds:['old','b2','b3','b4'],layouts:[{id:'manual1',start:0,end:5,layout:'B',imageId:'old',source:'manual',effect:'brillo'}]};
+ const p={sections:[sections[0],s],images:[{id:'old',name:'otro.jpg'},{id:'b2',name:'P02_02.jpg',width:100,height:100},{id:'b3',name:'P02_03.jpg'},{id:'b4',name:'P02_04.jpg'}]};
+ assert.equal(pack.requirements(p)[1].placed,1);assert.equal(pack.requirements(p)[1].unplaced,3);
+ const out=pack.mergeLayouts(p,s);assert.deepEqual(out[0],s.layouts[0]);assert.deepEqual(out.map(l=>l.imageId),['old','b2','b3','b4']);
+ s.layouts=out;assert.equal(pack.requirements(p)[1].placed,4);assert.equal(pack.requirements(p)[1].unplaced,0);
+});
+test('plan guardado conserva códigos al cortar la toma',()=>{
+ const s={...sections[1],take:{id:'t',duration:20},cuts:[],imageIds:[],layouts:[]};const p={sections:[s],images:[]};
+ assert.equal(pack.freezePlan(p,s.id),true);s.cuts=[{start:0,end:5}];
+ assert.deepEqual(pack.requirements(p)[0].slots.map(x=>x.order),[2,3,4]);assert.equal(pack.freezePlan(p,s.id),false);
+});

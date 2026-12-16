@@ -25,34 +25,68 @@ function describePart(section) {
   return 'SECCIÓN ' + number + ' · ' + section.title;
 }
 
+const L = require('../renderer/direct-layout.js');
+const MIN=0.5;
+const photo = img=>img&&img.kind!=='video'&&img.source?.provider!=='tarjeta'&&!img.source?.stat&&!img.source?.graphic;
+const signature=s=>crypto.createHash('sha256').update(JSON.stringify([s.take?.id||null,s.take?.duration,s.text])).digest('hex').slice(0,20);
+function planSlots(s){
+  if(!s.take?.duration)return [];
+  const ranges=L.kept(s.cuts||[],s.take.duration);
+  if(s.imagePlan?.version===1&&s.imagePlan.signature===signature(s)&&Array.isArray(s.imagePlan.slots)){
+    return s.imagePlan.slots.map(x=>({...x,from:L.mapTime(ranges,x.sourceStart),to:L.mapTime(ranges,x.sourceEnd)})).filter(x=>x.to-x.from>=MIN-1e-6);
+  }
+  return visual.slots(s).map(x=>({...x,sourceStart:visual.toSource(ranges,x.from),sourceEnd:visual.toSource(ranges,x.to)}));
+}
+function freezePlan(project,sectionId=null){
+  let changed=false;
+  for(const s of project.sections){
+    if(!s.take||s.approved||s.steps?.imagenes||(sectionId&&s.id!==sectionId))continue;
+    if(s.imagePlan?.version===1&&s.imagePlan.signature===signature(s))continue;
+    s.imagePlan={version:1,signature:signature(s),slots:planSlots(s)};changed=true;
+  }
+  return changed;
+}
 function requirements(project) {
-  const Layout = require('../renderer/direct-layout.js');
-  return project.sections.map((s, i) => {
-    const recorded = Number(s.take?.duration) > 0;
-    const duration = recorded ? Layout.keptDuration(s.cuts || [], s.take.duration) : 0;
-    const slots = recorded ? visual.slots(s) : [];
-    const count = slots.filter(x=>x.kind==='image').length;
-    const assigned = new Map();
-    for (const id of s.imageIds || []) { const img=(project.images||[]).find(x=>x.id===id); const m=img&&matchFile(img.name||'',project.sections); if(img&&img.kind!=='video'&&m?.index===i&&m.order>0&&m.order<=count)assigned.set(m.order,id); }
-    // Una foto ya encontrada y colocada por la búsqueda inteligente también cubre el intervalo.
-    if(recorded){
-      const kept=Layout.kept(s.cuts||[],s.take.duration);
-      const used=new Set(assigned.values());
-      for(const slot of slots.filter(x=>x.kind==='image'&&!assigned.has(x.order))){
-        const choices=(s.layouts||[]).filter(l=>l.imageId&&!used.has(l.imageId)&&Layout.usesImage(l.layout))
-          .map(l=>{const img=(project.images||[]).find(x=>x.id===l.imageId);
-            const overlap=Math.min(slot.to,Layout.mapTime(kept,l.end))-Math.max(slot.from,Layout.mapTime(kept,l.start));
-            return {img,overlap};})
-          .filter(x=>x.img&&x.img.kind!=='video'&&x.img.source?.provider!=='tarjeta'&&!x.img.source?.stat&&!x.img.source?.graphic&&x.overlap>=(slot.to-slot.from)*0.5)
-          .sort((a,b)=>b.overlap-a.overlap);
-        if(choices.length){assigned.set(slot.order,choices[0].img.id);used.add(choices[0].img.id);}
+  const images=new Map((project.images||[]).map(x=>[x.id,x]));
+  return project.sections.map((s,i)=>{
+    const recorded=Number(s.take?.duration)>0,duration=recorded?L.keptDuration(s.cuts||[],s.take.duration):0;
+    const ranges=recorded?L.kept(s.cuts||[],s.take.duration):[];
+    const existing=(s.layouts||[]).filter(l=>l.end>l.start);
+    const span=l=>({from:L.mapTime(ranges,l.start),to:L.mapTime(ranges,l.end)});
+    const overlap=(slot,l)=>{const r=span(l);return Math.max(0,Math.min(slot.to,r.to)-Math.max(slot.from,r.from));};
+    const slots=planSlots(s).map(x=>{
+      if(x.kind!=='image')return x;
+      // A deliberate camera-only edit (not automatic placeholder) overrides that part of the plan.
+      const camera=existing.some(l=>l.source==='manual'&&l.layout==='A'&&overlap(x,l)>=(x.to-x.from)*.85);
+      return camera?{...x,kind:'camera',order:null}:x;
+    });
+    const assigned=new Map(),placed=new Map(),used=new Set();
+    const target=slots.filter(x=>x.kind==='image');
+    // Existing images actually on the timeline take precedence over files merely in the tray.
+    for(const slot of target){
+      const candidates=existing.filter(l=>l.imageId&&L.usesImage(l.layout)&&images.has(l.imageId))
+        .map(l=>({l,img:images.get(l.imageId),coverage:overlap(slot,l)}))
+        .filter(x=>photo(x.img)&&!used.has(x.img.id)&&x.coverage>=(slot.to-slot.from)*.5)
+        .sort((a,b)=>b.coverage-a.coverage);
+      if(candidates.length){const id=candidates[0].img.id;placed.set(slot.order,id);assigned.set(slot.order,id);used.add(id);}
+    }
+    // Never duplicate an already placed photograph merely because its filename points to a different slot.
+    const onTrack=new Set(existing.filter(l=>l.imageId&&L.usesImage(l.layout)).map(l=>l.imageId));
+    for(const id of s.imageIds||[]){
+      const img=images.get(id),m=img&&matchFile(img.name||'',project.sections);
+      if(photo(img)&&m?.index===i&&target.some(x=>x.order===m.order)&&!assigned.has(m.order)&&!used.has(id)&&!onTrack.has(id)){
+        assigned.set(m.order,id);used.add(id);
       }
     }
-    const have = assigned.size;
-    return { sectionId: s.id, code: codeOf(i), name: describePart(s), recorded, duration, count, have, missing: Math.max(0, count - have), slots, assigned };
+    const count=target.length,have=assigned.size,placedCount=placed.size;
+    return {sectionId:s.id,code:codeOf(i),name:describePart(s),recorded,duration,count,have,placed:placedCount,unplaced:have-placedCount,missing:Math.max(0,count-have),slots,assigned,placedMap:placed};
   });
 }
-
+function summaryPlan(project){
+  return requirements(project).map(x=>({sectionId:x.sectionId,code:x.code,need:x.count,have:x.have,placed:x.placed,unplaced:x.unplaced,recorded:x.recorded,missing:x.missing,
+    graphics:x.slots.filter(s=>s.kind==='graphic').length,camera:x.slots.filter(s=>s.kind==='camera').length,
+    slots:x.slots.map(s=>({...s,name:s.kind==='image'?x.code+'_'+pad(s.order)+'.jpg':'',status:s.kind!=='image'?s.kind:x.placedMap.has(s.order)?'placed':x.assigned.has(s.order)?'unplaced':'missing'}))}));
+}
 // Un recurso distinto por intervalo, en orden del nombre; se respeta el tiempo final sin cortes.
 function packLayouts(project, section) {
   const Layout = require('../renderer/direct-layout.js');
@@ -63,8 +97,32 @@ function packLayouts(project, section) {
   return info.slots.map((slot,i) => {
     const image = slot.kind==='image' ? byOrder.get(slot.order) : slot.kind==='graphic' ? project.images.find(x=>x.source?.graphic==='editorial:'+slot.graphic) : null;
     const effect = slot.kind==='graphic'?'aparecer':slot.pace==='rapido'?['aparecer','deslizar'][i%2]:slot.pace==='lento'?['aparecer','brillo'][i%2]:['aparecer','brillo','deslizar'][i%3];
-    return { start: visual.toSource(ranges,slot.from), end: visual.toSource(ranges,slot.to), composed:slot.kind==='graphic'&&!!image, layout: image ? (slot.kind==='graphic'?'H2':(image.width&&image.height?Layout.FAMILIES[Layout.familyOf(image.width/image.height)]:['B','C','D'])[i%3]) : 'A', imageId: image?.id || null, source: 'auto', side: i%2 ? 'right' : 'left', effect: image?effect:'aparecer', punch: image?1:slot.kind==='camera'?1.15:i%2?1.2:1, reason: slot.kind==='camera'?'Dirección visual · primer plano':slot.kind==='graphic'?(image?'Gráfico deportivo':'Gráfico pendiente de datos o fotos'):image?'Paquete · imagen '+slot.order:'Falta imagen '+info.code+'_'+pad(slot.order) };
+    return { start: slot.sourceStart??visual.toSource(ranges,slot.from), end: slot.sourceEnd??visual.toSource(ranges,slot.to), composed:slot.kind==='graphic'&&!!image, layout: image ? (slot.kind==='graphic'?'H2':(image.width&&image.height?Layout.FAMILIES[Layout.familyOf(image.width/image.height)]:['B','C','D'])[i%3]) : 'A', imageId: image?.id || null, source: 'auto', side: i%2 ? 'right' : 'left', effect: image?effect:'aparecer', punch: image?1:slot.kind==='camera'?1.15:i%2?1.2:1, reason: slot.kind==='camera'?'Dirección visual · primer plano':slot.kind==='graphic'?(image?'Gráfico deportivo':'Gráfico pendiente de datos o fotos'):image?'Paquete · imagen '+slot.order:'Falta imagen '+info.code+'_'+pad(slot.order) };
   });
+}
+
+// Fill only empty intervals. Existing photos, clips and manual camera compositions are immutable.
+function mergeLayouts(project,section){
+  const info=requirements(project).find(x=>x.sectionId===section.id);
+  if(!info||!section.take||section.approved||section.steps?.imagenes)return section.layouts||[];
+  const existing=(section.layouts||[]).filter(l=>l.source==='manual'||(l.imageId&&L.usesImage(l.layout)&&project.images.some(i=>i.id===l.imageId)));
+  const used=new Set(existing.filter(l=>l.imageId).map(l=>l.imageId));
+  const output=[...existing];
+  for(const l of packLayouts(project,section)){
+    if(l.imageId&&used.has(l.imageId))continue;
+    let gaps=[{start:l.start,end:l.end}];
+    for(const old of existing){
+      gaps=gaps.flatMap(g=>old.end<=g.start||old.start>=g.end?[g]:[
+        {start:g.start,end:Math.min(g.end,old.start)},{start:Math.max(g.start,old.end),end:g.end}].filter(r=>r.end-r.start>=MIN-1e-6));
+    }
+    // Use the largest available portion for a photo; don't repeat it around existing manual edits.
+    if(l.imageId)gaps=gaps.sort((a,b)=>(b.end-b.start)-(a.end-a.start)).slice(0,1);
+    for(const g of gaps.filter(g=>g.end-g.start>=MIN-1e-6)){
+      if(L.mapTime(L.kept(section.cuts||[],section.take.duration),g.end)-L.mapTime(L.kept(section.cuts||[],section.take.duration),g.start)<MIN-1e-6)continue;
+      output.push({...l,...g});if(l.imageId)used.add(l.imageId);
+    }
+  }
+  return output.sort((a,b)=>a.start-b.start);
 }
 
 /**
@@ -122,7 +180,7 @@ function buildPrompt(project, { sectionId = null } = {}) {
     'Título del video: «' + clean(project.title) + '».',
     '',
     'El guion está dividido en partes. Cada parte tiene un CÓDIGO entre corchetes (P01, P02…).',
-    'Trabaja UNA parte por respuesta, en orden. No cambies los códigos globales.',
+    'Trabaja UNA parte por respuesta, en orden. No cambies los códigos globales ni los números aunque existan huecos. El plan se guarda por toma: conserva exactamente los nombres e intervalos indicados.',
     'Sigue los intervalos reales del plan: rápidos en el gancho, normalmente 4–6 s y más largos en explicaciones. No inventes intervalos ni imágenes para planos PRESENTADOR o partes sin grabar.',
     'Solicita exclusivamente archivos PENDIENTES: los YA DISPONIBLES se conservan. Respeta los códigos aunque haya huecos. No uses emojis, pegatinas ni adornos de cómic.',
     'Total de imágenes planificadas: ' + total + '. Solicita solo las ' + plan.reduce((n,x)=>n+x.missing,0) + ' pendientes.',
@@ -306,15 +364,16 @@ async function importPack(project, inputs, deps, {sectionId=null}={}) {
     matched.sort((a, b) => (a.match?.index ?? 1e9) - (b.match?.index ?? 1e9) || (a.match?.order ?? 0) - (b.match?.order ?? 0) ||
       a.relative.localeCompare(b.relative, 'es', { numeric: true }));
     for (const item of matched) {
+      if(item.match&&(sections[item.match.index]?.approved||sections[item.match.index]?.steps?.imagenes)){locked.push(path.basename(item.relative));continue;}
       if(sectionId){
         const name=path.basename(item.relative),m=item.match;
         if(!m||m.index!==selected){outside.push(name);continue;}
         if(sections[selected]?.approved||sections[selected]?.steps?.imagenes){locked.push(name);continue;}
-        if(!m.order||m.order>plan.count){errors.push(name+': número fuera del plan de '+plan.code);continue;}
+        if(!m.order||!plan.slots.some(s=>s.kind==='image'&&s.order===m.order)){errors.push(name+': número fuera del plan de '+plan.code);continue;}
         if(occupied.has(m.order)){skippedExisting.push(name);continue;}
       }
       let image;
-      try { image = await deps.saveImage(fs.readFileSync(item.file), path.basename(item.relative), item.match?.keywords || []); }
+      try { const name=sectionId&&item.match?codeOf(item.match.index)+'_'+pad(item.match.order)+'_'+path.basename(item.relative):path.basename(item.relative); image = await deps.saveImage(fs.readFileSync(item.file), sectionId&&matchFile(path.basename(item.relative),sections)?.index!==item.match?.index?name:path.basename(item.relative), item.match?.keywords || []); }
       catch (error) { errors.push(path.basename(item.relative) + ': ' + error.message); continue; }
       if (!item.match) { unmatched.push(path.basename(item.relative)); continue; }
       const id = sections[item.match.index].id;
@@ -335,4 +394,4 @@ async function importPack(project, inputs, deps, {sectionId=null}={}) {
   }
 }
 
-module.exports = { SHAPES, shapeAt, requirements, packLayouts, buildPrompt, matchFile, nameParts, importPack, extractZip, walkFolder, codeOf, describePart, IMAGE_EXT };
+module.exports = { SHAPES, shapeAt, requirements, summaryPlan, freezePlan, mergeLayouts, packLayouts, buildPrompt, matchFile, nameParts, importPack, extractZip, walkFolder, codeOf, describePart, IMAGE_EXT };

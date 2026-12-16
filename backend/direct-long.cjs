@@ -741,12 +741,13 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
     // 📦 Imágenes de todo el video: prompt único y subida de una vez (fotos o ZIP).
     'images.prompt': async ({ id, sectionId }) => {
       let project = directStore.read(root, id);
+      if(imagePack.freezePlan(project,sectionId)){directStore.write(root,project);project=directStore.read(root,id);}
       // Reutiliza solo coincidencias explícitas y aprobadas; nunca pisa montajes aprobados o manuales.
       const used=new Set(project.images.map(x=>x.libraryId).filter(Boolean));
       for(const sec of project.sections.filter(s=>(!sectionId||s.id===sectionId)&&s.take&&!s.approved&&!s.steps?.imagenes&&!s.layouts.some(l=>l.source!=='auto'))){if(Layout.marks(sec.text).marks.some(m=>m.type==='grafico'))project=(await statImages(project,sec)).project;}
       for(const part of imagePack.requirements(project).filter(x=>!sectionId||x.sectionId===sectionId)){
         const sec=project.sections.find(s=>s.id===part.sectionId);
-        if(sec.approved||sec.steps?.imagenes||sec.layouts.some(l=>l.source!=='auto'))continue;
+        if(sec.approved||sec.steps?.imagenes)continue;
         let reused=0;
         for(const slot of part.slots.filter(x=>x.kind==='image'&&x.query&&!part.assigned.has(x.order))){
           const own=library.list(root).find(x=>x.approved&&!used.has(x.id)&&visual.matchesTag(x.tags,slot.query)&&fs.existsSync(library.resolve(root,x.id)));
@@ -759,7 +760,7 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
           project=directStore.updateSection(root,{id,sectionId:sec.id,patch:{imageIds:[...new Set([...latest.imageIds,image.id])]}});
         }
         const fresh=project.sections.find(x=>x.id===sec.id);
-        if((reused||part.slots.some(x=>x.kind==='graphic'))&&fresh.take)project=directStore.updateSection(root,{id,sectionId:sec.id,patch:{layouts:imagePack.packLayouts(project,fresh)}});
+        if((reused||part.unplaced||part.slots.some(x=>x.kind==='graphic'))&&fresh.take)project=directStore.updateSection(root,{id,sectionId:sec.id,patch:{layouts:imagePack.mergeLayouts(project,fresh)}});
       }
       const plan = imagePack.requirements(project).filter(x => !sectionId || x.sectionId === sectionId);
       const text = imagePack.buildPrompt(project, { sectionId });
@@ -772,7 +773,8 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
       if (choice.response !== 1) return { canceled:true, project:directStore.read(root,id) };
       return directStore.clearImages(root,{id});
     },
-    'images.plan': ({id})=>imagePack.requirements(directStore.read(root,id)).map(x=>({sectionId:x.sectionId,code:x.code,need:x.count,have:x.have,recorded:x.recorded,missing:x.missing,graphics:x.slots.filter(s=>s.kind==='graphic').length,camera:x.slots.filter(s=>s.kind==='camera').length})),
+    'images.plan': ({id})=>imagePack.summaryPlan(directStore.read(root,id)),
+    'images.place': ({id,sectionId})=>{const p=directStore.read(root,id),s=p.sections.find(s=>s.id===sectionId);if(!s?.take||s.approved||s.steps?.imagenes)throw Error('Reabre el paso Imágenes de esta parte');return directStore.updateSection(root,{id,sectionId,patch:{layouts:imagePack.mergeLayouts(p,s)}});},
     'images.bulk': async ({ id, sectionId=null }) => {
       const initial=directStore.read(root,id),selected=sectionId?initial.sections.find(s=>s.id===sectionId):null;
       if(sectionId&&!selected)throw Error('Parte no encontrada');
@@ -794,6 +796,7 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
       }
       if (!files.length) return { canceled: true, project: directStore.read(root, id) };
       send({ kind: 'images', id, message: 'Repartiendo las imágenes por partes…', percent: 10 });
+      const before=directStore.read(root,id);if(imagePack.freezePlan(before,sectionId))directStore.write(root,before);
       const result = await imagePack.importPack(directStore.read(root, id), files, {
         saveImage: async (input, name, tags) => (await directStore.saveImage(root, id, input, { name, tags })).image,
         // Una foto nueva con el mismo código y número (P03_01…) sustituye a la anterior de esa parte.
@@ -802,12 +805,7 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
           const index = project.sections.findIndex(x => x.id === sectionId);
           const s = project.sections[index];
           if (!s || s.approved || s.steps?.imagenes) return;
-          const orders = new Set(entries.map(e => e.order).filter(Boolean));
-          const keep = s.imageIds.filter(imageId => {
-            const old = project.images.find(i => i.id === imageId);
-            const m = old && imagePack.matchFile(old.name || '', project.sections);
-            return !(m && m.index === index && m.order && orders.has(m.order));
-          });
+          const keep = s.imageIds; // Importación aditiva; nunca quitar una imagen existente.
           directStore.updateSection(root, { id, sectionId, patch: { imageIds: [...new Set([...keep, ...entries.map(e => e.id)])] } });
         }
       },{sectionId});
@@ -819,14 +817,13 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
           try {
             const project = directStore.read(root,id);
             const section = project.sections.find(x=>x.id===part.sectionId);
-            if (section.layouts.some(l=>l.source!=='auto')) notes.push(part.code+': se respetó tu composición manual');
-            else directStore.updateSection(root,{id,sectionId:part.sectionId,patch:{layouts:imagePack.packLayouts(project,section)}});
+            directStore.updateSection(root,{id,sectionId:part.sectionId,patch:{layouts:imagePack.mergeLayouts(project,section)}});
           } catch(error) { notes.push(part.code+': '+error.message); }
         }
       }
       send({ kind: 'images', id, message: 'Imágenes repartidas', percent: 100 });
       const project = directStore.read(root,id);
-      return { ...result, notes, scope, plan:imagePack.requirements(project).filter(x=>!sectionId||x.sectionId===sectionId), project };
+      return { ...result, notes, scope, plan:imagePack.summaryPlan(project).filter(x=>!sectionId||x.sectionId===sectionId), project };
     },
     'image.paste': async ({ id }) => {
       const picture = clipboard.readImage();
@@ -1251,7 +1248,7 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
       send({ kind: 'edit', id, state: 'listo', percent: 100, message: 'Edición automática lista: revisa y cambia lo que quieras', project: latest });
       return { project: latest, preview, summary: rhythm.summary(latest) };
     },
-    'edit.summary': ({ id }) => { const project=directStore.read(root,id);return {...rhythm.summary(project),imagePlan:imagePack.requirements(project).map(x=>({code:x.code,need:x.count,have:x.have,recorded:x.recorded,missing:x.missing,graphics:x.slots.filter(s=>s.kind==='graphic').length,camera:x.slots.filter(s=>s.kind==='camera').length}))}; },
+    'edit.summary': ({ id }) => { const project=directStore.read(root,id);return {...rhythm.summary(project),imagePlan:imagePack.summaryPlan(project)}; },
     // ── Edición por secciones ────────────────────────────────────────────
     /** Edita sola una sección (con sus subsecciones) y prepara su vista previa. */
     'edit.section': async ({ id, sectionId, force = false }) => {
