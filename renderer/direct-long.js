@@ -460,7 +460,7 @@
       '<li><code>[IMAGEN: Harry Kane Bayern 2024]</code> muestra esa foto en ese momento</li><li><code>[DATO: 44 goles]</code> crea un gráfico de la cifra</li>' +
       '<li>Sin música de fondo durante la narración.</li><li><code>[TRANSICIÓN: estadio | túnel | césped | luces | gráfico | movimiento]</code></li>' +
       '<li><code>[COMPOSICIÓN: A–E]</code> fuerza una distribución</li><li><code>[PREGUNTA: ¿Kane ganará la Champions?]</code> tarjeta «Comenta» y primer comentario en YouTube</li>' +
-      '<li><code>[CTA: suscribir | like | comentar]</code> llamado a la acción en ese momento</li></ul></details>' +
+      '<li><code>[CTA: suscribir | like | comentar]</code> antes de una frase hablada natural.</li><li><code>[TARJETA: ID | título]</code> sugiere una tarjeta de una lista pública real; se agrega en YouTube Studio después de exportar.</li></ul></details>' +
       controls + '<label class="dl-field">Tipo de video<select id="dl-script-profile"><option value="auto">Automático · '+esc(window.DirectProfiles.get(p.title).name)+'</option>'+Object.entries(window.DirectProfiles.profiles).map(([k,v])=>'<option value="'+k+'"'+(p.settings.editorialProfile===k?' selected':'')+'>'+esc(v.name)+'</option>').join('')+'</select></label>' +
       '<div class="dl-row wrap">' + btn('script-file', 'Subir documento') + btn('copy-template', '📋 Copiar formato del guion', 'secondary', 'title="Copia las instrucciones y el formato exacto para pedir el guion a Claude"') + '</div>' +
       '<p class="dl-note">«Copiar formato» copia las instrucciones con el tema de este proyecto. Pégalas en Claude y sube o pega aquí el guion que te devuelva.</p>' +
@@ -733,6 +733,11 @@
       return {id:c.id,start:time===''||time==null?null:Number(time),title:q('[data-chapter-title="'+i+'"]')?.value||'',confirmed:Boolean(q('[data-chapter-confirm="'+i+'"]')?.checked)};
     });
   }
+  function playlistCardsHtml(entry){
+    if(!entry?.playlistCards?.length)return '';
+    return '<section class="dl-panel"><h3>Tarjetas de YouTube sugeridas</h3><p class="dl-note">Añádelas manualmente en YouTube Studio → Editor → Tarjetas de información. Comprueba que la lista siga pública. '+(entry.playlistCards.some(c=>c.approximate)?'Tiempos aproximados si no hay transcripción; revisa el video.':'')+'</p>'+
+      entry.playlistCards.map(c=>'<p><b>'+clock(c.time)+'</b> · '+esc(c.title)+' <button data-dl="yt-guide" data-url="https://www.youtube.com/playlist?list='+encodeURIComponent(c.id)+'" class="secondary">Ver lista</button></p>').join('')+'</section>';
+  }
   function exportTab() {
     const p = S.project;
     const missing = p.sections.filter(s => !s.take);
@@ -753,7 +758,7 @@
       (last ? '<div class="dl-export"><h3>' + (last.quality === 'final' ? 'Último MP4 final' : 'Última vista previa') + ' · ' + clock(last.duration) + ' · ' + last.width + '×' + last.height + '</h3>' +
         '<video controls preload="metadata" src="' + fileUrl(last.file) + '"></video><div class="dl-row wrap">' + btn('export-show', 'Mostrar en la carpeta', 'secondary', 'data-file="' + esc(last.file) + '"') +
         (last.srt ? btn('export-show', 'Archivo .srt', 'secondary', 'data-file="' + esc(last.srt) + '"') : '') + '</div></div>' : '') +
-      '<h3>Capítulos de la exportación original</h3>' + chapters + reviewPanel(finals.at(-1)) + finalChaptersPanel() + '</section>' +
+      '<h3>Capítulos de la exportación original</h3>' + chapters + playlistCardsHtml(finals.at(-1)) + reviewPanel(finals.at(-1)) + finalChaptersPanel() + '</section>' +
       '<section class="dl-panel"><h2>Publicar en YouTube</h2>' + (!yt ? '<p class="dl-note">Comprobando la conexión…</p>' : yt.connected ?
         '<p class="dl-ok">Canal conectado: <strong>' + esc(yt.channel.label) + '</strong></p>' :
         '<details class="dl-yt-setup"><summary>🔌 Conectar tu canal de YouTube (se hace una sola vez)</summary>' +
@@ -1628,7 +1633,7 @@
   }
 
   const RULE = '━━━━━━━━━━━━━━━━━━';
-  function scriptTemplate(topic, selected = 'auto', config={}) {
+  function scriptTemplate(topic, selected = 'auto', config={}, playlists=[]) {
     const budget=window.DirectProfiles.budget(config);
     const tema = String(topic || '').trim() || '<TEMA>';
     return ['Escribe el guion de un video largo para el canal de fútbol Once Records sobre: ' + tema + '.',
@@ -1647,6 +1652,7 @@
       '5. Frases cortas, fáciles de leer en teleprompter. Nada de viñetas, tablas, negritas ni markdown.',
       'DURACIÓN: objetivo de '+budget.minutes+' minutos, con '+budget.overhead+' s de recursos no narrados. Escribe unas '+budget.words+' palabras narrables a '+budget.wpm+' palabras/minuto.',
       window.DirectProfiles.retentionGuide(config),
+      ...window.DirectProfiles.engagementGuide(playlists),
       'Investiga y verifica nombres completos, clubes, temporadas, cifras y valores de mercado con fecha y moneda; no inventes datos. Prioriza información concreta y evita repetir ideas.',
       'DIRECCIÓN VISUAL: arranca con un gancho de montaje rápido, luego alterna fotografías relevantes y breves planos del presentador. No uses emojis, pegatinas ni textos decorativos. Cada fotografía debe aportar información distinta; no pidas imágenes solo para llenar tiempo.',
       '6. Cada subsección debe poder leerse sola: que no termine a mitad de una idea y que la siguiente empiece con una frase que enlace bien.',
@@ -1664,8 +1670,7 @@
       'IDENTIDAD VISUAL: plantillas Once Records en verde oscuro/dorado. [GRÁFICO: ranking | Clasificación | 1=Nombre | 2=Nombre]; [GRÁFICO: marcador | Partido y fecha | Local=2 | Visitante=1]; [GRÁFICO: tactica | Esquema explicado | Zona A=Movimiento verificado | Zona B=Movimiento verificado]. No simules escudos ni banderas: usa recursos reales aprobados mediante IMAGEN. No inventes posiciones tácticas.',
       'Para comparar dos fotos aprobadas usa [GRÁFICO: fotos | Comparación | Jugador A=consulta exacta de imagen | Jugador B=consulta exacta de imagen]. No inventes fotos ni datos.',
       '[COMPOSICIÓN: A|B|C|D|E] solo si quieres forzar una distribución concreta;',
-      '[CTA: suscribir] hacia el primer minuto y [CTA: comentar] al final;',
-      '[PREGUNTA: pregunta para los comentarios] una sola vez, cerca del final.',
+      '[CTA: suscribir] y [CTA: like] antes de sus respectivas frases habladas; [PREGUNTA: pregunta para los comentarios] antes de la pregunta hablada, una sola vez. Usa [TARJETA: ID | título] únicamente si la lista figura en el catálogo real.',
       '',
       'EJEMPLO DEL FORMATO:',
       '[RITMO: rápido] Gancho de dos o tres frases que atrapen desde el primer segundo.',
@@ -1698,7 +1703,11 @@
   }
 
   async function copyTemplate() {
-    const text = scriptTemplate(S.project?.title,q('#dl-script-profile')?.value || S.project?.settings?.editorialProfile || 'auto',S.project?.settings?.scriptBudget);
+    const project=S.project;
+    let playlists=[];
+    try { playlists=await call('youtube.playlists'); } catch(error){toast('No se pudieron consultar las listas de YouTube; el prompt no recomendará tarjetas.',true);}
+    if(S.project?.id!==project?.id)return;
+    const text = scriptTemplate(project?.title,q('#dl-script-profile')?.value || project?.settings?.editorialProfile || 'auto',project?.settings?.scriptBudget,playlists);
     try { await copyText(text); toast('Formato copiado' + (S.project?.title ? ' con el tema «' + S.project.title + '»' : '') + '. Pégalo en Claude.'); }
     catch { const root = modal('<h2>Formato del guion para Claude</h2><p class="dl-note">No se pudo copiar automáticamente. Selecciona el texto y cópialo con Ctrl+C.</p><textarea rows="16" readonly>' + esc(text) + '</textarea><div class="dl-row"><button class="secondary" id="dl-modal-close">Cerrar</button></div>'); root.querySelector('#dl-modal-close').onclick = closeModal; root.querySelector('textarea')?.select(); }
   }

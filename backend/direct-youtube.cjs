@@ -241,6 +241,27 @@ function createYouTube(root, publishing, { fetcher = fetch, open = () => {}, oau
     return ((await r.json()).rows || []).map(x => [Number(x[0]), Number(x[1])]).filter(x => x.every(Number.isFinite));
   }
 
+  // Only public, nonempty playlists owned by the authorized account can be recommended as info cards.
+  async function playlists(){
+    const channel=status().channel;
+    if(!channel)return [];
+    const result=[],seen=new Set(),ids=new Set();let cursor='';
+    do{
+      const query=new URLSearchParams({part:'snippet,status,contentDetails',mine:'true',maxResults:'50',...(cursor?{pageToken:cursor}:{})});
+      const response=await call(GOOGLE+'/youtube/v3/playlists?'+query,{headers:{},signal:AbortSignal.timeout(8000)});
+      if(!response.ok)throw Error('YouTube: '+response.status+' al consultar listas de reproducción');
+      const page=await response.json();
+      if(status().channel?.id!==channel.id)throw Error('Cambió el canal durante la consulta');
+      if(!Array.isArray(page.items))throw Error('YouTube no devolvió las listas esperadas');
+      for(const x of page.items){
+        if(x.status?.privacyStatus!=='public'||!(x.contentDetails?.itemCount>0)||!/^[-\w]{1,100}$/.test(x.id||'')||ids.has(x.id))continue;
+        ids.add(x.id);result.push({id:x.id,title:String(x.snippet?.title||'').replace(/\s+/g,' ').trim().slice(0,150),count:x.contentDetails.itemCount});
+      }
+      cursor=page.nextPageToken||'';if(cursor&&seen.has(cursor))throw Error('Paginación repetida de YouTube');seen.add(cursor);
+    }while(cursor);
+    return result.filter(x=>x.title);
+  }
+
   async function retentionReport(videoId){
     if(!/^[\w-]{11}$/.test(String(videoId)))throw Error('Identificador de YouTube inválido');
     const today=new Date().toISOString().slice(0,10);
@@ -250,7 +271,7 @@ function createYouTube(root, publishing, { fetcher = fetch, open = () => {}, oau
     const data=await response.json(),views=data.rows?.length?Number(data.rows[0][0]):null;
     return {views,curve:await retention(videoId)};
   }
-  return { status, connect, upload, check, retention, retentionReport, description: (project, entry) => description(project, entry) };
+  return { status, connect, upload, check, retention, retentionReport, playlists, description: (project, entry) => description(project, entry) };
 }
 
 module.exports = { createYouTube, description, CHUNK, SCOPES };

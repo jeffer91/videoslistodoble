@@ -299,6 +299,13 @@ function plannedCtas(project, outputStarts = null) {
       if (mark.type === 'pregunta') push(section, { id: 'marca-pregunta-' + mark.word, type: 'comentar', start: mark.time, text: mark.value, source: 'guion' });
     }
     for (const manual of section.ctas || []) push(section, { ...manual, text: manual.type === 'comentar' ? manual.text || ask : '', source: 'manual' });
+    // A spoken CTA and its explicit marker are the same invitation.
+    if(bySection[section.id]){
+      const marks=bySection[section.id].filter(c=>c.source==='guion');
+      const redundant=new Set(bySection[section.id].filter(c=>c.source==='voz'&&marks.some(m=>m.type===c.type&&Math.abs(m.start-c.start)<8)));
+      bySection[section.id]=bySection[section.id].filter(c=>!redundant.has(c));
+      for(let i=all.length-1;i>=0;i--)if(all[i].sectionId===section.id&&redundant.has([...redundant].find(r=>r.id===all[i].id)))all.splice(i,1);
+    }
     for (const item of bySection[section.id] || []) item.end = Math.min(duration, item.start + CTA_LENGTH[item.type]);
   }
   // Recordatorios automáticos: Suscríbete periódico y, al final, comenta o like.
@@ -319,10 +326,10 @@ function plannedCtas(project, outputStarts = null) {
     // Suscríbete: el primero a los ~40 s (ya enganchado) y luego cada 2, 3 o 4 min, sin pisar los dichos en voz.
     if (total > 70) {
       const every = [2, 3, 4].includes(Number(settings.every)) ? Number(settings.every) * 60 : 180;
-      for (let at = 40; at < total - 45; at += every) if (!near('suscribir', at)) place('suscribir', at, '');
+      for (let at = 40; at < total - 45; at += every) if (!all.some(c=>c.source==='guion'&&c.type==='suscribir')&&!near('suscribir', at)) place('suscribir', at, '');
     }
     const finalType = ask ? 'comentar' : 'like';
-    if (total > 25 && !near(finalType, total - 18)) place(finalType, Math.max(5, total - 20), ask);
+    if (total > 25 && !all.some(c=>c.source==='guion'&&c.type===finalType) && !near(finalType, total - 18)) place(finalType, Math.max(5, total - 20), ask);
   }
   for (const list of Object.values(bySection)) list.sort((a, b) => a.start - b.start);
   return bySection;
@@ -427,4 +434,12 @@ async function review(root, project, entry, file, media = require('./media.cjs')
   return { at: new Date().toISOString(), ok: !items.some(i => i.level === 'error'), items };
 }
 
-module.exports = { voiceCuts, VOICE_MODES, levelCuts, silenceCuts, markStat, statKey, imageTagged, applyMarks, sectionDirectives, alignWords, wordTimes, timedMarks, autocut, plannedCtas, question, suggestMetadata, review, CTA_LENGTH };
+function playlistCards(timeline){
+  const cards=[],seen=new Set();
+  for(const t of timeline){if(t.kind!=='section')continue;for(const m of timedMarks(t.section).filter(x=>x.type==='tarjeta')){
+    const at=m.value.indexOf('|');if(at<1)continue;const id=m.value.slice(0,at).trim(),title=m.value.slice(at+1).trim();if(!/^[-\w]{1,100}$/.test(id)||!title||seen.has(id))continue;
+    let offset=t.start;for(const r of t.ranges||[]){const len=r.frames/Layout.FPS;if(m.time>=r.start&&m.time<r.start+len){cards.push({id,title:title.slice(0,150),time:offset+m.time-r.start,approximate:!transcriptOf(t.section).length});seen.add(id);break;}offset+=len;}
+  }}return cards.sort((a,b)=>a.time-b.time).slice(0,1);
+}
+
+module.exports = { playlistCards, voiceCuts, VOICE_MODES, levelCuts, silenceCuts, markStat, statKey, imageTagged, applyMarks, sectionDirectives, alignWords, wordTimes, timedMarks, autocut, plannedCtas, question, suggestMetadata, review, CTA_LENGTH };

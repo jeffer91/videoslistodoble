@@ -1755,6 +1755,7 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
 
     // YouTube
     'youtube.status': () => youtube.status(),
+    'youtube.playlists': () => youtube.playlists(),
     'youtube.connect': data => youtube.connect(data),
     'youtube.save': ({ id, youtube: values }) => directStore.saveSettings(root, { id, youtube: values }),
     'youtube.upload': async ({ id, file, withThumbnail, thumbFile }) => {
