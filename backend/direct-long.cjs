@@ -1296,6 +1296,7 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
       } finally { exportJob = null; }
     },
     'section.approve': async data => {
+      if(data.approved!==false){const p=directStore.read(root,data.id),Q=require('../renderer/direct-sequence.js'),s=p.sections.find(x=>x.id===data.sectionId);if(!Q.allowed(p.sections,data.sectionId))throw Error('Aprueba las subsecciones anteriores primero');if(data.step&&!Q.stepAllowed(s,data.step))throw Error('Aprueba el paso anterior primero');}
       const project = directStore.approveSection(root, data);
       // La aprobación de Extras confirma los memes de esta parte, sin otra revisión obligatoria.
       if(data.approved!==false&&(!data.step||data.step==='extras')&&project.memeMontage){

@@ -99,6 +99,7 @@
 
   async function openProject(id, tab) {
     S.project = await call('get', { id });
+    window.DirectReview?.resetSequence?.();
     S.narrator = await call('narrator.preferences');
     S.renderHistory = await call('render.history', { id }).catch(e => { toast(e.message, true); return []; });
     S.page = 'project';

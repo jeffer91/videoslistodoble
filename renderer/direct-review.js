@@ -13,7 +13,7 @@
  * El editor detallado queda en «Ajuste fino».
  */
 (() => {
-  const L = window.DirectLayout;
+  const L = window.DirectLayout, Seq=window.DirectSequence;
   const STEPS = [['limpiar', '① Limpiar'], ['imagenes', '② Imágenes'], ['diversion', '③ Diversión'], ['musica', '④ Música'], ['exportar', '⑤ Exportar']];
   const EFFECT_NAMES = { aparecer: 'Aparecer', deslizar: 'Deslizar', brillo: 'Brillo', in: 'Acercar', out: 'Alejar', pan: 'Paneo →', 'pan-r': 'Paneo ←', lapiz: 'Lápiz', pintura: 'Pintura', profundidad: 'Profundidad 2.5D', destacado: 'Jugador destacado', impacto: 'Impacto' };
   const EFFECT_ORDER = ['aparecer', 'deslizar', 'brillo', 'pintura', 'lapiz', 'destacado', 'impacto'];
@@ -41,7 +41,12 @@
   const partsOf = first => project().sections.filter(s => groupKey(s) === groupKey(first));
   /** Subsección (o sección sin partes) que se edita: la elegida o la primera grabada sin aprobar. */
   const stepOk = (x, k = R.tab) => Boolean(x?.steps?.[k]);
-  const cur = () => { const all = project().sections; return all.find(x => x.id === R.sec) || all.find(x => x.take && !stepOk(x)) || all.find(x => x.take) || all[0]; };
+  const cur = () => {const p=project(),all=p.sections;
+    if(R.projectId!==p.id){R.projectId=p.id;R.sec=null;R.tab='limpiar';R.mode='secciones';R.search=null;R.library=false;R.view='editar';}
+    const s=Seq.current(all,R.sec);if(s&&(R.sec!==s.id||!Seq.stepAllowed(s,R.tab))){R.sec=s.id;R.tab=Seq.nextStep(s);}return s;
+  };
+  const canVisit=id=>Seq.allowed(project().sections,id);
+  function goPart(id){if(!canVisit(id)){api.toast('Termina y aprueba la subsección anterior antes de avanzar.',true);return false;}R.sec=id;R.tab=Seq.nextStep(project().sections.find(s=>s.id===id));R.search=null;R.view='editar';R.drawer=false;R.library=false;return true;}
   const STEP_NAME = { limpiar: 'Limpiar', imagenes: 'Imágenes', extras: 'Extras' };
   const currentGroup = () => { const c = cur(); return c ? partsOf(c)[0] : null; };
   const editingPart = () => cur();
@@ -235,7 +240,7 @@
     const c = cur();
     if (!c) return '';
     R.sec = c.id;
-    const item = x => { const [icon, label] = stateOf(x); return '<li><button data-dl="rv-sec" data-id="' + esc(x.id) + '" class="' + (x.id === c.id ? 'active' : '') + (x.part ? ' rv-sub' : '') + '"><span class="rv-sec-icon">' + icon + '</span><span><strong>' + esc(labelOf(x) + ' · ' + titleOf(x)) + '</strong><small>' + esc(label) + '</small></span>' + marks(x) + '</button></li>'; };
+    const item = x => { const [icon, label] = stateOf(x); return '<li><button data-dl="rv-sec" data-id="' + esc(x.id) + '" '+(canVisit(x.id)?'':'disabled title="Aprueba primero las partes anteriores"')+' class="' + (x.id === c.id ? 'active' : '') + (x.part ? ' rv-sub' : '') + '"><span class="rv-sec-icon">' + icon + '</span><span><strong>' + esc(labelOf(x) + ' · ' + titleOf(x)) + '</strong><small>' + esc(label) + '</small></span>' + marks(x) + '</button></li>'; };
     const gdur = g => R.timeline?.groups?.[groupKey(g)];
     const list = groups().map(g => {
       const parts = partsOf(g);
@@ -246,14 +251,14 @@
     const allDone = all.every(x => x.approved);
     // Barra única arriba: parte (abre la lista), pasos, reloj, ver, regrabar y aprobar.
     const bar = '<div class="rv-topbar">' + btn('rv-prev', '◀', 'secondary rv-nav', 'title="Parte anterior" aria-label="Parte anterior"') +
-      btn('rv-drawer', '☰ ' + labelOf(c) + ' · ' + titleOf(c) + ' ▾', 'secondary rv-drawer-btn', 'title="Ver todas las secciones (' + done + '/' + all.length + ' aprobadas)"') + btn('rv-next', '▶', 'secondary rv-nav', 'title="Parte siguiente" aria-label="Parte siguiente"') +
-      (c.take && !R.library ? '<nav class="rv-steps3">' + TABS.map(([id, t]) => '<button data-dl="rv-tab" data-tab="' + id + '" class="' + (R.tab === id ? 'active' : '') + (stepOk(c, id) ? ' done' : '') + '">' + t + '</button>').join('') + '</nav>' : '') +
+      btn('rv-drawer', '☰ ' + labelOf(c) + ' · ' + titleOf(c) + ' ▾', 'secondary rv-drawer-btn', 'title="Ver todas las secciones (' + done + '/' + all.length + ' aprobadas)"') + btn('rv-next', '▶', 'secondary rv-nav', 'title="Parte siguiente" aria-label="Parte siguiente" '+(Seq.done(c)&&all[all.indexOf(c)+1]&&canVisit(all[all.indexOf(c)+1].id)?'':'disabled')) +
+      (c.take && !R.library ? '<nav class="rv-steps3">' + TABS.map(([id, t]) => '<button data-dl="rv-tab" data-tab="' + id + '" '+(Seq.stepAllowed(c,id)?'':'disabled title="Aprueba el paso anterior"')+' class="' + (R.tab === id ? 'active' : '') + (stepOk(c, id) ? ' done' : '') + '">' + t + '</button>').join('') + '</nav>' : '') +
       clockHtml(c) +
       '<span class="rv-topbar-right">' +
       (c.take && !R.library ? '<span class="rv-views">' + btn('rv-view', '✂ En vivo', R.view === 'editar' ? 'active' : '', 'data-view="editar" aria-label="✂ Editar en vivo" title="Editar en vivo"') + btn('rv-view', '🎬 Final', R.view === 'resultado' ? 'active' : '', 'data-view="resultado" aria-label="🎬 Resultado final" title="El video ya montado (intro, imágenes animadas, narrador)"') + '</span>' +
         '<details class="rv-menu"><summary title="Volver a grabar">🎙</summary><div>' + btn('rv-rerecord', '🎙 Volver a grabar esta parte', 'secondary') + btn('rv-resume', '🎙 Regrabar desde aquí', 'secondary') + '</div></details>' : '') +
       (!c.take || R.library ? '' : stepOk(c) ? '<span class="rv-ok">✅ ' + STEP_NAME[R.tab] + ' aprobado</span>' + btn('rv-unapprove', '✏️ Editar de nuevo', 'secondary') :
-        btn('rv-approve', '✅ Aprobar', 'rv-auto', 'aria-label="✅ Aprobar y seguir" ' + (R.busy ? 'disabled' : 'title="Apruebas «' + STEP_NAME[R.tab] + '» de esta parte y pasas a la siguiente"'))) +
+        btn('rv-approve', '✅ Aprobar', 'rv-auto', 'aria-label="✅ Aprobar y seguir" ' + (R.busy ? 'disabled' : 'title="Aprueba este paso; solo al completar los tres avanzas a la siguiente parte"'))) +
       '</span><div class="rv-status" id="rv-status">' + (R.busy ? statusHtml() : '') + '</div></div>';
     // Lista de secciones, intro/ending y exportar: solo cuando la abres.
     const drawer = R.drawer ? '<div class="rv-drawer"><div class="rv-drawer-head">' + modes + btn('rv-drawer', '✕', 'secondary', 'title="Cerrar"') + '</div><small>' + done + '/' + all.length + ' partes aprobadas</small><ol class="rv-seclist">' + list + '</ol>' + clipsBox() +
@@ -701,31 +706,10 @@
   }
 
   async function nextAfterApprove() {
-    // La siguiente parte grabada con este paso sin aprobar, en orden; si no queda, el paso siguiente.
-    const list = project().sections;
-    const at = list.findIndex(x => x.id === R.sec);
-    const pending = x => x.take && !stepOk(x) && x.id !== R.sec;
-    let next = list.slice(at + 1).find(pending) || list.find(pending) || null;
-    R.search = null;
-    if (!next) {
-      const order = ['limpiar', 'imagenes', 'extras'];
-      const step = order.find(k => list.some(x => x.take && !stepOk(x, k)));
-      if (step) {
-        const done = R.tab;
-        R.tab = step;
-        next = list.find(x => x.take && !stepOk(x, step));
-        R.sec = next.id; R.view = 'editar';
-        api.render();
-        return api.toast('✅ Terminaste ' + STEP_NAME[done] + ' en todas las partes. Ahora: ' + STEP_NAME[step] + ', desde «' + titleOf(next) + '».');
-      }
-    }
-    if (!next) {
-      const missing = list.find(x => !x.take);
-      if (missing) { R.sec = missing.id; api.render(); return api.toast('Aprobadas todas las partes grabadas. Falta grabar «' + titleOf(missing) + '».'); }
-      api.render(); return api.toast('¡Todas las partes aprobadas! Ya puedes exportar el video final.');
-    }
-    R.sec = next.id;
+    const all=project().sections,next=Seq.after(all,R.sec);R.search=null;R.view='editar';
+    if(next){R.sec=next.id;R.tab=next.step;}
     api.render();
+    if(all.every(Seq.done))api.toast('Todas las subsecciones aprobadas. Ya puedes exportar.');
   }
 
   async function runSection(sectionId, force = false) {
@@ -886,7 +870,7 @@
       if(action==='rv-mm-close'){R.mmChoice=null;return refreshPanel();}
       if(action==='rv-mm-select'){
         R.mmSelected=target.dataset.draft;R.mmChoice=null;window.DirectWave?.state&&(window.DirectWave.state.playSel=false);
-        if(R.mode==='video'||cur().id!==target.dataset.section){R.mode='secciones';R.sec=target.dataset.section;R.tab='extras';R.view='editar';api.render();}
+        if(R.mode==='video'||cur().id!==target.dataset.section){if(!canVisit(target.dataset.section))return api.toast('Subsección bloqueada hasta aprobar las anteriores.',true);const s=p.sections.find(x=>x.id===target.dataset.section);if(!Seq.stepAllowed(s,'extras'))return api.toast('Aprueba Limpiar e Imágenes primero.',true);R.mode='secciones';goPart(s.id);R.tab='extras';api.render();}
         const d=montageDrafts().find(x=>x.id===R.mmSelected),v=document.getElementById('rv-live');
         if(d&&v){window.DirectWave?.setCatalog(R.clips);const seek=()=>{if(!window.DirectWave?.seekMeme(d.id)){v.pause();v.currentTime=d.start;}};if(v.readyState)seek();else v.addEventListener('loadedmetadata',seek,{once:true});}
         return refreshPanel();
@@ -928,13 +912,13 @@
     if (action === 'rv-view') { R.view = target.dataset.view; return api.render(); }
     if (action === 'rv-part') { R.part = target.dataset.id; return api.render(); }
     // ── Por secciones ──
-    if (action === 'rv-mode') { R.drawer = false; R.mode = target.dataset.mode; R.search = null; return api.render(); }
-    if (action === 'rv-sec') { R.sec = target.dataset.id; R.search = null; R.view = 'editar'; R.drawer = false; R.library = false; return api.render(); }
+    if (action === 'rv-mode') { R.drawer=false;if(target.dataset.mode==='video'&&!p.sections.every(Seq.done))return api.toast('Completa las subsecciones en orden antes de revisar todo el video.',true);R.mode=target.dataset.mode;R.search=null;return api.render(); }
+    if (action === 'rv-sec') {if(R.busy)return;if(goPart(target.dataset.id))return api.render();return;}
     if (action === 'rv-drawer') { R.drawer = !R.drawer; return api.render(); }
     if (action === 'rv-seek-live') { const v = document.getElementById('rv-live'); if (v) v.currentTime = Number(target.dataset.t); return; }
     if(action==='rv-tab'){
       closeQuick();closeBrowser();
-      const next=target.dataset.tab;if(R.tab===next)return;
+      const next=target.dataset.tab;if(R.tab===next||R.busy)return;if(!Seq.stepAllowed(cur(),next))return api.toast('Aprueba primero el paso anterior de esta subsección.',true);
       const previous=R.tab;R.tab=next;
       // Same source, same player node: keep its decoder, buffer and current time.
       if(R.mode==='secciones'&&R.view==='editar'&&!R.library&&document.getElementById('rv-live')){
@@ -955,6 +939,7 @@
       return runSection(g.id, force);
     }
     if (action === 'rv-approve') {
+      if(R.busy||!canVisit(c.id)||!Seq.stepAllowed(c,R.tab))return;
       const { learned, ...approved } = await api.call('section.approve', { id: p.id, sectionId: c.id, approved: true, step: R.tab });
       S.project = approved;
       api.toast('✅ ' + STEP_NAME[R.tab] + ' de «' + labelOf(c) + ' · ' + titleOf(c) + '» aprobado' + (learned ? ' · 🧠 aprendí de ' + (learned.good + learned.bad) + ' correcciones' : ''));
@@ -962,10 +947,9 @@
     }
     if (action === 'rv-unapprove') { S.project = await api.call('section.approve', { id: p.id, sectionId: c.id, approved: false, step: R.tab }); return api.render(); }
     if (action === 'rv-prev' || action === 'rv-next') {
-      const list = takenParts(), i = list.findIndex(x => x.id === c.id);
-      const to = list[(i + (action === 'rv-next' ? 1 : -1) + list.length) % list.length];
-      if (to) { R.sec = to.id; R.search = null; R.view = 'editar'; R.drawer = false; }
-      return api.render();
+      if(R.busy)return;const list=p.sections,i=list.findIndex(x=>x.id===c.id),to=list[i+(action==='rv-next'?1:-1)];
+      if(action==='rv-next'&&!Seq.done(c))return api.toast('Aprueba los tres pasos de esta parte antes de avanzar.',true);
+      if(to&&goPart(to.id))return api.render();return;
     }
     if(action==='rv-global-library'){window.DirectLong.deactivate();return navigate('global-library');}
     if (action === 'rv-library') { R.drawer = false; R.library = !R.library; R.libPreview = null; R.clips = await api.call('clips.list').catch(() => R.clips); return api.render(); }
@@ -1423,5 +1407,5 @@
     if (el) el.textContent = R.packing;
   }
 
-  window.DirectReview = { html, mount, handles, click, progress, packProgress, busy: () => R.busy||R.mmEditing, moveMeme };
+  window.DirectReview = { resetSequence:()=>{R.projectId=null;R.sec=null;R.tab='limpiar';R.mode='secciones';}, html, mount, handles, click, progress, packProgress, busy: () => R.busy||R.mmEditing, moveMeme };
 })();
