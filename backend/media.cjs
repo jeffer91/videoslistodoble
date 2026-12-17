@@ -21,7 +21,7 @@ async function command(exe,args,signal,onLine,cwd,options={}){
  return new Promise((resolve,reject)=>{
   if(signal?.aborted)return reject(Error('Cancelado.'));
   const child=spawn(exe,args,{cwd:cwd||undefined,windowsHide:true,stdio:['ignore','pipe','pipe']});
-  let stderr='',stdout='',done=false,stopError=null,progressBuffer='',lastFrame=-1,lastTime=-1,idleTimer=null,killTimer=null;
+  let stderr='',stdout='',stdoutTail='',done=false,stopError=null,progressBuffer='',lastFrame=-1,lastTime=-1,idleTimer=null,killTimer=null;
   const idleMs=Number(options.idleMs)||0;
   const testLimit=process.env.RECORDS_RENDER_TEST_MODE==='1'?15000:0;
   const hardLimit=testLimit||Number(options.hardMs)||0;
@@ -42,7 +42,10 @@ async function command(exe,args,signal,onLine,cwd,options={}){
   const timer=hardLimit?setTimeout(()=>terminate(stalled('Proceso multimedia agotó el tiempo máximo: '+stderr.slice(-700))),hardLimit):null;
   const onAbort=()=>terminate(Error('Cancelado.'));
   if(signal){signal.addEventListener('abort',onAbort,{once:true});if(signal.aborted)onAbort()}
-  child.stdout.on('data',d=>{stdout+=d.toString();if(stdout.length>250000)stdout=stdout.slice(-250000)});
+  child.stdout.on('data',d=>{
+   const chunk=d.toString();stdout+=chunk;if(stdout.length>250000)stdout=stdout.slice(-250000);
+   if(options.onStdoutLine){const lines=(stdoutTail+chunk).split(/\r?\n/);stdoutTail=lines.pop();for(const line of lines)options.onStdoutLine(line);}
+  });
   child.stderr.on('data',d=>{
    const s=d.toString();stderr=(stderr+s).slice(-70000);if(onLine)onLine(s);
    if(!idleMs&&!options.onProgress&&!options.onTime)return;
@@ -57,7 +60,10 @@ async function command(exe,args,signal,onLine,cwd,options={}){
    }
   });
   child.on('error',e=>finish(stopError||e));
-  child.on('close',code=>finish(stopError||(code===0?null:Error(stderr.slice(-1800)||'Proceso terminado con código '+code))));
+  child.on('close',code=>{
+   if(options.onStdoutLine&&stdoutTail)options.onStdoutLine(stdoutTail);
+   finish(stopError||(code===0?null:Error(stderr.slice(-1800)||'Proceso terminado con código '+code)));
+  });
   function finish(err){if(done)return;done=true;clearTimeout(timer);clearTimeout(idleTimer);clearTimeout(killTimer);if(signal)signal.removeEventListener('abort',onAbort);if(err)reject(err);else resolve({stdout,stderr})}
  });
 }

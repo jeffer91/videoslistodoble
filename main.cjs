@@ -1,5 +1,5 @@
 'use strict';
-const {app,BrowserWindow,ipcMain,dialog,shell,protocol,clipboard,safeStorage,Notification} = require('electron');
+const {app,BrowserWindow,ipcMain,dialog,shell,protocol,clipboard,safeStorage,Notification,powerSaveBlocker} = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -34,8 +34,16 @@ const mobileRecording = require('./backend/mobile-recording.cjs');
 const directLong = require('./backend/direct-long.cjs');
 let win = null;
 let activeJob = null;
+let directCapture = false, recordingBlocker = null;
+function prioritizeCapture(active) {
+ directCapture = active;
+ if (win && !win.isDestroyed()) { try { win.webContents.setBackgroundThrottling(!active); } catch {} }
+ if (active && recordingBlocker === null) recordingBlocker = powerSaveBlocker.start('prevent-app-suspension');
+ if (!active && recordingBlocker !== null) { if (powerSaveBlocker.isStarted(recordingBlocker)) powerSaveBlocker.stop(recordingBlocker); recordingBlocker = null; }
+}
 app.on('second-instance',()=>{if(win){if(win.isMinimized())win.restore();win.focus()}});
 async function runMedia(operation){
+ if(directCapture)throw Error('Grabación prioritaria activa');
  if(activeJob)throw Error('Hay otra operación multimedia en curso');
  const controller=new AbortController();
  activeJob=controller;
@@ -287,7 +295,7 @@ app.whenReady().then(()=>{
     : require('./backend/source-animation.cjs').sourceAnimation(__dirname,path.join(app.getPath('userData'),'motor-animacion'),signal);
   app.setAppUserModelId('com.records11.studio');
   const renderNotices = new Set();
-  directLong.install({app,root:ROOT,register,dialog,shell,clipboard,safeStorage,window:()=>win,animation,storageDiagnostics:()=>storagePaths.diagnostics(app,ROOT,process.env,STORAGE_CONFIG),notifyRender:result=>{
+  const direct = directLong.install({app,root:ROOT,register,dialog,shell,clipboard,safeStorage,window:()=>win,animation,externalBusy:()=>Boolean(activeJob),onCapture:prioritizeCapture,storageDiagnostics:()=>storagePaths.diagnostics(app,ROOT,process.env,STORAGE_CONFIG),notifyRender:result=>{
     if (!Notification.isSupported() || process.env.RECORDS_TEST_ROOT) return;
     const title = {completed:'Renderizado completado',error:'Error de renderizado',cancelled:'Renderizado cancelado',interrupted:'Renderizado interrumpido'}[result.status] || 'Renderizado';
     const notice = new Notification({title,icon:APP_ICON,body:result.title+' · '+result.format+(result.error?'\n'+result.error.slice(0,180):''),silent:false});
@@ -297,12 +305,15 @@ app.whenReady().then(()=>{
     notice.once('failed',()=>renderNotices.delete(notice));
     notice.show();
   }});
+  app.on('render-process-gone', (_event, contents) => { if (win && !win.isDestroyed() && contents === win.webContents) direct.releaseCapture(); });
+  app.on('before-quit',()=>prioritizeCapture(false));
   // Apartado ⚽ Partidos (lives de análisis post-partido).
   require('./backend/match.cjs').install({root:ROOT,register,clipboard,dialog,window:()=>win});
   require('./backend/match-studio.cjs').install({root:ROOT,register,clipboard,dialog,shell,safeStorage,window:()=>win});
 
   register('review:export',async x=>{
-    if(activeJob)throw Error('Hay otra operación multimedia en curso');
+    if(directCapture)throw Error('Grabación prioritaria activa');
+ if(activeJob)throw Error('Hay otra operación multimedia en curso');
     const controller=new AbortController();activeJob=controller;
     try{return await reviews.exportApproved(ROOT,x.kind,x.id,x.hash,controller.signal,broadcast)}
     finally{activeJob=null}

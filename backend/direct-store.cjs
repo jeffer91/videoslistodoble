@@ -548,13 +548,13 @@ function setNarration(root, { id, sectionId, narration }) {
   return project;
 }
 
-function beginTake(root, { id, sectionId, mic = '' }) {
+function beginTake(root, { id, sectionId, mic = '', native = false }) {
   const project = read(root, id);
   section(project, sectionId);
   ensureSpace(root);
   const takeId = uid();
   // El micrófono se guarda para que el corte inteligente aprenda por separado con cada uno.
-  const draft = { id: takeId, projectId: id, sectionId, at: now(), chunks: 0, bytes: 0, mic: text(mic, 120) };
+  const draft = { id: takeId, projectId: id, sectionId, at: now(), chunks: 0, bytes: 0, mic: text(mic, 120), ...(native ? { capture: 'native-v1' } : {}) };
   store.atomic(path.join(tempDir(root, id, takeId), 'toma.json'), draft);
   return draft;
 }
@@ -581,6 +581,45 @@ function appendTake(root, { id, takeId, sequence, data }) {
   return draft.chunks;
 }
 
+// El IPC de la grabación real escribe binario de forma asíncrona, pero conserva
+// el mismo contrato durable (secuencia, fsync y diario atómico) de las tomas.
+const takeWrites = new Map();
+function appendTakeAsync(root, { id, takeId, sequence, data }) {
+  const dir = tempDir(root, id, takeId);
+  const previous = takeWrites.get(dir) || Promise.resolve();
+  const task = previous.catch(() => {}).then(async () => {
+    const meta = path.join(dir, 'toma.json');
+    const draft = JSON.parse(await fs.promises.readFile(meta, 'utf8'));
+    if (!Number.isSafeInteger(sequence) || sequence < 0) throw Error('Fragmento inválido');
+    if (sequence < draft.chunks) return draft.chunks;
+    const buffer = typeof data === 'string' && data.length <= 40 * 1024 * 1024 ? Buffer.from(data, 'base64')
+      : data instanceof ArrayBuffer ? Buffer.from(data) : ArrayBuffer.isView(data) ? Buffer.from(data.buffer, data.byteOffset, data.byteLength) : null;
+    if (sequence !== draft.chunks || !buffer?.length || buffer.length > 30 * 1024 * 1024 || draft.indexed) throw Error('Fragmento inválido');
+    if (sequence % 15 === 0) ensureSpace(root);
+    const file = path.join(dir, 'toma.webm');
+    let handle;
+    try { handle = await fs.promises.open(file, 'r+'); }
+    catch (e) { if (e.code !== 'ENOENT' || draft.bytes) throw e; handle = await fs.promises.open(file, 'wx'); }
+    try {
+      let written = 0;
+      while (written < buffer.length) {
+        const { bytesWritten } = await handle.write(buffer, written, buffer.length - written, draft.bytes + written);
+        if (!bytesWritten) throw Error('El disco no escribió el fragmento');
+        written += bytesWritten;
+      }
+      await handle.truncate(draft.bytes + buffer.length);
+      await handle.sync();
+    } finally { await handle.close(); }
+    draft.bytes += buffer.length; draft.chunks++;
+    const temp = meta + '.append.tmp';
+    await fs.promises.writeFile(temp, JSON.stringify(draft, null, 2), 'utf8');
+    await fs.promises.rename(temp, meta);
+    return draft.chunks;
+  });
+  takeWrites.set(dir, task);
+  return task.finally(() => { if (takeWrites.get(dir) === task) takeWrites.delete(dir); });
+}
+
 function pendingTakes(root, id) {
   const dir = path.join(projectDir(root, id), 'Temporales');
   if (!fs.existsSync(dir)) return [];
@@ -596,12 +635,55 @@ function pendingTakes(root, id) {
 
 function takeFile(root, id, takeId) { return path.join(tempDir(root, id, takeId), 'toma.webm'); }
 
-async function inspectTake(root, { id, takeId }, media = require('./media.cjs')) {
+
+function markInterrupted(root, { id, takeId, interrupted }) {
+  if (!interrupted) return;
+  const dir = tempDir(root, id, takeId);
+  // Separado del diario de fragmentos: una escritura que aún se está
+  // confirmando no puede borrar el marcador de interrupción.
+  const marker = path.join(dir, 'interrumpida.json');
+  if (fs.existsSync(marker)) return;
+  if (!fs.existsSync(path.join(dir, 'toma.json'))) return;
+  store.atomic(marker, { reason: text(interrupted, 300) });
+}
+
+async function inspectTake(root, { id, takeId, interrupted = '', analyze = false }, media = require('./media.cjs')) {
+  markInterrupted(root, { id, takeId, interrupted });
+  await takeWrites.get(tempDir(root,id,takeId));
   const file = takeFile(root, id, takeId);
   if (!fs.existsSync(file)) throw Error('La toma no llegó al disco');
   const info = await media.probe(file);
   const ok = info.width > 0 && info.height > 0 && info.hasAudio && info.duration >= 0.5;
-  return { ...info, ok, size: fs.statSync(file).size };
+  const draft = draftOf(root, id, takeId), stat = fs.statSync(file);
+  const strict = draft.capture === 'native-v1';
+  let quality = null;
+  if (ok && (strict || analyze)) {
+    const signature = stat.size + '|' + stat.mtimeMs;
+    quality = draft.qualitySignature === signature && draft.quality?.version === 1 ? draft.quality
+      : await require('./direct-quality.cjs').analyze(file, media, { duration: info.duration });
+    const marker = path.join(tempDir(root, id, takeId), 'interrumpida.json');
+    const reason = text(interrupted || draft.interrupted || (fs.existsSync(marker) ? store.readJSON(marker).reason : ''), 300);
+    if (reason && !quality.issues.some(i => i.kind === 'interrumpida')) {
+      quality = { ...quality, ok: false, issueCount: quality.issueCount + 1,
+        issues: [...quality.issues, { kind: 'interrumpida', start: info.duration, end: info.duration }] };
+    }
+    store.atomic(path.join(tempDir(root, id, takeId), 'toma.json'), { ...draft, interrupted: reason, quality, qualitySignature: signature });
+  }
+  return { ...info, ok, size: stat.size, quality, strict, approvable: ok && (!strict || quality?.ok === true) };
+}
+
+async function analyzeActive(root, { id, sectionId }, media = require('./media.cjs')) {
+  const s = section(read(root, id), sectionId);
+  if (!s.take) throw Error('No hay toma activa');
+  const file = resolveFile(root, id, s.take.original);
+  const info = await media.probe(file);
+  const quality = await require('./direct-quality.cjs').analyze(file, media, { duration: info.duration });
+  const project = read(root, id), current = section(project, sectionId);
+  if (current.take?.id !== s.take.id) throw Error('La toma cambió durante el análisis');
+  // Diagnóstico de anteriores: no modifica el archivo, cortes ni aprobación.
+  current.take.quality = quality;
+  write(root, project);
+  return quality;
 }
 
 /**
@@ -610,8 +692,10 @@ async function inspectTake(root, { id, takeId }, media = require('./media.cjs'))
  * índice; si algo falla se conserva el archivo tal como se grabó.
  */
 async function indexTake(root, { id, takeId }, media = require('./media.cjs')) {
+  await takeWrites.get(tempDir(root,id,takeId));
   const file = takeFile(root, id, takeId);
   if (!fs.existsSync(file)) return false;
+  if (draftOf(root, id, takeId).indexed) return true;
   const temp = file + '.indexado.webm';
   try {
     await media.command(media.toolPath('ffmpeg'), ['-hide_banner', '-loglevel', 'error', '-y', '-i', file, '-c', 'copy', '-f', 'webm', temp]);
@@ -648,6 +732,7 @@ async function commitTake(root, { id, takeId, prompter = null }, media = require
   const draft = draftOf(root, id, takeId);
   const info = await inspectTake(root, { id, takeId }, media);
   if (!info.ok) throw Error('La toma no tiene suficiente imagen y sonido. Vuelve a grabarla');
+  if (!info.approvable) throw Error('No se aprobó: ' + require('./direct-quality.cjs').message(info.quality) + '. Usa «Bueno hasta aquí» o vuelve a grabar.');
   const source = takeFile(root, id, takeId);
   const relative = 'Tomas/' + validId(draft.sectionId, 'sección') + '/' + takeId + '.webm';
   const destination = resolveFile(root, id, relative);
@@ -664,7 +749,7 @@ async function commitTake(root, { id, takeId, prompter = null }, media = require
   target.approved = null;
   target.steps = { limpiar: null, imagenes: null, extras: null };
   target.take = { id: takeId, original: relative, master: null, duration: frame(info.duration), width: info.width, height: info.height,
-    size: copied, recordedAt: draft.at, mic: draft.mic || '',
+    size: copied, recordedAt: draft.at, mic: draft.mic || '', ...(info.quality ? { quality: info.quality, capture: draft.capture } : {}),
     // Registro del teleprompter [segundo, palabra]: ubica las fotos del guion sin transcribir.
     ...(Array.isArray(prompter) && prompter.length > 2 ? { prompter: prompter.slice(0, 8000).filter(p => Array.isArray(p) && p.length === 2).map(([t, w]) => [Math.round(Math.max(0, Number(t) || 0) * 10) / 10, Math.max(0, Math.round(Number(w) || 0))]) } : {}) };
   if (target.transcript?.takeId !== takeId) target.transcript = null;
@@ -731,14 +816,21 @@ async function joinTake(root, { id, source, cut, takeId }, media = require('./me
   const continuation = draftOf(root, id, takeId);
   if (continuation.sectionId !== base.sectionId) throw Error('La continuación es de otra sección');
   const next = await inspectTake(root, { id, takeId }, media);
-  if (!next.ok) throw Error('La continuación no tiene suficiente imagen y sonido. Repítela.');
+  if (!next.approvable) throw Error('La continuación no cumple el control de calidad. Repítela.');
   const info = await media.probe(base.file);
   const c = Math.max(SPLICE_FADE + 0.5, Math.min(info.duration, Number(cut) || 0));
-  const W = info.width || 1080, H = info.height || 1080, D = SPLICE_FADE;
-  const joined = beginTake(root, { id, sectionId: base.sectionId });
+  const strict = continuation.capture === 'native-v1';
+  // La porción conservada también debe ser fluida antes de normalizar con fps.
+  if (strict) {
+    const report = await require('./direct-quality.cjs').analyze(base.file, media, { duration: info.duration, until: c });
+    if (!report.ok)
+      throw Error('La parte conservada tiene problemas de fluidez antes del corte. Marca un punto anterior o repite la toma.');
+  }
+  const W = strict ? 1080 : info.width || 1080, H = strict ? 1080 : info.height || 1080, D = SPLICE_FADE;
+  const joined = beginTake(root, { id, sectionId: base.sectionId, native: strict });
   const out = takeFile(root, id, joined.id);
   const partial = out + '.parcial.webm';
-  const prep = ',fps=30,scale=' + W + ':' + H + ',setsar=1,format=yuv420p';
+  const prep = ',fps=30,scale=' + W + ':' + H + (strict ? ':force_original_aspect_ratio=increase,crop=' + W + ':' + H : '') + ',setsar=1,format=yuv420p';
   const graph = '[0:v]trim=end=' + c.toFixed(3) + ',setpts=PTS-STARTPTS' + prep + '[a];' +
     '[1:v]setpts=PTS-STARTPTS' + prep + '[b];' +
     '[a][b]xfade=transition=fade:duration=' + D + ':offset=' + (c - D).toFixed(3) + '[v];' +
@@ -750,8 +842,8 @@ async function joinTake(root, { id, source, cut, takeId }, media = require('./me
       '-c:a', 'libopus', '-b:a', '160k', '-f', 'webm', partial]);
     fs.renameSync(partial, out);
     const result = await inspectTake(root, { id, takeId: joined.id }, media);
-    if (!result.ok) throw Error('La unión no se pudo verificar');
-    const draft = { ...joined, chunks: 1, bytes: result.size, joined: { cut: frame(c), from: source.kind } };
+    if (!result.approvable) throw Error('La unión no pasó el control de calidad');
+    const draft = { ...draftOf(root, id, joined.id), indexed: true, chunks: 1, bytes: result.size, joined: { cut: frame(c), from: source.kind } };
     store.atomic(path.join(tempDir(root, id, joined.id), 'toma.json'), draft);
     discardTake(root, { id, takeId });
     return { ...draft, duration: result.duration, size: result.size, cut: frame(c) };
@@ -789,7 +881,7 @@ async function prepareMasterNow(root, { id, sectionId }, signal, media) {
     '-vf', 'scale=1080:1080:force_original_aspect_ratio=increase,crop=1080:1080,setsar=1,fps=30', '-c:v', 'libx264', '-preset', 'veryfast',
     '-crf', '18', '-g', '30', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '192k', '-ar', '48000', '-ac', '2', '-movflags', '+faststart', partial], signal);
   const info = await media.probe(partial);
-  if (!info.hasAudio || info.duration < 0.5) { fs.rmSync(partial, { force: true }); throw Error('No se pudo preparar la toma'); }
+  if (!info.hasAudio || info.width !== 1080 || info.height !== 1080 || info.duration < 0.5 || Math.abs(info.duration - s.take.duration) > 0.35) { fs.rmSync(partial, { force: true }); throw Error('No se pudo preparar la toma cuadrada con la duración y audio correctos'); }
   fs.renameSync(partial, destination);
   project = read(root, id);
   s = section(project, sectionId);
@@ -1229,6 +1321,6 @@ module.exports = {
   DIR, LAYOUTS, BACKGROUNDS, MOODS, SOUNDS, SUB_STYLES, FRAME, frame,
   refreshFocus, needsFocus, projectDir, resolveFile, listProjects, createProject, getProject, renameProject, deleteProject, write, read,
   importScript, updateSection, addSection, removeSection, moveSection, saveSettings, normalizeLayouts, normalizeWords, progress, summary,
-  storageInfo, ensureSpace, beginTake, appendTake, pendingTakes, inspectTake, discardTake, commitTake, resumePoint, setNarration, joinTake, spliceFile, indexTake, snapToPause, SPLICE_FADE, prepareMaster, takeFile,
+  storageInfo, ensureSpace, beginTake, appendTake, appendTakeAsync, pendingTakes, inspectTake, markInterrupted, analyzeActive, discardTake, commitTake, resumePoint, setNarration, joinTake, spliceFile, indexTake, snapToPause, SPLICE_FADE, prepareMaster, takeFile,
   saveImage, importImageFile, removeImage, clearImages, importAudioFile, removeAudio, exportBackup, importBackup
 };

@@ -130,7 +130,16 @@ async function run() {
     const projectId = await page.evaluate(() => window.DirectLong.state.project.id);
     const project = JSON.parse(fs.readFileSync(path.join(root, 'Directos', projectId, 'proyecto.json'), 'utf8'));
     const media = require('../backend/media.cjs');
-    const takeFile = path.join(root, 'Directos', projectId, ...project.sections[1].take.original.split('/'));
+    // La cámara nativa se conserva sin recodificar; el cuadrado se obtiene en el máster.
+    assert.equal(project.sections[1].take.capture, 'native-v1');
+    assert.equal(project.sections[1].take.quality.ok, true);
+    const raw = path.join(root, 'Directos', projectId, ...project.sections[1].take.original.split('/'));
+    const rawInfo = await media.probe(raw);
+    assert.equal(rawInfo.width, project.sections[1].take.width);
+    assert.equal(rawInfo.height, project.sections[1].take.height);
+    await page.waitForFunction(() => window.DirectLong.state.project.sections[1].take?.master, null, { timeout: 120000 });
+    const refreshed = JSON.parse(fs.readFileSync(path.join(root, 'Directos', projectId, 'proyecto.json'), 'utf8'));
+    const takeFile = path.join(root, 'Directos', projectId, ...refreshed.sections[1].take.master.split('/'));
     const frame = path.join(root, 'frame.png');
     await media.command(media.toolPath('ffmpeg'), ['-hide_banner', '-loglevel', 'error', '-y', '-ss', '1', '-i', takeFile, '-frames:v', '1', frame]);
     const sharp = require('sharp');

@@ -192,6 +192,7 @@
     paint();
   }
   function setSpeed(value) { state.speed = Math.max(0.5, Math.min(12, Number(value) || 3)); }
+  let capturePriority = false;
   function setOpacity(value) {
     state.opacity = Math.max(0.2, Math.min(0.95, Number(value) || 0.62));
     el('.dl-prompter')?.style.setProperty('--dl-opacity', state.opacity);
@@ -218,7 +219,7 @@
     v.processor = v.ctx.createScriptProcessor(4096, 1, 1);
     v.buffer = [];
     v.processor.onaudioprocess = event => {
-      if (!state.running) { v.buffer = []; return; }
+      if (!state.running || capturePriority) { v.buffer = []; return; }
       v.buffer.push(new Float32Array(event.inputBuffer.getChannelData(0)));
       const max = Math.ceil(v.rate * 4 / 4096);
       if (v.buffer.length > max) v.buffer.splice(0, v.buffer.length - max);
@@ -264,7 +265,7 @@
     while ((v.progress || 0) >= 1) { v.progress -= 1; state.cursor = Math.min(state.tokens.length, state.cursor + 1); }
     el('.dl-prompter')?.classList.toggle('listening', v.speaking);
     const now = performance.now();
-    if (v.whisper && v.speaking && !v.pending && now - v.lastSend > 1800 && v.buffer.length > 6) {
+    if (!capturePriority && v.whisper && v.speaking && !v.pending && now - v.lastSend > 1800 && v.buffer.length > 6) {
       v.lastSend = now;
       recognize().catch(() => {});
     }
@@ -330,5 +331,5 @@
     return best;
   }
 
-  window.DirectPrompter = { setGuide, guide: () => guide, readingIndex, mount, unmount, start, stop, toggle, jump, reset, seek, locate, pickable, atEnd, setSize, setSpeed, setOpacity, setMode, state: () => ({ mode: state.mode, running: state.running, speed: state.speed, size: state.size, opacity: state.opacity, cursor: state.cursor, words: state.tokens.length }), wav };
+  window.DirectPrompter = { capturePriority: active => { capturePriority = Boolean(active); }, setGuide, guide: () => guide, readingIndex, mount, unmount, start, stop, toggle, jump, reset, seek, locate, pickable, atEnd, setSize, setSpeed, setOpacity, setMode, state: () => ({ mode: state.mode, running: state.running, speed: state.speed, size: state.size, opacity: state.opacity, cursor: state.cursor, words: state.tokens.length }), wav };
 })();

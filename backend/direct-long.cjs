@@ -69,9 +69,37 @@ function streamFile(file, request, {cache=false}={}) {
   return new Response(body, { status, headers });
 }
 
-function install({ app, root, register, dialog, shell, clipboard, safeStorage, window, animation = null, notifyRender = () => {}, storageDiagnostics = () => null }) {
+function install({ app, root, register, dialog, shell, clipboard, safeStorage, window, animation = null, notifyRender = () => {}, storageDiagnostics = () => null, externalBusy = () => false, onCapture = () => {} }) {
   const media = require('./media.cjs');
   const focusJobs = new Set();
+  // Reserva de recursos durante toda la sesión (incluye descansos entre partes).
+  // Los trabajos ya iniciados terminan antes de empezar una nueva toma; los
+  // pendientes se conservan en sus colas hasta salir de Grabación.
+  let capturePriority = false, captureReady = false, activeCapture = null, reserveEpoch = 0;
+  const interactiveJobs = new Set();
+  function setCaptureActive(value) { activeCapture = value; try { onCapture(Boolean(value)); } catch {} }
+  async function reserveCapture() {
+    if (activeCapture) throw Error('Ya hay una grabación activa');
+    captureReady = false;
+    const epoch = ++reserveEpoch;
+    capturePriority = true;
+    await stopWarm();
+    const end = Date.now() + 120000;
+    while (masters.running || pilot.running || backgroundTranscript || transcriptFlights.size || focusJobs.size || interactiveJobs.size || exportJob || montageJob || packJob || transcribeJob || chapterJob || externalBusy()) {
+      if (epoch !== reserveEpoch) throw Error('Preparación de grabación cancelada');
+      if (Date.now() >= end) { releaseCapture(); throw Error('Aún hay procesamiento en curso. Espera a que termine y vuelve a grabar.'); }
+      await new Promise(r => setTimeout(r, 200));
+    }
+    if (epoch !== reserveEpoch) throw Error('Preparación de grabación cancelada');
+    captureReady = true;
+    return true;
+  }
+  function releaseCapture() {
+    ++reserveEpoch;
+    capturePriority = false; captureReady = false; setCaptureActive(null);
+    runMasters(); runPilot(); scheduleTranscripts();
+    return true;
+  }
   const send = detail => { const win = window(); if (win && !win.isDestroyed()) win.webContents.send('direct:progress', detail); };
   const clients = require('./network-clients.cjs');
   const { createPublishing } = require('./publishing.cjs');
@@ -84,15 +112,29 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
   // Catálogo de memes automático (GIPHY o Klipy con tu clave gratis): se llena solo en segundo plano.
   const memes = require('./meme-catalog.cjs').create(root, { keyOf: name => editorAI.keyOf(name), ...(process.env.RECORDS_IMAGE_FAKE ? { fetcher: fakeImageFetcher(process.env.RECORDS_IMAGE_FAKE) } : {}) });
   let memeTimer = null;
-  const fillMemes = () => { clearTimeout(memeTimer); memes.fill({ batch: 12 }).then(r => { if (r.cursor < require('./meme-catalog.cjs').SITUATIONS.length && r.reason !== 'sin conexión') memeTimer = setTimeout(fillMemes, 40 * 60000); }).catch(() => {}); };
-  // Transcripción lista sin que hagas nada: si Whisper falta, se instala solo («small») al abrir la app.
-  if (!process.env.RECORDS_TEST_ROOT && !process.env.CI) setTimeout(() => {
+  const deferBackground = fn => { const timer = setTimeout(fn, 60000); timer.unref?.(); return timer; };
+  const background = operation => {
+    const token = {}; interactiveJobs.add(token);
+    return Promise.resolve().then(operation).finally(() => interactiveJobs.delete(token));
+  };
+  const fillMemes = () => {
+    clearTimeout(memeTimer);
+    if (capturePriority) { memeTimer = deferBackground(fillMemes); return; }
+    background(() => memes.fill({ batch: 12 })).then(r => {
+      if (r.cursor < require('./meme-catalog.cjs').SITUATIONS.length && r.reason !== 'sin conexión') memeTimer = setTimeout(fillMemes, 40 * 60000);
+    }).catch(() => {});
+  };
+  const installWhisper = () => {
+    if (capturePriority) { deferBackground(installWhisper); return; }
     try {
       const w = intel.whisperConfig(root);
-      if (!w.ready || !/small/.test(w.model || '')) require('./whisper-install.cjs').installModel(root, 'small', new AbortController().signal, d => send({ kind: 'whisper', message: d.message, percent: d.percent })).catch(() => {});
+      if (!w.ready || !/small/.test(w.model || '')) background(() => require('./whisper-install.cjs').installModel(root, 'small', new AbortController().signal, d => send({ kind: 'whisper', message: d.message, percent: d.percent }))).catch(() => {});
     } catch {}
+  };
+  if (!process.env.RECORDS_TEST_ROOT && !process.env.CI) setTimeout(() => {
+    installWhisper();
     if (memes.summary().provider) fillMemes();
-  }, 15000);
+  }, 15000).unref?.();
   // En largos directos no se descargan fotos automáticamente. El usuario aporta el ZIP.
   /** El momento automático que cambias: su foto anterior cuenta como «no me gustó» de ese sitio. */
   function rejectAuto(id, sectionId, autoId) {
@@ -165,9 +207,10 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
     transcriptQueue.set(id+'|'+sectionId,{id,sectionId});scheduleTranscripts();
   }
   function scheduleTranscripts(){
-    if(transcriptTimer||backgroundTranscript||!transcriptQueue.size)return;
+    if(capturePriority||transcriptTimer||backgroundTranscript||!transcriptQueue.size)return;
     transcriptTimer=setTimeout(async()=>{
       transcriptTimer=null;
+      if(capturePriority)return;
       if(exportJob||montageJob||packJob||transcribeJob||chapterJob||masters.running||pilot.running||warmJob||transcriptFlights.size){scheduleTranscripts();return;}
       const [key,next]=transcriptQueue.entries().next().value;transcriptQueue.delete(key);backgroundTranscript=true;
       try{const p=directStore.read(root,next.id),s=p.sections.find(x=>x.id===next.sectionId);if(s?.take&&!s.intro)await ensureTranscript(next.id,s,{threads:2});}
@@ -215,10 +258,13 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
 
   function queueMaster(id, sectionId) {
     if (!masters.queue.some(x => x.id === id && x.sectionId === sectionId)) masters.queue.push({ id, sectionId });
-    if (masters.running) return;
+    runMasters();
+  }
+  function runMasters() {
+    if (capturePriority || masters.running || !masters.queue.length) return;
     masters.running = true;
     (async () => {
-      while (masters.queue.length) {
+      while (!capturePriority && masters.queue.length) {
         const next = masters.queue.shift();
         try {
           send({ kind: 'master', id: next.id, sectionId: next.sectionId, state: 'working' });
@@ -467,10 +513,13 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
   const pilot = { queue: [], running: false, current: null };
   function queuePilot(id, sectionId) {
     if (!pilot.queue.some(x => x.id === id && x.sectionId === sectionId)) pilot.queue.push({ id, sectionId });
-    if (pilot.running) return;
+    runPilot();
+  }
+  function runPilot() {
+    if (capturePriority || pilot.running || !pilot.queue.length) return;
     pilot.running = true;
     (async () => {
-      while (pilot.queue.length) {
+      while (!capturePriority && pilot.queue.length) {
         const next = pilot.queue.shift();
         pilot.current = next;
         try { await autopilotSection(next.id, next.sectionId); }
@@ -558,7 +607,7 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
     'get': ({ id }) => {
       const project = directStore.read(root, id);
       // Fotos de antes: se analiza en segundo plano dónde está lo importante y se recomponen los bloques automáticos.
-      if (directStore.needsFocus(project) && !focusJobs.has(id)) {
+      if (!capturePriority && directStore.needsFocus(project) && !focusJobs.has(id)) {
         focusJobs.add(id);
         directStore.refreshFocus(root, id)
           .then(r => send({ kind: 'compose', id, project: r.project, analyzed: r.analyzed }))
@@ -606,9 +655,28 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
     'settings.save': data => directStore.saveSettings(root, data),
 
     // Grabación
-    'take.begin': data => directStore.beginTake(root, data),
-    'take.append': data => directStore.appendTake(root, data),
-    'take.inspect': async data => { await directStore.indexTake(root, data, media); return directStore.inspectTake(root, data, media); },
+    'capture.reserve': reserveCapture,
+    'capture.release': releaseCapture,
+    'take.begin': data => {
+      if (data.native && (!captureReady || activeCapture)) throw Error('La grabación prioritaria no está preparada');
+      const draft = directStore.beginTake(root, data);
+      if (data.native) setCaptureActive({ id: data.id, takeId: draft.id });
+      return draft;
+    },
+    'take.append': data => directStore.appendTakeAsync(root, data),
+    'take.inspect': async data => {
+      try {
+        directStore.markInterrupted(root, data);
+        await directStore.indexTake(root, data, media);
+        return await directStore.inspectTake(root, data, media);
+      } finally { if (activeCapture?.id === data.id && activeCapture?.takeId === data.takeId) setCaptureActive(null); }
+    },
+    'take.capture-ended': data => {
+      try { directStore.markInterrupted(root, data); } catch {}
+      if (activeCapture?.id === data.id && activeCapture?.takeId === data.takeId) setCaptureActive(null);
+      return true;
+    },
+    'take.analyze': data => directStore.analyzeActive(root, data, media),
     'take.discard': data => directStore.discardTake(root, data),
     'take.pending': ({ id }) => directStore.pendingTakes(root, id),
     'take.resume': async data => {
@@ -959,7 +1027,7 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
       })();
       try { return await transcribeJob; } finally { transcribeJob = null; }
     },
-    'intel.listen': data => intel.listen(root, data, media),
+    'intel.listen': data => capturePriority ? { ready: false, text: '' } : intel.listen(root, data, media),
 
     // Vista previa: capas gráficas idénticas a las de la exportación.
     'graphics.layers': async ({ id, sectionId, segment }) => {
@@ -1041,7 +1109,7 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
     'export.start': ({ id, quality, mode }) => trackedExport(id, 'export', quality === 'draft' ? 'Borrador 540p' : 'YouTube 1080p',
       (signal, send) => render.exportProject(root, id, { quality: quality === 'draft' ? 'draft' : 'final', mode, signal, animation, send }, media)),
     'render.prewarm': async ({id,sectionId,mode})=>{
-      if(exportJob||warmJob||masters.running||pilot.running||transcribeJob||packJob)return {status:'busy'};
+      if(capturePriority||exportJob||warmJob||masters.running||pilot.running||transcribeJob||packJob)return {status:'busy'};
       const project=directStore.read(root,id);
       if(!project.sections.every(s=>s.take)||!project.sections.find(s=>s.id===sectionId)?.approved)return {status:'skipped'};
       const controller=new AbortController();
@@ -1660,9 +1728,20 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
 
   register('direct:call', async ({ action, data }) => {
     if (!Object.hasOwn(handlers, action)) throw Error('Acción no permitida');
-    // La grabación y las acciones interactivas tienen prioridad sobre el precálculo.
-    if(warmJob&&!['render.prewarm','render.prewarm.cancel','render.history','get','list'].includes(action))await stopWarm();
-    return handlers[action](data || {});
+    // No se permiten nuevos trabajos interactivos pesados durante la captura.
+    // Los IPC ligeros necesarios para el teleprompter y la escritura siguen activos.
+    const captureAction = action.startsWith('capture.') || action.startsWith('take.') || action === 'intel.status' || action === 'intel.listen';
+    const light = ['get','list','settings.save','render.history','storage','chapters.get','narrator.preferences','auto.run','master.prepare','render.prewarm.cancel'].includes(action);
+    if (capturePriority && !captureAction && !light) throw Error('Grabación prioritaria activa: termina la sesión de grabación antes de procesar el video');
+    if (activeCapture && action.startsWith('take.') && !['take.append','take.inspect','take.capture-ended','take.pending'].includes(action)) throw Error('Finaliza primero la grabación activa');
+    if (activeCapture && ['take.append','take.inspect','take.capture-ended'].includes(action) && (data?.id !== activeCapture.id || data?.takeId !== activeCapture.takeId)) throw Error('La toma no corresponde a la grabación activa');
+    const track = (!captureAction && !light) || ['take.analyze','take.join','take.inspect','take.commit','intel.listen'].includes(action);
+    const token = {};
+    if (track) interactiveJobs.add(token);
+    try {
+      if(warmJob&&!['render.prewarm','render.prewarm.cancel','render.history','get','list'].includes(action))await stopWarm();
+      return await handlers[action](data || {});
+    } finally { if (track) interactiveJobs.delete(token); }
   });
 
   // Recupera las copias MP4 que quedaron pendientes al cerrar la aplicación.
@@ -1675,7 +1754,7 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
     } catch { /* biblioteca no disponible */ }
   }, 8000).unref?.();
 
-  return { handlers };
+  return { handlers, releaseCapture };
 }
 
 /** Archivos servidos en records://direct/… */
