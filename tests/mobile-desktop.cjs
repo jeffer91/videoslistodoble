@@ -93,7 +93,7 @@ async function runMobile(desktop, root, projectId) {
     const origin = 'http://127.0.0.1:' + server.address().port;
     await broker.mount(desktop.context());
     browser = await chromium.launch({
-      args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', '--disable-gpu',
+      args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream=fps=30', '--disable-gpu',
         '--disable-features=WebRtcHideLocalIpsWithMdns', '--autoplay-policy=no-user-gesture-required']
     });
     const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });

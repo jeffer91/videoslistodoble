@@ -16,7 +16,7 @@ const fixture = name => fs.readFileSync(path.join(__dirname, 'fixtures', name), 
 
 async function run() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'partidos-desk-'));
-  const switches = ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', '--disable-gpu'];
+  const switches = ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream=fps=30', '--disable-gpu'];
   if (process.platform === 'linux' && !process.env.DISPLAY) switches.push('--headless', '--ozone-platform=headless', '--no-sandbox');
   const executablePath = process.env.RECORDS_DESKTOP_EXECUTABLE;
   // YouTube falso + servidor RTMP local para probar la transmisión sin salir a internet.
@@ -31,7 +31,7 @@ async function run() {
     page.on('dialog', dialog => dialog.accept());
     page.setDefaultTimeout(20000);
     await page.getByRole('heading', { name: 'Estudio de videos' }).waitFor();
-    await page.getByRole('button', { name: '⚽ Partidos', exact: true }).click();
+    await page.getByRole('button', { name: 'Partidos', exact: true }).click();
     await page.getByRole('heading', { name: '⚽ Partidos' }).waitFor();
     assert.equal(await page.locator('#view').isVisible(), false, 'La vista general queda oculta');
     await page.getByRole('button', { name: '＋ Crear el primero' }).click();
@@ -279,7 +279,7 @@ async function run() {
     assert.match(await page.locator('.mt-card').innerText(), /2 - 1/);
     await page.getByRole('button', { name: 'Videos largos directos', exact: true }).click();
     await page.waitForFunction(() => document.getElementById('match-view').hidden && !document.getElementById('direct-view').hidden);
-    await page.getByRole('button', { name: '⚽ Partidos', exact: true }).click();
+    await page.getByRole('button', { name: 'Partidos', exact: true }).click();
     await page.waitForFunction(() => !document.getElementById('match-view').hidden && document.getElementById('direct-view').hidden);
     await page.getByRole('button', { name: 'Inicio', exact: true }).click();
     await page.waitForFunction(() => document.getElementById('match-view').hidden && !document.getElementById('view').hidden);

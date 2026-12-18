@@ -861,3 +861,19 @@ details.dl-panel video,.dl-export video{width:100%;border-radius:12px;background
 .rv-check-actions{display:flex;flex-wrap:wrap;gap:8px}
 .rv-images footer>span{align-self:center;color:#9fc4ae}
 @media(max-width:900px){.rv-check{grid-template-columns:1fr}.rv-check img,.rv-check-empty{height:42vh}}
+
+/* ── Paso 6 · Exportar: una decisión a la vez ── */
+.dl-exp{width:min(100%,860px);margin:18px auto;display:grid;gap:16px}
+.dl-exp-tabs{display:flex;gap:8px}
+.dl-exp-tabs button{background:none;border:1px solid rgba(255,255,255,.14);border-radius:999px;padding:7px 16px;color:#c8dccf}
+.dl-exp-tabs button.active{background:#1c4a33;border-color:#2fcb6b;color:#fff}
+.dl-exp-pane{display:grid;gap:14px;min-width:0}.dl-exp-pane[hidden]{display:none}
+.dl-exp-pane>header{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:16px}
+.dl-exp-pane>header h2{margin:0;font-size:24px}.dl-exp-pane>header p{margin:4px 0 0;color:#9fc4ae}
+.dl-exp .dl-exp-main{padding:12px 20px;font-size:16px}
+.dl-exp-box{border-top:1px solid rgba(255,255,255,.1);padding:14px 0 0;min-width:0}
+.dl-exp-box>summary{display:flex;flex-wrap:wrap;gap:4px 12px;align-items:baseline;cursor:pointer;list-style:none}
+.dl-exp-box>summary::before{content:'›';width:10px;color:#9fc4ae;transition:transform .15s}
+.dl-exp-box[open]>summary::before{transform:rotate(90deg)}
+.dl-exp-box>summary small{color:#9fc4ae}.dl-exp-box[open]>summary{margin-bottom:12px}
+.dl-exp .dl-finish,.dl-exp .dl-ie-box{margin-top:0;border-top:0}

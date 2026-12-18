@@ -6,7 +6,7 @@ const shots=process.argv[2];
 (async()=>{
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'flujo-'));
  let p=ds.createProject(root,{title:'Harry Kane: la historia'});
- p=ds.importScript(root,{id:p.id,text:'SECCIÓN 01 · EL COMIENZO\n\nHarry Kane fue el gran goleador del Tottenham durante muchos años y la afición nunca dejó de cantar su nombre. Harry Kane salió después al Bayern y volvió a marcar desde el primer partido con una facilidad enorme para todos.\n\nSECCIÓN 02 · EL CAMBIO\n\nHarry Kane dejó el Tottenham y llegó al Bayern. Muchos candidatos, treinta elegidos y veinte alternativas quedaban en el camino de aquella temporada tan larga para el fútbol europeo.\n\nSECCIÓN 03 · EL FINAL\n\nHarry Kane ganó por fin con el Bayern y todos lo celebraron con él en la ciudad durante varios días seguidos.'});
+ p=ds.importScript(root,{id:p.id,text:'SECCIÓN 01 · EL COMIENZO\n\nHarry Kane fue el gran goleador del Tottenham durante muchos años y la afición nunca dejó de cantar su nombre. Harry Kane salió después al Bayern y volvió a marcar desde el primer partido con una facilidad enorme para todos.\n\nSECCIÓN 02 · EL CAMBIO\n\nHarry Kane marcó 280 goles con el Tottenham. Harry Kane dejó el Tottenham y llegó al Bayern. Muchos candidatos, treinta elegidos y veinte alternativas quedaban en el camino de aquella temporada tan larga para el fútbol europeo.\n\nSECCIÓN 03 · EL FINAL\n\nHarry Kane ganó por fin con el Bayern y todos lo celebraron con él en la ciudad durante varios días seguidos.'});
  const ffmpeg=require('ffmpeg-static');
  for(const s of p.sections){const f='Tomas/t-'+s.id+'.mp4';cp.execFileSync(ffmpeg,['-loglevel','error','-f','lavfi','-i','testsrc2=s=1280x720:r=30:d=20','-f','lavfi','-i','sine=300:d=20','-c:v','libx264','-preset','ultrafast','-pix_fmt','yuv420p','-c:a','aac','-shortest',ds.resolveFile(root,p.id,f)]);
   s.take={id:'t-'+s.id,duration:20,original:f,master:f,width:1280,height:720,fps:30,recordedAt:new Date().toISOString()};}
@@ -57,7 +57,20 @@ const shots=process.argv[2];
   await page.locator('[data-dl="rv-approve"]').click();await page.locator('.rv-steps3 [data-tab="extras"].active').waitFor();await shot('6-extras');
   await page.locator('[data-dl="rv-approve"]').click();await page.locator('.rv-steps3 [data-tab="imagenes"].active').waitFor();assert.ok(await state(()=>Boolean(window.DirectLong.state.project.sections[0].approved)));
   // Ir y volver entre pasos no pierde nada.
-  await tab('corte').click();await page.locator('.rv-ok').waitFor();await tab('exportar').click();await page.getByText('Ajustes de sonido y cartelas').click();await page.locator('#dl-narrator-voice').waitFor();await shot('7-exportar');
+  await tab('corte').click();await page.locator('.rv-ok').waitFor();await tab('exportar').click();await page.getByRole('heading',{name:/Falta aprobar/}).waitFor();assert.equal(await page.locator('[data-dl="export"][data-quality="final"]').count(),0,'sin aprobar no se ofrece el MP4 final');
+  await page.getByText('Ajustes de sonido y cartelas').click();await page.locator('#dl-narrator-voice').waitFor();await shot('7-exportar');await page.getByText('Ajustes de sonido y cartelas').click();
+  for(const name of ['YouTube','TikTok y Facebook','Video']){await page.getByRole('tab',{name,exact:true}).click();assert.equal(await page.locator('.dl-exp-pane:visible').count(),1);if(name==='YouTube'){await page.locator('#dl-yt-title').waitFor();await shot('7b-youtube');}}
+  // Aprobar lo que falta y exportar el MP4 definitivo, con el gráfico animado dentro.
+  await tab('edicion').click();
+  for(let i=0;i<12&&!(await state(()=>window.DirectLong.state.project.sections.every(s=>s.approved)));i++){await idle();const k=()=>state(()=>JSON.stringify(window.DirectLong.state.project.sections.map(s=>s.steps))),a=await k();await page.locator('[data-dl="rv-approve"]').click();for(let n=0;n<60&&await k()===a;n++)await page.waitForTimeout(250);}
+  assert.ok(await state(()=>window.DirectLong.state.project.sections.every(s=>s.approved)),'todo aprobado');
+  await tab('exportar').click();await page.getByRole('heading',{name:'Listo para exportar'}).waitFor();await shot('7c-listo');
+  await page.locator('[data-dl="export"][data-quality="final"]').click();
+  await page.waitForFunction(()=>window.DirectLong.state.project.exports.some(e=>e.quality==='final')||!window.DirectLong.state.exportBusy&&window.DirectLong.state.renderHistory.some(r=>r.status!=='running'),null,{timeout:900000});
+  const out=await state(()=>({e:window.DirectLong.state.project.exports.at(-1),h:window.DirectLong.state.renderHistory[0]}));assert.ok(out.e,'exportación: '+JSON.stringify(out.h));
+  const mp4=ds.resolveFile(root,p.id,out.e.file),info=await require('../backend/media.cjs').probe(mp4);assert.equal(info.width,1920);assert.equal(info.height,1080);assert.ok(info.duration>40);
+  assert.ok(fs.readdirSync(path.join(root,'Recursos','Directos','Graficos','Relato')).some(x=>x.endsWith('.mp4')),'el gráfico entra animado');
+  await page.getByRole('heading',{name:'Tu video está exportado'}).waitFor();await shot('8-exportado');if(shots)fs.copyFileSync(mp4,path.join(shots,'final.mp4'));
   assert.deepEqual(errors,[]);console.log('✓ flujo completo');
  }catch(error){console.error(error);console.error('errores de página:',errors);await page.screenshot({path:path.join(shots||root,'error.png')}).catch(()=>{});process.exitCode=1;}
  await app.close();web.close();fs.rmSync(root,{recursive:true,force:true});

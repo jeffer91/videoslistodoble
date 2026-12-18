@@ -723,6 +723,8 @@
     return '<section class="dl-panel"><h3>Tarjetas de YouTube sugeridas</h3><p class="dl-note">Añádelas manualmente en YouTube Studio → Editor → Tarjetas de información. Comprueba que la lista siga pública. '+(entry.playlistCards.some(c=>c.approximate)?'Tiempos aproximados si no hay transcripción; revisa el video.':'')+'</p>'+
       entry.playlistCards.map(c=>'<p><b>'+clock(c.time)+'</b> · '+esc(c.title)+' <button data-dl="yt-guide" data-url="https://www.youtube.com/playlist?list='+encodeURIComponent(c.id)+'" class="secondary">Ver lista</button></p>').join('')+'</section>';
   }
+  // Los bloques abiertos siguen abiertos cuando la pantalla se redibuja.
+  document.addEventListener('toggle', e => { const key = e.target?.dataset?.exp; if (key) (S.expOpen ||= new Set())[e.target.open ? 'add' : 'delete'](key); }, true);
   function exportTab() {
     const p = S.project;
     const missing = p.sections.filter(s => !s.take),unapproved=p.sections.filter(s=>s.take&&!s.approved);
@@ -730,22 +732,17 @@
     const finals = (p.exports || []).filter(e => e.quality === 'final');
     const yt = S.youtube;
     const chapters = last?.chaptersText ? '<pre class="dl-pre">' + esc(last.chaptersText) + '</pre>' + (last.chaptersValid ? '' : '<p class="dl-warn">' + esc(last.chapterProblems.join(' · ')) + '</p>') : '<p class="dl-note">Se calculan al exportar, con la duración real de cada sección y transición.</p>';
-    return '<div class="dl-two"><section class="dl-panel"><h2>Exportar el video</h2>' +
-      '<p class="dl-note dl-specline">MP4 1920 × 1080 · 30 fps · H.264 + AAC · subtítulos ' + (p.settings.subtitles.burn ? 'integrados' : 'en .srt') + '</p>' +
-      (missing.length ? '<p class="dl-warn">Sin grabar: ' + missing.map(s => esc(fullName(s))).join(', ') + '. Solo puedes exportar una vista previa.</p>' : '') +
-      (unapproved.length?'<p class="dl-warn">Revisa y aprueba '+unapproved.length+' subsecciones antes de exportar el MP4 final.</p>':'') +
-      renderResultHtml() + introEndingHtml() + '<details class="dl-panel"><summary>⚙ Ajustes de sonido y cartelas</summary>' + soundSettings() + animeSettings(p) + '</details>' +
-      '<label class="dl-field">Motor de renderizado<select id="dl-render-mode" ' + (S.exportBusy?'disabled':'') + '>' + [['auto','Automático (recomendado)'],['fast','Máxima velocidad'],['nvidia','NVIDIA NVENC + composición CPU'],['quality','Calidad CPU'],['safe','Modo seguro']].map(([k,v])=>'<option value="'+k+'" '+(renderMode()===k?'selected':'')+'>'+v+'</option>').join('')+'</select></label><p class="dl-note">Full HD · 30 fps · reutilización automática de tramos válidos. El motor prueba los codificadores compatibles.</p>' +
-      '<div class="dl-row wrap">' + btn('export', 'Vista previa rápida (960 × 540)', 'secondary', 'data-quality="draft" ' + (S.exportBusy ? 'disabled' : '')) + btn('export', 'Exportar MP4 final', '', 'data-quality="final" ' + (S.exportBusy || missing.length || unapproved.length || !p.sections.length ? 'disabled' : '')) + '</div>' +
-      '<div class="dl-row wrap">'+btn('render-warm-toggle',warmEnabled()?'Preparación anticipada: activada':'Preparación anticipada: desactivada','secondary')+'</div><p class="dl-note">Prepara en caché las partes aprobadas cuando no estás grabando, reproduciendo ni editando activamente. No publica ni exporta automáticamente.'+(warmLabel?' '+esc(warmLabel):'')+'</p>' +
-      renderHistoryHtml() +
-      formatsHtml() +
-      finishHtml() +
-      (last ? '<div class="dl-export"><h3>' + (last.quality === 'final' ? 'Último MP4 final' : 'Última vista previa') + ' · ' + clock(last.duration) + ' · ' + last.width + '×' + last.height + '</h3>' +
-        '<video controls preload="metadata" src="' + fileUrl(last.file) + '"></video><div class="dl-row wrap">' + btn('export-show', 'Mostrar en la carpeta', 'secondary', 'data-file="' + esc(last.file) + '"') +
-        (last.srt ? btn('export-show', 'Archivo .srt', 'secondary', 'data-file="' + esc(last.srt) + '"') : '') + '</div></div>' : '') +
-      '<h3>Capítulos de la exportación original</h3>' + chapters + playlistCardsHtml(finals.at(-1)) + reviewPanel(finals.at(-1)) + finalChaptersPanel() + '</section>' +
-      '<section class="dl-panel"><h2>Publicar en YouTube</h2>' + (!yt ? '<p class="dl-note">Comprobando la conexión…</p>' : yt.connected ?
+    const view = S.expView || 'video', open = S.expOpen ||= new Set();
+    const box = (key, title, note, inner) => '<details class="dl-exp-box" data-exp="' + key + '"' + (open.has(key) ? ' open' : '') + '><summary><b>' + title + '</b><small>' + note + '</small></summary>' + inner + '</details>';
+    const clips = p.settings.clips || {}, named = role => (S.clipList || []).find(x => x.id === clips[role]?.id)?.name;
+    const state = !p.sections.length ? ['Aún no hay video', 'Importa el guion y graba tus partes.', btn('tab', 'Ir a Guion', '', 'data-tab="guion"')] :
+      missing.length ? ['Faltan ' + missing.length + ' por grabar', missing.slice(0, 4).map(s => esc(fullName(s))).join(', ') + (missing.length > 4 ? '…' : ''), btn('tab', 'Ir a Grabación', '', 'data-tab="grabacion"')] :
+      unapproved.length ? ['Falta aprobar ' + unapproved.length + (unapproved.length === 1 ? ' parte' : ' partes'), 'Revísalas en Edición y vuelve aquí.', btn('tab', 'Ir a Edición', '', 'data-tab="edicion"')] :
+      [finals.length ? 'Tu video está exportado' : 'Listo para exportar', 'MP4 1920 × 1080 · 30 fps · subtítulos ' + (p.settings.subtitles.burn ? 'integrados' : 'en .srt'), ''];
+    const ready = Boolean(p.sections.length) && !missing.length && !unapproved.length, off = S.exportBusy ? ' disabled' : '';
+    const tab = (id, text) => '<button role="tab" aria-selected="' + (view === id) + '" data-dl="exp-view" data-view="' + id + '" class="' + (view === id ? 'active' : '') + '">' + text + '</button>';
+    const pane = (id, inner) => '<div class="dl-exp-pane" data-pane="' + id + '"' + (view === id ? '' : ' hidden') + '>' + inner + '</div>';
+    const youtube = '<section class="dl-exp-yt"><h2>Publicar en YouTube</h2>' + (!yt ? '<p class="dl-note">Comprobando la conexión…</p>' : yt.connected ?
         '<p class="dl-ok">Canal conectado: <strong>' + esc(yt.channel.label) + '</strong></p>' :
         '<details class="dl-yt-setup"><summary>🔌 Conectar tu canal de YouTube (se hace una sola vez)</summary>' +
         '<p class="dl-note">Conecta tu canal con la autorización oficial de Google. Necesitas un proyecto de Google Cloud con YouTube Data API v3 y un cliente OAuth de tipo «App de escritorio». Es la misma conexión de Estadísticas → Conexiones.</p>' +
@@ -765,7 +762,20 @@
       (p.youtube.lastUpload ? '<div class="dl-ok"><p>Último envío: <strong>' + esc(p.youtube.lastUpload.title) + '</strong> · ' + esc(p.youtube.lastUpload.privacy) + (p.youtube.lastUpload.processing ? ' · ' + esc(p.youtube.lastUpload.processing) : '') + '</p>' +
         '<div class="dl-row wrap">' + btn('yt-guide', 'Ver en YouTube', 'secondary', 'data-url="' + esc(p.youtube.lastUpload.url) + '"') + btn('yt-guide', 'Abrir en YouTube Studio', 'secondary', 'data-url="' + esc(p.youtube.lastUpload.studio) + '"') + btn('yt-check', 'Comprobar estado', 'secondary') + '</div>' +
         (p.youtube.lastUpload.warnings || []).map(w => '<p class="dl-warn">' + esc(w) + '</p>').join('') + '</div>' : '') +
-      '<p class="dl-note">YouTube exige que los proyectos de Google Cloud sin auditoría publiquen como privado; cambia la visibilidad en YouTube Studio o solicita la auditoría de la API.</p></section></div>';
+      '<p class="dl-note">YouTube exige que los proyectos de Google Cloud sin auditoría publiquen como privado; cambia la visibilidad en YouTube Studio o solicita la auditoría de la API.</p></section>';
+    return '<div class="dl-exp"><nav class="dl-exp-tabs" role="tablist">' + tab('video', 'Video') + tab('youtube', 'YouTube') + tab('redes', 'TikTok y Facebook') + '</nav>' +
+      pane('video', '<header><div><h2>' + state[0] + '</h2><p>' + state[1] + '</p></div><div class="dl-row">' + (p.sections.some(s => s.take) ? btn('export', 'Vista previa rápida', 'secondary', 'data-quality="draft"' + off) : '') +
+        (ready ? btn('export', finals.length ? 'Exportar otra vez' : 'Exportar MP4 final', 'dl-exp-main', 'data-quality="final"' + off) : state[2]) + '</div></header>' +
+        renderResultHtml() + (last ? '<div class="dl-export"><h3>' + (last.quality === 'final' ? 'Último MP4 final' : 'Última vista previa') + ' · ' + clock(last.duration) + ' · ' + last.width + '×' + last.height + '</h3>' +
+        '<video controls preload="metadata" src="' + fileUrl(last.file) + '"></video><div class="dl-row wrap">' + btn('export-show', 'Mostrar en la carpeta', 'secondary', 'data-file="' + esc(last.file) + '"') +
+        (last.srt ? btn('export-show', 'Archivo .srt', 'secondary', 'data-file="' + esc(last.srt) + '"') : '') + '</div></div>' : '') + reviewPanel(finals.at(-1)) +
+        box('clips', 'Intro y ending', (named('intro') ? esc(named('intro')) : 'Sin intro') + ' · ' + (named('ending') ? esc(named('ending')) : 'Pantalla final generada'), introEndingHtml()) +
+        box('sonido', 'Ajustes de sonido y cartelas', 'Música de transición, narrador y cartelas', soundSettings() + animeSettings(p)) +
+        box('revision', 'Revisión, enganche y miniatura', 'Últimos detalles antes de exportar', finishHtml()) +
+        box('motor', 'Opciones técnicas', 'Motor, preparación anticipada e historial', '<label class="dl-field">Motor de renderizado<select id="dl-render-mode" ' + (S.exportBusy?'disabled':'') + '>' + [['auto','Automático (recomendado)'],['fast','Máxima velocidad'],['nvidia','NVIDIA NVENC + composición CPU'],['quality','Calidad CPU'],['safe','Modo seguro']].map(([k,v])=>'<option value="'+k+'" '+(renderMode()===k?'selected':'')+'>'+v+'</option>').join('')+'</select></label><p class="dl-note">Full HD · 30 fps · reutilización automática de tramos válidos. El motor prueba los codificadores compatibles.</p>' + '<div class="dl-row wrap">'+btn('render-warm-toggle',warmEnabled()?'Preparación anticipada: activada':'Preparación anticipada: desactivada','secondary')+'</div><p class="dl-note">Prepara en caché las partes aprobadas cuando no estás grabando, reproduciendo ni editando activamente. No publica ni exporta automáticamente.'+(warmLabel?' '+esc(warmLabel):'')+'</p>' + renderHistoryHtml())) +
+      pane('youtube', youtube + box('capitulos', 'Capítulos', last?.chaptersText ? 'Listos para la descripción' : 'Se calculan al exportar', chapters + playlistCardsHtml(finals.at(-1))) +
+        box('definitivo', 'Video editado por fuera', 'Capítulos para el MP4 que devuelve tu editor', finalChaptersPanel())) +
+      pane('redes', formatsHtml()) + '</div>';
   }
 
   function localInput(iso) {
@@ -1668,6 +1678,12 @@
     if (action === 'render-dismiss') { S.renderHistory = await call('render.dismiss', { id: S.project.id, jobId: target.dataset.job }); return render(); }
     if (action === 'render-play') return call('render.play', { id: S.project.id, file: target.dataset.file });
     if (action === 'export-cancel') { target.disabled = true; target.textContent = 'Cancelando…'; return call('export.cancel'); }
+    if (action === 'exp-view') {
+      S.expView = target.dataset.view;
+      view().querySelectorAll('.dl-exp-pane').forEach(x => { x.hidden = x.dataset.pane !== S.expView; });
+      view().querySelectorAll('.dl-exp-tabs button').forEach(x => { const on = x.dataset.view === S.expView; x.classList.toggle('active', on); x.setAttribute('aria-selected', String(on)); });
+      return;
+    }
     if (action === 'export-show') return call('open.export', { id: S.project.id, file: target.dataset.file });
     if (action === 'yt-guide') return call('youtube.open', { url: target.dataset.url });
     if (action === 'yt-connect') { S.youtube = await call('youtube.connect', { clientId: q('#dl-yt-id').value, clientSecret: q('#dl-yt-secret').value }); toast('YouTube conectado'); return render(); }

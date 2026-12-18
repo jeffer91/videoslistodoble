@@ -29,7 +29,7 @@ const SCRIPT = [
 
 async function run() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'direct-desktop-'));
-  const switches = ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', '--disable-gpu'];
+  const switches = ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream=fps=30', '--disable-gpu'];
   if (process.platform === 'linux' && !process.env.DISPLAY) switches.push('--headless', '--ozone-platform=headless', '--no-sandbox');
   const executablePath = process.env.RECORDS_DESKTOP_EXECUTABLE;
   let app, page, fakeWeb;

@@ -11,7 +11,7 @@ const { runMobile } = require('./mobile-desktop.cjs');
 async function run() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-desktop-'));
   const executablePath = process.env.RECORDS_DESKTOP_EXECUTABLE;
-  const switches = ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', '--disable-gpu', '--disable-features=WebRtcHideLocalIpsWithMdns'];
+  const switches = ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream=fps=30', '--disable-gpu', '--disable-features=WebRtcHideLocalIpsWithMdns'];
   if (process.platform === 'linux' && !process.env.DISPLAY) switches.push('--headless', '--ozone-platform=headless', '--no-sandbox');
   let app, page;
   try {

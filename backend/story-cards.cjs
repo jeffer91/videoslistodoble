@@ -87,44 +87,49 @@ function frame(inner, { photo = null } = {}) {
     inner +
     '<g transform="translate(1810,108)"><circle r="46" fill="#07120c" stroke="' + GOLD_DEEP + '" stroke-width="5"/>' + say(0, 17, 48, '11', { fill: GOLD, anchor: 'middle' }) + '</g><rect y="' + (H - 12) + '" width="' + W + '" height="12" fill="' + GREEN + '"/></svg>';
 }
+// Animación: `t` son los segundos desde que aparece; sin `t`, el gráfico ya terminado.
+const ANIMATED = 1.5, ease = x => { const p = Math.max(0, Math.min(1, x)); return 1 - (1 - p) ** 3; };
+const show = (t, delay, inner, dx = 0, dy = 40) => { if (t == null) return inner; const p = ease((t - delay) / .45); return p >= 1 ? inner : '<g opacity="' + p.toFixed(3) + '" transform="translate(' + ((1 - p) * dx).toFixed(1) + ',' + ((1 - p) * dy).toFixed(1) + ')">' + inner + '</g>'; };
+/** Cuenta desde cero hasta la cifra exacta, con el mismo separador de miles. */
+const count = (t, value, delay = .1) => { const raw = String(value), n = Number(raw.replace(/[.\s]/g, '')), p = t == null ? 1 : ease((t - delay) / 1); if (p >= 1 || !Number.isInteger(n)) return raw; const x = String(Math.round(n * p)); return /\d\.\d{3}/.test(raw) ? x.replace(/\B(?=(\d{3})+$)/g, '.') : x; };
 const cap = s => String(s).charAt(0).toUpperCase() + String(s).slice(1);
 const emblem = (uri, name, cx, cy, size) => uri ? pic(uri, cx - size / 2, cy - size / 2, size, size) : '<circle cx="' + cx + '" cy="' + cy + '" r="' + size / 2 + '" fill="' + PANEL + '" stroke="' + GOLD_DEEP + '" stroke-width="5"/>' + say(cx, cy + size * .12, size * .32, String(name).replace(/^(Club|FC|CD|Real|Deportivo)\s+/i, '').slice(0, 3).toUpperCase(), { fill: GOLD, anchor: 'middle' });
 const DRAW = {
   dato(d, a) {
     const wide = a.photo ? 900 : 1640, size = fit(d.value, 460, wide), label = block(cap(d.label), 120, wide, 2);
-    return frame(say(104, 620, size, d.value, { fill: GOLD }) + label.lines.map((l, i) => say(112, 770 + i * label.size * 1.05, label.size, l)).join('') + (d.who ? say(112, 960, fit(d.who, 52, wide, true), d.who, { fill: SOFT, body: true }) : ''), a);
+    return frame(say(104, 620, size, count(a.t, d.value), { fill: GOLD }) + show(a.t, .35, label.lines.map((l, i) => say(112, 770 + i * label.size * 1.05, label.size, l)).join('')) + (d.who ? show(a.t, .6, say(112, 960, fit(d.who, 52, wide, true), d.who, { fill: SOFT, body: true })) : ''), a);
   },
   datos(d, a) {
     const wide = a.photo ? 850 : 1700, cols = d.items.length > 2 ? 2 : d.items.length, gap = 36, w = (wide - gap * (cols - 1)) / cols, rows = Math.ceil(d.items.length / cols), h = rows > 1 ? 330 : 430, top = rows > 1 ? 180 : 300;
     return frame(d.items.map((x, i) => { const left = 110 + (i % cols) * (w + gap), y = top + Math.floor(i / cols) * (h + gap), n = fit(x.value, h * .56, w - 80), l = fit(cap(x.label), 62, w - 80);
-      return '<rect x="' + left + '" y="' + y + '" width="' + w + '" height="' + h + '" rx="20" fill="' + PANEL + '"/>' + say(left + 40, y + h * .6, n, x.value, { fill: GOLD }) + say(left + 40, y + h - 52, l, cap(x.label)); }).join('') + (d.who ? say(112, 970, fit(d.who, 52, wide, true), d.who, { fill: SOFT, body: true }) : ''), a);
+      return show(a.t, i * .12, '<rect x="' + left + '" y="' + y + '" width="' + w + '" height="' + h + '" rx="20" fill="' + PANEL + '"/>' + say(left + 40, y + h * .6, n, count(a.t, x.value, .1 + i * .12), { fill: GOLD }) + say(left + 40, y + h - 52, l, cap(x.label))); }).join('') + (d.who ? show(a.t, .7, say(112, 970, fit(d.who, 52, wide, true), d.who, { fill: SOFT, body: true })) : ''), a);
   },
   trofeos(d, a) {
     const wide = a.photo ? 900 : 1700, per = d.n > 4 ? Math.ceil(d.n / 2) : d.n, size = Math.min(d.n > 4 ? 230 : 330, wide / per - 10), head = block(d.n + ' ' + d.label, 130, wide, 2);
-    return frame(Array.from({ length: d.n }, (_, i) => cup(110 + (i % per) * (size + 10), (d.n > 4 ? 190 : 260) + Math.floor(i / per) * (size + 16), size)).join('') + head.lines.map((l, i) => say(112, 810 + i * head.size * 1.02 - (head.lines.length - 1) * 40, head.size, l, { fill: GOLD })).join('') + (d.who ? say(112, 975, fit(d.who, 52, wide, true), d.who, { fill: SOFT, body: true }) : ''), a);
+    return frame(Array.from({ length: d.n }, (_, i) => show(a.t, i * Math.min(.14, .8 / d.n), cup(110 + (i % per) * (size + 10), (d.n > 4 ? 190 : 260) + Math.floor(i / per) * (size + 16), size), 0, -70)).join('') + show(a.t, .6, head.lines.map((l, i) => say(112, 810 + i * head.size * 1.02 - (head.lines.length - 1) * 40, head.size, l, { fill: GOLD })).join('')) + (d.who ? show(a.t, .8, say(112, 975, fit(d.who, 52, wide, true), d.who, { fill: SOFT, body: true })) : ''), a);
   },
   marcador(d, a) {
     const side = (name, uri, cx) => { const b = block(name, 72, 520, 2); return emblem(uri, name, cx, 420, 280) + b.lines.map((l, i) => say(cx, 680 + i * b.size * 1.05, b.size, l, { anchor: 'middle' })).join(''); };
-    const foot = [d.comp, d.year].filter(Boolean).join(' · ');
-    return frame('<g transform="translate(0,70)">' + side(d.a, a.imgA, 390) + side(d.b, a.imgB, 1530) + '<rect x="690" y="290" width="540" height="270" rx="24" fill="#f4f1e4"/>' + say(820, 500, 220, d.sa, { fill: '#0b1a12', anchor: 'middle' }) + say(960, 478, 130, '-', { fill: '#0b1a12', anchor: 'middle' }) + say(1100, 500, 220, d.sb, { fill: '#0b1a12', anchor: 'middle' }) + (foot ? say(960, 900, fit(foot, 60, 1500), foot, { fill: GOLD, anchor: 'middle' }) : '') + '</g>', { ...a, photo: null });
+    const foot = [d.comp, d.year].filter(Boolean).join(' · '), ink = { fill: '#0b1a12', anchor: 'middle' };
+    return frame('<g transform="translate(0,70)">' + show(a.t, 0, side(d.a, a.imgA, 390), -160, 0) + show(a.t, 0, side(d.b, a.imgB, 1530), 160, 0) + show(a.t, .25, '<rect x="690" y="290" width="540" height="270" rx="24" fill="#f4f1e4"/>' + say(960, 478, 130, '-', ink)) + show(a.t, .6, say(820, 500, 220, d.sa, ink) + say(1100, 500, 220, d.sb, ink), 0, 30) + (foot ? show(a.t, .85, say(960, 900, fit(foot, 60, 1500), foot, { fill: GOLD, anchor: 'middle' })) : '') + '</g>', { ...a, photo: null });
   },
   versus(d, a) {
-    const side = (name, uri, x, flip) => { const b = block(name, 92, 690, d.people && uri ? 1 : 2); return '<rect x="' + x + '" y="190" width="760" height="720" rx="24" fill="' + PANEL + '"/>' + (d.people && uri ? '<clipPath id="c' + x + '"><rect x="' + x + '" y="190" width="760" height="520" rx="24"/></clipPath>' + pic(uri, x, 190, 760, 520, 'slice', ' clip-path="url(#c' + x + ')"') : uri || !d.people ? emblem(uri, name, x + 380, 450, 380) : '') +
-      b.lines.map((l, i) => say(x + 380, (d.people && !uri ? 560 : 815) + i * b.size * 1.02 - (b.lines.length - 1) * 34, b.size, l, { anchor: 'middle', fill: flip ? '#fff' : GOLD })).join(''); };
-    return frame(side(d.a, a.imgA, 110, false) + side(d.b, a.imgB, 1050, true) + '<circle cx="960" cy="550" r="92" fill="#07120c" stroke="' + GOLD_DEEP + '" stroke-width="6"/>' + say(960, 578, 76, 'VS', { fill: GOLD, anchor: 'middle' }), { ...a, photo: null });
+    const side = (name, uri, x, flip) => { const b = block(name, 92, 690, d.people && uri ? 1 : 2); return show(a.t, 0, '<rect x="' + x + '" y="190" width="760" height="720" rx="24" fill="' + PANEL + '"/>' + (d.people && uri ? '<clipPath id="c' + x + '"><rect x="' + x + '" y="190" width="760" height="520" rx="24"/></clipPath>' + pic(uri, x, 190, 760, 520, 'slice', ' clip-path="url(#c' + x + ')"') : uri || !d.people ? emblem(uri, name, x + 380, 450, 380) : '') +
+      b.lines.map((l, i) => say(x + 380, (d.people && !uri ? 560 : 815) + i * b.size * 1.02 - (b.lines.length - 1) * 34, b.size, l, { anchor: 'middle', fill: flip ? '#fff' : GOLD })).join(''), flip ? 220 : -220, 0); };
+    return frame(side(d.a, a.imgA, 110, false) + side(d.b, a.imgB, 1050, true) + show(a.t, .45, '<circle cx="960" cy="550" r="92" fill="#07120c" stroke="' + GOLD_DEEP + '" stroke-width="6"/>' + say(960, 578, 76, 'VS', { fill: GOLD, anchor: 'middle' }), 0, 0), { ...a, photo: null });
   },
   trayectoria(d, a) {
-    const n = d.teams.length, step = 1640 / n, head = block(d.who, 104, 1500, 1), logos = a.logos || [];
-    return frame(head.lines.map(l => say(112, 270, head.size, l)).join('') + '<path d="M' + (140 + step / 2) + ' 560 H' + (140 + step * (n - .5)) + '" stroke="' + GREEN + '" stroke-width="10"/>' +
-      d.teams.map((t, i) => { const cx = 140 + step * (i + .5), b = block(t, 60, step - 40, 3); return '<circle cx="' + cx + '" cy="560" r="138" fill="#0a1a12"/>' + emblem(logos[i], t, cx, 560, 230) + b.lines.map((l, k) => say(cx, 775 + k * b.size * 1.08, b.size, l, { anchor: 'middle', fill: i === n - 1 ? GOLD : '#fff' })).join(''); }).join(''), { ...a, photo: null });
+    const n = d.teams.length, step = 1640 / n, head = block(d.who, 104, 1500, 1), logos = a.logos || [], from = 140 + step / 2, to = 140 + step * (n - .5), p = a.t == null ? 1 : ease((a.t - .2) / .9);
+    return frame(show(a.t, 0, head.lines.map(l => say(112, 270, head.size, l)).join('')) + (p ? '<path d="M' + from + ' 560 H' + (from + (to - from) * p).toFixed(1) + '" stroke="' + GREEN + '" stroke-width="10"/>' : '') +
+      d.teams.map((t, i) => { const cx = 140 + step * (i + .5), b = block(t, 60, step - 40, 3); return show(a.t, .15 + i * (.75 / n), '<circle cx="' + cx + '" cy="560" r="138" fill="#0a1a12"/>' + emblem(logos[i], t, cx, 560, 230) + b.lines.map((l, k) => say(cx, 775 + k * b.size * 1.08, b.size, l, { anchor: 'middle', fill: i === n - 1 ? GOLD : '#fff' })).join('')); }).join(''), { ...a, photo: null });
   },
   cita(d, a) {
     const wide = a.photo ? 860 : 1600, b = block(d.quote, 104, wide, 6), lh = b.size * 1.16, top = 560 - (b.lines.length * lh) / 2 + b.size * .4;
-    return frame(say(100, Math.max(330, top - b.size * .75), 260, '“', { fill: GREEN }) + b.lines.map((l, i) => say(112, top + 60 + i * lh, b.size, l)).join('') + say(112, 975, fit(d.who, 56, wide, true), d.who, { fill: GOLD, body: true }), a);
+    return frame(show(a.t, 0, say(100, Math.max(330, top - b.size * .75), 260, '“', { fill: GREEN })) + b.lines.map((l, i) => show(a.t, .15 + i * Math.min(.15, .7 / b.lines.length), say(112, top + 60 + i * lh, b.size, l), -60, 0)).join('') + show(a.t, .95, say(112, 975, fit(d.who, 56, wide, true), d.who, { fill: GOLD, body: true })), a);
   },
   fecha(d, a) {
     const wide = a.photo ? 880 : 1640, month = cap(d.month);
-    return frame(say(104, 590, 440, d.day, { fill: GOLD }) + say(112, 770, fit(month, 150, wide), month) + (d.year ? say(112, 930, 110, d.year, { fill: SOFT }) : ''), a);
+    return frame(show(a.t, 0, say(104, 590, 440, d.day, { fill: GOLD })) + show(a.t, .25, say(112, 770, fit(month, 150, wide), month)) + (d.year ? show(a.t, .45, say(112, 930, 110, d.year, { fill: SOFT })) : ''), a);
   }
 };
 /** SVG del gráfico. `art`: { photo, imgA, imgB, logos } como data URI. */
@@ -138,4 +143,35 @@ async function uri(input, { w = 1000, h = 1100, cover = false } = {}) {
   } catch { return null; }
 }
 const render = async (kind, data, art) => require('sharp')(Buffer.from(svg(kind, data, art))).png({ compressionLevel: 6 }).toBuffer();
-module.exports = { specFor, svg, render, uri, frame, widthOf, fit, block, LABEL, W, H };
+// ── Clip animado para el video ──
+const fs = require('node:fs'), path = require('node:path'), crypto = require('node:crypto');
+const folder = root => { const dir = path.join(root, 'Recursos', 'Directos', 'Graficos', 'Relato'); fs.mkdirSync(dir, { recursive: true }); return dir; };
+/** Guarda con qué se dibujó (datos, foto, escudos) para animarlo idéntico al exportar. */
+function remember(root, kind, data, art) {
+  const body = JSON.stringify({ kind, data, art }), id = crypto.createHash('sha256').update(body).digest('hex').slice(0, 24), file = path.join(folder(root), id + '.json');
+  if (!fs.existsSync(file)) fs.writeFileSync(file, body);
+  return id;
+}
+const pending = new Map();
+/** Clip del gráfico: entra en 1,5 s y queda quieto. null si ya no existe la receta (se usa la imagen fija). */
+async function clip(root, id, duration, media, signal) {
+  if (!/^[a-f0-9]{24}$/.test(String(id))) return null;
+  const dir = folder(root), recipe = path.join(dir, id + '.json'), seconds = Math.max(2, Math.ceil(duration + 1)), out = path.join(dir, id + '-v1-' + seconds + '.mp4');
+  if (!fs.existsSync(recipe)) return null;
+  if (fs.existsSync(out)) return out;
+  if (pending.has(out)) return pending.get(out);
+  const job = (async () => {
+    const { kind, data, art } = JSON.parse(fs.readFileSync(recipe, 'utf8')), tmp = fs.mkdtempSync(path.join(dir, 'tmp-')), sharp = require('sharp'), last = Math.round(ANIMATED * 30);
+    try {
+      for (let i = 0; i <= last; i++) {
+        if (signal?.aborted) throw Error('Animación cancelada');
+        await sharp(Buffer.from(svg(kind, data, i === last ? art : { ...art, t: i / 30 }))).png({ compressionLevel: 1 }).toFile(path.join(tmp, String(i).padStart(3, '0') + '.png'));
+      }
+      const target = path.join(tmp, 'clip.mp4');
+      await media.command(media.toolPath('ffmpeg'), ['-hide_banner', '-loglevel', 'error', '-y', '-framerate', '30', '-i', path.join(tmp, '%03d.png'), '-vf', 'tpad=stop_mode=clone:stop_duration=' + seconds, '-t', String(seconds), '-an', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '16', '-pix_fmt', 'yuv420p', target], signal);
+      fs.renameSync(target, out); return out;
+    } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+  })().finally(() => pending.delete(out));
+  pending.set(out, job); return job;
+}
+module.exports = { remember, clip, ANIMATED, specFor, svg, render, uri, frame, widthOf, fit, block, LABEL, W, H };

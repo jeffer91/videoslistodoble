@@ -304,7 +304,9 @@ async function renderSegment(ctx, section, segment, index, output, outStart = nu
     const p0 = Math.min(1, Math.max(0, (start - (segment.start ?? start)) / span)), p1 = Math.min(1, p0 + length / span);
     const editorial=visual.image.source?.editorial|| (visual.image.source?.graphic?.startsWith('editorial:')?graphics.parseEditorial(visual.image.source.graphic.slice(10)):null);
     const editorialClip=editorial&&editorial.kind!=='tactica' ? await require('./direct-editorial-motion.cjs').clip(root,image,editorial,span,media,signal).catch(error=>{if(signal?.aborted)throw error;return null;}) : null;
-    const clip = editorialClip || (visual.clip ? null : motion.cached(root, image, segment.effect, span, motion.optionsOf(segment)));
+    const whole = visual.crop.x === 0 && visual.crop.y === 0 && visual.crop.w === 1 && visual.crop.h === 1;
+    const storyClip = visual.image.source?.story && whole ? await require('./story-cards.cjs').clip(root, visual.image.source.story, span, media, signal).catch(error => { if (signal?.aborted) throw error; return null; }) : null;
+    const clip = editorialClip || storyClip || (visual.clip ? null : motion.cached(root, image, segment.effect, span, motion.optionsOf(segment)));
     let source, gentle = null;
     if (visual.clip) {
       // Clip de video: siempre sin sonido (solo se toma su imagen) y sin deformar.

@@ -228,9 +228,9 @@ function create({root,directStore:ds,ai,brain,fetcher,ensureTranscript,statImage
   else if(spec.kind==='trayectoria')art.logos=await Promise.all(d.teams.map(logo));
   else art.photo=await face(d.who);
   if(spec.kind==='versus'&&Boolean(art.imgA)!==Boolean(art.imgB))art.imgA=art.imgB=null; // los dos lados iguales
-  return story.render(spec.kind,d,art);
+  return {buffer:await story.render(spec.kind,d,art),story:story.remember(root,spec.kind,d,art)};
  }
- const graphicSource=(slot,spec)=>({provider:'Once Records',assetType:'LOCAL',graphicKind:spec.kind,title:story.LABEL[spec.kind],query:slot.text,license:'Gráfico original de la aplicación; dato narrado',visualCheck:{status:'compatible',reason:'Dato literal del guion'}});
+ const graphicSource=(slot,spec,recipe)=>({provider:'Once Records',story:recipe,assetType:'LOCAL',graphicKind:spec.kind,title:story.LABEL[spec.kind],query:slot.text,license:'Gráfico original de la aplicación; dato narrado',visualCheck:{status:'compatible',reason:'Dato literal del guion'}});
  /** Adelanta búsquedas y descargas de varios intervalos a la vez; después se colocan uno por uno. */
  async function warm(id,sid,slots,briefs,signal){
   const p=read(id),s=p.sections.find(x=>x.id===sid),taken=new Set(p.images.map(i=>i.source?.url).filter(Boolean)),todo=[...slots];
@@ -264,7 +264,7 @@ function create({root,directStore:ds,ai,brain,fetcher,ensureTranscript,statImage
   };
   const local=localSpec(slot,p,s);
   if(local&&!events.some(x=>x.type==='reject'&&x.assetType==='LOCAL')){
-   try{await add(await drawGraphic(p,local),graphicSource(slot,local));if(chosen.length)return;}catch{}
+   try{const g=await drawGraphic(p,local);await add(g.buffer,graphicSource(slot,local,g.story));if(chosen.length)return;}catch{}
   }
   const allImages=p.sections.flatMap(z=>z.layouts||[]).map(l=>p.images.find(i=>i.id===l.imageId)).filter(Boolean);
   const usedHashes=allImages.map(x=>x.source?.hash).filter(Boolean),usedUrls=new Set(allImages.map(x=>x.source?.url).filter(Boolean));
@@ -461,8 +461,8 @@ function create({root,directStore:ds,ai,brain,fetcher,ensureTranscript,statImage
   if(active)throw Error('Espera a que termine la búsqueda');active=new AbortController();
   try{
    order=Number(order);const {p,s,plan,slot}=current(id,sectionId,order),spec=graphicSpec(p,s,slot);if(!spec)throw Error('La frase no tiene un dato suficiente para un gráfico');
-   const take=s.take.id,key=keyFor(p,s,slot),oldId=plan.assigned.get(order)||null,buffer=await drawGraphic(p,spec);
-   const {image}=await ds.saveImage(root,id,buffer,{name:plan.code+'_'+String(order).padStart(2,'0')+'.png',source:graphicSource(slot,spec),tags:[]});
+   const take=s.take.id,key=keyFor(p,s,slot),oldId=plan.assigned.get(order)||null,g=await drawGraphic(p,spec);
+   const {image}=await ds.saveImage(root,id,g.buffer,{name:plan.code+'_'+String(order).padStart(2,'0')+'.png',source:graphicSource(slot,spec,g.story),tags:[]});
    if(!attach(id,sectionId,order,image.id,take,key,oldId))throw Error('El intervalo cambió; vuelve a comprobar');
    setEntry(id,sectionId,order,{status:'resolved',key,imageId:image.id,alternatives:[]},take);return {project:read(id),image:{id:image.id,file:image.file}};
   }finally{active=null;}
