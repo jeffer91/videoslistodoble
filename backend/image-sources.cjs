@@ -177,11 +177,11 @@ async function yandex(query, { fetcher } = {}) {
 // ── Wikimedia Commons ─────────────────────────────────────────────────────
 async function commons(query, { fetcher } = {}) {
   const url = 'https://commons.wikimedia.org/w/api.php?action=query&format=json&generator=search&gsrnamespace=6&gsrlimit=20&gsrsearch=' + encodeURIComponent(query + ' filetype:bitmap') +
-    '&prop=imageinfo&iiprop=url|size|mime&iiurlwidth=2400';
+    '&prop=imageinfo&iiprop=url|size|mime|extmetadata&iiurlwidth=2400';
   const data = JSON.parse(await page(fetcher, 'Commons', url));
   return Object.values(data?.query?.pages || {}).map(p => p.imageinfo?.[0] && ({
     url: p.imageinfo[0].width > 2400 ? p.imageinfo[0].thumburl : p.imageinfo[0].url, page: p.imageinfo[0].descriptionurl || '', title: String(p.title || '').replace(/^File:/, ''),
-    width: Math.min(2400, p.imageinfo[0].width), height: Math.round(p.imageinfo[0].height * Math.min(1, 2400 / p.imageinfo[0].width)), engine: 'commons'
+    description: p.imageinfo[0].extmetadata?.ImageDescription?.value || '', license: p.imageinfo[0].extmetadata?.LicenseShortName?.value || '', credit: p.imageinfo[0].extmetadata?.Artist?.value || '', width: Math.min(2400, p.imageinfo[0].width), height: Math.round(p.imageinfo[0].height * Math.min(1, 2400 / p.imageinfo[0].width)), engine: 'commons'
   })).filter(Boolean);
 }
 

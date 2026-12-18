@@ -67,6 +67,7 @@ async function entityImage(root, qid, props = ['P154', 'P41'], { fetcher = fetch
   if (!/^Q\d+$/.test(String(qid || ''))) return null;
   const dir = path.join(root, 'Recursos', 'Directos', 'Escudos');
   const file = path.join(dir, qid + '-' + props.join('') + '.png');
+  const metaFile=file+'.json';
   if (fs.existsSync(file)) return file;
   try {
     const api = 'https://www.wikidata.org/w/api.php?format=json&origin=*&action=wbgetentities&props=claims&ids=' + qid;
@@ -78,7 +79,8 @@ async function entityImage(root, qid, props = ['P154', 'P41'], { fetcher = fetch
     const buf = Buffer.from(await res.arrayBuffer());
     const sharp = require('sharp');
     fs.mkdirSync(dir, { recursive: true });
-    await sharp(buf).resize({ width, height: width, fit: 'inside' }).png().toFile(file);
+    await sharp(buf).resize({ width, height: width, fit: 'inside', withoutEnlargement:true }).png().toFile(file);
+    store.atomic(metaFile,{entityId:qid,property:props.find(p=>claims[p]?.[0]?.mainsnak?.datavalue?.value===name),fileName:name,source:'https://commons.wikimedia.org/wiki/File:'+encodeURIComponent(name.replace(/ /g,'_')),savedAt:new Date().toISOString()});
     return file;
   } catch { return null; }
 }

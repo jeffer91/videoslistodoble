@@ -2,7 +2,7 @@
 const L = require('../renderer/direct-layout.js');
 const auto = require('./direct-auto.cjs');
 const fold = s => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'');
-const hasDirectives = s => L.marks(s.text).marks.some(m => ['ritmo','camara','grafico'].includes(m.type));
+const hasDirectives = s => L.marks(s.text).marks.some(m => ['ritmo','camara','grafico','imagen'].includes(m.type));
 const hasContext = s => hasDirectives(s) ||
   Boolean(s.take?.id && s.transcript?.takeId === s.take.id && s.transcript.words?.length);
 const tag = s => 'visual:' + require('node:crypto').createHash('sha256').update(fold(s).replace(/\s+/g,' ').trim()).digest('hex');
@@ -17,6 +17,9 @@ function slots(s) {
   const tokens = L.tokens(s.text || ''), clean = L.stripMarks(s.text || '');
   const times = auto.wordTimes(s).map(t => L.mapTime(kept,t));
   const marks = auto.timedMarks(s).map(m=>({...m,at:L.mapTime(kept,m.time)}));
+  const spoken=s.transcript?.takeId===s.take.id?(s.transcript.words||[]):[];
+  const spokenTimes=spoken.map(w=>({at:L.mapTime(kept,w.start),text:w.text})).filter((_,i)=>kept.some(r=>spoken[i].start>=r.start&&spoken[i].start<r.end));
+  const realAt=(a,b)=>spokenTimes.filter(w=>w.at>=a-1e-6&&w.at<b-1e-6).map(w=>w.text).join(' ');
   const textAt = (a,b) => tokens.filter((_,i)=>times[i]>=a-1e-6 && times[i]<b-1e-6).map(t=>clean.slice(t.index,t.index+t.length)).join(' ');
   if (!hasContext(s)) {
     const frames=Math.round(total*30), n=Math.ceil(frames/150), rem=frames%150;
@@ -36,9 +39,10 @@ function slots(s) {
   while(a<total-1e-6){
     const camera=cameras.find(c=>a>=c.from-0.05&&a<c.to-0.05);
     const directive=directives.filter(m=>m.at<=a+0.05).at(-1);
-    const nearby=fold(textAt(a,Math.min(total,a+5)));
+    const endWindow=Math.min(total,a+5),nearby=fold(realAt(a,endWindow)||textAt(a,endWindow));
+    const wpm=spokenTimes.length&&endWindow-a>=2?spokenTimes.filter(w=>w.at>=a&&w.at<endWindow).length*60/(endWindow-a):null;
     const inferred=s.intro&&a<18?'rapido':/\b(pero ojo|lo increible|nadie esperaba|sorpresa|record|de repente)\b/.test(nearby)?'rapido':/\b(porque|significa|comparacion|trayectoria|recuerdo|emocion)\b/.test(nearby)?'lento':'normal';
-    const pace=fold(directive?.value || inferred);
+    const pace=fold(directive?.value || (inferred==='rapido'||wpm>=185?'rapido':inferred==='lento'||(wpm!==null&&wpm>0&&wpm<110)?'lento':'normal'));
     const graphic=graphicMarks.find(m=>m.at>=a-0.08&&m.at<a+0.1);
     const step=camera?camera.to-a:graphic?6:pace==='rapido'?2.4:pace==='lento'?6.5:4.6+(out.length%3)*0.5;
     const next=boundary.find(t=>t>a+0.5);
@@ -50,7 +54,7 @@ function slots(s) {
     if(total-b<0.5)b=total;
     b=Math.min(total,Math.max(a+1/30,Math.round(b*30)/30));
     const explicit=imageMarks.find(m=>m.at>=a-0.07&&m.at<b-0.01);
-    out.push({from:a,to:b,text:textAt(a,b),kind:camera?'camera':graphic?'graphic':'image',order:camera||graphic?null:++order,pace,query:explicit?.value||'',graphic:graphic?.value||''});
+    out.push({from:a,to:b,text:realAt(a,b)||textAt(a,b),kind:camera?'camera':graphic?'graphic':'image',order:camera||graphic?null:++order,pace,query:explicit?.value||'',graphic:graphic?.value||''});
     a=b;
   }
   return out;

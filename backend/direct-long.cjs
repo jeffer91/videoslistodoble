@@ -135,7 +135,8 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
     installWhisper();
     if (memes.summary().provider) fillMemes();
   }, 15000).unref?.();
-  // En largos directos no se descargan fotos automáticamente. El usuario aporta el ZIP.
+  // Búsqueda explícita, independiente de la sesión de grabación.
+  const visualSearch=require('./direct-visual-search.cjs').create({root,directStore,ai:editorAI,brain,fetcher:smartFetcher(),ensureTranscript,statImages,send});
   /** El momento automático que cambias: su foto anterior cuenta como «no me gustó» de ese sitio. */
   function rejectAuto(id, sectionId, autoId) {
     try {
@@ -157,7 +158,7 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
       } catch {}
       for (const l of (sec.layouts || []).filter(x => x.imageId && Layout.usesImage(x.layout))) {
         const img = p.images.find(i => i.id === l.imageId);
-        if (!img || img.source?.provider === 'tarjeta' || img.source?.stat || img.source?.graphic) continue;
+        if (!img || img.source?.provider === 'tarjeta' || img.source?.stat || img.source?.graphic || img.source?.assetType==='LOCAL') continue;
         brain.record({ type: 'keep', url: img.source?.pageUrl || img.source?.url, effect: l.effect });
         brain.record({ type: 'length', length: l.end - l.start });
         const item = (sec.autoImages || []).find(a => a.id === l.autoId);
@@ -728,7 +729,7 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
       const plan = imagePack.requirements(project).filter(x => !sectionId || x.sectionId === sectionId);
       const text = imagePack.buildPrompt(project, { sectionId });
       clipboard.writeText(text);
-      return { text, project, parts: plan.length, count: plan.reduce((n,x)=>n+x.count,0), missing:plan.reduce((n,x)=>n+x.missing,0), available:plan.reduce((n,x)=>n+x.have,0), pending: plan.filter(x=>!x.recorded).length };
+      return { text, project, parts: plan.length, count: plan.reduce((n,x)=>n+x.count,0), missing:visualSearch.report(project).parts.filter(x=>!sectionId||x.sectionId===sectionId).reduce((n,x)=>n+x.pending+x.unprocessed,0), available:plan.reduce((n,x)=>n+x.have,0), pending: plan.filter(x=>!x.recorded).length };
     },
     'images.clear.part':async({id,sectionId})=>{
       const p=directStore.read(root,id),s=p.sections.find(x=>x.id===sectionId);
@@ -749,6 +750,11 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
       return directStore.clearImages(root,{id});
     },
     'images.plan': ({id})=>imagePack.summaryPlan(directStore.read(root,id)),
+    'images.global.report': ({id})=>visualSearch.report(directStore.read(root,id)),
+    'images.global.search': ({id})=>visualSearch.run(id),
+    'images.global.cancel': ()=>visualSearch.cancel(),
+    'images.global.reject':data=>{const p=directStore.read(root,data.id);if(!require('../renderer/direct-sequence.js').allowed(p.sections,data.sectionId))throw Error('Revisa las partes en orden');return visualSearch.reject(data);},
+    'images.global.accept':data=>{const p=directStore.read(root,data.id);if(!require('../renderer/direct-sequence.js').allowed(p.sections,data.sectionId))throw Error('Revisa las partes en orden');return visualSearch.accept(data);},
     'images.slot.import': async ({id,sectionId,order,paste=false})=>{
       let p=directStore.read(root,id),s=p.sections.find(x=>x.id===sectionId);
       if(!s?.take||s.approved||s.steps?.imagenes||!require('../renderer/direct-sequence.js').allowed(p.sections,sectionId))throw Error('Reabre el paso Imágenes de esta parte');
@@ -1728,6 +1734,7 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
 
   register('direct:call', async ({ action, data }) => {
     if (!Object.hasOwn(handlers, action)) throw Error('Acción no permitida');
+    if(visualSearch.busy()&&!['images.global.cancel','images.global.report','images.plan','get','list','storage','timeline.summary','edit.summary','take.waveform'].includes(action))throw Error('Termina o detén primero la búsqueda de imágenes');
     // No se permiten nuevos trabajos interactivos pesados durante la captura.
     // Los IPC ligeros necesarios para el teleprompter y la escritura siguen activos.
     const captureAction = action.startsWith('capture.') || action.startsWith('take.') || action === 'intel.status' || action === 'intel.listen';

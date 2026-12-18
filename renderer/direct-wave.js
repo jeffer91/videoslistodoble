@@ -344,6 +344,7 @@
       ((DRAWN.includes(b.effect) && len < 4) ? '<span class="warn" title="El dibujo se ve mejor con 4 s o más">✏️ alárgala a 4 s</span>' : '') +
       btn('wv-crop', '✂ Recortar', 'secondary', 'title="Recorta a mano"') +
       '' + btn('wv-more', W.more ? '⋯ Menos' : '⋯', 'secondary', 'title="Intensidad, tiempos exactos y partir"') +
+      (image.source?.slotOrigin==='verified-search'?'<select id="wv-reject-reason" aria-label="Motivo de reemplazo"><option value="otra">Otra imagen</option><option value="persona">Persona incorrecta</option><option value="equipo">Equipo incorrecto</option><option value="epoca">Época incorrecta</option><option value="contexto">Contexto incorrecto</option><option value="calidad">Mala calidad</option></select>'+btn('wv-other','Buscar otra','secondary','title="Rechaza esta imagen y busca una diferente"')+btn('wv-noimg','Solo cámara','secondary','title="Quitar sin buscar reemplazo"'):'')+
       btn('wv-del', '🗑', 'secondary', 'title="Quitar esta foto (Supr)" aria-label="Quitar esta foto"') +
       (len > 5 ? '<span class="warn" id="wv-long" title="Más de 5 s con la misma imagen puede cansar">⚠ ' + s1(len) + ' s</span>' : '') +
       (isClip(image) && len > image.duration + 0.05 ? '<span class="warn">El clip dura ' + s1(image.duration) + ' s: se repetirá</span>' : '') + more + '</div>';
@@ -363,7 +364,7 @@
   /** Bandeja de fotos: primero las de la parte, luego otras del proyecto sin usar. */
   function trayHtml(p) {
     const used = new Set(S.project.sections.flatMap(x => (x.layouts || []).map(l => l.imageId)).filter(Boolean));
-    const own = (p.imageIds || []).map(imageOf).filter(i=>i&&(p.approved||p.steps?.imagenes||!i.source?.provider||i.source.provider==='propia'||i.source.slotOrigin==='import'||i.kind==='video'||i.source?.graphic||i.source?.stat)&&i.source?.slotOrigin!=='search');
+    const own = (p.imageIds || []).map(imageOf).filter(i=>i&&(p.approved||p.steps?.imagenes||!i.source?.provider||i.source.provider==='propia'||i.source.slotOrigin==='import'||i.source.slotOrigin==='verified-search'||i.kind==='video'||i.source?.graphic||i.source?.stat)&&i.source?.slotOrigin!=='search');
     const list=own;
     return '<div class="rv-tray" id="rv-tray">' + (list.length ? list.map(i => '<span class="rv-tray-item' + (isClip(i) ? ' clip' : '') + '"><img class="rv-tray-img' + (used.has(i.id) ? ' used' : '') + '" data-image="' + esc(i.id) + '" src="' + D().fileUrl(i.file) + '" alt="' + esc(i.name || 'Imagen') + '" title="' + esc((i.name || 'Imagen') + ' · arrástrala a la pista') + '" draggable="false">' +
       (isClip(i) ? '<small class="rv-tray-dur">🎞 ' + s1(i.duration) + ' s</small>' : '') + (i.crop ? '<small class="rv-tray-shape">' + L.FAMILY_NAMES[familyFor({}, i)] + '</small>' : '') +
@@ -920,7 +921,7 @@
       Object.assign(seg, { layout: to, source: 'manual', filler: false, ...(target.dataset.side ? { side: target.dataset.side } : {}) });
       if (DirectLayout.usesImage(to) && !seg.imageId) {
         const near = new Set([list[i - 1]?.imageId, list[i + 1]?.imageId]);
-        const image = (p.imageIds || []).map(imageOf).find(x => x && !near.has(x.id)) || imageOf(p.imageIds?.[0]) || S.project.images.find(x => !x.source?.stat);
+        const image = (p.imageIds || []).map(imageOf).find(x => x && !near.has(x.id)) || imageOf(p.imageIds?.[0]) || S.project.images.find(x => !x.source?.stat && x.source?.slotOrigin!=='review-search' && x.source?.visualCheck?.status!=='mismatch' && !x.source?.visualRejected);
         if (!image) return api.toast('Esta parte no tiene fotos: añádelas en «Imágenes» o arrastra una a la pista', true);
         Object.assign(seg, { imageId: image.id, effect: seg.effect || 'in' });
       }
@@ -930,13 +931,17 @@
     if (action === 'wv-nudge') { const d = Number(target.dataset.d) || 0; return setBlockTime(p, b, target.dataset.edge === 'start' ? { start: b.start + d } : { end: b.end + d }); }
     if (action === 'wv-b-here') { const t = live()?.currentTime ?? 0; return setBlockTime(p, b, target.dataset.edge === 'start' ? { start: t } : { end: t }); }
     if (action === 'wv-crop') return cropBlock(p, b);
-    if (action === 'wv-other') {
-      target.disabled = true; target.textContent = '🔄 Buscando…';
+    if (action === 'wv-other'||(action==='wv-del'&&imageOf(seg?.imageId)?.source?.slotOrigin==='verified-search')) {
+      const img=imageOf(seg?.imageId);const match=/^P\d+_(\d+)/i.exec(img?.name||'');
+      if(!match)return api.toast('No se encontró el código del intervalo',true);
+      if(W.visualReplacing)return;
+      W.visualReplacing=true;togglePlay(false);if(target){target.disabled=true;target.textContent='Buscando…';}
       try {
-        const r = await api.call('images.other', { id: S.project.id, sectionId: p.id, autoId: b.autoId });
-        S.project = r.project; W.seg = null; onChange(); refresh();
-        return api.toast(r.kind ? '🔄 Ahora: ' + (KIND_LABELS[r.kind] || r.kind) : '🔄 Foto cambiada');
-      } catch (error) { target.disabled = false; target.textContent = '🔄 Otra'; return api.toast(error.message, true); }
+        const r=await api.call('images.global.reject',{id:S.project.id,sectionId:p.id,order:Number(match[1]),imageId:img.id,reason:document.getElementById('wv-reject-reason')?.value||'otra'});
+        S.project=r.project;W.seg=null;onChange();refresh();api.toast('Búsqueda actualizada: '+r.report.review+' por revisar · '+r.report.pending+' pendientes ZIP');
+      }catch(error){api.toast(error.message,true);}
+      finally{W.visualReplacing=false;if(target)target.disabled=false;}
+      return;
     }
     if (action === 'wv-choose') { W.pick = W.pick === b.autoId ? null : b.autoId; return refresh(); }
     if (action === 'wv-pick') {
@@ -952,7 +957,7 @@
       catch (error) { return api.toast(error.message, true); }
     }
     if (action === 'wv-mute') return saveLayouts(p, (p.layouts || []).map(l => Math.abs(l.start - b.start) < 0.01 ? { ...l, mute: !b.mute } : l), b.mute ? '🔊 Efecto con sonido' : '🔇 Efecto sin sonido');
-    if (action === 'wv-noimg') { Object.assign(seg, { imageId: null, layout: 'A', source: 'manual' }); return saveLayouts(p, list, 'Imagen quitada: se ve solo al presentador'); }
+    if (action === 'wv-noimg') { Object.assign(seg, { imageId: null, layout: 'A', source: 'manual', autoId:null,reason:'Solo cámara elegido por el usuario' }); return saveLayouts(p, list, 'Imagen quitada: se ve solo al presentador'); }
     if (action === 'wv-split') {
       const t = live()?.currentTime ?? (seg.start + seg.end) / 2;
       if (t - seg.start < MIN || seg.end - t < MIN) return api.toast('Pon el cursor dentro del bloque, a más de 0,5 s de sus bordes', true);

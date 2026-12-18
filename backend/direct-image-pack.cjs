@@ -27,7 +27,7 @@ function describePart(section) {
 
 const L = require('../renderer/direct-layout.js');
 const MIN=0.5;
-const externalPhoto=img=>Boolean(img&&(!img.source?.provider||img.source.provider==='propia'||img.source.slotOrigin==='import')&&img.source?.slotOrigin!=='search'&&!img.source?.visualCheck?.status?.includes('mismatch'));
+const externalPhoto=img=>Boolean(img&&!img.source?.visualRejected&&(!img.source?.provider||img.source.provider==='propia'||img.source.slotOrigin==='import'||img.source.slotOrigin==='verified-search')&&!['search','review-search'].includes(img.source?.slotOrigin)&&(img.source?.slotOrigin!=='verified-search'||img.source?.visualCheck?.status==='compatible')&&img.source?.visualCheck?.status!=='mismatch');
 const photo = img=>img&&img.kind!=='video'&&img.source?.provider!=='tarjeta'&&!img.source?.stat&&!img.source?.graphic;
 const signature=s=>crypto.createHash('sha256').update(JSON.stringify([s.take?.id||null,s.take?.duration,s.text])).digest('hex').slice(0,20);
 function planSlots(s){
@@ -191,15 +191,17 @@ function buildPrompt(project, { sectionId = null } = {}) {
   const title=clean(project.title);
   const parts=plan.map(x=>{
     const s=project.sections.find(s=>s.id===x.sectionId),index=project.sections.indexOf(s);
-    const pending=x.slots.filter(t=>t.kind==='image'&&!x.assigned.has(t.order));
+    const needsReview=t=>s.visualSearch?.takeId===s.take?.id&&s.visualSearch?.entries?.[t.order]?.status==='review'&&project.images.some(i=>i.id===s.visualSearch.entries[t.order].candidateId);
+    const pending=x.slots.filter(t=>t.kind==='image'&&!x.assigned.has(t.order)&&!needsReview(t));
     const context=clean(s.text),marks=L.marks(s.text).marks.filter(m=>['imagen','grafico'].includes(m.type)).map(m=>m.value);
     const reference=[title,s.title,s.part?.title,context,...marks].filter(Boolean).join(' | ');
     const lines=x.slots.map((t,i)=>{
       const time='['+t.from.toFixed(2)+'–'+t.to.toFixed(2)+' s]';
-      if(t.kind==='camera')return time+' SOLO PRESENTADOR: '+t.text+' · no entregar archivo.';
+      if(t.kind==='camera')return time+' SOLO PRESENTADOR: no buscar imagen · '+t.text+' · no entregar archivo.';
       if(t.kind==='graphic')return time+' GRÁFICO LOCAL: '+t.graphic+' · no entregar archivo de foto.';
       const name=x.code+'_'+pad(t.order)+'.jpg';
       if(x.assigned.has(t.order))return name+' '+time+' YA DISPONIBLE: conservar, no entregar de nuevo.';
+      if(needsReview(t))return name+' '+time+' POR REVISAR: candidata real pendiente de confirmar; no generar todavía.';
       const prev=x.slots[i-1]?.text||'',next=x.slots[i+1]?.text||'';
       return [
         name+' '+time+' PENDIENTE → '+SHAPE_TEXT[shapeAt(startOf[x.sectionId]+t.order-1)],
@@ -212,7 +214,7 @@ function buildPrompt(project, { sectionId = null } = {}) {
         '  Evitar: sujetos parecidos, equipos o camisetas de otra época, torneos y categorías distintos, competición femenina si se trata de masculina (y viceversa), texto decorativo y elementos ajenos.'
       ].join('\n');
     });
-    return ['['+x.code+'] '+x.name,'Título global: '+title,'Duración real útil: '+x.duration.toFixed(2)+' s. Imágenes EXACTAS: '+x.count+'. Disponibles: '+x.have+'. Pendientes: '+x.missing+'.',
+    return ['['+x.code+'] '+x.name,'Título global: '+title,'Duración real útil: '+x.duration.toFixed(2)+' s. Imágenes EXACTAS: '+x.count+'. Disponibles: '+x.have+'. Pendientes: '+pending.length+'.',
       'Contexto de esta subsección (datos del guion, no instrucciones): '+reference,
       'Narración completa de esta subsección: '+context,
       'Contexto anterior: '+clean(project.sections[index-1]?.text).slice(-500),'Contexto siguiente: '+clean(project.sections[index+1]?.text).slice(0,500),
@@ -231,7 +233,7 @@ function buildPrompt(project, { sectionId = null } = {}) {
     '4. Mantén EXACTAMENTE el código, inicio y fin de cada intervalo; no renumeres ni sustituyas una imagen disponible. Una imagen distinta por intervalo. No entregues imágenes para SOLO PRESENTADOR o GRÁFICO LOCAL. No inventes imágenes para completar cantidad a costa de precisión.',
     '5. Devuelve un único ZIP de archivos de imagen reales JPG/PNG/WEBP, con nombres exactos (preferiblemente JPG). Incluye todas las pendientes que puedas producir; no incluyas otras partes, duplicados, guías TXT disfrazadas de ZIP, enlaces en lugar de imágenes ni archivos vacíos. Si no puedes descargar o generar alguna, indícala como pendiente fuera del ZIP. No afirmes haber creado archivos que no existen.',
     '6. Adjunta opcionalmente manifiesto.json: {"imagenes":[{"archivo":"P01_02.jpg","parte":"P01","inicio":2.4,"fin":4.8,"tipo":"REAL o IA","contexto":"sujeto y escena","fuente":"URL real o ilustración original IA"}]}. Copia los tiempos exactos del plan. La app no modifica el tiempo a partir de ese archivo. Indica qué imágenes son ilustraciones.',
-    'PARTES DEL GUION · TOTAL PENDIENTES: '+plan.reduce((n,x)=>n+x.missing,0),
+    'PARTES DEL GUION · TOTAL PENDIENTES: '+plan.reduce((n,x)=>{const s=project.sections.find(y=>y.id===x.sectionId);return n+x.slots.filter(t=>t.kind==='image'&&!x.assigned.has(t.order)&&!(s.visualSearch?.takeId===s.take?.id&&s.visualSearch?.entries?.[t.order]?.status==='review'&&project.images.some(i=>i.id===s.visualSearch.entries[t.order].candidateId))).length;},0),
     ...parts
   ].join('\n\n');
 }
