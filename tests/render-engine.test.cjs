@@ -93,3 +93,11 @@ test('los tramos reutilizados no aumentan automáticamente la concurrencia',()=>
  const s=E.createScheduler({workers:2,maxWorkers:4},{now:()=>t,free:()=>16*1024**3,cpu:()=>({total:t,idle:t/2})});
  s.begin();for(let i=0;i<10;i++){t+=3000;s.record(150,true);}assert.equal(s.limit(),2);
 });
+test('con GPU trabajan varios procesos y la memoria pone el límite',()=>{
+ const old=[process.env.NODE_TEST_CONTEXT,process.env.RECORDS_TEST_ROOT,process.env.RECORDS_RENDER_TEST_MODE],gb=1024**3;
+ for(const k of ['NODE_TEST_CONTEXT','RECORDS_TEST_ROOT','RECORDS_RENDER_TEST_MODE'])delete process.env[k];
+ try{
+  assert.equal(E.profile('auto','h264_nvenc',12,8*gb).workers,4);assert.equal(E.profile('auto','libx264',8,8*gb).workers,2);
+  assert.equal(E.profile('auto','h264_nvenc',12,2.5*gb).workers,1);assert.equal(E.profile('safe','libx264',16,16*gb).maxWorkers,1);
+ }finally{['NODE_TEST_CONTEXT','RECORDS_TEST_ROOT','RECORDS_RENDER_TEST_MODE'].forEach((k,i)=>{if(old[i]!==undefined)process.env[k]=old[i];});}
+});

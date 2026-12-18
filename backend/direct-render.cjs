@@ -400,6 +400,16 @@ async function renderSegment(ctx, section, segment, index, output, outStart = nu
     (frame,cached) => ctx.segmentProgress?.(frame, segment.frames, cached), () => ctx.segmentRetry?.());
 }
 
+/** Limpia por adelantado la voz de cada toma (queda en la caché de voz-limpia). */
+async function prepareVoices(ctx, sections) {
+  const { root, project, signal } = ctx, seen = new Set();
+  for (const s of sections) {
+    const profile = s.voice && s.voice !== 'auto' ? s.voice : project.settings.voice.profile || 'natural', master = directStore.resolveFile(root, project.id, s.take.master), key = master + '|' + profile;
+    if (profile === 'original' || seen.has(key) || signal?.aborted) continue;
+    seen.add(key); await require('./voice-audio.cjs').cleanVoice(root, master, profile, signal).catch(() => {});
+  }
+}
+
 /** Construye la pista de audio completa. */
 async function renderAudio(ctx, timeline, total, output) {
   const { root, project, media, signal, temp } = ctx;
@@ -611,6 +621,7 @@ async function exportProject(root, id, options = {}, media = require('./media.cj
   } finally { try { engineLib.prune(root,engineLib.cacheLimit(),true); }catch{} }
 }
 async function exportProjectOnce(root, id, { quality = 'final', signal = new AbortController().signal, send = () => {}, animation = null, preview = false, only = null, engine, verifyFinal = false } = {}, media = require('./media.cjs')) {
+  let voicesAhead=null;
   // `only`: vista previa de una sola sección (con sus subsecciones y su intro).
   if (preview || only) { quality = 'draft'; preview = true; }
   let project = directStore.read(root, id);
@@ -669,6 +680,8 @@ async function exportProjectOnce(root, id, { quality = 'final', signal = new Abo
     const plannedCtas = auto.plannedCtas(project, only ? null : outputStarts);
     ctx.clicks = [];
     ctx.sounds = [];
+    // La voz se limpia mientras se arma la imagen; al llegar a la mezcla ya está lista en caché.
+    if(!process.env.NODE_TEST_CONTEXT)voicesAhead=prepareVoices(ctx,fresh.filter(x=>x.kind==='section').map(x=>x.section)).catch(()=>{});
     let ctaCount = 0, funCount = 0;
     const usedResources=[];
     for (const piece of fresh) {
@@ -800,6 +813,7 @@ async function exportProjectOnce(root, id, { quality = 'final', signal = new Abo
     ctx.audioPrepare=(message,fraction)=>send({stage:'audio-prepare',percent:Math.floor(88+fraction),workPercent:88+fraction,phaseFraction:fraction,message,...engineLib.monitor(root,engine)});
     ctx.audioProgress=phaseProgress('audio',89,95,'Mezclando voz, música y efectos');
     const mix = path.join(temp, 'audio.m4a');
+    await voicesAhead;
     const audioResult=await renderAudio(ctx,timeline,total,mix);
     send({ stage: 'mux', percent: 95, message: 'Escribiendo el MP4 final' });
     const stamp = new Date().toISOString().replace(/[:T]/g, '-').slice(0, 16);
@@ -834,7 +848,7 @@ async function exportProjectOnce(root, id, { quality = 'final', signal = new Abo
           }
         }
         const Q=require('./direct-quality.cjs');
-        qualityReport=await Q.analyze(partial,media,{duration:total,signal,freezeFilter:(a,b)=>camera.some(r=>Math.min(b,r.end)-Math.max(a,r.start)>=1)});
+        qualityReport=await Q.analyze(partial,media,{duration:total,signal,packets:true,threads:0,freezeFilter:(a,b)=>camera.some(r=>Math.min(b,r.end)-Math.max(a,r.start)>=1)});
         if(!qualityReport.ok||Math.abs(qualityReport.frames-frames)>1)throw Error('Fluidez del MP4 no aprobada: '+Q.message(qualityReport)+' · '+qualityReport.frames+'/'+frames+' fotogramas.');
       }catch(error){fs.rmSync(partial,{force:true});throw error;}
     }
@@ -900,8 +914,9 @@ async function warmSection(root,id,sectionId,{signal,mode='auto',send=()=>{}}={}
   if(project.memeMontage?.drafts?.length)return {status:'skipped',reason:'Montaje de memes: se reutiliza la caché durante la exportación'};
   if(!section?.approved||!section.take?.master||project.sections.some(s=>!s.take))return {status:'skipped',reason:'Faltan tomas o aprobación'};
   if(signal?.aborted)throw Error('Cancelado.');
-  if(require('node:os').freemem()<6*1024**3)return {status:'skipped',reason:'RAM disponible insuficiente'};
+  if(require('node:os').freemem()<4*1024**3)return {status:'skipped',reason:'RAM disponible insuficiente'};
   const engine=await engineLib.select(media,'final',mode,signal);
+  await prepareVoices({root,project,signal},[section]);
   // Una sola tarea de baja concurrencia; usa el mismo codificador y calidad que la exportación.
   engine.workers=1;engine.maxWorkers=1;
   const pieces=plan(project).pieces,outputStarts={};let cursor=0,sectionStart=null,actualFrames=0;
@@ -928,7 +943,7 @@ async function warmSection(root,id,sectionId,{signal,mode='auto',send=()=>{}}={}
   try{
     for(const [index,part] of parts.entries()){
       if(signal?.aborted)throw Error('Cancelado.');
-      if(require('node:os').freemem()<4*1024**3)return {status:'skipped',reason:'RAM disponible insuficiente'};
+      if(require('node:os').freemem()<2.5*1024**3)return {status:'skipped',reason:'RAM disponible insuficiente'};
       const length=part.frames/FPS;
       const visible=ctas.filter(c=>c.outEnd>local&&c.outStart<local+length).map(c=>({...c,localStart:c.outStart-local,localEnd:c.outEnd-local}));
       const funVisible=fun.filter(r=>r.outEnd>local&&r.outStart<local+length).map(r=>({...r,localStart:r.outStart-local,localEnd:Math.min(length,r.outEnd-local)}));

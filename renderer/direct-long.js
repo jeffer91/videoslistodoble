@@ -288,7 +288,7 @@
     S.renderMode=q('#dl-render-mode')?.value||renderMode();
     try{localStorage.setItem('records-render-mode',S.renderMode)}catch{}
   }
-  function warmEnabled(){try{return localStorage.getItem('records-render-warm')==='1'}catch{return false}}
+  function warmEnabled(){try{return localStorage.getItem('records-render-warm')!=='0'}catch{return true}}
   let warmBusy=false,warmSectionId=null,lastInput=Date.now(),warmLabel='',warmSeen=new Set();
   function stopPrewarm(){
     lastInput=Date.now();
@@ -296,7 +296,7 @@
   }
   for(const event of ['pointerdown','keydown','input'])document.addEventListener(event,()=>{lastInput=Date.now();if(warmBusy)stopPrewarm();},true);
   async function idlePrewarm(){
-    if(!warmEnabled()||warmBusy||!S.active||S.page!=='project'||!['corte','imagenes','edicion'].includes(S.tab)||S.exportBusy||S.uploadBusy||S.progress||Recorder.busy()||Recorder.reviewing()||Date.now()-lastInput<20000)return;
+    if(!warmEnabled()||warmBusy||!S.active||S.page!=='project'||!['corte','imagenes','edicion','exportar'].includes(S.tab)||S.exportBusy||S.uploadBusy||S.progress||Recorder.busy()||Recorder.reviewing()||Date.now()-lastInput<20000)return;
     if(Array.from(view().querySelectorAll('video,audio')).some(el=>!el.paused&&!el.ended))return;
     const project=S.project;
     if(!project?.sections.every(s=>s.take))return;

@@ -134,7 +134,10 @@ async function main() {
   let failed = false;
   try {
     await new Promise((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve); });
-    const installed = spawnSync(oldInstaller, ['/S', '/D=' + folder], { windowsVerbatimArguments: true, timeout: 180000, stdio: 'inherit', env });
+    const install = () => spawnSync(oldInstaller, ['/S', '/D=' + folder], { windowsVerbatimArguments: true, timeout: 180000, stdio: 'inherit', env });
+    let installed = install();
+    // Solo preparación: si Windows cierra el instalador base (0xC0000005 en el runner), se intenta una vez más.
+    if (installed.status === 3221225477) { console.warn('El instalador base se cerró; segundo intento'); installed = install(); }
     if (installed.error) throw installed.error;
     assert.equal(installed.status, 0, 'NSIS no instaló la versión base');
     const candidates = fs.readdirSync(folder).filter(name => /\.exe$/i.test(name) && !/^uninstall/i.test(name));

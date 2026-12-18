@@ -404,7 +404,7 @@ function suggestMetadata(project) {
 async function review(root, project, entry, file, media = require('./media.cjs')) {
   const items = [];
   const add = (level, text) => items.push({ level, text });
-  const stats = await media.command(media.toolPath('ffmpeg'), ['-hide_banner', '-nostats', '-i', file, '-af', 'astats=measure_overall=Peak_level:measure_perchannel=0,silencedetect=noise=-45dB:d=3', '-f', 'null', process.platform === 'win32' ? 'NUL' : '-']);
+  const stats = await media.command(media.toolPath('ffmpeg'), ['-hide_banner', '-nostats', '-i', file, '-vn', '-af', 'astats=measure_overall=Peak_level:measure_perchannel=0,silencedetect=noise=-45dB:d=3', '-f', 'null', process.platform === 'win32' ? 'NUL' : '-']);
   const peak = Number(/Peak level dB:\s*(-?[\d.]+|-inf)/.exec(stats.stderr)?.[1]);
   if (Number.isFinite(peak) && peak > -0.3) add('aviso', 'El audio llega a ' + peak.toFixed(1) + ' dB: puede sonar saturado.');
   else add('ok', 'Volumen de audio correcto (normalizado a −14 LUFS).');

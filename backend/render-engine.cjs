@@ -16,8 +16,11 @@ const count = () => os.availableParallelism?.() || os.cpus().length || 2;
 function profile(mode='auto',codec='libx264', cores=count(),free=os.freemem()) {
   if (!modes.includes(mode)) mode='auto';
   const safe=mode==='safe', testMode=testing();
-  const workers = !safe && !testMode && free>=6*GiB && cores>=(codec==='libx264'?8:6) ? 2 : 1;
-  const maxWorkers=safe||testMode?1:codec==='libx264'?(cores>=8&&free>=8*GiB?2:1):free>=10*GiB&&cores>=12?4:free>=8*GiB&&cores>=6?3:workers;
+  // Con GPU, el procesador solo compone y cada proceso usa pocos hilos: conviene tener varios a la vez.
+  const room=Math.max(1,Math.floor((free-1.5*GiB)/(0.8*GiB)));
+  const ideal=codec==='libx264'?Math.floor(cores/4):Math.floor(cores/2.5);
+  const workers=safe||testMode?1:Math.max(1,Math.min(4,ideal,room));
+  const maxWorkers=safe||testMode?1:Math.max(workers,Math.min(codec==='libx264'?4:5,ideal+1,room));
   return {mode,codec,name:names[codec],workers,maxWorkers,cores,filterThreads:safe?1:testMode?2:Math.max(2,Math.min(4,Math.floor(cores/workers/2))),encodeThreads:safe?2:testMode?4:Math.max(2,Math.min(6,Math.floor(cores/workers/2))),hits:0,misses:0,benchmarks:[]};
 }
 const choices=new Map();
@@ -69,9 +72,10 @@ async function select(media,quality,mode='auto',signal,notify=()=>{}) {
     selected=capable.find(x=>x.codec==='h264_nvenc')||bestCpu;
     if(selected.codec!=='h264_nvenc')diagnostics.push('NVIDIA no pudo iniciar; se utiliza CPU.');
   } else if(mode==='auto') {
-    // Evitar que el coste de despertar la GPU o una prueba breve la descarte.
-    const nv=measured.find(x=>x.codec==='h264_nvenc');
-    if(nv&&(!selected.ms||nv.ms<=selected.ms*1.10))selected=nv;
+    // La prueba es breve y con el equipo libre: ahí la CPU parece rápida, pero en el video real
+    // la GPU deja el procesador para componer varios tramos a la vez.
+    const gpu=measured.filter(x=>x.codec!=='libx264').sort((a,b)=>(b.codec==='h264_nvenc')-(a.codec==='h264_nvenc')||a.ms-b.ms)[0];
+    if(gpu&&gpu.ms<=bestCpu.ms*2)selected=gpu;
   }
   diagnostics.push('Seleccionado: '+selected.name+' · '+selected.workers+' procesos');
   selected={...selected,diagnostics,benchmarks:measured.map(x=>({name:x.name,ms:x.ms,filterThreads:x.filterThreads,encodeThreads:x.encodeThreads}))};
@@ -239,8 +243,8 @@ function createScheduler(p,{now=Date.now,free=()=>os.freemem(),cpu=cpuSample}={}
   const scheduler={active:0,note:'Cola continua',
     limit(){
       const memory=free();
-      if(memory<3*GiB)return 1;
-      if(memory<6*GiB)return Math.min(2,desired);
+      if(memory<1.5*GiB)return 1;
+      if(memory<2.5*GiB)return Math.min(2,desired);
       return desired;
     },
     begin(){if(started===null){started=now();previous=cpu();}},
@@ -251,13 +255,13 @@ function createScheduler(p,{now=Date.now,free=()=>os.freemem(),cpu=cpuSample}={}
       const seconds=(now()-started)/1000;
       if(seconds<12||completed<4)return;
       const rate=frames/seconds,load=cpuPercent(previous,cpu());
-      if(free()<6*GiB||(load!==null&&load>=96)){
+      if(free()<1.5*GiB){
         desired=Math.max(1,desired-1);trial=false;baseline=null;stopped=true;this.note='Concurrencia reducida para proteger recursos';
       }else if(trial){
         if(rate<baseline*1.05){desired=Math.max(1,desired-1);stopped=true;this.note='Se conserva la concurrencia más eficiente';}
         else {baseline=rate;this.note='Mayor rendimiento observado';}
         trial=false;
-      }else if(!stopped&&desired<maximum&&(load===null||load<90)&&free()>=8*GiB){
+      }else if(!stopped&&desired<maximum&&(load===null||load<90)&&free()>=4*GiB){
         baseline=rate;desired++;trial=true;this.note='Probando '+desired+' procesos con carga real';
       }
       reset();

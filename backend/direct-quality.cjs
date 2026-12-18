@@ -53,7 +53,8 @@ function createTimingScan() {
   }
   return { packet, issue, finish };
 }
-async function analyze(file, media, { duration = 0, signal, fpsTarget = TARGET, until = 0, freezeFilter = null } = {}) {
+/** `packets`: archivo creado por la app; la cadencia se lee de los paquetes ordenados, sin decodificar dos veces. */
+async function analyze(file, media, { duration = 0, signal, fpsTarget = TARGET, until = 0, freezeFilter = null, packets = false, threads = 2 } = {}) {
   const scanner = createTimingScan();
   const limit = Math.max(120000, Math.ceil((until || duration) * 3000 + 30000));
   const interval = until > 0 ? ['-read_intervals', '%+' + until.toFixed(3)] : [];
@@ -63,7 +64,17 @@ async function analyze(file, media, { duration = 0, signal, fpsTarget = TARGET, 
   // B-frames pueden reordenar paquetes: para esos archivos se usa el tiempo de
   // presentación de los frames decodificados, que también sirve para videos antiguos.
   const reordered = JSON.parse(streams.stdout).streams.some(s => s.codec_type === 'video' && s.has_b_frames > 0);
-  if (!reordered) {
+  const pace = async () => {
+  if (packets) {
+    const frames = [];
+    await media.command(media.toolPath('ffprobe'), ['-v', 'error', '-show_entries', 'packet=stream_index,pts_time,duration_time', '-of', 'compact=p=0:nk=0', file], signal, null, undefined, {
+      hardMs: limit, onStdoutLine: line => {
+        const f = Object.fromEntries(line.split('|').map(s => s.split('=')).filter(s => s.length === 2));
+        if (f.pts_time && f.pts_time !== 'N/A') frames.push([kinds.get(f.stream_index), Number(f.pts_time), Number(f.duration_time)]);
+      }
+    });
+    frames.sort((a, b) => a[1] - b[1]).forEach(f => scanner.packet(...f));
+  } else if (!reordered) {
     await media.command(media.toolPath('ffprobe'), ['-v', 'error', ...interval, '-show_entries', 'packet=stream_index,pts_time,duration_time', '-of', 'compact=p=0:nk=0', file], signal, null, undefined, {
       hardMs: limit, onStdoutLine: line => {
         const fields = Object.fromEntries(line.split('|').map(s => s.split('=')).filter(s => s.length === 2));
@@ -78,6 +89,8 @@ async function analyze(file, media, { duration = 0, signal, fpsTarget = TARGET, 
       }
     });
   }
+  };
+  const pacing = pace(); pacing.catch(() => {});
   let freezeStart = null, tail = '';
   const freezeIssue=(start,end)=>{if(!freezeFilter||freezeFilter(start,end))scanner.issue('congelado',start,end);};
   const freezeLine = line => {
@@ -89,7 +102,7 @@ async function analyze(file, media, { duration = 0, signal, fpsTarget = TARGET, 
   try {
     // Decodificación completa: además detecta corrupción y fotogramas casi
     // idénticos durante >=1 s. Reducir resolución únicamente para el análisis.
-    await media.command(media.toolPath('ffmpeg'), ['-hide_banner', '-nostats', '-loglevel', 'info', '-xerror', '-threads', '2', '-i', file,
+    await media.command(media.toolPath('ffmpeg'), ['-hide_banner', '-nostats', '-loglevel', 'info', '-xerror', '-threads', String(threads), '-i', file,
       '-map', '0:v:0', '-map', '0:a:0', ...(until > 0 ? ['-t', until.toFixed(3)] : []), '-vf', 'scale=320:-2,freezedetect=n=-55dB:d=1', '-filter_threads', '1', '-f', 'null', '-'],
     signal, chunk => { const lines = (tail + chunk).split(/\r?\n/); tail = lines.pop(); for (const l of lines) freezeLine(l); }, undefined, { hardMs: limit });
     freezeLine(tail);
@@ -97,6 +110,7 @@ async function analyze(file, media, { duration = 0, signal, fpsTarget = TARGET, 
     if (signal?.aborted) throw error;
     scanner.issue('decodificacion', 0, duration);
   }
+  await pacing;
   if (freezeStart !== null) freezeIssue(freezeStart, Math.max(until || duration, freezeStart + 1));
   return { ...scanner.finish(), version: 1, target: fpsTarget };
 }
