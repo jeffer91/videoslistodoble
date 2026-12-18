@@ -690,8 +690,8 @@ async function inspectTake(root, { id, takeId, interrupted = '', analyze = false
   let quality = null;
   if (ok && (strict || analyze)) {
     const signature = stat.size + '|' + stat.mtimeMs;
-    quality = draft.qualitySignature === signature && draft.quality?.version === 1 ? draft.quality
-      : await require('./direct-quality.cjs').analyze(file, media, { duration: info.duration });
+    quality = draft.qualitySignature === signature && draft.quality?.version === 2 ? draft.quality
+      : await require('./direct-quality.cjs').analyze(file, media, { duration: info.duration, strict });
     const marker = path.join(tempDir(root, id, takeId), 'interrumpida.json');
     const reason = text(interrupted || draft.interrupted || (fs.existsSync(marker) ? store.readJSON(marker).reason : ''), 300);
     if (reason && !quality.issues.some(i => i.kind === 'interrumpida')) {
@@ -729,7 +729,9 @@ async function indexTake(root, { id, takeId }, media = require('./media.cjs')) {
   if (draftOf(root, id, takeId).indexed) return true;
   const temp = file + '.indexado.webm';
   try {
-    await media.command(media.toolPath('ffmpeg'), ['-hide_banner', '-loglevel', 'error', '-y', '-i', file, '-c', 'copy', '-f', 'webm', temp]);
+    // H.264 (tarjeta de video) no cabe en WebM: mismo archivo con contenedor Matroska.
+    const codec = (await media.command(media.toolPath('ffprobe'), ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=codec_name', '-of', 'csv=p=0', file])).stdout.trim();
+    await media.command(media.toolPath('ffmpeg'), ['-hide_banner', '-loglevel', 'error', '-y', '-i', file, '-c', 'copy', '-f', /^h264/.test(codec) ? 'matroska' : 'webm', temp]);
     const before = await media.probe(file), after = await media.probe(temp);
     if (!(after.width > 0 && after.hasAudio === before.hasAudio && after.duration >= before.duration - 0.5)) throw Error('Índice incompleto');
     fs.renameSync(temp, file);
@@ -854,7 +856,7 @@ async function joinTake(root, { id, source, cut, takeId }, media = require('./me
   const strict = continuation.capture === 'native-v1';
   // La porción conservada también debe ser fluida antes de normalizar con fps.
   if (strict) {
-    const report = await require('./direct-quality.cjs').analyze(base.file, media, { duration: info.duration, until: c });
+    const report = await require('./direct-quality.cjs').analyze(base.file, media, { duration: info.duration, until: c, strict: true });
     if (!report.ok)
       throw Error('La parte conservada tiene problemas de fluidez antes del corte. Marca un punto anterior o repite la toma.');
   }

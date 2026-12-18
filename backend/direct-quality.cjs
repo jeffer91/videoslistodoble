@@ -2,7 +2,7 @@
 // La cadencia se mide sobre los paquetes ORIGINALES, antes de que fps=30
 // pueda esconder huecos. Memoria acotada: nunca se guarda una lista de frames.
 const TARGET = 30, MIN_FPS = 27, GAP = 0.12, MAX_AV_SKEW = 0.35, MAX_EVENTS = 60;
-function createTimingScan() {
+function createTimingScan({ gap = GAP } = {}) {
   const tracks = new Map(), issues = [];
   let issueCount = 0;
   const issue = (kind, start, end) => {
@@ -18,7 +18,7 @@ function createTimingScan() {
       if (kind === 'video') {
         t.maxGap = Math.max(t.maxGap, dt);
         if (dt > 1.5 / TARGET) t.missing += Math.max(0, Math.round(dt * TARGET) - 1);
-        if (dt > GAP) {
+        if (dt > gap) {
           issue('hueco', t.last + 1 / TARGET, pts);
         }
         // VP8/VP9 de MediaRecorder se almacenan en orden de presentación.
@@ -54,8 +54,9 @@ function createTimingScan() {
   return { packet, issue, finish };
 }
 /** `packets`: archivo creado por la app; la cadencia se lee de los paquetes ordenados, sin decodificar dos veces. */
-async function analyze(file, media, { duration = 0, signal, fpsTarget = TARGET, until = 0, freezeFilter = null, packets = false, threads = 2 } = {}) {
-  const scanner = createTimingScan();
+async function analyze(file, media, { duration = 0, signal, fpsTarget = TARGET, until = 0, freezeFilter = null, packets = false, threads = 2, strict = false } = {}) {
+  // Tomas de cámara: también cuentan las trabas cortas (dos imágenes seguidas perdidas o 0,4 s clavada).
+  const scanner = createTimingScan({ gap: strict ? .09 : GAP });
   const limit = Math.max(120000, Math.ceil((until || duration) * 3000 + 30000));
   const interval = until > 0 ? ['-read_intervals', '%+' + until.toFixed(3)] : [];
   // stream_index de video/audio no se presupone (algunos archivos llevan audio primero).
@@ -103,7 +104,7 @@ async function analyze(file, media, { duration = 0, signal, fpsTarget = TARGET, 
     // Decodificación completa: además detecta corrupción y fotogramas casi
     // idénticos durante >=1 s. Reducir resolución únicamente para el análisis.
     await media.command(media.toolPath('ffmpeg'), ['-hide_banner', '-nostats', '-loglevel', 'info', '-xerror', '-threads', String(threads), '-i', file,
-      '-map', '0:v:0', '-map', '0:a:0', ...(until > 0 ? ['-t', until.toFixed(3)] : []), '-vf', 'scale=320:-2,freezedetect=n=-55dB:d=1', '-filter_threads', '1', '-f', 'null', '-'],
+      '-map', '0:v:0', '-map', '0:a:0', ...(until > 0 ? ['-t', until.toFixed(3)] : []), '-vf', 'scale=320:-2,' + (strict ? 'freezedetect=n=-80dB:d=0.4' : 'freezedetect=n=-55dB:d=1'), '-filter_threads', '1', '-f', 'null', '-'],
     signal, chunk => { const lines = (tail + chunk).split(/\r?\n/); tail = lines.pop(); for (const l of lines) freezeLine(l); }, undefined, { hardMs: limit });
     freezeLine(tail);
   } catch (error) {
@@ -112,7 +113,7 @@ async function analyze(file, media, { duration = 0, signal, fpsTarget = TARGET, 
   }
   await pacing;
   if (freezeStart !== null) freezeIssue(freezeStart, Math.max(until || duration, freezeStart + 1));
-  return { ...scanner.finish(), version: 1, target: fpsTarget };
+  return { ...scanner.finish(), version: 2, target: fpsTarget };
 }
 const label = { hueco: 'Salto de imagen', fps: 'FPS insuficientes', congelado: 'Posible imagen congelada', sincronizacion: 'Audio y video desfasados', audio: 'Salto de audio', pistas: 'Falta imagen o sonido', tiempo: 'Tiempos de video incorrectos', decodificacion: 'Error al decodificar', interrumpida: 'Grabación interrumpida' };
 function message(report) {

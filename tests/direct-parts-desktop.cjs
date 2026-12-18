@@ -90,16 +90,10 @@ async function run() {
     };
 
     // Interrupción real del MediaRecorder: debe mostrar una toma recuperable y permitir repetir.
-    await page.evaluate(() => {
-      const NativeRecorder = window.MediaRecorder;
-      window.MediaRecorder = class extends NativeRecorder {
-        start(...args) { window.__directTestRecorder = this; return super.start(...args); }
-      };
-    });
     await page.locator('#dl-live [data-dl="rec-start"]').click();
     await page.getByText(/Guardando en disco/).waitFor({ timeout: 30000 });
     await page.waitForTimeout(2000);
-    await page.evaluate(() => window.__directTestRecorder.stop());
+    await app.windows().find(w => w.url().endsWith('capture.html')).evaluate(() => window.captureDebug.session().rec.stop());
     await page.locator('#dl-reviewbar').waitFor({ state: 'visible', timeout: 90000 });
     assert.match(await page.locator('#dl-review-info').innerText(), /Toma interrumpida/);
     assert.equal(await page.evaluate(() => Boolean(window.DirectLong.busy())), false);

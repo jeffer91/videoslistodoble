@@ -509,6 +509,7 @@
       '<div class="dl-stage-empty" id="dl-stage-empty"><p>La cámara se mostrará en formato cuadrado 1:1, centrada.</p>' + btn('camera-on', 'Activar cámara y micrófono') + '</div></div>' +
       '<div class="dl-controls"><div class="dl-row wrap" id="dl-live">' + btn('rec-start', '● Grabar', 'dl-rec', 'disabled title="Empieza a grabar tras una cuenta de 3 s"') + btn('rec-text', 'Pausar texto', 'secondary', 'disabled') + btn('rec-pause', 'Pausar grabación', 'secondary', 'disabled') + btn('rec-stop', '■ Terminar grabación', 'danger', 'disabled') + '<small>' + (S.project.settings.recording.autoStop ? 'Final automático' : 'Final manual') + '</small>' +
       '<span class="dl-mic"><meter id="dl-meter" min="0" max="60" low="25" high="55" optimum="45"></meter><small id="dl-meter-text">Micrófono</small></span><small id="dl-write"></small><small id="dl-quality" role="status"></small></div>' +
+      '<div class="dl-row wrap dl-pretest" id="dl-pretest" role="status" hidden></div>' +
       '<div class="dl-row wrap" id="dl-reviewbar" hidden><strong id="dl-review-info"></strong>' + btn('rec-keep', s.take ? '✓ Aprobar (reemplaza la toma activa)' : '✓ Aprobar') + btn('rec-retry', 'Descartar y repetir', 'secondary') +
         btn('rec-mark', '✂ Bueno hasta aquí', 'secondary', 'title="Pausa el video en el último momento bueno: se conserva hasta ahí y grabas solo lo que sigue"') + '</div>' +
       '<p class="dl-note" id="dl-review-quality" role="status" hidden></p>' + '<div class="dl-row wrap dl-splice" id="dl-splicebar" hidden><span id="dl-splice-info"></span>' + btn('rec-splice-start', '● Grabar desde aquí', 'dl-rec') + btn('rec-splice-cancel', 'Cancelar', 'secondary') + '</div>' +
@@ -809,42 +810,11 @@
       priority = false; DirectPrompter.capturePriority?.(false);
       return call('capture.release').catch(() => {});
     }
-    function stopMonitor(current) {
-      if (current?.frameId != null) current.camera?.cancelVideoFrameCallback?.(current.frameId);
-    }
-    function monitor(current, camera) {
-      current.camera = camera; current.previewFrames = 0; current.previewFps = null;
-      current.previewAt = performance.now(); current.windowAt = current.previewAt; current.windowFrames = 0;
-      if (!camera.requestVideoFrameCallback) return;
-      const tick = (now, metadata) => {
-        if (session !== current || inspecting) return;
-        if (recorder?.state === 'recording') {
-          current.previewAt = now;
-          const n = Number(metadata.presentedFrames);
-          if (Number.isFinite(n)) {
-            if (current.lastPresented != null) current.previewFrames += Math.max(0, n - current.lastPresented - 1);
-            current.lastPresented = n;
-          }
-          current.windowFrames++;
-          if (now - current.windowAt >= 1000) {
-            current.previewFps = current.windowFrames * 1000 / (now - current.windowAt);
-            current.windowFrames = 0; current.windowAt = now;
-          }
-        } else { current.windowAt = now; current.windowFrames = 0; current.lastPresented = null; }
-        current.frameId = camera.requestVideoFrameCallback(tick);
-      };
-      current.frameId = camera.requestVideoFrameCallback(tick);
-    }
     function showQuality(current) {
       const node = q('#dl-quality'); if (!node) return;
-      const running = recorder?.state === 'recording';
-      const late = running && current.camera?.requestVideoFrameCallback && performance.now() - current.previewAt > 500;
-      const low = running && current.previewFps !== null && current.previewFps < 26;
-      const queue = current.pending || 0;
-      node.classList.toggle('dl-warn', Boolean(late || low || queue >= 4));
-      const fps = current.previewFps === null ? 'midiendo vista previa' : current.previewFps.toFixed(0) + ' FPS vista previa';
-      node.textContent = 'Prioridad de grabación · ' + (running ? fps : 'en pausa') + ' · ' + queue + ' fragmento(s) por guardar' + (current.previewFrames ? ' · ' + current.previewFrames + ' saltos de vista previa' : '') +
-        (late || low ? ' · Vista previa irregular; se verificará la grabación al terminar' : '') + (queue >= 4 ? ' · Disco retrasado' : '');
+      const l = current.live, running = recorder?.state === 'recording';
+      node.classList.toggle('dl-warn', Boolean(l && l.pending >= 6));
+      node.textContent = !running ? 'En pausa' : !l ? 'Comprobando…' : '✓ ' + Math.round(l.fps) + ' imágenes por segundo, sin trabas' + (l.pending >= 6 ? ' · disco lento' : '');
     }
     function reviewQuality(info) {
       const node = q('#dl-review-quality'), keep = q('[data-dl="rec-keep"]');
@@ -873,7 +843,8 @@
       pause.disabled = !active;
       pause.textContent = paused ? 'Reanudar grabación' : 'Pausar grabación';
       q('[data-dl="rec-stop"]').disabled = !active;
-      q('[data-dl="rec-start"]').disabled = busy() || Boolean(take) || !live();
+      q('[data-dl="rec-start"]').disabled = busy() || Boolean(take) || !live() || !cleared();
+      showTest();
       for (const id of ['#dl-cam', '#dl-mic']) if (q(id)) q(id).disabled = busy();
       q('[data-dl="prompter-toggle"]').disabled = paused || inspecting;
       const cameraOn = q('[data-dl="camera-on"]'); if (cameraOn) cameraOn.disabled = busy();
@@ -895,7 +866,7 @@
       } else if (recorder.state === 'paused') {
         recorder.resume();
         started += performance.now() - pausedAt;
-        if (session) { session.lastChunk = Date.now(); session.previewAt = performance.now(); session.previewFps = null; }
+        if (session) session.lastChunk = Date.now();
         pausedAt = 0;
         lastVoice = performance.now();
         if (resumeText) DirectPrompter.start();
@@ -903,7 +874,56 @@
       }
       controls();
     }
-    function busy() { return Boolean(recorder || starting || opening || inspecting || committing || prerolling || countdown); }
+    const cap = (op, data) => call('capture.device', { op, data });
+    const chosen = () => ({ cam: stream?.getVideoTracks()[0]?.getSettings().deviceId || '', mic: stream?.getAudioTracks()[0]?.getSettings().deviceId || '' });
+    // ── Prueba antes de grabar ──
+    let testing = false, check = null, testKey = '';
+    const CAUSE = { camara: r => 'La cámara entrega ' + Math.round(r.camera || 0) + ' imágenes por segundo y hacen falta 30. Pon más luz de frente, cierra otros programas que usen la cámara o conéctala directo a otro puerto USB.',
+      disco: () => 'El disco está escribiendo muy lento. Cierra descargas o copias y libera espacio.', equipo: () => 'El equipo no alcanza a grabar sin trabarse. Cierra otros programas (navegador, juegos, editores) y conecta el cargador.' };
+    function showTest() {
+      const el = q('#dl-pretest'); if (!el) return;
+      el.hidden = !live() || Boolean(take) || recorder?.state === 'recording';
+      const html = testing ? '<span>' + esc(check?.message || 'Probando la grabación…') + '</span>' : !check ? '' : check.ok ? '<span class="dl-ok">✓ Listo: grabación fluida en ' + esc(check.name) + '</span>' + btn('rec-test', 'Probar otra vez', 'secondary') :
+        '<span class="dl-warn">' + esc(check.text) + '</span>' + btn('rec-test', 'Probar otra vez') + (check.forced ? '' : btn('rec-force', 'Grabar con vigilancia', 'secondary', 'title="Puedes grabar; si el video se traba, la app se detiene al momento"'));
+      if (el.innerHTML !== html) el.innerHTML = html;
+    }
+    async function pretest(force = false) {
+      if (!live() || testing || recorder || take) return;
+      const id = JSON.stringify(chosen()); if (!force && testKey === id && check?.ok) return showTest();
+      testing = true; testKey = id; check = null; controls(); showTest();
+      const mine = !priority;
+      try {
+        await reserve(); status('');
+        await cap('open', chosen());
+        const r = await cap('test', { seconds: 6 });
+        check = r.ok ? r : { ok: false, text: (CAUSE[r.cause] || CAUSE.equipo)(r) };
+      } catch (error) { check = { ok: false, text: 'No se pudo probar la grabación: ' + error.message }; }
+      finally { testing = false; if (mine && !session) await releasePriority(); controls(); showTest(); }
+    }
+    function force() { if (check) { check = { ...check, forced: true }; controls(); showTest(); } }
+    const cleared = () => Boolean(check?.ok || check?.forced);
+    /** Avisos del proceso de grabación. */
+    function captureEvent(d) {
+      if (d.type === 'test') { if (testing) { check = { message: d.message }; showTest(); } return; }
+      const current = session; if (!current || inspecting) return;
+      if (d.type === 'live') { current.live = d; current.lastChunk = Date.now(); if (recorder?.state === 'recording') status('Grabando · Guardando en disco · ' + clock(((pausedAt || performance.now()) - started) / 1000)); return showQuality(current); }
+      if (d.type === 'ended') return stop(d.reason, current).catch(e => toast(e.message, true));
+      if (d.type === 'issue') {
+        const at = d.issue.at;
+        stop(d.text, current).then(() => resumeBefore(at, d.text)).catch(e => toast(e.message, true));
+      }
+    }
+    /** Se trabó: se conserva lo bueno hasta la pausa anterior y queda listo para seguir desde ahí. */
+    async function resumeBefore(at, reason) {
+      if (splice) { toast(reason + '. Esa continuación no se usa; pulsa «Grabar desde aquí» para repetir solo esa frase.', true); return; }
+      const review = q('#dl-review'); if (!take || !review) return;
+      if (at < 2.5) { await retry(); toast(reason + ' al empezar. No se guardó nada: pulsa «Grabar» otra vez.', true); return; }
+      await bounded(new Promise(r => { if (review.readyState >= 1) r(); else review.addEventListener('loadedmetadata', r, { once: true }); }), 10000, 'No se pudo abrir la toma').catch(() => {});
+      review.currentTime = Math.max(1, at - .2);
+      await mark('review');
+      toast(reason + '. Me detuve al momento y guardé lo bueno: pulsa «Grabar desde aquí» y repite solo la última frase.', true);
+    }
+    function busy() { return Boolean(testing || recorder || starting || opening || inspecting || committing || prerolling || countdown); }
 
     function mountStage() {
       const s = section();
@@ -1054,6 +1074,7 @@
         select.innerHTML = devices.filter(d => d.kind === kind).map((d, i) => '<option value="' + esc(d.deviceId) + '"' + (d.deviceId === current ? ' selected' : '') + '>' + esc(d.label || (kind === 'videoinput' ? 'Cámara ' : 'Micrófono ') + (i + 1)) + '</option>').join('');
       }
       } finally { opening = false; controls(); }
+      pretest().catch(e => toast(e.message, true));
     }
 
     function attach() {
@@ -1063,7 +1084,7 @@
       video.play().catch(() => {});
       q('#dl-stage-empty')?.setAttribute('hidden', '');
       const start = q('[data-dl="rec-start"]');
-      if (start) start.disabled = busy() || Boolean(take) || !live();
+      if (start) start.disabled = busy() || Boolean(take) || !live() || !cleared();
       levels();
     }
 
@@ -1090,6 +1111,7 @@
     }
 
     function release() {
+      cap('close').catch(() => {});
       clearInterval(draw);
       clearTimeout(meter);
       if (audioCtx) audioCtx.close().catch(() => {});
@@ -1115,59 +1137,30 @@
       await bounded(ready, 10000, 'La cámara no está lista');
       if (!live()) throw Error('La cámara o el micrófono se desconectaron');
       const s = section();
-      const fps = stream.getVideoTracks()[0]?.getSettings().frameRate;
-      if (fps && fps < 27) throw Error('La cámara solo ofrece ' + fps.toFixed(1) + ' FPS. Selecciona una cámara o modo de 30 FPS y mejora la iluminación.');
-      await reserve();
+            await reserve();
       take = await bounded(call('take.begin', { native: true, id: S.project.id, sectionId: s.id, mic: stream.getAudioTracks()[0]?.label || '' }), 15000, 'No se pudo preparar la toma en disco');
       if (!live()) throw Error('La cámara o el micrófono se desconectaron');
       const current = { projectId: S.project.id, draft: take, writes: Promise.resolve(), sequence: 0, pending: 0, pendingBytes: 0, error: null, reason: '', accepting: true, stopped: false, lastChunk: Date.now() };
       session = current;
-      // MediaRecorder recibe directamente la cámara: la UI/teleprompter
-      // ya no generan fotogramas ni controlan el reloj del video. El recorte
-      // cuadrado se efectúa posteriormente en el máster 1080×1080.
-      const track = stream.getVideoTracks()[0].clone();
-      current.track = track;
       const updateClock = () => {
         const c = q('#dl-clock');
         if (c) c.textContent = clock(((pausedAt || performance.now()) - started) / 1000);
       };
-      const mime = ['video/webm;codecs=vp8,opus', 'video/webm;codecs=vp9,opus', 'video/webm'].find(t => MediaRecorder.isTypeSupported(t));
-      recorder = new MediaRecorder(new MediaStream([track, ...stream.getAudioTracks()]), { mimeType: mime, videoBitsPerSecond: 10000000, audioBitsPerSecond: 160000 });
+      // La cámara se graba en otro proceso: si esta pantalla se atasca, el video no pierde imágenes.
+      await bounded(cap('open', chosen()), 15000, 'El grabador no abrió la cámara');
+      const began = await bounded(cap('start', { id: S.project.id, takeId: take.id }), 20000, 'El grabador no arrancó');
+      let finish; current.done = new Promise(resolve => { finish = resolve; });
+      recorder = { state: 'recording', pause() { this.state = 'paused'; cap('pause').catch(() => {}); }, resume() { this.state = 'recording'; cap('resume').catch(() => {}); },
+        stop() {
+          if (this.state === 'inactive') return; this.state = 'inactive';
+          cap('stop').then(r => { if (r.error) current.error ||= Error(r.error); }, e => { current.error ||= e; }).finally(() => { current.stopped = true; finish(); });
+        } };
       const active = recorder;
-      current.done = new Promise(resolve => {
-        active.addEventListener('stop', () => {
-          current.stopped = true;
-          resolve();
-          if (session === current && !inspecting) stop('La grabación se detuvo inesperadamente', current).catch(e => toast(e.message, true));
-        }, { once: true });
-      });
-      active.addEventListener('error', event => {
-        if (session === current) stop('Error de captura: ' + (event.error?.message || 'MediaRecorder'), current).catch(e => toast(e.message, true));
-      });
-      active.addEventListener('dataavailable', ({ data }) => {
-        if (!data.size || current.error || !current.accepting || session !== current) return;
-        const n = current.sequence++;
-        current.lastChunk = Date.now();
-        current.pending++; current.pendingBytes += data.size;
-        current.writes = current.writes.then(async () => {
-          if (current.error || !current.accepting) return;
-          const bytes = await bounded(data.arrayBuffer(), 10000, 'No se pudo preparar el fragmento');
-          if (!current.accepting) return;
-          await bounded(call('take.append', { id: current.projectId, takeId: current.draft.id, sequence: n, data: bytes }), 30000, 'El disco no confirmó la escritura');
-          if (session === current && !inspecting && active.state === 'recording') status('Grabando · Guardando en disco · ' + clock(((pausedAt || performance.now()) - started) / 1000));
-        }).catch(error => {
-          current.error = error;
-          if (session === current && !inspecting) stop('Error al guardar: ' + error.message, current).catch(e => toast(e.message, true));
-        }).finally(() => { current.pending--; current.pendingBytes -= data.size; });
-        if ((current.pending > 10 || current.pendingBytes > 32 * 1024 * 1024) && !inspecting)
-          stop('El disco no mantiene el ritmo de la grabación', current).catch(e => toast(e.message, true));
-      });
+      if (session !== current) { active.stop(); return; }
       pausedAt = 0;
-      started = performance.now();
+      started = performance.now() - began.elapsed * 1000;
       updateClock();
       draw = setInterval(updateClock, 250);
-      recorder.start(1000);
-      monitor(current, camera);
       showQuality(current);
       starting = false;
       status('Grabando · esperando primer fragmento…');
@@ -1199,7 +1192,7 @@
         if (session && recorder && recorder.state !== 'inactive') { await stop(error.message, session); }
         else {
           const draft = session?.draft || take;
-          stopMonitor(session); session?.track?.stop(); session = null; recorder = null; take = null;
+          if (recorder === null) cap('stop').catch(() => {}); session = null; recorder = null; take = null;
           if (draft) await call('take.capture-ended', { id: S.project.id, takeId: draft.id, interrupted: error.message }).catch(() => {});
           await releasePriority();
           clearInterval(draw); clearInterval(watcher); clearInterval(promptTimer);
@@ -1219,18 +1212,15 @@
       current.reason = reason;
       clearInterval(watcher);
       clearInterval(promptTimer);
-      stopMonitor(current);
       DirectPrompter.stop();
       controls();
       status('Finalizando grabación · guardando últimos fragmentos…');
       try {
         if (active.state !== 'inactive') active.stop();
-        await bounded(current.done, 10000, 'La grabadora no confirmó el cierre');
-        await bounded(current.writes, 45000, 'No se confirmó el guardado de los fragmentos');
+        await bounded(current.done, 55000, 'La grabadora no confirmó el cierre');
         current.accepting = false;
         if (current.error) throw current.error;
         clearInterval(draw);
-        current.track?.stop();
         if (!live()) release();
         status('Verificando toda la toma · FPS, congelamientos y audio…');
         const info = await call('take.inspect', { id: current.projectId, takeId: current.draft.id, interrupted: reason });
@@ -1268,7 +1258,6 @@
         clearInterval(watcher);
         clearInterval(promptTimer);
         if (active.state !== 'inactive') { try { active.stop(); } catch {} }
-        current.track?.stop();
         if (!live() || !current.stopped) release();
         recorder = null; session = null; inspecting = false;
         q('#dl-rec-badge').hidden = true;
@@ -1285,6 +1274,7 @@
     function begin() {
       if (busy() || take) return;
       if (!live()) { toast('Activa la cámara y el micrófono antes de grabar', true); return; }
+      if (!cleared()) { pretest(true).catch(e => toast(e.message, true)); return; }
       if (splice) return startSplice(); // «Bueno hasta aquí» ya tiene su preroll.
       const stage = q('#dl-stage');
       if (!stage) return;
@@ -1308,7 +1298,7 @@
     function cancelCount() {
       clearInterval(countdown); countdown = 0;
       q('#dl-countdown')?.remove();
-      for (const el of document.querySelectorAll('[data-dl="rec-start"]')) el.disabled = !live();
+      for (const el of document.querySelectorAll('[data-dl="rec-start"]')) el.disabled = !live() || !cleared();
     }
 
     /** Tras aprobar: pantalla de descanso, sin cuenta atrás, hasta que pulses «Grabar». */
@@ -1368,7 +1358,7 @@
     }
 
     function close() {
-      if (session) { session.accepting = false; stopMonitor(session); session.track?.stop(); session = null; }
+      if (session) { session.accepting = false; session = null; }
       if (recorder) { try { recorder.stop(); } catch { /* detenido */ } recorder = null; }
       clearInterval(draw);
       clearInterval(watcher);
@@ -1382,7 +1372,7 @@
       return releasePriority();
     }
 
-    return { reviewing: () => Boolean(take), pause, toggleText, mountStage, open, start, begin, cancelCount, stop, keep, retry, close, busy, mark, startSplice, cancelSplice, splicing: () => Boolean(splice) && !take, stream: () => stream };
+    return { reviewing: () => Boolean(take), captureEvent, pretest, force, pause, toggleText, mountStage, open, start, begin, cancelCount, stop, keep, retry, close, busy, mark, startSplice, cancelSplice, splicing: () => Boolean(splice) && !take, stream: () => stream };
   })();
 
   // ── Eventos ───────────────────────────────────────────────────────────────
@@ -1557,6 +1547,8 @@
     }
     // Grabación
     if (action === 'camera-on') return Recorder.open();
+    if (action === 'rec-test') return Recorder.pretest(true);
+    if (action === 'rec-force') return Recorder.force();
     if (action === 'pilot-settings') return pilotSettings();
     if (action === 'pilot-run') { const r = await call('auto.run', { id: S.project.id }); toast('Piloto automático: procesando ' + r.queued + ' sección(es)'); return; }
     if (action === 'copy-template') { await copyTemplate(); return; }
@@ -1999,6 +1991,7 @@
       return;
     }
     if (!S.active) return;
+    if (detail.kind === 'capture') return Recorder.captureEvent(detail);
     if (detail.kind === 'master') {
       const s = S.project?.sections.find(x => x.id === detail.sectionId);
       if (s && detail.state === 'ready' && detail.take && s.take?.id === detail.take.id) { s.take = detail.take; if (S.tab === 'edicion') window.DirectEditor?.takeReady(s); }

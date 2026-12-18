@@ -892,3 +892,6 @@ details.dl-panel video,.dl-export video{width:100%;border-radius:12px;background
 .rv-aipack{display:inline-flex;align-items:center;gap:4px}
 .rv-aipack small{color:#9fc4ae;margin-right:4px;white-space:nowrap}
 .rv-imgbar .rv-aipack button{padding:4px 9px;font-size:12px}
+
+/* Prueba antes de grabar */
+.dl-pretest{align-items:center;margin-top:8px}.dl-pretest[hidden]{display:none}.dl-pretest span{flex:1;min-width:240px}.dl-pretest button{padding:6px 12px;font-size:13px}

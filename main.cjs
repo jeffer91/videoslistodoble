@@ -34,11 +34,12 @@ const mobileRecording = require('./backend/mobile-recording.cjs');
 const directLong = require('./backend/direct-long.cjs');
 let win = null;
 let activeJob = null;
-let directCapture = false, recordingBlocker = null;
+let directCapture = false, recordingBlocker = null, captureWindow = null;
 function prioritizeCapture(active) {
  directCapture = active;
  if (win && !win.isDestroyed()) { try { win.webContents.setBackgroundThrottling(!active); } catch {} }
- if (active && recordingBlocker === null) recordingBlocker = powerSaveBlocker.start('prevent-app-suspension');
+ captureWindow?.prioritize(active);
+ if (active && recordingBlocker === null) recordingBlocker = powerSaveBlocker.start('prevent-display-sleep');
  if (!active && recordingBlocker !== null) { if (powerSaveBlocker.isStarted(recordingBlocker)) powerSaveBlocker.stop(recordingBlocker); recordingBlocker = null; }
 }
 app.on('second-instance',()=>{if(win){if(win.isMinimized())win.restore();win.focus()}});
@@ -62,6 +63,7 @@ function openWindow(){
     icon:APP_ICON,backgroundColor:'#0a110e',webPreferences:{preload:path.join(__dirname,'preload.cjs'),nodeIntegration:false,contextIsolation:true,sandbox:true,webSecurity:true}});
   win.removeMenu();
   win.loadFile(path.join(__dirname,'renderer','index.html'));
+  win.on('closed',()=>captureWindow?.destroy()); // la grabadora oculta no debe dejar la app abierta
   win.webContents.setWindowOpenHandler(()=>({action:'deny'}));
   win.webContents.on('will-navigate',(e,url)=>{if(!url.startsWith('file://'))e.preventDefault()});
 }
@@ -295,7 +297,7 @@ app.whenReady().then(()=>{
     : require('./backend/source-animation.cjs').sourceAnimation(__dirname,path.join(app.getPath('userData'),'motor-animacion'),signal);
   app.setAppUserModelId('com.records11.studio');
   const renderNotices = new Set();
-  const direct = directLong.install({app,root:ROOT,register,dialog,shell,clipboard,safeStorage,window:()=>win,animation,externalBusy:()=>Boolean(activeJob),onCapture:prioritizeCapture,storageDiagnostics:()=>storagePaths.diagnostics(app,ROOT,process.env,STORAGE_CONFIG),notifyRender:result=>{
+  const direct = directLong.install({app,root:ROOT,register,dialog,shell,clipboard,safeStorage,window:()=>win,animation,externalBusy:()=>Boolean(activeJob),onCapture:prioritizeCapture,capture:(op,data,ms)=>captureWindow.request(op,data,ms),storageDiagnostics:()=>storagePaths.diagnostics(app,ROOT,process.env,STORAGE_CONFIG),notifyRender:result=>{
     if (!Notification.isSupported() || process.env.RECORDS_TEST_ROOT) return;
     const title = {completed:'Renderizado completado',error:'Error de renderizado',cancelled:'Renderizado cancelado',interrupted:'Renderizado interrumpido'}[result.status] || 'Renderizado';
     const notice = new Notification({title,icon:APP_ICON,body:result.title+' · '+result.format+(result.error?'\n'+result.error.slice(0,180):''),silent:false});
@@ -305,6 +307,7 @@ app.whenReady().then(()=>{
     notice.once('failed',()=>renderNotices.delete(notice));
     notice.show();
   }});
+  captureWindow=require('./backend/capture-window.cjs').create({app,BrowserWindow,ipcMain,root:ROOT,append:direct.appendCapture,emit:detail=>{if(win&&!win.isDestroyed())win.webContents.send('direct:progress',detail)}});
   app.on('render-process-gone', (_event, contents) => { if (win && !win.isDestroyed() && contents === win.webContents) direct.releaseCapture(); });
   app.on('before-quit',()=>prioritizeCapture(false));
   // Apartado ⚽ Partidos (lives de análisis post-partido).
@@ -337,7 +340,7 @@ app.whenReady().then(()=>{
   });
   // Conceder acceso a cámara/micrófono solo desde una interacción en el editor local.
   const ses=require('electron').session.defaultSession;
-  ses.setPermissionRequestHandler((webContents,permission,callback,details)=>{const local=webContents===win?.webContents&&details?.isMainFrame!==false&&(details?.requestingUrl||webContents.getURL()).endsWith('/renderer/index.html');callback(local&&['media','audioCapture','videoCapture'].includes(permission))});
+  ses.setPermissionRequestHandler((webContents,permission,callback,details)=>{const local=webContents===win?.webContents&&details?.isMainFrame!==false&&(details?.requestingUrl||webContents.getURL()).endsWith('/renderer/index.html');const recorder=captureWindow?.owns(webContents)&&(details?.requestingUrl||webContents.getURL()).endsWith('/renderer/capture.html');callback((local||recorder)&&['media','audioCapture','videoCapture'].includes(permission))});
   openWindow();
 });
 app.on('window-all-closed',()=>{if(process.platform!=='darwin')app.quit()});

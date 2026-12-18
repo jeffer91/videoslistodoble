@@ -517,3 +517,7 @@ Los gráficos entran animados al exportar (la cifra sube, los trofeos caen, la l
 **6 · Exportar** tiene tres vistas: Video, YouTube y TikTok y Facebook. El botón principal dice siempre el siguiente paso (grabar, aprobar o exportar).
 
 Los video memes ya no se usan ni se exigen: solo aparecen, con un botón para quitarlos, en proyectos que aún conservan alguno.
+
+### Grabar sin trabas
+
+La cámara se graba en un proceso aparte (`backend/capture-window.cjs`, `renderer/capture.js`): si la pantalla del teleprompter se queda ocupada, el video no pierde imágenes. Al activar la cámara se hace una prueba real de 6 s (cámara, luz, equipo y disco); usa H.264 por tarjeta de video si existe, si no VP8 a 1080p y, como último recurso, 720p. Mientras se graba, `renderer/take-watch.js` mide los tiempos de lo que de verdad llega al archivo: con más de 90 ms sin imagen la grabación se detiene, se conserva lo bueno hasta la pausa anterior y queda lista para «Grabar desde aquí». La revisión final usa el mismo límite y 0,4 s de imagen clavada. Prueba: `node tests/capture-desktop.cjs`.

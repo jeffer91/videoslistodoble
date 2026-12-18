@@ -69,7 +69,7 @@ function streamFile(file, request, {cache=false}={}) {
   return new Response(body, { status, headers });
 }
 
-function install({ app, root, register, dialog, shell, clipboard, safeStorage, window, animation = null, notifyRender = () => {}, storageDiagnostics = () => null, externalBusy = () => false, onCapture = () => {} }) {
+function install({ app, root, register, dialog, shell, clipboard, safeStorage, window, animation = null, notifyRender = () => {}, storageDiagnostics = () => null, externalBusy = () => false, onCapture = () => {}, capture = null }) {
   const media = require('./media.cjs');
   const focusJobs = new Set();
   // Reserva de recursos durante toda la sesión (incluye descansos entre partes).
@@ -658,6 +658,8 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
     // Grabación
     'capture.reserve': reserveCapture,
     'capture.release': releaseCapture,
+    // La cámara se graba en un proceso aparte (backend/capture-window.cjs).
+    'capture.device': ({ op, data }) => { if (!capture || !['open','close','test','start','stop','pause','resume'].includes(op)) throw Error('Grabador no disponible'); return capture(op, data, op === 'test' ? 90000 : 60000); },
     'take.begin': data => {
       if (data.native && (!captureReady || activeCapture)) throw Error('La grabación prioritaria no está preparada');
       const draft = directStore.beginTake(root, data);
@@ -1782,7 +1784,12 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
     } catch { /* biblioteca no disponible */ }
   }, 8000).unref?.();
 
-  return { handlers, releaseCapture };
+  /** Fragmentos que llegan directo del proceso de grabación, sin pasar por la pantalla. */
+  const appendCapture = data => {
+    if (!activeCapture || data?.id !== activeCapture.id || data?.takeId !== activeCapture.takeId) throw Error('La toma no corresponde a la grabación activa');
+    return directStore.appendTakeAsync(root, data);
+  };
+  return { handlers, releaseCapture, appendCapture };
 }
 
 /** Archivos servidos en records://direct/… */
