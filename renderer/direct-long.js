@@ -24,7 +24,10 @@
     if (id === 'corte') { const cut = p.sections.filter(s => s.take && s.steps?.limpiar).length; return { text: cut + '/' + all, done: all > 0 && cut === all }; }
     if (id === 'imagenes') { const ok = p.sections.filter(s => s.take && s.steps?.imagenes).length; return { text: p.images.length ? p.images.filter(i => i.kind !== 'video' && p.sections.some(s => s.layouts.some(l => l.imageId === i.id))).length + ' fotos' : '', done: all > 0 && ok === all }; }
     if (id === 'edicion') return { text: appr + '/' + rec + ' ✓', done: rec > 0 && appr === rec };
-    if (id === 'exportar') { const fin = (p.exports || []).some(e => e.quality === 'final'); return { text: fin ? 'MP4 listo' : '', done: fin }; }
+    if (id === 'exportar') { const last = (p.exports || []).filter(e => e.quality === 'final').map(e => e.at || e.createdAt || '').sort().at(-1), fin = (p.exports || []).some(e => e.quality === 'final');
+      // Si reabriste o volviste a aprobar algo después de exportar, ese MP4 ya no es tu última versión.
+      const touched = p.sections.some(s => !s.approved || Object.values(s.steps || {}).some(x => x?.at && last && x.at > last));
+      return { text: !fin ? '' : touched ? 'MP4 anterior' : 'MP4 listo', done: fin && !touched }; }
     return { text: '', done: false };
   }
   const TABS = [['guion', '1 · Guion'], ['grabacion', '2 · Grabación'], ['corte', '3 · Corte'], ['imagenes', '4 · Imágenes'], ['edicion', '5 · Edición'], ['subtitulos', '6 · Subtítulos'], ['exportar', '7 · Exportar'], ['ia', '🧠 IA del editor']];

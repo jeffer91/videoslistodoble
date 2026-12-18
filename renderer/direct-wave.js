@@ -274,6 +274,13 @@
     if(!plan)return '';
     return plan.slots.filter(s=>s.kind==='image'&&s.status!=='placed').map(s=>{const left=v.X(s.sourceStart),right=v.X(s.sourceEnd);if(right-left<.001)return '';const title=s.name+' · '+(s.query||s.text||'Imagen pendiente');return '<button type="button" data-dl="wv-plan-slot" data-start="'+s.sourceStart+'" data-order="'+s.order+'" data-query="'+esc(s.query||s.text||'')+'" class="rv-blk rv-plan-pending" style="left:'+(left*100)+'%;width:'+((right-left)*100)+'%;border:1px dashed #d4aa48;background:rgba(212,170,72,.12);color:inherit;z-index:0" title="'+esc(title)+'"><small>＋ Foto</small></button>';}).join('');
   }
+  /** Donde pusiste «Solo cámara» se puede volver a pedir una foto con un toque. */
+  const cameraByChoice=l=>l.layout==='A'&&l.source==='manual'&&/^Solo cámara (elegido|sugerid)/.test(l.reason||'');
+  function cameraBlocks(p){
+    if(!document.getElementById('rv-wave')?.classList.contains('rv-step-imagenes')||p.steps?.imagenes)return '';
+    const v=tl(p);
+    return (p.layouts||[]).filter(cameraByChoice).map(l=>{const left=v.X(l.start),right=v.X(l.end);return right-left<.001?'':'<button type="button" data-dl="wv-cam-free" data-start="'+l.start+'" class="rv-blk rv-cam-choice" style="left:'+(left*100)+'%;width:'+((right-left)*100)+'%" title="Solo cámara. Toca para volver a poner una foto aquí"><small>🎥 Solo tú · ＋ Foto</small></button>';}).join('');
+  }
   function legacyTracksHtml(p) {
     const v = tl(p), at = selectedBlock(p)?.start;
     const blocks = segments(p).map((x, i) => {
@@ -292,7 +299,7 @@
     const marks = [0, 1, ...segments(p).flatMap(x => [x.start, x.end]).map(t => v.X(t)), ...(p.reactions || []).filter(r => r.enabled !== false).map(r => v.X(r.start))].filter(x => x >= 0 && x <= 1).sort((a, b) => a - b);
     let bored = '';
     for (let i = 1; i < marks.length; i++) if ((marks[i] - marks[i - 1]) * v.out > 6) bored += '<span class="wv-bored" style="left:' + (100 * marks[i - 1]) + '%;width:' + (100 * (marks[i] - marks[i - 1])) + '%" title="' + s1((marks[i] - marks[i - 1]) * v.out) + ' s sin cambios: pon algo aquí o usa «🔎 Búsqueda inteligente»"></span>';
-    return '<div class="rv-track rv-track-img" data-track="img">' + (blocks || (pendingBlocks(p)?'':'<span class="rv-track-empty">Donde no hay fotos sales tú</span>')) + pendingBlocks(p) + bored + '</div>';
+    return '<div class="rv-track rv-track-img" data-track="img">' + (blocks || (pendingBlocks(p)+cameraBlocks(p)?'':'<span class="rv-track-empty">Donde no hay fotos sales tú</span>')) + pendingBlocks(p)+cameraBlocks(p) + bored + '</div>';
   }
 
   /** Meme clips occupy their real duration on the same visual track. */
@@ -313,7 +320,7 @@
     const memes=(v.montage?.memes||[]).map(m=>{const c=clips.get(m.draft.clipId);return '<div class="rv-meme-block" data-draft="'+esc(m.draft.id)+'" data-section="'+esc(p.id)+'" style="left:'+(100*m.start/v.out)+'%;width:'+(100*(m.end-m.start)/v.out)+'%" title="'+esc((c?.name||'Meme')+' · Arrastra a izquierda o derecha')+'"><img src="records://direct/clip/'+esc(c.id)+'.jpg" alt="" draggable="false"><button class="rv-meme-face" data-dl="rv-mm-select" data-draft="'+esc(m.draft.id)+'" data-section="'+esc(p.id)+'"><span>'+esc(c.name||'Meme')+'</span><small>'+s1(m.end-m.start)+' s</small></button><button class="rv-meme-arrow" data-dl="rv-mm-quick" data-draft="'+esc(m.draft.id)+'" data-section="'+esc(p.id)+'" aria-label="Elegir alternativa de meme" aria-haspopup="dialog" aria-expanded="false" title="Elegir entre tres memes">⌄</button></div>';}).join('');
     const marks=[0,1,...segments(p).flatMap(x=>[v.X(x.start),v.X(x.end)]),...(v.montage?.memes||[]).flatMap(m=>[m.start/v.out,m.end/v.out])].filter(x=>x>=0&&x<=1).sort((a,b)=>a-b);
     let bored='';for(let i=1;i<marks.length;i++)if((marks[i]-marks[i-1])*v.out>6)bored+='<span class="wv-bored" style="left:'+(100*marks[i-1])+'%;width:'+(100*(marks[i]-marks[i-1]))+'%"></span>';
-    return '<div class="rv-track rv-track-img" data-track="img">'+(blocks||(!memes&&!pendingBlocks(p)?'<span class="rv-track-empty">Donde no hay fotos sales tú</span>':''))+pendingBlocks(p)+bored+memes+'</div>';
+    return '<div class="rv-track rv-track-img" data-track="img">'+(blocks||(!memes&&!pendingBlocks(p)+cameraBlocks(p)?'<span class="rv-track-empty">Donde no hay fotos sales tú</span>':''))+pendingBlocks(p)+cameraBlocks(p)+bored+memes+'</div>';
   }
 
   /** Dibujo pequeño de una composición (con la forma real de la foto). */
@@ -862,6 +869,7 @@
       if (sc && content) sc.scrollLeft = WaveZoom.scrollForTime((sel.start + sel.end) / 2, p.take.duration, content.scrollWidth, sc.clientWidth);
       return;
     }
+    if (action === 'wv-cam-free') { const at=Number(target.dataset.start); W.blk[p.id]=null; return saveLayouts(p,(p.layouts||[]).map(l=>cameraByChoice(l)&&Math.abs(l.start-at)<.02?{...l,source:'auto',reason:'Falta imagen · espacio liberado'}:l),'Espacio libre: tócalo para buscar, elegir o pegar una foto'); }
     if (action === 'wv-lays') { W.lays = !W.lays; return refresh(); }
     if (action === 'wv-more') { W.more = !W.more; return refresh(); }
     if (action==='wv-del'&&target?.dataset.blkStart) { W.blk[p.id]=Number(target.dataset.blkStart); W.seg=null; }

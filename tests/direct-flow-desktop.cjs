@@ -26,6 +26,11 @@ const shots=process.argv[2];
   await tab('imagenes').click();await page.getByText('Primero termina el corte').waitFor();await page.getByRole('button',{name:'Ir a Corte'}).click();
   for(let i=0;i<N;i++){await idle();const before=await state(()=>window.DirectLong.state.project.sections.filter(s=>s.steps.limpiar).length);await page.locator('[data-dl="rv-approve"]').click();await page.waitForFunction(n=>window.DirectLong.state.project.sections.filter(s=>s.steps.limpiar).length===n,before+1);}
   await active('imagenes');await page.locator('#rv-images [data-dl="rv-visual-all"]').waitFor();await shot('2-imagenes-antes');
+  // Guía escrita por cualquier IA: copiar prompt → pegar respuesta.
+  await page.locator('[data-dl="rv-guide-copy"]').click();await page.getByText(/Prompt copiado/).waitFor();
+  const prompt=await app.evaluate(({clipboard})=>clipboard.readText()),codes=[...new Set([...prompt.matchAll(/^(P\d\d_\d\d) \|/gm)].map(m=>m[1]))];assert.ok(codes.length>=3);
+  await app.evaluate(({clipboard},x)=>clipboard.writeText(x),'Aquí tienes:\n```json\n'+JSON.stringify(Object.fromEntries(codes.map((c,i)=>[c,{buscar:'Harry Kane '+['gol','Bayern','Tottenham','celebración','entrenamiento'][i%5]+' '+i,sujeto:['Harry Kane'],evitar:[]}])))+'\n```');
+  await page.locator('[data-dl="rv-guide-paste"]').click();await page.getByText(/ya tienen su búsqueda/).waitFor();await shot('2b-guia');
   await page.locator('[data-dl="rv-visual-all"]').click();await page.waitForTimeout(500);await idle();await page.waitForFunction(()=>document.querySelector('.rv-images header h2')?.textContent.includes('momentos'));await shot('3-imagenes-despues');
   const withPhoto=await state(()=>window.DirectLong.state.project.sections.map(s=>s.layouts.filter(l=>l.imageId).length));assert.ok(withPhoto.every(n=>n>0),'todas las partes reciben fotos: '+withPhoto);
   await tab('edicion').click();await page.locator('#rv-wave .rv-blk-img').first().waitFor();await shot('4-edicion');
@@ -35,7 +40,9 @@ const shots=process.argv[2];
   const was=await ids();await page.locator('#rv-wave .rv-blk-x').first().click();await page.waitForFunction(id=>!window.DirectLong.state.project.sections[0].layouts.some(l=>l.imageId===id),was[0][1]);await idle();
   const now=await ids();assert.equal(now[0][0],was[0][0]);assert.notEqual(now[0][1],was[0][1]);
   await page.locator('#rv-wave .rv-blk-img').first().click();await page.locator('[data-dl="wv-lays"]').click();assert.ok(await page.locator('.rv-pg').count()>=13);await page.locator('[data-dl="rv-img-more"]').click();await shot('5-edicion-opciones');await page.locator('[data-dl="rv-img-more"]').click();await page.locator('[data-dl="wv-lays"]').click();
-  await page.locator('[data-dl="wv-noimg"]').click();await page.waitForTimeout(800);
+  await page.locator('[data-dl="wv-noimg"]').click();await page.locator('.rv-cam-choice').waitFor();await shot('5b-solo-camara');
+  // «Solo cámara» se puede deshacer tocando el espacio: vuelve a ser un hueco.
+  await page.locator('.rv-cam-choice').click();await page.locator('.rv-plan-pending').waitFor();await page.locator('.rv-plan-pending').click();await page.locator('[data-dl="rv-visual-slot"]').click();await page.waitForTimeout(500);await idle();await page.locator('.rv-plan-pending').waitFor({state:'detached'});
   // Aprobar Imágenes → Extras → parte siguiente en Imágenes.
   await page.locator('[data-dl="rv-approve"]').click();await page.locator('.rv-steps3 [data-tab="extras"].active').waitFor();await shot('6-extras');
   await page.locator('[data-dl="rv-approve"]').click();await page.locator('.rv-steps3 [data-tab="imagenes"].active').waitFor();assert.ok(await state(()=>Boolean(window.DirectLong.state.project.sections[0].approved)));

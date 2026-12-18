@@ -173,21 +173,14 @@ test('piloto automático: compone cada sección pero nunca une ni exporta el vid
     assert.ok(final.sections.every(s => s.cuts.some(c => c.auto && c.end - c.start > 0.5)), 'Silencio cortado sin transcripción');
     assert.ok(!final.sections.some(s => (s.auto.notes || []).some(n => /Whisper/.test(n))), 'No pide instalar Whisper');
     assert.ok(final.sections.every(s => s.layouts.length > 0), 'Composición aplicada');
-    assert.ok(final.sections[0].imageIds.length >= 2, 'Fotos de la biblioteca y gráfico del dato');
-    assert.ok(final.images.some(i => i.source?.stat === '280|goles'));
+    assert.ok(final.sections.every(s => !s.imageIds.some(id => final.images.find(i => i.id === id)?.source?.slotOrigin === 'verified-search')), 'El piloto no busca fotografías: eso es el paso Imágenes');
     assert.equal(final.sections[0].audio.mood, 'tension');
     assert.equal(final.sections[1].transition.style, 'tunel');
     assert.equal(final.exports.length, 0, 'El piloto no une ni exporta: eso se hace al final, al pulsar Exportar');
     assert.match(events.find(e => e.state === 'terminado').message, /Exportar/);
-    await callDirect('export.start', { id: p.id, quality: 'final' });
-    final = directStore.read(root, p.id);
-    const exported = final.exports.at(-1);
-    assert.equal(exported.quality, 'final');
-    assert.equal(exported.width, 1920);
-    assert.ok(exported.review.items.length > 0);
-    assert.ok(exported.ctas >= 1, 'Llamado de la marca [CTA]');
+    // El MP4 final exige que revises y apruebes cada parte.
+    await assert.rejects(async () => callDirect('export.start', { id: p.id, quality: 'final' }), /aprueba todas/);
     assert.ok(final.youtube.tags.includes('Harry Kane'), 'Etiquetas de YouTube rellenadas');
-    assert.ok(library.list(root).some(i => i.uses > 0), 'La biblioteca registra el uso');
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 

@@ -505,7 +505,7 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
   /** Composición de una parte: propuesta + ritmo (lo manual se respeta salvo `force`). */
   async function composeSection(id,sectionId,notes=[]){
     let project=directStore.read(root,id),section=project.sections.find(s=>s.id===sectionId);
-    if(!section?.take||section.approved||section.steps?.imagenes||!require('../renderer/direct-sequence.js').allowed(project.sections,sectionId))return project;
+    if(!section?.take||section.approved||section.steps?.imagenes)return project;
     if(Layout.marks(section.text).marks.some(m=>m.type==='grafico')){project=(await statImages(project,section)).project;section=project.sections.find(s=>s.id===sectionId);}
     return directStore.updateSection(root,{id,sectionId,patch:{layouts:imagePack.mergeLayouts(project,section)}});
   }
@@ -545,7 +545,7 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
     const mark = (state) => { const p = directStore.read(root, id); const s = p.sections.find(x => x.id === sectionId); if (s) { s.auto = { state, at: new Date().toISOString(), notes }; directStore.write(root, p); } return p; };
     let project = directStore.read(root, id);
     let section = project.sections.find(s => s.id === sectionId);
-    if (!section?.take || section.approved || !require('../renderer/direct-sequence.js').allowed(project.sections,sectionId)) return;
+    if (!section?.take || section.approved) return;
     const settings = project.settings.autopilot;
     mark('trabajando');
     step('Preparando la toma de «' + section.title + '»', 5);
@@ -576,7 +576,7 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
     step('Componiendo la sección', 80);
     project = directStore.read(root, id);
     section = project.sections.find(s => s.id === sectionId);
-    if(!section.steps?.imagenes&&require('../renderer/direct-sequence.js').allowed(project.sections,sectionId))await composeSection(id,sectionId,notes);
+    if(!section.steps?.imagenes)await composeSection(id,sectionId,notes);
     const directives = auto.sectionDirectives(section);
     const patch = {};
     if (directives.mood && section.audio.mood === 'auto' && !section.audio.musicId) patch.audio = { mood: directives.mood };
@@ -753,6 +753,9 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
     'images.global.report': ({id})=>visualSearch.report(directStore.read(root,id)),
     'images.global.search': ({id,sectionId=null,order=null,includeApproved=false})=>visualSearch.run(id,{sectionId,order,includeApproved:Boolean(includeApproved)}),
     'images.global.cancel': ()=>visualSearch.cancel(),
+    'images.guide.status': ({id})=>visualSearch.guideStatus(directStore.read(root,id)),
+    'images.guide.prompt': ({id})=>{const r=visualSearch.guidePrompt(id);clipboard.writeText(r.text);return {count:r.count};},
+    'images.guide.import': ({id,text})=>visualSearch.importGuides(id,text||clipboard.readText()),
     'images.global.reject':data=>{const p=directStore.read(root,data.id);if(!require('../renderer/direct-sequence.js').allowed(p.sections,data.sectionId))throw Error('Revisa las partes en orden');return visualSearch.reject(data);},
     'images.global.accept':data=>{const p=directStore.read(root,data.id);if(!require('../renderer/direct-sequence.js').allowed(p.sections,data.sectionId))throw Error('Revisa las partes en orden');return visualSearch.accept(data);},
     'images.slot.import': async ({id,sectionId,order,paste=false})=>{
@@ -1250,7 +1253,7 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
         M.refreshCoverage(project,lib);directStore.write(root,project);C.syncMontage(root,project);
       }
       // Al aprobar las imágenes, el cerebro aprende lo que dejaste y guarda las fotos en tu banco.
-      if (data.approved !== false && (!data.step || data.step === 'imagenes')) await learnImages(data.id, data.sectionId).catch(() => {});
+      if (data.approved !== false && (!data.step || data.step === 'imagenes')) { await learnImages(data.id, data.sectionId).catch(() => {}); try { visualSearch.learn(data.id, data.sectionId); } catch {} }
       // El corte inteligente aprende al aprobar la limpieza.
       if (data.approved !== false && (!data.step || data.step === 'limpiar')) {
         const summary = await learnFromApproval(data.id, data.sectionId).catch(() => null);

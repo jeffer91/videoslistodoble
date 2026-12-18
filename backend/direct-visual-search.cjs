@@ -4,7 +4,7 @@ const fs=require('node:fs'), path=require('node:path'), crypto=require('node:cry
 const pack=require('./direct-image-pack.cjs'), visual=require('./direct-visual-plan.cjs');
 const L=require('../renderer/direct-layout.js'), sources=require('./image-sources.cjs');
 const smart=require('./image-smart.cjs'), cards=require('./image-cards.cjs'), graphics=require('./direct-graphics.cjs');
-const library=require('./direct-library.cjs'), context=require('./image-context.cjs'), store=require('./store.cjs');
+const library=require('./direct-library.cjs'), scene=require('./image-scene.cjs'), context=require('./image-context.cjs'), store=require('./store.cjs');
 const fold=s=>String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9 ]+/g,' ').trim();
 const clean=s=>String(s||'').replace(/<[^>]*>/g,' ').replace(/&amp;/g,'&').replace(/&quot;/g,'"').replace(/\s+/g,' ').trim();
 const short=(s,n=500)=>clean(s).slice(0,n);
@@ -69,70 +69,78 @@ async function evidence(c,fetcher){
  }catch{return {linked:false,caption:'',title:''};}
 }
 // ── Respaldo textual: ¿el título, la descripción o el enlace nombran lo que se está contando? ──
-const present=(text,name)=>{const k=fold(name);return k.length>2&&(' '+text+' ').includes(' '+k+' ');};
-const teamPresent=(text,name)=>present(text,name)||Boolean(context.EN_COUNTRY[name]&&present(text,context.EN_COUNTRY[name]));
-const COMPETITIONS=['Sudamericano','Libertadores','Champions League','Copa América','Eliminatorias','Copa Sudamericana','Eurocopa','Mundial'];
-/** Protagonistas y equipos del intervalo; si la frase no nombra a nadie, los de la parte o el video. */
-function anchors(p,s,slot){
- const strip=x=>L.stripMarks(String(x||''));
- const of=(source,scope)=>{const teams=context.teamsIn(source),isTeam=n=>teams.some(q=>(' '+fold(q)+' ').includes(' '+fold(n)+' ')||(' '+fold(n)+' ').includes(' '+fold(q)+' '));
-  return {scope,people:context.namesIn(source).filter(n=>!isTeam(n)&&!COMPETITIONS.some(c=>present(fold(n),c))&&!/\bsub$/i.test(n)),teams};};
- for(const [source,scope] of [[(slot.query||'')+'. '+strip(slot.text),'frase'],[[s.part?.title,s.title].map(strip).join('. '),'parte'],[strip(s.text),'parte'],[p.title,'video']]){
-  const a=of(source,scope);if(a.people.length||a.teams.length)return a;
- }
- return {scope:'video',people:[],teams:[]};
-}
-const category=x=>[...fold(x).matchAll(/\b(?:sub|u|under)\s?(1[5-9]|2[0-3])\b/g)].map(m=>m[1]);
+const {present,COMPETITIONS,category}=scene;
+const teamPresent=(text,name)=>present(text,name)||Boolean(scene.EN[name]&&present(text,scene.EN[name]));
+const guideFor=(p,s,slot)=>p.visualGuides?.[keyFor(p,s,slot)]||null;
 const FEMALE=/\b(femenin[oa]s?|feminin[oa]s?|women|womens|jugadoras?|futbolistas mujeres|ladies)\b/,MALE=/\b(masculin[oa]s?|mens)\b/;
 const SOCIAL=/(tiktok|instagram|fbcdn|ytimg|youtube|facebook|pinterest|twimg)/i;
-const COMMON=new Set('futbol jugador jugadores partido partidos equipo equipos seleccion torneo campeonato noticias foto fotos imagen imagenes historia mejor mejores todos sobre entre desde hasta para como cuando donde ellos ellas algunos algunas https'.split(' '));
-/** Apellidos sueltos («Messi») que la frase nombra a mitad de oración. */
-const loneNames=text=>[...String(text||'').matchAll(/(?<=[\p{Ll}\d,;:] )\p{Lu}\p{Ll}{3,}/gu)].map(m=>m[0]);
+const COMMON=new Set('futbol jugador jugadores partido partidos equipo equipos seleccion torneo campeonato noticias foto fotos imagen imagenes historia mejor mejores todos sobre entre desde hasta para como cuando donde ellos ellas algunos algunas https football soccer match'.split(' '));
+const content=x=>[...new Set(fold(x).split(/\s+/))].filter(w=>w.length>3&&!COMMON.has(w));
+/** Protagonistas del intervalo según la guía pegada, la frase o lo que se venía contando. */
+const understood=new WeakMap(); // por sección leída: entender la frase una vez y no por cada candidata
+const anchors=(p,s,slot)=>{let m=understood.get(s);if(!m)understood.set(s,m=new Map());const g=guideFor(p,s,slot),k=JSON.stringify([p.title,s.title,s.text,slot.order,slot.text,slot.query,g]);if(!m.has(k))m.set(k,{...scene.understand(p,s,slot,g),pool:[...new Set([...context.teamsIn(s.text),...context.teamsIn(p.title)])]});return m.get(k);};
+const textOf=(c,e={})=>{let link='';try{link=decodeURIComponent(new URL(c.url).pathname+' '+(c.page?new URL(c.page).pathname:''));}catch{}
+ return fold([c.title,c.description,e.caption,e.title,link].filter(Boolean).join(' '));};
 /** Frase general (no nombra a nadie): vale una foto del tema de la parte o del video. */
-function topical(p,s,slot,text){
- const full=[p.title,s.title,s.part?.title,s.text].map(x=>L.stripMarks(String(x||''))).join('. '),around=fold(full);
- const teams=context.teamsIn(full).filter(x=>teamPresent(text,x)),people=context.namesIn(full).filter(x=>present(text,x)),comp=COMPETITIONS.filter(x=>present(around,x)&&present(text,x));
+function topical(p,s,a,text,guide){
+ const full=[p.title,s.title,s.part?.title,s.text].map(x=>L.stripMarks(String(x||''))).join('. '),around=fold(full),side=scene.sides(full);
+ const teams=[...new Set([...a.teams,...side.teams,...side.rivals])].filter(x=>teamPresent(text,x)),people=[...new Set([...a.people,...context.namesIn(full)])].filter(x=>present(text,x)),comp=COMPETITIONS.filter(x=>present(around,x)&&present(text,x));
  const cat=category(around).some(x=>category(text).includes(x)),words=[...new Set(text.split(' '))].filter(w=>w.length>5&&!COMMON.has(w)&&present(around,w));
- if(!teams.length&&!people.length&&!comp.length&&!cat&&words.length<2)return null;
- const found=[...people,...teams,...comp].slice(0,3);
- return {score:.5+people.length*.5+teams.length*.5+comp.length+(cat?1:0),found:found.length?found:words.slice(0,2)};
+ const asked=guide?content(guide.query):[],hit=asked.filter(w=>present(text,w)),guided=asked.length>1&&hit.length>=Math.ceil(asked.length/2);
+ if(!guided&&!teams.length&&!people.length&&!comp.length&&!cat&&words.length<2)return null;
+ const found=[...people,...teams,...comp,...(guided?hit:[])].slice(0,3);
+ return {score:.5+people.length*.5+teams.length*.5+(a.teams.some(x=>teams.includes(x))||a.people.some(x=>people.includes(x))?1:0)+comp.length+(cat?1:0)+(guided?2:0),found:found.length?found:words.slice(0,2)};
 }
-/** Puntuación y motivo si la fuente respalda el contexto; null si no lo nombra o lo contradice. */
+/** Puntuación y motivo si la fuente respalda el contexto; null si no lo nombra, lo contradice o no es una foto. */
 function support(p,s,slot,c,e={}){
- let link='';try{link=decodeURIComponent(new URL(c.url).pathname+' '+(c.page?new URL(c.page).pathname:''));}catch{}
- const text=fold([c.title,c.description,e.caption,e.title,link].filter(Boolean).join(' '));
+ const text=textOf(c,e),named=fold([c.title,e.caption].filter(Boolean).join(' ')),guide=guideFor(p,s,slot),a=anchors(p,s,slot);
+ if(scene.notPhoto(named))return null;
+ if(a.avoid.some(x=>present(text,x)))return null;
  const around=fold([p.title,s.title,s.part?.title,s.text].join(' ')),said=fold(slot.text);
  const female=FEMALE.test(said)||(!MALE.test(said)&&FEMALE.test(around)&&!MALE.test(around));
  if(FEMALE.test(text)!==female&&(FEMALE.test(text)||MALE.test(text)))return null;
  const want=category(said).length?category(said):category(around),have=category(text);
  if(want.length&&have.length&&!have.some(x=>want.includes(x)))return null;
- const a=anchors(p,s,slot),team=a.teams.filter(x=>teamPresent(text,x)),contextTeam=[...new Set([...a.teams,...context.teamsIn(s.text),...context.teamsIn(p.title)])].some(x=>teamPresent(text,x));
- const person=a.people.filter(n=>{const w=fold(n).split(' ');return present(text,n)||(w.at(-1).length>3&&present(text,w.at(-1))&&(present(text,w[0])||contextTeam));});
- const year=context.yearIn(slot.text||''),years=[...text.matchAll(/\b(19[5-9]\d|20[0-4]\d)\b/g)].map(m=>Number(m[1]));
+ const year=a.year,years=[...text.matchAll(/\b(19[5-9]\d|20[0-4]\d)\b/g)].map(m=>Number(m[1]));
  if(year&&years.length&&!years.some(y=>Math.abs(y-year)<=1))return null;
- // Un apellido suelto («Messi») en la frase también cuenta como protagonista.
- if(a.scope!=='frase'&&loneNames(L.stripMarks(String(slot.text||''))).some(n=>!COMPETITIONS.some(c=>present(fold(c),n))&&!present(text,n)))return null;
- // Si la frase habla de una persona o de un equipo, una foto genérica no sirve; si es general, basta el tema.
- if(a.people.length?!person.length:!team.length){
-  if(a.scope==='frase')return null;
-  const t=topical(p,s,slot,text);return t&&{score:t.score-(SOCIAL.test(c.url)?3:0),reason:'Foto del tema ('+t.found.join(', ')+'): la frase no nombra a nadie. Confírmala viendo el video'};
+ const team=a.teams.filter(x=>teamPresent(text,x)),contextTeam=[...a.teams,...a.pool].some(x=>teamPresent(text,x));
+ const person=a.people.filter(n=>{const w=fold(n).split(' ');return present(text,n)||(w.at(-1).length>3&&present(text,w.at(-1))&&(w.length>1&&present(text,w[0])||contextTeam));});
+ const hits=scene.sceneHits(text),same=a.scenes.filter(x=>hits.includes(x)),comp=COMPETITIONS.filter(x=>present(around,x)&&present(text,x));
+ const extra=(same.length?2:0)+(a.rivals.some(x=>teamPresent(text,x))?1:0)-(SOCIAL.test(c.url)?3:0)+(Math.max(c.width||0,c.height||0)>=1600?.5:0);
+ // Si se habla de una persona o de un equipo, una foto genérica no sirve; si la frase es general, basta el tema.
+ const strict=a.scope!=='general'&&(a.people.length||a.teams.length);
+ if(strict?!(a.people.length?person.length:team.length):true){
+  if(strict)return null;
+  const g=topical(p,s,a,text,guide);return g&&{score:g.score+extra,reason:'Foto del tema ('+g.found.join(', ')+'): la frase no nombra a nadie. Confírmala viendo el video'};
  }
- const comp=COMPETITIONS.filter(x=>present(around,x)&&present(text,x));
- const score=person.length*4+team.length*2+(contextTeam?1:0)+comp.length*2+(year&&years.length?2:0)+(want.length&&have.length?2:0)+(a.scope==='frase'?1:0)+(e.linked?1:0)-(SOCIAL.test(c.url)?3:0);
+ // Habla de Páez con Ecuador y la foto es de Páez con otro club: sirve solo si no hay nada mejor.
+ const other=a.teams.length&&!team.length&&a.scope!=='guia'&&context.teamsIn(c.title||'').length?3:0;
+ const score=person.length*4+team.length*2+(contextTeam?1:0)+comp.length*2+(year&&years.length?2:0)+(want.length&&have.length?2:0)+1+(e.linked?1:0)+extra-other;
  return {score,reason:'La fuente nombra a '+[...person,...team].slice(0,3).join(', ')+(comp.length?' · '+comp[0]:'')+'. Colocada para que la confirmes viendo el video'};
 }
-/** Búsqueda corta y concreta cuando no hay IA que la redacte. */
-function plainQuery(p,s,x){
- const a=anchors(p,s,x),names=[...a.people.slice(0,2),...a.teams.slice(0,2)];if(x.query||!names.length)return null;
- const around=p.title+' '+s.title+' '+s.text,cat=category(x.text)[0]||category(around)[0],comp=COMPETITIONS.find(c=>present(fold(x.text),c))||COMPETITIONS.find(c=>present(fold(p.title),c));
- return [...names,comp,cat&&'Sub-'+cat,context.yearIn(x.text||''),'fútbol'].filter(Boolean).join(' ');
+const queriesFor=(p,s,x)=>scene.queries(p,s,x,anchors(p,s,x),guideFor(p,s,x));
+const plainQuery=(p,s,x)=>queriesFor(p,s,x)[0]||null;
+/** Lo que enseñan tus ✓ y ✕: qué clase de foto prefieres y qué época o equipo no iba en esta frase. */
+const traitsOf=title=>({title:short(title,200),scenes:scene.sceneHits(fold(title)),years:[...fold(title).matchAll(/\b(19[5-9]\d|20[0-4]\d)\b/g)].map(m=>Number(m[1])),teams:context.teamsIn(title||'')});
+function taste(all){
+ const n={};for(const e of all)for(const k of e.scenes||[]){n[k]||={keep:0,reject:0};if(e.type==='keep')n[k].keep++;else if(e.type==='reject'&&['otra','contexto'].includes(e.reason)&&!e.detail)n[k].reject++;}
+ return hits=>Math.max(-1.5,Math.min(1.5,hits.reduce((x,k)=>{const v=n[k];return v&&v.keep+v.reject>=3?x+1.5*(v.keep-v.reject)/(v.keep+v.reject):x;},0)));
 }
+function againstLesson(events,c,a){
+ const text=textOf(c),years=[...text.matchAll(/\b(19[5-9]\d|20[0-4]\d)\b/g)].map(m=>Number(m[1])),teams=context.teamsIn(c.title||'');
+ return events.some(e=>e.type==='reject'&&!e.detail&&(
+  e.reason==='epoca'&&years.length&&(e.years||[]).some(y=>years.includes(y))||
+  e.reason==='equipo'&&(e.teams||[]).some(x=>teams.includes(x)&&!a.teams.includes(x))||
+  e.reason==='calidad'&&c.width&&Math.max(c.width,c.height)<1600));
+}
+/** Parte de la imagen con color totalmente plano: logos y tablas tienen mucho; las fotos, poco. */
+async function flatness(buffer){try{const {data,info}=await require('sharp')(buffer).resize(160,160,{fit:'fill'}).removeAlpha().raw().toBuffer({resolveWithObject:true});let flat=0,n=0;for(let y=0;y<160;y++)for(let x=1;x<160;x++){const i=(y*160+x)*info.channels;n++;let d=0;for(let k=0;k<info.channels;k++)d=Math.max(d,Math.abs(data[i+k]-data[i+k-info.channels]));if(d<=1)flat++;}return flat/n;}catch{return 0;}}
 async function brief(ai,p,s,slots,correction=null,signal){
- const fallback=Object.fromEntries(slots.map(x=>{const mark=/^(escudo|bandera)\s+(?:de(?:l| la)?\s+)?(.+)$/i.exec(x.query||'');return [x.order,{query:mark?mark[2].trim():plainQuery(p,s,x)||[x.query||x.text,s.part?.title||s.title,p.title].filter(Boolean).join(' ').slice(0,350),required:[],kind:mark?(fold(mark[1])==='escudo'?'crest':'flag'):'photo'}];}));
- if(!ai?.available?.()||!slots.length)return fallback;
+ const fallback=Object.fromEntries(slots.map(x=>{const mark=/^(escudo|bandera)\s+(?:de(?:l| la)?\s+)?(.+)$/i.exec(x.query||'');return [x.order,{query:mark?mark[2].trim():queriesFor(p,s,x)[0],queries:mark?[mark[2].trim()]:queriesFor(p,s,x),required:[],kind:mark?(fold(mark[1])==='escudo'?'crest':'flag'):'photo'}];}));
+ const open=slots.filter(x=>!guideFor(p,s,x));if(!ai?.available?.()||!open.length)return fallback; // lo que ya trae guía no gasta consultas
  try{
- const r=await ai.ask('Eres editor deportivo. Devuelve SOLO JSON {"slots":[{"order":1,"query":"búsqueda específica","required":["entidad exacta","categoría","género","club","época","evento"],"kind":"photo|crest|flag|camera"}]}. Para cada intervalo identifica el sujeto exacto; conserva el contexto global, no inventes datos. Cada requisito debe estar respaldado por el guion; para torneo futuro no pedir una foto de un evento que aún no ocurrió. Usa camera solo si es una opinión/concepto sin entidad ni escena visual. crest/flag solo si se pide explícitamente el escudo/bandera, con query igual al nombre oficial de la entidad. No inventes requisitos ni imágenes. Datos: '+JSON.stringify({video:p.title,section:s.title,part:s.part?.title,text:s.text.slice(0,14000),correction,slots:slots.map(x=>({order:x.order,text:x.text,query:x.query}))}),{timeoutMs:22000,signal});
- for(const x of r?.data?.slots||[]){if(!fallback[x.order]||!String(x.query||'').trim())continue;fallback[x.order]={query:short(x.query,350),required:(Array.isArray(x.required)?x.required:[]).map(v=>short(v,100)).filter(Boolean).slice(0,10),kind:['crest','flag','camera'].includes(x.kind)?x.kind:'photo'};}
+ const r=await ai.ask('Eres editor deportivo. Devuelve SOLO JSON {"slots":[{"order":1,"query":"búsqueda específica","required":["entidad exacta","categoría","género","club","época","evento"],"kind":"photo|crest|flag|camera"}]}. Para cada intervalo identifica el sujeto exacto; conserva el contexto global, no inventes datos. Cada requisito debe estar respaldado por el guion; para torneo futuro no pedir una foto de un evento que aún no ocurrió. Usa camera solo si es una opinión/concepto sin entidad ni escena visual. crest/flag solo si se pide explícitamente el escudo/bandera, con query igual al nombre oficial de la entidad. No inventes requisitos ni imágenes. Datos: '+JSON.stringify({video:p.title,section:s.title,part:s.part?.title,text:s.text.slice(0,14000),correction,slots:open.map(x=>({order:x.order,text:x.text,query:x.query}))}),{timeoutMs:22000,signal});
+ for(const x of r?.data?.slots||[]){if(!fallback[x.order]||!open.some(o=>o.order===x.order)||!String(x.query||'').trim())continue;fallback[x.order]={query:short(x.query,350),queries:[short(x.query,200),...(fallback[x.order].queries||[]).slice(0,2)],required:(Array.isArray(x.required)?x.required:[]).map(v=>short(v,100)).filter(Boolean).slice(0,10),kind:['crest','flag','camera'].includes(x.kind)?x.kind:'photo'};}
  }catch{}return fallback;
 }
 async function verify(ai,b,p,s,slot,c,d,e,signal){
@@ -144,12 +152,12 @@ async function verify(ai,b,p,s,slot,c,d,e,signal){
  const status=r?.data?.status;return {status:['compatible','mismatch','unverified'].includes(status)?status:'unverified',reason:short(r?.data?.reason||'Sin confirmación suficiente',240)};
  }catch{return {status:'unverified',reason:'Validación de visión no disponible'};}
 }
-const LIMITS={downloadsPerSlot:6,visionPerSlot:3,visionPerRun:180,plansPerRun:40,reserves:2,searchesPerSlot:4,slotMs:65000,reserveMs:18000};
+const LIMITS={downloadsPerSlot:9,visionPerSlot:3,visionPerRun:180,plansPerRun:40,reserves:2,enough:6,slotMs:40000,reserveMs:18000,parallel:4,perEngine:2};
 function fingerprintOf(img){const s=img?.source||{};return [s.url,s.hash,s.entityId&&'entity:'+s.entityId,s.assetType==='LOCAL'&&'local:'+String(s.query||'')].filter(Boolean);}
 function blocked(img,events){const banned=new Set(events.filter(e=>e.type==='reject').flatMap(e=>[e.url,e.hash,e.entityId&&'entity:'+e.entityId,...(e.fingerprints||[])].filter(Boolean)));return fingerprintOf(img).some(k=>banned.has(k)||(/^[0-9a-f]{16}$/i.test(k)&&[...banned].some(h=>/^[0-9a-f]{16}$/i.test(h)&&smart.distance(h,k)<=6)));}
 
 function create({root,directStore:ds,ai,brain,fetcher,ensureTranscript,statImages,send=()=>{},search,download,verifyPhoto,sourceEvidence}){
- let active=null,cache=new Map(),strikes=new Map(),problems=new Map();
+ let active=null,files=new Map(),pages=new Map(),cache=new Map(),strikes=new Map(),problems=new Map();
  const usableCheck=i=>['compatible','provisional'].includes(i?.source?.visualCheck?.status);
  const read=id=>ds.read(root,id),save=p=>ds.write(root,p);
  const boundedFetch=(url,opts={})=>fetcher(url,{...opts,signal:AbortSignal.any([AbortSignal.timeout(15000),...(opts.signal?[opts.signal]:[]),...(active?[active.signal]:[])])});
@@ -178,13 +186,40 @@ function create({root,directStore:ds,ai,brain,fetcher,ensureTranscript,statImage
  const existingFile=(p,img)=>{try{return typeof ds.resolveFile!=='function'||fs.existsSync(ds.resolveFile(root,p.id,img.file));}catch{return false;}};
  const available=(p,s,slot,e)=> (e?.alternatives||[]).map(id=>p.images.find(i=>i.id===id)).filter(i=>i&&i.source?.slotOrigin==='reserve-search'&&usableCheck(i)&&!i.source.visualRejected&&i.source.visualContextKey===keyFor(p,s,slot)&&i.source.visualTakeId===s.take.id&&i.source.visualSectionId===s.id&&i.source.visualOrder===slot.order&&existingFile(p,i));
  /** Una búsqueda por motor y consulta en cada pasada; un buscador que falla tres veces seguidas se deja descansar. */
- async function searchEngine(engine,query){
+ const lanes=new Map();
+ async function lane(engine,work){ // como mucho dos a la vez por buscador, para no provocar captchas
+  const l=lanes.get(engine)||{n:0,wait:[]};lanes.set(engine,l);if(l.n>=LIMITS.perEngine)await new Promise(r=>l.wait.push(r));l.n++;
+  try{return await work();}finally{l.n--;l.wait.shift()?.();}
+ }
+ function searchEngine(engine,query){
   const key=engine+'|'+query;if(cache.has(key))return cache.get(key);
-  if((strikes.get(engine)||0)>=3)return {results:[]};
-  try{const r=await searchFn(query,{order:[engine],want:12});
-   const problem=r?.problems?.[0];if(problem&&!r.results?.length){strikes.set(engine,(strikes.get(engine)||0)+1);problems.set(engine,problem.message);return r;}
-   strikes.delete(engine);cache.set(key,r);return r;
-  }catch(error){strikes.set(engine,(strikes.get(engine)||0)+1);problems.set(engine,error.message);return {results:[]};}
+  const job=lane(engine,async()=>{
+   if((strikes.get(engine)||0)>=3||active?.signal.aborted)return {results:[]};
+   const fail=message=>{strikes.set(engine,(strikes.get(engine)||0)+1);problems.set(engine,message);cache.delete(key);};
+   try{const r=await searchFn(query,{order:[engine],want:30});
+    const problem=r?.problems?.[0];if(problem&&!r.results?.length){fail(problem.message);return r;}
+    strikes.delete(engine);return r;
+   }catch(error){fail(error.message);return {results:[]};}
+  });cache.set(key,job);return job;
+ }
+ const once=(map,key,work)=>{if(!map.has(key))map.set(key,work());return map.get(key);};
+ const fetchFile=c=>{const job=once(files,c.url,async()=>{const d=await get(c);return {...d,flat:await flatness(d.buffer)};});job.catch(()=>{});return job;};
+ const fetchPage=c=>once(pages,c.url,()=>ev(c));
+ const ENGINES=['commons','bing','duckduckgo','sitios','yandex'];
+ async function gather(query){
+  const lists=await Promise.all(ENGINES.map(x=>searchEngine(x,query))),pool=new Map();
+  for(const c of lists.flatMap(x=>x?.results||[])){const old=pool.get(c.url);if(old){old.seen=(old.seen||1)+1;if(!old.title)old.title=c.title;}else pool.set(c.url,{...c});}
+  return [...pool.values()].filter(c=>allowedURL(c.url)&&!sources.STOCK.test(c.url)&&!sources.STOCK.test(c.page||''));
+ }
+ /** Adelanta búsquedas y descargas de varios intervalos a la vez; después se colocan uno por uno. */
+ async function warm(id,sid,slots,briefs,signal){
+  const p=read(id),s=p.sections.find(x=>x.id===sid),taken=new Set(p.images.map(i=>i.source?.url).filter(Boolean)),todo=[...slots];
+  await Promise.all(Array.from({length:LIMITS.parallel},async()=>{for(let t;(t=todo.shift())&&!signal.aborted;){
+   const b=briefs[t.order];if(!b||b.kind!=='photo'||localSpec(t))continue;
+   const top=(await gather((b.queries||[b.query])[0])).filter(c=>!taken.has(c.url)).map(c=>({c,x:support(p,s,t,c)})).filter(x=>x.x).sort((a,b)=>b.x.score-a.x.score).slice(0,3);
+   for(const {c} of top)taken.add(c.url);
+   await Promise.allSettled(top.map(({c})=>fetchFile(c)));
+  }}));
  }
  async function resolveSlot(id,sid,order,b,signal,budget,replace){
   let {p,s,plan,slot}=current(id,sid,order);if(plan.assigned.has(order))return;
@@ -225,33 +260,40 @@ function create({root,directStore:ds,ai,brain,fetcher,ensureTranscript,statImage
     if(f){let meta={},imageHash;try{meta=store.readJSON(f+'.json');}catch{}try{imageHash=await smart.dhash(fs.readFileSync(f));}catch{}await add(f,{hash:imageHash,provider:'Wikidata/Commons',assetType:'REAL',license:'Derechos de uso por verificar en Wikimedia',pageUrl:meta.source||'https://www.wikidata.org/wiki/'+entity.id,entityId:entity.id,visualCheck:{status:'compatible',reason:'Identificador exacto de la entidad; propiedad de escudo o bandera en Wikidata'}});if(chosen.length)return;}
    }}catch{}
   }
-  const provisional=[];let doubtful=null,seen=new Set(),tries=0,checks=0,searches=0;
+  const provisional=[],seen=new Set(),u=anchors(p,s,slot),like=taste(memory(root).events||[]);let doubtful=null,tries=0,checks=0;
+  const canSee=()=>Boolean((verifyPhoto||ai?.available?.())&&budget.remaining>0);
   const reasons=events.filter(x=>x.type==='reject').map(x=>x.reason).filter(Boolean);
-  const refinement=reasons.some(x=>x==='epoca')?' archivo temporada fecha':reasons.some(x=>x==='persona'||x==='equipo'||x==='contexto')?' fotografía oficial competición selección futbol':reasons.some(x=>x==='calidad')?' fotografía alta resolución':'';
-  const q=[b.query+refinement,[b.query,...b.required].join(' ')+refinement].map(x=>short(x,450));
-  const jobs=[['commons',q[0]],['bing',q[0]],['duckduckgo',q[0]],['sitios',q[1]],['yandex',q[1]]];
-  for(const [engine,query] of jobs){
-   if(signal.aborted||Date.now()>Math.min(deadline,reserveDeadline)||chosen.length>=1+LIMITS.reserves||tries>=LIMITS.downloadsPerSlot||checks>=LIMITS.visionPerSlot||searches++>=LIMITS.searchesPerSlot||(chosen.length&&budget.remaining<=0))break;
-   const result=await searchEngine(engine,query);
-   const candidates=(result?.results||[]).filter(c=>allowedURL(c.url)&&!seen.has(c.url)&&!usedUrls.has(c.url)&&!blocked({source:{url:c.url}},events)&&!sources.STOCK.test(c.url)&&!sources.STOCK.test(c.page||''));
-   const rank=c=>(held.has(c.url)?-500:0)+(support(p,s,slot,c)?.score||0)*5+b.required.filter(x=>fold(c.title+' '+c.description).includes(fold(x))).length*10+(c.engine==='commons'?4:0)+(brain?.sourceBonus(c.page)||0);
-   for(const c of candidates.sort((a,b)=>rank(b)-rank(a)).slice(0,3)){
-    if(signal.aborted||Date.now()>Math.min(deadline,reserveDeadline)||chosen.length>=1+LIMITS.reserves||checks>=LIMITS.visionPerSlot||tries++>=LIMITS.downloadsPerSlot)break;seen.add(c.url);
+  const refinement=reasons.includes('epoca')?' archivo temporada':reasons.some(x=>x==='persona'||x==='equipo'||x==='contexto')?' selección partido':reasons.includes('calidad')?' alta resolución':'';
+  const list=[...new Set([...(b.queries||[b.query]),...(b.required.length?[[b.query,...b.required].join(' ')]:[])].filter(Boolean))].map(x=>short(x,300));
+  // Con rechazos, se empieza por otra redacción: repetir la misma búsqueda trae lo mismo.
+  const turn=reasons.length%list.length,plans=[...list.slice(turn),...list.slice(0,turn)].map((x,i)=>i?x:short(x+refinement,300));
+  const backs=new Map(),backing=c=>{if(!backs.has(c))backs.set(c,support(p,s,slot,c));return backs.get(c);},bonus=new Map();
+  const rank=c=>{if(!bonus.has(c))bonus.set(c,(held.has(c.url)?-500:0)+(backing(c)?.score??-40)*5+like(scene.sceneHits(textOf(c)))*5+Math.min(3,(c.seen||1)-1)*2+b.required.filter(x=>fold(c.title+' '+c.description).includes(fold(x))).length*10+(c.engine==='commons'?2:0)+(brain?.sourceBonus(c.page)||0));return bonus.get(c);};
+  const usable=c=>!seen.has(c.url)&&!usedUrls.has(c.url)&&!blocked({source:{url:c.url}},events)&&!scene.notPhoto(fold(c.title))&&!againstLesson(events,c,u)&&!u.avoid.some(x=>present(textOf(c),x));
+  // Tus fotos aprobadas del mismo protagonista compiten con las de internet y no gastan búsqueda.
+  const own=u.scope==='general'?[]:library.list(root).filter(x=>x.approved&&x.source?.url&&!['IA','LOCAL'].includes(x.source.assetType)).map(x=>({url:x.source.url,page:x.source.pageUrl||'',title:[x.source.title,x.name].filter(Boolean).join(' · '),width:x.width,height:x.height,engine:x.source.provider,own:x})).filter(c=>usable(c)&&backing(c)).sort((a,b)=>rank(b)-rank(a)).slice(0,2);
+  const enough=()=>chosen.length>=1+LIMITS.reserves||(!canSee()&&chosen.length+provisional.filter(x=>x.score>-50).length>=LIMITS.enough);
+  for(let n=0;n<plans.length;n++){
+   if(signal.aborted||Date.now()>Math.min(deadline,reserveDeadline)||enough()||tries>=LIMITS.downloadsPerSlot||checks>=LIMITS.visionPerSlot)break;
+   const pool=[...(n?[]:own),...(await gather(plans[n])).filter(usable)].sort((a,b)=>(b.own?1000:0)+rank(b)-(a.own?1000:0)-rank(a));
+   // Sin IA que mire la foto, lo que su fuente no respalda solo sirve como sugerencia: basta con probar un par.
+   const good=pool.filter(backing),picks=canSee()?pool.slice(0,LIMITS.enough):[...good.slice(0,LIMITS.enough),...(good.length?[]:pool.slice(0,2))];
+   for(const c of picks)if(!c.own)fetchFile(c); // descarga en paralelo, se evalúan en orden
+   for(const c of picks){
+    if(signal.aborted||Date.now()>Math.min(deadline,reserveDeadline)||enough()||checks>=LIMITS.visionPerSlot||tries++>=LIMITS.downloadsPerSlot)break;seen.add(c.url);
     try{
-     const d=await get(c),identity={url:c.url,hash:d.hash};
+     const d=c.own?{buffer:fs.readFileSync(library.resolve(root,c.own.id)),hash:c.own.source.hash||await smart.dhash(fs.readFileSync(library.resolve(root,c.own.id))),flat:0}:await fetchFile(c),identity={url:c.url,hash:d.hash};
      if(blocked({source:identity},events)||usedHashes.some(h=>smart.distance(h,d.hash)<=6))continue;
-     const e=await ev(c);
-     const canCheck=(verifyPhoto||ai?.available?.())&&budget.remaining>0&&e.linked&&e.caption;
-     let v={status:'unverified',reason:'Sin evidencia suficiente o presupuesto de visión disponible'};
+     const e=c.own?(c.own.source.evidence||{}):canSee()||!backing(c)?await fetchPage(c):{};
+     const canCheck=canSee()&&e.linked&&e.caption;
+     let v={status:'unverified',reason:'Sin evidencia suficiente para confirmarla sola'};
      if(canCheck){checks++;budget.remaining--;budget.vision++;v=await check(ai,b,p,s,slot,c,d,e,signal);}
      if(v.status==='mismatch'){const event={type:'reject',key,scope,...identity,reason:'contexto',detail:v.reason};record(root,event);events.push(event);continue;}
-     const source={provider:c.engine,assetType:'REAL',visualCheck:v,...identity,pageUrl:c.page,title:c.title,query:b.query,evidence:e,license:e.license||'Derechos de uso por verificar',attribution:e.credit||''};
+     const source={provider:c.engine,assetType:'REAL',visualCheck:v,...identity,pageUrl:c.page,title:c.title,query:plans[n],evidence:e,license:c.own?.source.license||e.license||c.license||'Derechos de uso por verificar',attribution:c.own?.source.attribution||e.credit||''};
      if(v.status==='compatible'){await add(d.buffer,source);usedHashes.push(d.hash);usedUrls.add(c.url);}
-     else{const why=support(p,s,slot,c,e);if(why)provisional.push({d,source:{...source,visualCheck:{status:'provisional',reason:why.reason}},score:why.score-(held.has(c.url)?100:0)});else if(!doubtful&&e.linked&&e.caption)doubtful={d,source};}
-     if(!canCheck&&chosen.length+provisional.filter(x=>x.score>-50).length>=1+LIMITS.reserves)break;
+     else{const why=support(p,s,slot,c,e);if(why)provisional.push({d,source:{...source,visualCheck:{status:'provisional',reason:why.reason}},score:why.score+like(scene.sceneHits(textOf(c,e)))+Math.min(2,(c.seen||1)-1)*.5+(c.own?3:0)-(d.flat>.72?4:0)-(held.has(c.url)?100:0)});else if(!doubtful&&e.linked&&e.caption)doubtful={d,source};}
     }catch{}
    }
-   if(chosen.length+provisional.filter(x=>x.score>-50).length>=1+LIMITS.reserves&&(!budget.remaining||(!verifyPhoto&&!ai?.available?.())))break;
   }
   // Sin confirmación total pero respaldadas por su fuente: se colocan ya compuestas y quedan marcadas «por confirmar».
   for(const x of provisional.sort((a,b)=>b.score-a.score)){
@@ -278,7 +320,7 @@ function create({root,directStore:ds,ai,brain,fetcher,ensureTranscript,statImage
  /** includeApproved: en las partes aprobadas solo llena huecos; las que reciben fotos quedan por revisar. */
  async function run(id,{sectionId=null,order=null,replace=null,includeApproved=false}={}){
   if(active)throw Error('Ya hay una búsqueda visual en curso');
-  const controller=new AbortController();active=controller;cache=new Map();strikes=new Map();problems=new Map();const signal=controller.signal,budget={remaining:LIMITS.visionPerRun,vision:0,plans:LIMITS.plansPerRun};
+  const controller=new AbortController();active=controller;cache=new Map();files=new Map();pages=new Map();lanes.clear();strikes=new Map();problems=new Map();const signal=controller.signal,budget={remaining:LIMITS.visionPerRun,vision:0,plans:LIMITS.plansPerRun};
   try{
    let p=read(id);if(!sectionId&&p.sections.some(s=>!s.take))throw Error('Graba todas las subsecciones antes de buscar para todo el video.');
    const ids=p.sections.filter(s=>s.take&&(unlocked(s)||includeApproved)&&(!sectionId||s.id===sectionId)).map(s=>s.id),reopened=[];
@@ -294,6 +336,7 @@ function create({root,directStore:ds,ai,brain,fetcher,ensureTranscript,statImage
     if(!replace?.original)p=ds.updateSection(root,{id,sectionId:sid,patch:{layouts:pack.mergeLayouts(p,now)}});now=p.sections.find(x=>x.id===sid);
     const plan=pack.requirements(p).find(x=>x.sectionId===sid),slots=plan.slots.filter(t=>t.kind==='image'&&!plan.assigned.has(t.order)&&(order==null||t.order===Number(order)));
     const briefs=await brief(budget.remaining>0&&slots.length&&budget.plans-->0?ai:null,p,now,slots,replace?.correction,signal);
+    files.clear();pages.clear();if(slots.length>1&&!replace)await warm(id,sid,slots,briefs,signal);
     for(let j=0;j<slots.length&&!signal.aborted;j++){
      const t=slots[j];send({id,kind:'images',message:plan.code+' · imagen '+t.order+' ('+(j+1)+'/'+slots.length+')',percent:Math.round((n+j/Math.max(1,slots.length))/Math.max(1,ids.length)*100)});
      await resolveSlot(id,sid,t.order,briefs[t.order]||replace?.brief,signal,budget,replace);
@@ -302,7 +345,7 @@ function create({root,directStore:ds,ai,brain,fetcher,ensureTranscript,statImage
     if(!replace)send({id,kind:'visual-update',project:read(id)}); // cada parte aparece montada en cuanto termina
    }
    p=read(id);return {project:p,report:report(p),canceled:signal.aborted,reopened,visionChecks:budget.vision,problems:[...problems].map(([engine,message])=>({engine,message}))};
-  }finally{active=null;}
+  }finally{active=null;files.clear();pages.clear();cache.clear();}
  }
  async function reject({id,sectionId,order,reason='otra',imageId=null}){
   if(active)throw Error('Espera a que termine la búsqueda');
@@ -312,7 +355,7 @@ function create({root,directStore:ds,ai,brain,fetcher,ensureTranscript,statImage
   if(!img||img.id!==plan.assigned.get(order)&&img.id!==e?.candidateId)throw Error('La imagen no pertenece al intervalo actual');
   const key=keyFor(p,s,slot),scope=e?.brief?scopeFor(e.brief):null;
   let rejectedHash=img.source?.hash;try{if(!rejectedHash&&typeof ds.resolveFile==='function')rejectedHash=await smart.dhash(fs.readFileSync(ds.resolveFile(root,id,img.file)));}catch{}
-  const event={type:'reject',key,scope,url:img.source?.url,hash:rejectedHash,entityId:img.source?.entityId,assetType:img.source?.assetType,fingerprints:fingerprintOf(img),reason};
+  const event={type:'reject',key,scope,url:img.source?.url,hash:rejectedHash,entityId:img.source?.entityId,assetType:img.source?.assetType,fingerprints:fingerprintOf(img),reason,...traitsOf(img.source?.title)};
   record(root,event);if(img.source?.url)brain?.record({type:'reject',url:img.source.url});
   const elsewhere=p.sections.flatMap(z=>z.layouts).map(l=>p.images.find(i=>i.id===l.imageId)).filter(i=>i&&i.id!==img.id);
   const rest=available(p,s,slot,e).filter(i=>!blocked(i,feedback(root,key,scope))&&!elsewhere.some(j=>j.id===i.id||j.source?.url&&j.source.url===i.source?.url||j.source?.hash&&i.source?.hash&&smart.distance(j.source.hash,i.source.hash)<=6));
@@ -339,15 +382,35 @@ function create({root,directStore:ds,ai,brain,fetcher,ensureTranscript,statImage
   let {p,s,plan,slot}=current(id,sectionId,order);order=Number(order);const e=visual.entryFor(p,s,slot),placed=p.images.find(i=>i.id===plan.assigned.get(order));
   if(placed?.source?.visualCheck?.status==='provisional'){
    placed.source={...placed.source,visualCheck:{status:'compatible',reason:'Confirmada manualmente por el usuario'}};save(p);
-   record(root,{type:'keep',key:keyFor(p,s,slot),url:placed.source.url,hash:placed.source.hash});
+   record(root,{type:'keep',key:keyFor(p,s,slot),url:placed.source.url,hash:placed.source.hash,...traitsOf(placed.source.title)});
    p=read(id);return {project:p,report:report(p)};
   }
   const img=p.images.find(i=>i.id===e?.candidateId);
   if(!img||e.status!=='review'||plan.assigned.has(order)||img.source?.visualRejected||!existingFile(p,img))throw Error('La candidata ya no corresponde al contexto actual');
   img.source={...img.source,visualCheck:{status:'compatible',reason:'Confirmada manualmente por el usuario'}};save(p);
-  const key=keyFor(p,s,slot);if(attach(id,sectionId,order,img.id,s.take.id,key)){setEntry(id,sectionId,order,{status:'resolved',key,imageId:img.id,brief:e.brief},s.take.id);record(root,{type:'keep',key,url:img.source.url,hash:img.source.hash});}
+  const key=keyFor(p,s,slot);if(attach(id,sectionId,order,img.id,s.take.id,key)){setEntry(id,sectionId,order,{status:'resolved',key,imageId:img.id,brief:e.brief},s.take.id);record(root,{type:'keep',key,url:img.source.url,hash:img.source.hash,...traitsOf(img.source.title)});}
   p=read(id);return {project:p,report:report(p)};
  }
- return {run,reject,accept,report,cancel:()=>{active?.abort();return Boolean(active);},busy:()=>Boolean(active)};
+ /** Al aprobar Imágenes, lo que dejaste puesto enseña qué clase de fotos prefieres. */
+ function learn(id,sectionId){const p=read(id),s=p.sections.find(x=>x.id===sectionId),known=new Set((memory(root).events||[]).filter(e=>e.type==='keep').map(e=>e.url));
+  for(const l of s?.layouts||[]){const o=p.images.find(i=>i.id===l.imageId)?.source;if(o?.slotOrigin==='verified-search'&&o.url&&!known.has(o.url)){known.add(o.url);record(root,{type:'keep',url:o.url,hash:o.hash,...traitsOf(o.title)});}}}
+ /** Momentos sin foto (o todos, si ya están completos) para pedirle búsquedas a cualquier IA por chat. */
+ function guideRows(p){
+  const rows=pack.summaryPlan(p).filter(r=>r.recorded).map(r=>{const s=p.sections.find(x=>x.id===r.sectionId);return {s,code:r.code,name:pack.describePart(s),slots:r.slots.filter(x=>x.kind==='image').map(x=>({...x,code:r.code+'_'+String(x.order).padStart(2,'0'),guided:Boolean(guideFor(p,s,x))}))};});
+  return rows;
+ }
+ function guideStatus(p){const all=guideRows(p).flatMap(r=>r.slots),open=all.filter(x=>!x.imageId);return {open:open.length,guided:open.filter(x=>x.guided).length,missing:open.filter(x=>!x.guided).map(x=>x.code)};}
+ function guidePrompt(id){const p=read(id),rows=guideRows(p),left=rows.map(r=>({...r,slots:r.slots.filter(x=>!x.imageId&&!x.guided)})).filter(r=>r.slots.length),redo=rows.map(r=>({...r,slots:r.slots.filter(x=>!x.imageId)})).filter(r=>r.slots.length),use=left.length?left:redo;
+  if(!use.length)throw Error('Todos los momentos ya tienen imagen');return {text:scene.guidePrompt(p,use),count:use.reduce((n,r)=>n+r.slots.length,0)};}
+ function importGuides(id,text){
+  if(active)throw Error('Espera a que termine la búsqueda');
+  const got=scene.parseGuides(text),p=read(id);if(!Object.keys(got).length)throw Error('No encontré la respuesta de la IA. Copia su respuesta completa (empieza con {"P…) y vuelve a pegarla.');
+  let added=0;const unknown=new Set(Object.keys(got));p.visualGuides={...(p.visualGuides||{})};
+  for(const r of guideRows(p))for(const x of r.slots)if(got[x.code]){p.visualGuides[keyFor(p,r.s,x)]=got[x.code];unknown.delete(x.code);added++;}
+  if(!added)throw Error('Los códigos de la respuesta no corresponden a este video');
+  const valid=new Set(guideRows(p).flatMap(r=>r.slots.map(x=>keyFor(p,r.s,x))));for(const k of Object.keys(p.visualGuides))if(!valid.has(k))delete p.visualGuides[k];
+  save(p);return {project:read(id),added,unknown:[...unknown],...guideStatus(read(id))};
+ }
+ return {run,reject,accept,learn,guidePrompt,importGuides,guideStatus,report,cancel:()=>{active?.abort();return Boolean(active);},busy:()=>Boolean(active)};
 }
 module.exports={create,report,feedback,record,keyFor,linkedEvidence,localSpec,brief,verify,support,anchors,plainQuery};

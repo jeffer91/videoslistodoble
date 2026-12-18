@@ -828,7 +828,7 @@ details.dl-panel video,.dl-export video{width:100%;border-radius:12px;background
 .rv-voice summary{cursor:pointer}
 #rv-wave .rv-blkbar .rv-pgs{flex-basis:100%;order:20}
 /* ── Paso 4 · Imágenes de todo el video ── */
-.rv-images{max-width:860px;margin:18px auto;display:grid;gap:14px}
+.rv-images{width:min(100%,860px);margin:18px auto;display:grid;gap:14px}
 .rv-images header{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:16px}
 .rv-images header h2{margin:0;font-size:24px}.rv-images header p{margin:4px 0 0;color:#9fc4ae}
 .rv-images .rv-auto{padding:12px 20px;font-size:16px}
@@ -842,3 +842,7 @@ details.dl-panel video,.dl-export video{width:100%;border-radius:12px;background
 .rv-part-actions{display:flex;gap:6px;min-width:60px;justify-content:flex-end}
 .rv-part-actions button{padding:5px 12px;font-size:13px}
 .rv-images footer{display:flex;flex-wrap:wrap;justify-content:space-between;gap:10px}
+.rv-guide{display:flex;flex-wrap:wrap;align-items:center;gap:10px;padding:12px 14px;border:1px solid rgba(255,255,255,.12);border-radius:12px}
+.rv-guide div{flex:1;min-width:260px}.rv-guide small{display:block;margin-top:3px;color:#9fc4ae}
+.rv-guide button{padding:7px 14px;font-size:13px}
+.rv-blk.rv-cam-choice{z-index:0;border:1px dashed rgba(255,255,255,.22);background:transparent;color:#9fc4ae}

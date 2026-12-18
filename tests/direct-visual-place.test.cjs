@@ -82,3 +82,29 @@ test('si no encuentra nada para una parte aprobada, sigue aprobada e igual',asyn
  const before=f.read().sections.find(x=>x.id===s.id),r=await f.engine.run(f.id,{includeApproved:true}),now=f.read().sections.find(x=>x.id===s.id);
  assert.deepEqual(r.reopened,[]);assert.ok(now.approved&&now.steps.imagenes);assert.equal(JSON.stringify(now.layouts),JSON.stringify(before.layouts));
 });
+test('guía pegada: manda en la búsqueda, respeta «evitar» y sobrevive al guardado',async t=>{
+ const f=await fixture(t,{titles:['Harry Kane celebra con Inglaterra','Harry Kane trofeo Bayern','Harry Kane Tottenham gol']});
+ const ask=f.engine.guidePrompt(f.id);assert.match(ask.text,/NO generes imágenes/);assert.match(ask.text,/P01_01 \|/);
+ const codes=P.summaryPlan(f.read()).flatMap(r=>r.slots.filter(x=>x.kind==='image').map(x=>x.name.replace('.jpg','')));
+ const got=f.engine.importGuides(f.id,JSON.stringify(Object.fromEntries(codes.map((c,i)=>[c,{buscar:'Harry Kane guia '+i,sujeto:['Harry Kane'],evitar:['Inglaterra']}]))));
+ assert.equal(got.added,codes.length);assert.deepEqual(got.missing,[]);assert.equal(f.engine.guideStatus(f.read()).guided,codes.length);
+ await f.engine.run(f.id);assert.ok(f.queries.some(q=>/guia 0/.test(q)));
+ const p=f.read(),used=p.sections.flatMap(placed).map(l=>p.images.find(i=>i.id===l.imageId).source.title);assert.ok(used.length);assert.ok(used.every(x=>!/Inglaterra/.test(x)));
+ assert.throws(()=>f.engine.importGuides(f.id,'hola'),/No encontré/);
+});
+test('aprende: «época incorrecta» descarta ese año y lo aprobado se reutiliza de tu biblioteca',async t=>{
+ const f=await fixture(t,{titles:['Harry Kane Tottenham 2012','Harry Kane Tottenham 2012 entreno','Harry Kane Tottenham 2018']});
+ await f.engine.run(f.id);let p=f.read(),s=p.sections.find(x=>/Kane/.test(x.text));const l=placed(s).find(l=>/2012/.test(p.images.find(i=>i.id===l.imageId).source.title));
+ const r=await f.engine.reject({id:f.id,sectionId:s.id,order:null,imageId:l.imageId,reason:'epoca'}),now=r.project.sections.find(x=>x.id===s.id).layouts.find(x=>Math.abs(x.start-l.start)<.02);
+ if(now.imageId)assert.doesNotMatch(r.project.images.find(i=>i.id===now.imageId).source.title,/2012/);
+ const library=require('../backend/direct-library.cjs'),g=await fixture(t,{titles:[]});
+ const jpg=await sharp({create:{width:1600,height:900,channels:3,background:'#246'}}).jpeg().toBuffer();await library.add(g.root,jpg,{name:'kane',source:{url:'https://mia.example/k.jpg',title:'Harry Kane con el Tottenham',assetType:'REAL'},approved:true});
+ assert.ok((await g.engine.run(g.id)).report.provisional>=1,'sin internet usa la foto propia');
+});
+test('una foto mía estirada cubre varios intervalos: no falta nada ni se busca de más',async t=>{
+ const f=await fixture(t,{titles:['Harry Kane Tottenham a','Harry Kane Tottenham b','Harry Kane Tottenham c']});let p=f.read(),s=p.sections.find(x=>/Kane/.test(x.text));
+ const jpg=await sharp({create:{width:1200,height:800,channels:3,background:'#357'}}).jpeg().toBuffer(),{image}=await ds.saveImage(f.root,f.id,jpg,{name:'mia.jpg',source:{provider:'propia'}});
+ ds.updateSection(f.root,{id:f.id,sectionId:s.id,patch:{imageIds:[image.id],layouts:[{start:0,end:12,layout:'B',imageId:image.id,effect:'brillo',source:'manual'},{start:12,end:20,layout:'A',source:'auto'}]}});
+ await f.engine.run(f.id);const row=P.summaryPlan(f.read()).find(x=>x.sectionId===s.id);assert.equal(row.placed,row.need);assert.equal(row.unplaced,0);
+ p=f.read();const on=new Set(p.sections.flatMap(x=>x.layouts.map(l=>l.imageId)));assert.ok(row.slots.filter(x=>x.imageId).every(x=>on.has(x.imageId)),'lo contado se ve en la línea de tiempo');
+});

@@ -14,12 +14,11 @@
  */
 (() => {
   const L = window.DirectLayout, Seq=window.DirectSequence;
-  const STEPS = [['limpiar', '① Limpiar'], ['imagenes', '② Imágenes'], ['diversion', '③ Diversión'], ['musica', '④ Música'], ['exportar', '⑤ Exportar']];
+  const STEPS = [['limpiar', '① Limpiar'], ['imagenes', '② Imágenes'], ['diversion', '③ Diversión'], ['ajustes', '④ Ajustes'], ['exportar', '⑤ Exportar']];
   const EFFECT_NAMES = { aparecer: 'Aparecer', deslizar: 'Deslizar', brillo: 'Brillo', in: 'Acercar', out: 'Alejar', pan: 'Paneo →', 'pan-r': 'Paneo ←', lapiz: 'Lápiz', pintura: 'Pintura', profundidad: 'Profundidad 2.5D', destacado: 'Jugador destacado', impacto: 'Impacto' };
   const EFFECT_ORDER = ['aparecer', 'deslizar', 'brillo', 'pintura', 'lapiz', 'destacado', 'impacto'];
   const SOUND_NAMES = { ding: 'Ding', boing: 'Boing', rasguno: 'Rasguño de disco', trombon: 'Trombón triste', pop: 'Pop', tambor: 'Ba-dum-tss', impacto: 'Impacto', whoosh: 'Whoosh' };
   const SOUND_ORDER = ['ding', 'boing', 'tambor', 'rasguno', 'trombon', 'pop', 'impacto', 'whoosh', 'dato', 'redoble', 'ninguno'];
-  const MOODS = [['epica', 'Épica'], ['emotiva', 'Emotiva'], ['tension', 'Tensión'], ['ambiental', 'Ambiental'], ['ninguna', 'Sin música']];
   const R = { step: 'limpiar', busy: false, status: '', percent: 0, summary: null, mode: 'secciones', sec: null, tab: 'limpiar', search: null, timeline: null, clips: null, library: false, libPreview: null, busySection: null, view: 'editar', part: null, autoTried: {}, brain: null };
   const KIND = { pausa: 'Pausa', respiracion: 'Respiración', muletilla: 'Muletilla', click: 'Clic/ruido', repeticion: 'Frase repetida', inicio: 'Inicio de la toma', final: 'Final de la toma' };
   const LAYOUT_BUTTONS = [['A', 'Solo yo'], ['B', 'Los dos'], ['C', 'Yo pequeño'], ['D', 'Solo imagen'], ['E', 'Yo + fondo']];
@@ -205,14 +204,8 @@
           btn('rv-meme-del', '✗', 'secondary', 'data-meme="' + esc(m.id) + '" title="Quitar de este proyecto"') + '</span>').join('') + '</div>' : '') +
         '<h3>Zooms a tu cara</h3>' + list(zooms.map(({ s, l }) => row({ at: outAt(s, l.start), text: 'Zoom a la cara', sub: nameOf(s), actions: btn('rv-unzoom', '✗', 'secondary', data(s, 'data-layout="' + esc(l.id) + '" title="Quitar el zoom"')) })), 'Sin zooms.')+'</details>';
     }
-    if (R.step === 'musica') {
-      const firsts = p.sections.filter(s => !(s.part?.index > 0));
-      const moods = new Set(firsts.map(s => s.audio.mood === 'auto' ? p.settings.music.defaultMood : s.audio.mood));
-      const mood = !p.settings.music.enabled ? 'ninguna' : moods.size === 1 ? [...moods][0] : '';
-      return '<h2>Música</h2><div class="rv-choice"><span>Para todo el video</span><select id="rv-mood">' + (mood ? '' : '<option value="" selected>Mezcla por sección</option>') +
-        MOODS.map(([v, t]) => '<option value="' + v + '"' + (v === mood ? ' selected' : '') + '>' + t + '</option>').join('') + '</select></div>' +
-        '<label class="dl-field">Volumen de la música <output>' + Math.round(p.settings.music.volume * 100) + '%</output><input type="range" id="rv-volume" min="0.05" max="0.5" step="0.01" value="' + p.settings.music.volume + '"></label>' +
-        '<p class="dl-note">La música de fondo es independiente de la música de las transiciones y del audio original del intro. Puedes ajustarlos en Música y efectos.</p>' +
+    if (R.step === 'ajustes') {
+      return '<h2>Ajustes</h2>' +
         '<div class="rv-choice"><span>Suscríbete cada</span>' + [2, 3, 4].map(n => '<button data-dl="rv-every" data-every="' + n + '" class="' + ((p.settings.cta.every || 3) === n ? 'active' : '') + '">' + n + ' min</button>').join('') + '</div>' +
         '<label class="dl-check"><input type="checkbox" id="rv-subs" ' + (p.settings.subtitles.enabled && p.settings.subtitles.burn ? 'checked' : '') + '> Subtítulos grandes palabra a palabra en el video</label>';
     }
@@ -589,15 +582,27 @@
         (n && R.zipOpen ? r.locked ? btn('rv-img-reopen', 'Reabrir', 'secondary', 'data-id="' + esc(s.id) + '" ' + off) : btn('rv-pack-prompt-part', 'Copiar prompt', 'secondary', 'data-id="' + esc(s.id) + '" ' + off) + btn('rv-pack-import', 'Importar ZIP', 'secondary', 'data-id="' + esc(s.id) + '" ' + off) : '') +
         (canVisit(s.id) ? btn('rv-open', 'Ver', 'secondary', 'data-to="edicion" data-id="' + esc(s.id) + '" ' + off) : '') + '</span></li>';
     }).join('');
-    return head + '<ul class="rv-allparts">' + rows + '</ul>' + (report ? '<footer>' + (holes ? btn('rv-zip-open', R.zipOpen ? 'Ocultar opciones de IA' : '✨ Crear con IA (ZIP) lo que falta', 'secondary', off) + btn('tab', 'Ir a Edición →', 'secondary', 'data-tab="edicion" ' + off) : '') + '</footer>' : '');
+    return head + (report && !R.visualRunning ? guideBox(holes, off) : '') + '<ul class="rv-allparts">' + rows + '</ul>' + (report ? '<footer>' + (holes ? btn('rv-zip-open', R.zipOpen ? 'Ocultar opciones de IA' : '✨ Crear con IA (ZIP) lo que falta', 'secondary', off) + btn('tab', 'Ir a Edición →', 'secondary', 'data-tab="edicion" ' + off) : '') + '</footer>' : '');
+  }
+  /** Tu IA de siempre (Gemini, Grok, Claude, ChatGPT) entiende el guion y escribe las búsquedas. No crea imágenes. */
+  function guideBox(holes, off) {
+    const g = R.guideFor === project().id + '|' + project().updatedAt ? R.guide : null;
+    if (!holes) return '';
+    const done = g && g.guided >= g.open;
+    return '<section class="rv-guide"><div><b>🧠 Mejora la búsqueda con tu IA</b><small>' + (!g ? 'Calculando…' : done ? '✓ Los ' + g.open + ' momentos ya tienen su búsqueda. Pulsa «Buscar en todo el video».' : g.guided ? 'Listos ' + g.guided + ' de ' + g.open + '. Copia el prompt otra vez: trae solo los que faltan.' : 'Copia el prompt, pégalo en Gemini, Grok, Claude o ChatGPT, copia su respuesta y vuelve aquí. Solo escribe qué buscar; no gasta cuota de imágenes.') + '</small></div>' +
+      (done ? '' : btn('rv-guide-copy', '1 · Copiar prompt', 'secondary', off) + btn('rv-guide-paste', '2 · Pegar respuesta', 'secondary', off)) + '</section>';
+  }
+  function loadGuide() {
+    const p = project(), key = p.id + '|' + p.updatedAt; if (R.guideFor === key || R.guideLoading === key) return; R.guideLoading = key;
+    api.call('images.guide.status', { id: p.id }).then(g => { if (project()?.id + '|' + project()?.updatedAt === key) { R.guide = g; R.guideFor = key; refreshImages(); } }).catch(() => {}).finally(() => { if (R.guideLoading === key) R.guideLoading = null; });
   }
   function refreshImages() { const el = document.getElementById('rv-images'); if (!el) return; const next = imagesBody(); if (el._lastHtml !== next) { el.innerHTML = next; el._lastHtml = next; } }
   let imagesTimer = null;
   function mountImages(state, a) {
-    S = state; api = a; loadImagePlan();
+    S = state; api = a; loadImagePlan(); loadGuide();
     // Si el proyecto cambia mientras se calcula (p. ej. termina un guardado), se vuelve a pedir.
     clearInterval(imagesTimer);
-    imagesTimer = setInterval(() => { if (!document.getElementById('rv-images')) return clearInterval(imagesTimer); if (!R.busy && !reportNow()) loadImagePlan(); }, 800);
+    imagesTimer = setInterval(() => { if (!document.getElementById('rv-images')) return clearInterval(imagesTimer); if (R.busy) return; if (!reportNow()) loadImagePlan(); loadGuide(); }, 800);
   }
 
   function sectionPanel(c) {
@@ -792,12 +797,10 @@
       return api.call('clips.use', { id: project().id, role, clipId: t.value || null }).then(p => { S.project = p; R.summary = null; refreshClock(0); api.toast(t.value ? (role === 'intro' ? 'Intro' : 'Ending') + ': ' + t.selectedOptions[0].textContent : 'Sin ' + role); });
     }
     if (t.id === 'rv-rhythm') return saveSettings({ rhythm: { seconds: Number(t.value) } }, 'Ritmo guardado: pulsa «✨ Volver a editar automáticamente» para aplicarlo');
-    if (t.id === 'rv-mood') return setMood(t.value);
     if (t.id === 'rv-part-mood' && t.value !== 'propia') {
       const head = project().sections.find(x => x.id === t.dataset.section);
       return updateSection(head.id, { audio: { ...head.audio, mood: t.value, musicId: null } }).then(() => api.toast('🎵 Música: ' + (t.value === 'auto' ? 'automática' : MOOD_NAMES[t.value])));
     }
-    if (t.id === 'rv-volume') return saveSettings({ music: { volume: Number(t.value) } });
     if (t.id === 'rv-subs') return saveSettings({ subtitles: { enabled: t.checked || project().settings.subtitles.enabled, burn: t.checked } });
     if (t.classList.contains('rv-effect')) {
       const g = currentGroup();
@@ -830,7 +833,6 @@
     click('rv-img-paste', { dataset: {} }).catch(error => api.toast(error.message, true));
   });
   document.addEventListener('input', e => {
-    if (e.target?.id === 'rv-volume') { const o = e.target.previousElementSibling; if (o) o.textContent = Math.round(e.target.value * 100) + '%'; }
   });
 
   function loadImagePlan(){
@@ -867,12 +869,6 @@
     const p = await api.call('section.update', { id: project().id, sectionId, patch });
     S.project = p; R.summary = null;
     refreshPanel(); mount(S, api);
-  }
-
-  async function setMood(mood) {
-    if (!mood) return;
-    if (mood !== 'ninguna') for (const s of project().sections.filter(x => !(x.part?.index > 0))) await api.call('section.update', { id: project().id, sectionId: s.id, patch: { audio: { mood } } });
-    await saveSettings({ music: { enabled: mood !== 'ninguna', defaultMood: mood === 'ninguna' ? project().settings.music.defaultMood : mood } }, 'Música para todo el video: ' + mood);
   }
 
   /** Imagen distinta para reemplazar: una de la sección o del proyecto que no se use en ningún sitio. */
@@ -1225,6 +1221,8 @@
     }
     if (action === 'rv-open') { const to = target.dataset.to; if (R.busy) return; S.tab = to; R.mode = 'secciones'; if (!goPart(target.dataset.id)) return; return api.render(); }
     if (action === 'rv-img-more') { R.imgMore = !R.imgMore; return refreshPanel(); }
+    if (action === 'rv-guide-copy') { const g = await api.call('images.guide.prompt', { id: p.id }); return api.toast('Prompt copiado (' + g.count + ' momentos). Pégalo en tu IA y copia su respuesta completa.'); }
+    if (action === 'rv-guide-paste') { const g = await api.call('images.guide.import', { id: p.id }); S.project = g.project; R.guideFor = null; api.render(); return api.toast('Recibí ' + g.added + ' búsquedas' + (g.missing.length ? ' · faltan ' + g.missing.length + ': copia el prompt otra vez y trae solo esas' : ' · ya puedes buscar en todo el video')); }
     if (action === 'rv-zip-open') { R.zipOpen = !R.zipOpen; return refreshImages(); }
     if (action === 'rv-img-reopen') { S.project = await api.call('section.approve', { id: p.id, sectionId: target.dataset.id, approved: false, step: 'imagenes' }); return api.render(); }
     if (['rv-visual-all','rv-visual-part','rv-visual-slot','rv-visual-accept'].includes(action)) {

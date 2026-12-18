@@ -501,3 +501,7 @@ El programa limita las consultas y verificaciones de visión para evitar búsque
 1 Guion · 2 Grabación · 3 Corte · 4 Imágenes · 5 Edición · 6 Exportar. Corte limpia todas las partes (y guarda el volumen y la mejora de voz). Imágenes trabaja todo el video de una vez; en las partes aprobadas solo llena huecos, sin cambiar sus fotos, y las que reciben alguna vuelven a quedar por revisar. Edición revisa parte por parte: ✕ cambia una foto y un hueco se toca para buscar, elegir o pegar. Si la frase no nombra a nadie se acepta una foto del tema de la parte. Música de fondo ya no existe; la de transiciones, el narrador y los sonidos de fotos están en Exportar → Ajustes de sonido y cartelas.
 
 Prueba de punta a punta con ventana: `node tests/direct-flow-desktop.cjs`.
+
+### Cómo entiende y elige las fotos
+
+`backend/image-scene.cjs` lee cada frase sin IA: protagonista (apodos, gentilicios, apellidos sueltos, «él»), rival, lugar, época y escena. Se consultan cinco buscadores a la vez, se juntan las candidatas y se elige la mejor; logos, tablas y calendarios quedan fuera. Compiten también tus fotos aprobadas, y los motivos de la ✕ (época, equipo, calidad) cambian la siguiente búsqueda. En 4 · Imágenes, «Mejora la búsqueda con tu IA» copia un prompt para cualquier chat (Gemini, Grok, Claude, ChatGPT) y acepta su respuesta pegada: solo escribe qué buscar, no genera imágenes. Examen de comprensión: `node --test tests/image-scene.test.cjs`.

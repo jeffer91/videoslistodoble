@@ -503,4 +503,4 @@ function place(list, { duration, kept = null, length = 6, gap = 2.5, min = 3, bu
   return chosen.sort((a, b) => a.start - b.start);
 }
 
-module.exports = { timelineFromWords, linesFromWords, CLUBS, EN_COUNTRY, namesIn, roleIn, stintOf, topicOf, teamsIn, opponentIn, wikiText, COUNTRIES, entityImage, placeOf, placesIn, resolve, clubAt, yearIn, eventsIn, sentencesOf, timeline, moments, place, speechRanges, SPORT };
+module.exports = { timelineFromWords, linesFromWords, CLUBS, COUNTRIES, EN_COUNTRY, namesIn, roleIn, stintOf, topicOf, teamsIn, opponentIn, wikiText, COUNTRIES, entityImage, placeOf, placesIn, resolve, clubAt, yearIn, eventsIn, sentencesOf, timeline, moments, place, speechRanges, SPORT };

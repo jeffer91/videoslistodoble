@@ -12,7 +12,7 @@ function fixture(t){
  const urls=(label)=>({url:'https://example.org/'+label+'.jpg',page:'https://example.org/'+label,engine:'bing',title:label});
  const hashes={wrong:'0000000000000000',good:'ffffffffffffffff',other:'aaaaaaaaaaaaaaaa',doubt:'5555555555555555'};
  const engine=V.create({root,directStore:ds,ai:null,brain:null,fetcher:async()=>{throw Error('No red');},
- search:async(q)=>{queries.push(q);return {results:q.includes('colombiano')?[urls('doubt')]:[urls('wrong'),urls('good'),urls('other')]};},
+ search:async(q)=>{queries.push(q);return {results:/colombia/i.test(q)?[urls('doubt')]:[urls('wrong'),urls('good'),urls('other')]};},
  sourceEvidence:async()=>({linked:true,caption:'Fuente exacta'}),
  download:async(c)=>({buffer:Buffer.from(c.title),hash:hashes[c.title]}),
  verifyPhoto:async(ai,b,p,s,slot,c)=>({status:c.title==='wrong'?'mismatch':c.title==='doubt'?'unverified':'compatible',reason:c.title})});

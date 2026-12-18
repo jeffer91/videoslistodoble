@@ -91,6 +91,12 @@ function requirements(project) {
       const choices=existing.filter(l=>isManual(l)&&hasPhoto(l)&&eligible(slot,images.get(l.imageId))&&!used.has(l.imageId)&&overlap(slot,l)>=(slot.to-slot.from)*.5).sort((a,b)=>overlap(slot,b)-overlap(slot,a));
       if(choices.length){put(slot,choices[0].imageId,choices[0]);manualOrders.add(slot.order);}
     }
+    // Una foto tuya estirada sobre varios intervalos los cubre todos: ahí no falta nada ni hay que buscar.
+    for(const slot of target){
+      if(assigned.has(slot.order))continue;
+      const cover=existing.filter(l=>isManual(l)&&hasPhoto(l)&&overlap(slot,l)>=(slot.to-slot.from)*.8)[0];
+      if(cover){assigned.set(slot.order,cover.imageId);placed.set(slot.order,cover.imageId);manualOrders.add(slot.order);}
+    }
     // Imported filename (or explicit slot assignment) takes precedence over previous automatic search.
     for(const slot of target){
       if(assigned.has(slot.order))continue;
@@ -99,7 +105,9 @@ function requirements(project) {
       if(!img)continue;
       exactIds.set(slot.order,img.id);
       const on=existing.find(l=>l.imageId===img.id&&hasPhoto(l)&&Math.abs(L.mapTime(ranges,l.start)-slot.from)<.15&&Math.abs(L.mapTime(ranges,l.end)-slot.to)<.15);
-      put(slot,img.id,on);
+      // Recortada por una foto tuya que invade el intervalo: sigue colocada aunque no empiece en el segundo exacto.
+      const beside=on||existing.find(l=>l.imageId===img.id&&hasPhoto(l)&&overlap(slot,l)>=(slot.to-slot.from)*.5&&existing.some(m=>isManual(m)&&hasPhoto(m)&&m.imageId!==img.id&&overlap(slot,m)>.15));
+      put(slot,img.id,beside);
     }
     // A search result belongs to its original moment, never to an unrelated empty slot.
     for(const slot of target){

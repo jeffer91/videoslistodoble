@@ -3,6 +3,13 @@
 const http = require('node:http');
 const sharp = require('sharp');
 
+/** Cuadros propios de cada nombre: sin ellos, todas parecerían la misma foto al detector de repetidas. */
+function blocks(name, w, h) {
+  let s = [...name].reduce((a, c) => (Math.imul(a, 33) + c.charCodeAt(0)) >>> 0, 5381);
+  const next = () => (s = (Math.imul(s, 1103515245) + 12345) >>> 0) / 4294967296;
+  return Array.from({ length: 14 }, () => '<rect x="' + next() * w * 0.85 + '" y="' + next() * h * 0.85 + '" width="' + w * 0.18 + '" height="' + h * 0.18 + '" fill="hsl(' + Math.round(next() * 360) + ',60%,' + Math.round(15 + next() * 70) + '%)"/>').join('');
+}
+
 async function start() {
   const imgs = new Map();
   const srv = http.createServer(async (req, res) => {
@@ -32,7 +39,7 @@ async function start() {
       const [w, h] = imgs.get(name) || [2000, 1400];
       const hue = [...name].reduce((a, c) => (a + c.charCodeAt(0) * 13) % 360, 0);
       const buf = await sharp({ create: { width: w, height: h, channels: 3, background: 'hsl(' + hue + ',60%,40%)' } })
-        .composite([{ input: Buffer.from('<svg width="' + w + '" height="' + h + '"><circle cx="' + (w * (0.3 + (hue % 40) / 100)) + '" cy="' + (h * 0.45) + '" r="' + (h * 0.2) + '" fill="hsl(' + ((hue + 180) % 360) + ',70%,60%)"/></svg>') }]).jpeg().toBuffer();
+        .composite([{ input: Buffer.from('<svg width="' + w + '" height="' + h + '"><circle cx="' + (w * (0.3 + (hue % 40) / 100)) + '" cy="' + (h * 0.45) + '" r="' + (h * 0.2) + '" fill="hsl(' + ((hue + 180) % 360) + ',70%,60%)"/>' + blocks(name, w, h) + '</svg>') }]).jpeg().toBuffer();
       res.writeHead(200, { 'Content-Type': 'image/jpeg' });
       return res.end(buf);
     }
