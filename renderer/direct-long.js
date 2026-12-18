@@ -242,7 +242,7 @@
       check('ps-endscreen', st.cta.endscreen, 'Pantalla final con espacio para los elementos de YouTube') +
       '<label class="dl-field">Duración de la pantalla final (5–20 s)<input type="number" id="ps-end-dur" min="5" max="20" value="' + st.cta.endscreenDuration + '"></label>' +
       '<label class="dl-field">Fondo de la pantalla final<select id="ps-end-image"><option value="auto"' + ((st.cta.endscreenImage || 'auto') === 'auto' ? ' selected' : '') + '>La mejor foto del video (automático)</option><option value="estadio"' + (st.cta.endscreenImage === 'estadio' ? ' selected' : '') + '>Estadio (sin foto)</option>' +
-        S.project.images.filter(i => i.source?.provider !== 'tarjeta' && !i.source?.stat).slice(-30).map(i => '<option value="' + esc(i.id) + '"' + (st.cta.endscreenImage === i.id ? ' selected' : '') + '>Foto · ' + esc(i.name || i.id).slice(0, 60) + '</option>').join('') + '</select></label>' +
+        S.project.images.filter(i => DirectLayout.visualSelectable(i,S.project) && i.source?.provider !== 'tarjeta' && !i.source?.stat).slice(-30).map(i => '<option value="' + esc(i.id) + '"' + (st.cta.endscreenImage === i.id ? ' selected' : '') + '>Foto · ' + esc(i.name || i.id).slice(0, 60) + '</option>').join('') + '</select></label>' +
       '<h3>Voz</h3><label class="dl-field">Limpieza de voz<select id="ps-voice">' + [['natural', 'Natural (limpieza con IA)'], ['locutor', 'Locutor de radio'], ['podcast', 'Podcast'], ['limpia', 'Solo reducir ruido'], ['exterior', 'Exterior'], ['original', 'Sin procesar']]
         .map(([k, v]) => '<option value="' + k + '"' + (st.voice.profile === k ? ' selected' : '') + '>' + v + '</option>').join('') + '</select></label>' +
       '<div class="dl-row"><button id="ps-save">Guardar</button><button class="secondary" id="dl-modal-close">Cancelar</button></div>');
@@ -382,7 +382,7 @@
 
   // ── Cartela de transición en la pestaña Guion ─────────────────────────────
   function photoOptions(selected) {
-    const photos = S.project.images.filter(i => !i.source?.stat);
+    const photos = S.project.images.filter(i => DirectLayout.visualSelectable(i,S.project)&&!i.source?.stat);
     return '<option value="auto"' + (selected === 'auto' ? ' selected' : '') + '>Automático: primera foto de la sección</option>' +
       '<option value="none"' + (selected === 'none' ? ' selected' : '') + '>Solo fondo gráfico</option>' +
       (photos.length ? '<optgroup label="Fotos del proyecto">' + photos.map(i => '<option value="' + esc(i.id) + '"' + (selected === i.id ? ' selected' : '') + '>' + esc(String(i.name || 'Foto').slice(0, 70)) + '</option>').join('') + '</optgroup>' : '');
@@ -741,17 +741,18 @@
   }
   function exportTab() {
     const p = S.project;
-    const missing = p.sections.filter(s => !s.take);
+    const missing = p.sections.filter(s => !s.take),unapproved=p.sections.filter(s=>s.take&&!s.approved);
     const last = (p.exports || []).at(-1);
     const finals = (p.exports || []).filter(e => e.quality === 'final');
     const yt = S.youtube;
     const chapters = last?.chaptersText ? '<pre class="dl-pre">' + esc(last.chaptersText) + '</pre>' + (last.chaptersValid ? '' : '<p class="dl-warn">' + esc(last.chapterProblems.join(' · ')) + '</p>') : '<p class="dl-note">Se calculan al exportar, con la duración real de cada sección y transición.</p>';
     return '<div class="dl-two"><section class="dl-panel"><h2>Exportar el video</h2>' +
       '<p class="dl-note dl-specline">MP4 1920 × 1080 · 30 fps · H.264 + AAC · música, efectos y subtítulos ' + (p.settings.subtitles.burn ? 'integrados' : 'en .srt') + '</p>' +
-      (missing.length ? '<p class="dl-warn">Sin grabar: ' + missing.map(s => esc(fullName(s))).join(', ') + '. Se exportarán solo las secciones grabadas.</p>' : '') +
+      (missing.length ? '<p class="dl-warn">Sin grabar: ' + missing.map(s => esc(fullName(s))).join(', ') + '. Solo puedes exportar una vista previa.</p>' : '') +
+      (unapproved.length?'<p class="dl-warn">Revisa y aprueba '+unapproved.length+' subsecciones antes de exportar el MP4 final.</p>':'') +
       renderResultHtml() + introEndingHtml() + animeSettings(p) +
       '<label class="dl-field">Motor de renderizado<select id="dl-render-mode" ' + (S.exportBusy?'disabled':'') + '>' + [['auto','Automático (recomendado)'],['fast','Máxima velocidad'],['nvidia','NVIDIA NVENC + composición CPU'],['quality','Calidad CPU'],['safe','Modo seguro']].map(([k,v])=>'<option value="'+k+'" '+(renderMode()===k?'selected':'')+'>'+v+'</option>').join('')+'</select></label><p class="dl-note">Full HD · 30 fps · reutilización automática de tramos válidos. El motor prueba los codificadores compatibles.</p>' +
-      '<div class="dl-row wrap">' + btn('export', 'Vista previa rápida (960 × 540)', 'secondary', 'data-quality="draft" ' + (S.exportBusy ? 'disabled' : '')) + btn('export', 'Exportar MP4 final', '', 'data-quality="final" ' + (S.exportBusy ? 'disabled' : '')) + '</div>' +
+      '<div class="dl-row wrap">' + btn('export', 'Vista previa rápida (960 × 540)', 'secondary', 'data-quality="draft" ' + (S.exportBusy ? 'disabled' : '')) + btn('export', 'Exportar MP4 final', '', 'data-quality="final" ' + (S.exportBusy || missing.length || unapproved.length || !p.sections.length ? 'disabled' : '')) + '</div>' +
       '<div class="dl-row wrap">'+btn('render-warm-toggle',warmEnabled()?'Preparación anticipada: activada':'Preparación anticipada: desactivada','secondary')+'</div><p class="dl-note">Prepara en caché las partes aprobadas cuando no estás grabando, reproduciendo ni editando activamente. No publica ni exporta automáticamente.'+(warmLabel?' '+esc(warmLabel):'')+'</p>' +
       renderHistoryHtml() +
       formatsHtml() +
@@ -2009,6 +2010,7 @@
     if ((detail.kind === 'edit' || detail.kind === 'preview' || detail.kind === 'auto' || detail.kind === 'images') && window.DirectReview?.progress(detail)) return;
     if(detail.kind==='transcript-ready'){const s=S.project?.sections.find(x=>x.id===detail.sectionId);if(s?.take?.id===detail.transcript?.takeId&&!s.transcript?.edited)s.transcript=detail.transcript;return;}
     if (detail.kind === 'images-bg' || detail.kind === 'whisper') return;
+    if(detail.kind==='visual-update'&&detail.project?.id===S.project?.id){S.project=detail.project;window.DirectReview?.visualUpdate?.(detail.project);return;}
     if (detail.kind === 'compose') {
       // Composiciones por foto listas: se actualizan las fotos y los bloques automáticos (lo manual no cambia).
       if (!S.project || S.project.id !== detail.id || !detail.project) return;

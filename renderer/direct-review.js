@@ -555,15 +555,15 @@
       const plan=R.imagePlanFor===p.id+'|'+p.updatedAt?(R.imagePlan||[]):[];
       const current=plan.find(x=>x.sectionId===c.id);
       const pick=window.DirectWave?.state?.planSelection,slot=pick?.sectionId===c.id?current?.slots.find(s=>s.order===pick.order&&s.kind==='image'&&s.status!=='placed'):null;
-      const reviewCount=current?.slots.filter(s=>s.review&&s.review.status!=='compatible').length||0;
+      const reviewCount=current?.slots.filter(s=>s.candidateId&&!imageOf(s.candidateId)?.source?.visualRejected).length||0;
       const importedTypes=current?.slots.filter(s=>s.kind==='image'&&s.imageId).reduce((a,s)=>{if(s.assetType==='IA')a.ia++;else if(s.assetType==='REAL')a.real++;else a.unknown++;return a;},{ia:0,real:0,unknown:0});
       const slotPanel=slot?'<div class="rv-pack"><strong>'+esc(slot.name)+'</strong><p class="dl-note">'+esc(slot.query||slot.text||'Foto pendiente')+'</p><div class="rv-pack-row">'+btn('rv-slot-file','Elegir foto','secondary')+btn('rv-slot-paste','Pegar foto','secondary')+'</div></div>':'';
       const missing = plan.reduce((n,x)=>n+Math.max(0,x.need-x.have),0);
       const total = plan.reduce((n,x)=>n+x.need,0);
       const report=R.visualReportFor===p.id+'|'+p.updatedAt?R.visualReport:null;
       const global='<div class="rv-pack"><strong>Imágenes de todo el video</strong><div class="rv-pack-row">'+btn('rv-visual-all','Buscar imágenes para todo el video','rv-auto',R.busy||R.imageJob||p.sections.some(s=>!s.take)?'disabled':'')+(R.visualRunning?btn('rv-visual-cancel','Detener','secondary'):'')+'</div>'+
-        (report?'<small>Reales: '+report.real+' · Gráficos: '+report.local+' · Existentes: '+report.existing+' · IA ya importadas: '+report.generated+'</small><small>Por revisar: '+report.review+' · Pendientes ZIP: '+report.pending+' · Sin procesar: '+report.unprocessed+' · Cámara: '+report.camera+(report.graphicPending?' · Gráficos pendientes: '+report.graphicPending:'')+'</small><details><summary>Resultado por subsección</summary>'+report.parts.map(r=>'<small style="display:block">'+esc(r.code+' · '+r.name)+' — '+r.real+' reales, '+r.local+' gráficos, '+r.review+' revisar, '+r.pending+' ZIP, '+r.unprocessed+' sin buscar</small>').join('')+'</details>':'<small>Prepara todas las partes grabadas sin modificar las aprobadas.</small>')+'</div>';
-      const candidates=Object.entries(c.visualSearch?.takeId===c.take.id?c.visualSearch.entries||{}:{}).filter(([o,e])=>e.status==='review'&&current?.slots.some(t=>t.order===Number(o)&&!t.imageId)&&imageOf(e.candidateId)).map(([o,e])=>{
+        (report?'<small>Reales: '+report.real+' · Reservas listas: '+report.alternatives+' · Gráficos: '+report.local+' · Existentes: '+report.existing+' · IA ya importadas: '+report.generated+'</small><small>Por revisar: '+report.review+' · Pendientes ZIP: '+report.pending+' · Sin procesar: '+report.unprocessed+' · Cámara: '+report.camera+(report.graphicPending?' · Gráficos pendientes: '+report.graphicPending:'')+'</small><details><summary>Resultado por subsección</summary>'+report.parts.map(r=>'<small style="display:block">'+esc(r.code+' · '+r.name)+' — '+r.real+' reales, '+r.local+' gráficos, '+r.review+' revisar, '+r.pending+' ZIP, '+r.unprocessed+' sin buscar</small>').join('')+'</details>':'<small>Prepara todas las partes grabadas sin modificar las aprobadas.</small>')+'</div>';
+      const candidates=Object.entries(c.visualSearch?.takeId===c.take.id?c.visualSearch.entries||{}:{}).filter(([o,e])=>e.status==='review'&&current?.slots.some(t=>t.order===Number(o)&&t.candidateId===e.candidateId&&!t.imageId)&&imageOf(e.candidateId)&&!imageOf(e.candidateId).source?.visualRejected).map(([o,e])=>{
         const img=imageOf(e.candidateId),t=current?.slots.find(t=>t.order===Number(o));return '<div class="rv-pack"><strong>'+esc(current.code+'_'+String(o).padStart(2,'0')+' · Por revisar')+'</strong><img style="width:100%;max-height:145px;object-fit:contain" src="'+esc(D().fileUrl(img.file))+'" alt="Candidata"><small>'+esc(t?.text||'')+'</small><small>'+esc(e.reason||'')+' · '+esc(img.source?.license||'Derechos por verificar')+'</small><small>'+esc(img.source?.pageUrl||'')+'</small><div class="rv-pack-row">'+btn('rv-visual-accept','Confirmar','secondary','data-order="'+o+'" '+disabled)+'<select class="rv-reject-reason" aria-label="Motivo del rechazo"><option value="otra">Otra imagen</option><option value="persona">Otra persona</option><option value="epoca">Otra época</option><option value="equipo">Otro equipo</option><option value="contexto">Otro contexto</option><option value="calidad">Mala calidad</option></select>'+btn('rv-visual-reject','Buscar otra','secondary','data-order="'+o+'" '+disabled)+'</div></div>';
       }).join('');
       const pack = '<div class="rv-pack"><strong>'+(current?current.code+' · '+current.placed+'/'+current.need+' colocadas · '+current.missing+' por conseguir':R.imagePlanError?'No se pudo calcular el plan de esta parte':'Imágenes · calculando esta parte')+'</strong>' +(R.imagePlanError?'<p class="dl-note">'+esc(R.imagePlanError)+'</p>'+btn('rv-pack-retry','Reintentar','secondary'):'')+
@@ -702,7 +702,7 @@
     if (!l) return null;
     l.layout = to; l.source = 'manual';
     if (DirectLayout.usesImage(to) && !l.imageId) {
-      const image = freshImage(s) || (s.imageIds[0] ? imageOf(s.imageIds[0]) : null);
+      const image = freshImage(s) || s.imageIds.map(imageOf).find(i=>L.visualSelectable(i,project()));
       if (!image) { api.toast('Esta sección no tiene imágenes: añade alguna en «Imágenes»', true); return null; }
       l.imageId = image.id; l.effect = l.effect || 'in';
     }
@@ -841,7 +841,7 @@
   /** Imagen distinta para reemplazar: una de la sección o del proyecto que no se use en ningún sitio. */
   function freshImage(s) {
     const used = new Set(project().sections.flatMap(x => x.layouts.map(l => l.imageId)).filter(Boolean));
-    const candidates = [...s.imageIds.map(imageOf), ...project().images].filter(i => i && !used.has(i.id) && !i.source?.stat);
+    const candidates = s.imageIds.map(imageOf).filter(i => L.visualSelectable(i,project()) && !used.has(i.id) && !i.source?.stat);
     return candidates[0] || null;
   }
 
@@ -947,8 +947,10 @@
     }
     if (action === 'rv-approve') {
       if(R.busy||!canVisit(c.id)||!Seq.stepAllowed(c,R.tab))return;
-      if(R.tab==='imagenes'&&R.visualReport?.parts?.find(x=>x.sectionId===c.id)?.review&&!confirm('Hay fotografías dudosas sin confirmar. No se colocarán automáticamente. ¿Aprobar esta parte de todos modos?'))return;
-      const { learned, ...approved } = await api.call('section.approve', { id: p.id, sectionId: c.id, approved: true, step: R.tab });
+      const row=R.visualReport?.parts?.find(x=>x.sectionId===c.id),planRow=(R.imagePlan||[]).find(x=>x.sectionId===c.id);
+      const missing=R.tab==='imagenes'&&(row?row.review+row.pending+row.unprocessed+row.graphicPending:planRow?.missing||0);
+      if(missing&&!confirm('Hay '+missing+' intervalos pendientes. Se conservará solo el presentador en esos momentos. ¿Aprobar de todos modos?'))return;
+      const { learned, ...approved } = await api.call('section.approve', { id: p.id, sectionId: c.id, approved: true, step: R.tab, allowPending:Boolean(missing) });
       S.project = approved;
       api.toast('✅ ' + STEP_NAME[R.tab] + ' de «' + labelOf(c) + ' · ' + titleOf(c) + '» aprobado' + (learned ? ' · 🧠 aprendí de ' + (learned.good + learned.bad) + ' correcciones' : ''));
       return nextAfterApprove();
@@ -1272,7 +1274,11 @@
       return api.render();
     }
     if (action === 'rv-img-drop') {
-      const id = target.dataset.image;
+      const id = target.dataset.image,img=imageOf(id),slot=(R.imagePlan||[]).find(r=>r.sectionId===c.id)?.slots.find(t=>t.imageId===id);
+      if(img&&img.kind!=='video'&&!img.source?.stat&&!img.source?.graphic&&(slot||img.source?.slotOrigin==='verified-search')){
+        if(R.busy||R.imageJob)return;R.busy=true;R.imageJob=true;R.visualRunning=true;R.status='Buscando otra imagen…';api.render();
+        try{const r=await api.call('images.global.reject',{id:p.id,sectionId:c.id,order:slot?.order??null,imageId:id,reason:'otra'});S.project=r.project;R.visualReport=r.report;R.visualReportFor=p.id+'|'+r.project.updatedAt;R.imagePlanFor=null;api.toast(r.cached?'Imagen reemplazada al instante':'Búsqueda contextual actualizada');}catch(e){api.toast(e.message,true);}finally{R.busy=false;R.imageJob=false;R.visualRunning=false;api.render();}return;
+      }
       for (const x of [c]) {
         const layouts = x.layouts.filter(l => l.imageId !== id);
         S.project = await api.call('section.update', { id: p.id, sectionId: x.id, patch: { imageIds: x.imageIds.filter(i => i !== id), layouts } });
@@ -1428,5 +1434,5 @@
     if (el) el.textContent = R.packing;
   }
 
-  window.DirectReview = { resetSequence:()=>{R.projectId=null;R.sec=null;R.tab='limpiar';R.mode='secciones';}, html, mount, handles, click, progress, packProgress, busy: () => R.busy||R.imageJob||R.mmEditing, moveMeme };
+  window.DirectReview = { visualUpdate:(p)=>{if(S?.project?.id!==p.id)return;S.project=p;R.imagePlanFor=null;R.summary=null;refreshPanel();window.DirectWave?.refresh();}, resetSequence:()=>{R.projectId=null;R.sec=null;R.tab='limpiar';R.mode='secciones';}, html, mount, handles, click, progress, packProgress, busy: () => R.busy||R.imageJob||R.mmEditing, moveMeme };
 })();

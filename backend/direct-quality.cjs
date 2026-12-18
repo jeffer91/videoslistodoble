@@ -53,7 +53,7 @@ function createTimingScan() {
   }
   return { packet, issue, finish };
 }
-async function analyze(file, media, { duration = 0, signal, fpsTarget = TARGET, until = 0 } = {}) {
+async function analyze(file, media, { duration = 0, signal, fpsTarget = TARGET, until = 0, freezeFilter = null } = {}) {
   const scanner = createTimingScan();
   const limit = Math.max(120000, Math.ceil((until || duration) * 3000 + 30000));
   const interval = until > 0 ? ['-read_intervals', '%+' + until.toFixed(3)] : [];
@@ -79,11 +79,12 @@ async function analyze(file, media, { duration = 0, signal, fpsTarget = TARGET, 
     });
   }
   let freezeStart = null, tail = '';
+  const freezeIssue=(start,end)=>{if(!freezeFilter||freezeFilter(start,end))scanner.issue('congelado',start,end);};
   const freezeLine = line => {
     const start = /freeze_start:\s*(-?[\d.]+)/.exec(line);
     const end = /freeze_end:\s*(-?[\d.]+)/.exec(line);
     if (start) freezeStart = Number(start[1]);
-    if (end && freezeStart !== null) { scanner.issue('congelado', freezeStart, Number(end[1])); freezeStart = null; }
+    if (end && freezeStart !== null) { freezeIssue(freezeStart, Number(end[1])); freezeStart = null; }
   };
   try {
     // Decodificación completa: además detecta corrupción y fotogramas casi
@@ -96,7 +97,7 @@ async function analyze(file, media, { duration = 0, signal, fpsTarget = TARGET, 
     if (signal?.aborted) throw error;
     scanner.issue('decodificacion', 0, duration);
   }
-  if (freezeStart !== null) scanner.issue('congelado', freezeStart, Math.max(until || duration, freezeStart + 1));
+  if (freezeStart !== null) freezeIssue(freezeStart, Math.max(until || duration, freezeStart + 1));
   return { ...scanner.finish(), version: 1, target: fpsTarget };
 }
 const label = { hueco: 'Salto de imagen', fps: 'FPS insuficientes', congelado: 'Posible imagen congelada', sincronizacion: 'Audio y video desfasados', audio: 'Salto de audio', pistas: 'Falta imagen o sonido', tiempo: 'Tiempos de video incorrectos', decodificacion: 'Error al decodificar', interrumpida: 'Grabación interrumpida' };

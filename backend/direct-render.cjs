@@ -95,7 +95,7 @@ function transitionImage(root, project, section) {
     const file = directStore.resolveFile(root, project.id, image.file);
     return fs.existsSync(file);
   };
-  if (choice !== 'auto') { const chosen = project.images.find(i => i.id === choice); return usable(chosen) ? chosen : null; }
+  if (choice !== 'auto') { const chosen = project.images.find(i => i.id === choice); return require('./direct-image-pack.cjs').visiblePhoto(project,chosen)&&usable(chosen) ? chosen : null; }
   for (const imageId of section.imageIds || []) {
     const image = project.images.find(i => i.id === imageId);
     if (image && !image.source?.stat && require('./direct-image-pack.cjs').externalPhoto(image) && usable(image)) return image;
@@ -142,7 +142,7 @@ function endscreenPhoto(root, project) {
   const pick = project.settings.cta?.endscreenImage || 'auto';
   if (pick === 'estadio') return null;
   const fileOf = img => { try { const f = directStore.resolveFile(root, project.id, img.file); return fs.existsSync(f) ? f : null; } catch { return null; } };
-  if (pick !== 'auto') { const img = project.images.find(i => i.id === pick); return img ? fileOf(img) : null; }
+  if (pick !== 'auto') { const img = project.images.find(i => i.id === pick); return require('./direct-image-pack.cjs').visiblePhoto(project,img) ? fileOf(img) : null; }
   const used = project.sections.filter(s => s.take).flatMap(s => (s.layouts || []).filter(l => l.imageId).map(l => l.imageId));
   const photos = [...new Set(used)].map(id => project.images.find(i => i.id === id)).filter(i => i && require('./direct-image-pack.cjs').externalPhoto(i) && Math.max(i.width || 0, i.height || 0) >= 900);
   const best = photos.slice(-6).sort((a, b) => (b.width * b.height) - (a.width * a.height))[0];
@@ -188,7 +188,7 @@ async function renderMeme(ctx, section, insert, output) {
 
 function imageFile(root, project, imageId) {
   const image = project.images.find(i => i.id === imageId);
-  return image ? directStore.resolveFile(root, project.id, image.file) : null;
+  return require("./direct-image-pack.cjs").visiblePhoto(project,image) ? directStore.resolveFile(root, project.id, image.file) : null;
 }
 
 /**
@@ -258,7 +258,7 @@ function cameraMove(effect, w, h, p0, p1, frames, index = 0, intensity = 'normal
  */
 async function visualFor(root, project, layout) {
   const image = layout?.imageId ? project.images.find(i => i.id === layout.imageId) : null;
-  const file = image ? directStore.resolveFile(root, project.id, image.file) : null;
+  const file = image&&!image.source?.visualRejected&&!["review-search","reserve-search"].includes(image.source?.slotOrigin)&&image.source?.visualCheck?.status!=="mismatch" ? directStore.resolveFile(root, project.id, image.file) : null;
   if (!file || !fs.existsSync(file)) return null;
   const crop = layout.crop || image.crop || null;
   const c = Layout.cropOf(crop);
@@ -608,7 +608,7 @@ async function exportProject(root, id, options = {}, media = require('./media.cj
     return exportProjectOnce(root,id,{...options,signal,send,engine:{...engineLib.profile('safe'),diagnostics}},media);
   } finally { try { engineLib.prune(root,engineLib.cacheLimit(),true); }catch{} }
 }
-async function exportProjectOnce(root, id, { quality = 'final', signal = new AbortController().signal, send = () => {}, animation = null, preview = false, only = null, engine } = {}, media = require('./media.cjs')) {
+async function exportProjectOnce(root, id, { quality = 'final', signal = new AbortController().signal, send = () => {}, animation = null, preview = false, only = null, engine, verifyFinal = false } = {}, media = require('./media.cjs')) {
   // `only`: vista previa de una sola sección (con sus subsecciones y su intro).
   if (preview || only) { quality = 'draft'; preview = true; }
   let project = directStore.read(root, id);
@@ -811,7 +811,31 @@ async function exportProjectOnce(root, id, { quality = 'final', signal = new Abo
     const info = await media.probe(partial);
     const expected = QUALITY[quality]?.scale ? [960, 540] : [1920, 1080];
     if (info.width !== expected[0] || info.height !== expected[1] || !info.hasAudio || Math.abs(info.duration - total) > 0.6) {
+      fs.rmSync(partial,{force:true});
       throw Error('La verificación del MP4 falló (' + info.width + '×' + info.height + ', ' + info.duration.toFixed(1) + ' s)');
+    }
+    let qualityReport=null;
+    if(quality==='final'&&!preview&&verifyFinal){
+      send({stage:'verify',percent:98,message:'Comprobando fluidez, fotogramas, sonido y decodificación del MP4 completo'});
+      try{
+        // Una tarjeta/foto fija es intencional: solo un congelamiento sostenido
+        // en un intervalo de cámara del presentador se considera error visual.
+        const camera=[];
+        for(const t of timeline.filter(x=>x.kind==='section')){
+          let at=t.start;const layouts=Layout.fill(t.section.layouts||[],t.section.take.duration);
+          for(const r of t.ranges){
+            const end=r.start+r.frames/FPS;
+            for(const l of layouts.filter(x=>!Layout.usesImage(x.layout))){
+              const a=Math.max(r.start,l.start),b=Math.min(end,l.end);
+              if(b>a)camera.push({start:at+a-r.start,end:at+b-r.start});
+            }
+            at+=r.frames/FPS;
+          }
+        }
+        const Q=require('./direct-quality.cjs');
+        qualityReport=await Q.analyze(partial,media,{duration:total,signal,freezeFilter:(a,b)=>camera.some(r=>Math.min(b,r.end)-Math.max(a,r.start)>=1)});
+        if(!qualityReport.ok||Math.abs(qualityReport.frames-frames)>1)throw Error('Fluidez del MP4 no aprobada: '+Q.message(qualityReport)+' · '+qualityReport.frames+'/'+frames+' fotogramas.');
+      }catch(error){fs.rmSync(partial,{force:true});throw error;}
     }
     fs.renameSync(partial, destination);
     const chapters = chapterList(timeline, project);
@@ -826,7 +850,7 @@ async function exportProjectOnce(root, id, { quality = 'final', signal = new Abo
       srtRel = relative.replace(/\.mp4$/, '.srt');
       fs.writeFileSync(directStore.resolveFile(root, id, srtRel), '﻿' + captions.srt(blocks), 'utf8');
     }
-    const entry = { file: relative, srt: srtRel, at: new Date().toISOString(), quality, duration: info.duration, width: info.width, height: info.height,
+    const entry = { file: relative, srt: srtRel, ...(qualityReport?{qualityReport}:{}), at: new Date().toISOString(), quality, duration: info.duration, width: info.width, height: info.height,
       size: fs.statSync(destination).size, chapters: chapters.chapters.map(({ sectionId, group, ...c }) => c), chaptersText: chapters.text, chaptersValid: chapters.valid,
       chapterProblems: chapters.problems, missing, burnedSubtitles: Boolean(project.settings.subtitles.enabled && project.settings.subtitles.burn),
       ctas: ctaCount, reactions: funCount, engine: engine.name, reusedAudio: Boolean(audioResult?.cached), reusedSegments: engine.hits, renderedSegments: engine.misses, fingerprint:require('./direct-rhythm.cjs').fingerprint(project), pieces: timeline.map(t => ({ kind: t.kind, sectionId: t.section.id, start: t.start, duration: t.duration, ...(t.kind==='section'?{baseStart:t.baseStart,ranges:t.ranges}:t.kind==='meme'?{draftId:t.draftId,clipId:t.clip.id,sourceTime:t.sourceTime}:{}) })) };

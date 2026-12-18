@@ -267,7 +267,7 @@
     if(!document.getElementById('rv-wave')?.classList.contains('rv-step-imagenes'))return '';
     const v=tl(p),plan=W.imagePlans?.find(x=>x.sectionId===p.id);
     if(!plan)return '';
-    return plan.slots.filter(s=>s.kind==='image'&&s.status!=='placed').map(s=>{const left=v.X(s.sourceStart),right=v.X(s.sourceEnd);if(right-left<.001)return '';const title=s.name+' · '+(s.query||s.text||'Imagen pendiente');return '<button type="button" data-dl="wv-plan-slot" data-start="'+s.sourceStart+'" data-order="'+s.order+'" data-query="'+esc(s.query||s.text||'')+'" class="rv-blk rv-plan-pending" style="left:'+(left*100)+'%;width:'+((right-left)*100)+'%;border:1px dashed #d4aa48;background:rgba(212,170,72,.12);color:inherit;z-index:0" title="'+esc(title)+'"><small>'+esc(s.name.replace('.jpg',''))+' · '+(s.status==='unplaced'?'Ubicar':'Pendiente')+'</small></button>';}).join('');
+    return plan.slots.filter(s=>s.kind==='image'&&s.status!=='placed').map(s=>{const left=v.X(s.sourceStart),right=v.X(s.sourceEnd);if(right-left<.001)return '';const title=s.name+' · '+(s.query||s.text||'Imagen pendiente');return '<button type="button" data-dl="wv-plan-slot" data-start="'+s.sourceStart+'" data-order="'+s.order+'" data-query="'+esc(s.query||s.text||'')+'" class="rv-blk rv-plan-pending" style="left:'+(left*100)+'%;width:'+((right-left)*100)+'%;border:1px dashed #d4aa48;background:rgba(212,170,72,.12);color:inherit;z-index:0" title="'+esc(title)+'"><small>'+esc(s.name.replace('.jpg',''))+' · '+(s.candidateId?'Por revisar':s.status==='unplaced'?'Ubicar':'Pendiente')+'</small></button>';}).join('');
   }
   function legacyTracksHtml(p) {
     const v = tl(p), at = selectedBlock(p)?.start;
@@ -281,7 +281,7 @@
       const inner = image ? lay + '<img src="' + D().fileUrl(image.file) + '" alt="" draggable="false"><small>' + (isClip(image) ? '🎞 ' : '') + '<b>' + s1(wid * v.out) + ' s</b></small>'
         : '<small>' + esc(LAY_NAME[x.layout] || x.layout) + '</small>';
       return '<div class="rv-blk ' + (image ? 'rv-blk-img' : 'rv-blk-plain') + (on ? ' rv-blk-on' : '') + (image && x.end - x.start > 5 ? ' rv-blk-long' : '') + '" data-blk="' + i + '" style="left:' + (100 * left) + '%;width:' + (100 * wid) + '%" title="' + esc((image?.name || LAY_NAME[x.layout] || '') + ' · ' + dec(x.start) + '–' + dec(x.end)) + '">' + inner +
-        '<span class="rv-blk-edge" data-edge="start"></span><span class="rv-blk-edge" data-edge="end"></span>' + (on ? '<button class="rv-blk-x" data-dl="wv-del" title="Quitar (Supr)" aria-label="Quitar imagen">✕</button>' : '') + '</div>';
+        '<span class="rv-blk-edge" data-edge="start"></span><span class="rv-blk-edge" data-edge="end"></span>' + (on ? '<button class="rv-blk-x" data-dl="wv-del" title="Rechazar y buscar otra (Supr)" aria-label="Rechazar imagen">✕</button>' : '') + '</div>';
     }).join('');
     // Mapa de aburrimiento: tramos de más de 6 s (en el video final) sin ningún cambio en pantalla.
     const marks = [0, 1, ...segments(p).flatMap(x => [x.start, x.end]).map(t => v.X(t)), ...(p.reactions || []).filter(r => r.enabled !== false).map(r => v.X(r.start))].filter(x => x >= 0 && x <= 1).sort((a, b) => a - b);
@@ -364,7 +364,7 @@
   /** Bandeja de fotos: primero las de la parte, luego otras del proyecto sin usar. */
   function trayHtml(p) {
     const used = new Set(S.project.sections.flatMap(x => (x.layouts || []).map(l => l.imageId)).filter(Boolean));
-    const own = (p.imageIds || []).map(imageOf).filter(i=>i&&(p.approved||p.steps?.imagenes||!i.source?.provider||i.source.provider==='propia'||i.source.slotOrigin==='import'||i.source.slotOrigin==='verified-search'||i.kind==='video'||i.source?.graphic||i.source?.stat)&&i.source?.slotOrigin!=='search');
+    const own = (p.imageIds || []).map(imageOf).filter(i=>i&&L.visualSelectable(i,S.project)&&(p.approved||p.steps?.imagenes||!i.source?.provider||i.source.provider==='propia'||i.source.slotOrigin==='import'||i.source.slotOrigin==='verified-search'||i.kind==='video'||i.source?.graphic||i.source?.stat)&&i.source?.slotOrigin!=='search');
     const list=own;
     return '<div class="rv-tray" id="rv-tray">' + (list.length ? list.map(i => '<span class="rv-tray-item' + (isClip(i) ? ' clip' : '') + '"><img class="rv-tray-img' + (used.has(i.id) ? ' used' : '') + '" data-image="' + esc(i.id) + '" src="' + D().fileUrl(i.file) + '" alt="' + esc(i.name || 'Imagen') + '" title="' + esc((i.name || 'Imagen') + ' · arrástrala a la pista') + '" draggable="false">' +
       (isClip(i) ? '<small class="rv-tray-dur">🎞 ' + s1(i.duration) + ' s</small>' : '') + (i.crop ? '<small class="rv-tray-shape">' + L.FAMILY_NAMES[familyFor({}, i)] + '</small>' : '') +
@@ -377,7 +377,7 @@
   function dropImage(p, imageId, t) {
     const segs = segments(p);
     const image = imageOf(imageId);
-    if (!image) return;
+    if (!L.visualSelectable(image,S.project)) return;
     const fam = familyFor({}, image), first = L.FAMILIES[fam][0];
     const at = segs.find(x => t >= x.start && t < x.end) || segs.at(-1);
     if (!at) return;
@@ -921,7 +921,7 @@
       Object.assign(seg, { layout: to, source: 'manual', filler: false, ...(target.dataset.side ? { side: target.dataset.side } : {}) });
       if (DirectLayout.usesImage(to) && !seg.imageId) {
         const near = new Set([list[i - 1]?.imageId, list[i + 1]?.imageId]);
-        const image = (p.imageIds || []).map(imageOf).find(x => x && !near.has(x.id)) || imageOf(p.imageIds?.[0]) || S.project.images.find(x => !x.source?.stat && x.source?.slotOrigin!=='review-search' && x.source?.visualCheck?.status!=='mismatch' && !x.source?.visualRejected);
+        const image = (p.imageIds || []).map(imageOf).find(x => L.visualSelectable(x,S.project) && !near.has(x.id)) || (p.imageIds||[]).map(imageOf).find(x=>L.visualSelectable(x,S.project));
         if (!image) return api.toast('Esta parte no tiene fotos: añádelas en «Imágenes» o arrastra una a la pista', true);
         Object.assign(seg, { imageId: image.id, effect: seg.effect || 'in' });
       }
@@ -931,14 +931,14 @@
     if (action === 'wv-nudge') { const d = Number(target.dataset.d) || 0; return setBlockTime(p, b, target.dataset.edge === 'start' ? { start: b.start + d } : { end: b.end + d }); }
     if (action === 'wv-b-here') { const t = live()?.currentTime ?? 0; return setBlockTime(p, b, target.dataset.edge === 'start' ? { start: t } : { end: t }); }
     if (action === 'wv-crop') return cropBlock(p, b);
-    if (action === 'wv-other'||(action==='wv-del'&&imageOf(seg?.imageId)?.source?.slotOrigin==='verified-search')) {
-      const img=imageOf(seg?.imageId);const match=/^P\d+_(\d+)/i.exec(img?.name||'');
-      if(!match)return api.toast('No se encontró el código del intervalo',true);
+    const selectedImage=imageOf(seg?.imageId),planned=(W.imagePlans||[]).find(r=>r.sectionId===p.id)?.slots?.find(t=>t.imageId===selectedImage?.id);
+    if (action === 'wv-other'||(action==='wv-del'&&selectedImage&&selectedImage.kind!=='video'&&!selectedImage.source?.stat&&!selectedImage.source?.graphic&&(selectedImage.source?.slotOrigin==='verified-search'||planned))) {
+      const img=selectedImage;
       if(W.visualReplacing)return;
       W.visualReplacing=true;togglePlay(false);if(target){target.disabled=true;target.textContent='Buscando…';}
       try {
-        const r=await api.call('images.global.reject',{id:S.project.id,sectionId:p.id,order:Number(match[1]),imageId:img.id,reason:document.getElementById('wv-reject-reason')?.value||'otra'});
-        S.project=r.project;W.seg=null;onChange();refresh();api.toast('Búsqueda actualizada: '+r.report.review+' por revisar · '+r.report.pending+' pendientes ZIP');
+        const r=await api.call('images.global.reject',{id:S.project.id,sectionId:p.id,order:planned?.order??null,imageId:img.id,reason:document.getElementById('wv-reject-reason')?.value||'otra'});
+        S.project=r.project;W.seg=null;onChange();refresh();api.toast(r.cached?'Imagen reemplazada al instante · '+r.report.alternatives+' alternativas listas':'Búsqueda actualizada: '+r.report.review+' por revisar · '+r.report.pending+' pendientes ZIP');
       }catch(error){api.toast(error.message,true);}
       finally{W.visualReplacing=false;if(target)target.disabled=false;}
       return;

@@ -285,11 +285,36 @@ function createProject(root, { title } = {}) {
 
 function getProject(root, id) { return read(root, id); }
 
+function quarantinedImage(img){return Boolean(img?.source?.visualRejected||['review-search','reserve-search'].includes(img?.source?.slotOrigin)||img?.source?.visualCheck?.status==='mismatch');}
+function invalidateVisualContext(project, ids){
+ const pack=require('./direct-image-pack.cjs'), selected=new Set(ids);
+ for(const s of project.sections.filter(s=>selected.has(s.id))){
+  if(!s.take)continue;
+  const row=pack.requirements(project).find(x=>x.sectionId===s.id),stale=new Set();
+  for(const id of new Set([...(s.imageIds||[]),...s.layouts.map(l=>l.imageId).filter(Boolean)])){
+   const img=project.images.find(i=>i.id===id);
+   if(img?.source?.slotOrigin==='verified-search'&&!row?.slots.some(t=>t.kind==='image'&&pack.validSearchPhoto(project,s,t,img)))stale.add(id);
+  }
+  if(stale.size){
+   s.imageIds=s.imageIds.filter(id=>!stale.has(id));
+   s.layouts=s.layouts.map(l=>stale.has(l.imageId)?{...l,layout:'A',imageId:null,source:'auto',reason:'Falta imagen · contexto actualizado',crop:null}:l);
+   s.steps.imagenes=null;syncApproved(s);s.preview=null;
+  }
+  if(s.visualSearch){
+   for(const [order,e] of Object.entries(s.visualSearch.entries||{})){
+    const t=row?.slots.find(t=>t.kind==='image'&&t.order===Number(order));
+    if(!t||!pack.entryFor(project,s,t)){delete s.visualSearch.entries[order];s.steps.imagenes=null;syncApproved(s);}
+   }
+  }
+ }
+}
+
 function renameProject(root, { id, title }) {
   const project = read(root, id);
   const clean = text(title, 120).trim();
   if (!clean) throw Error('El título no puede quedar vacío');
-  project.title = clean;
+  const changed=clean!==project.title;project.title = clean;
+  if(changed)invalidateVisualContext(project,project.sections.map(s=>s.id));
   if (!project.youtube.title || project.youtube.title === project.title) project.youtube.title = clean;
   return write(root, project);
 }
@@ -315,6 +340,7 @@ function importScript(root, { id, text: input, source, mode = 'replace', at }) {
     const section = project.sections.find(s => s.id === at);
     if (!section) throw Error('Sección no encontrada');
     section.text = [section.text, parsed.map(p => p.text).join('\n\n')].filter(Boolean).join('\n\n');
+    invalidateVisualContext(project,[section.id]);
   } else {
     project.sections.push(...created);
   }
@@ -360,6 +386,7 @@ function normalizeLayouts(list, duration) {
 function updateSection(root, { id, sectionId, patch = {} }) {
   const project = read(root, id);
   const s = section(project, sectionId);
+  const oldContext=[s.title,s.part?.title,s.text];
   const before = Object.fromEntries(Object.values(STEP_FIELDS).flat().map(k => [k, JSON.stringify(s[k] ?? null)]));
   if (patch.title !== undefined) {
     // El título es de la sección: se aplica a todas sus subsecciones.
@@ -369,19 +396,19 @@ function updateSection(root, { id, sectionId, patch = {} }) {
   if (patch.partTitle !== undefined && s.part) s.part.title = text(patch.partTitle, 140).trim();
   if (patch.text !== undefined) s.text = text(patch.text, 200000);
   if (patch.layouts !== undefined) {
-    s.layouts = normalizeLayouts(patch.layouts, s.take?.duration);
+    s.layouts = normalizeLayouts(patch.layouts, s.take?.duration).map(l=>quarantinedImage(project.images.find(i=>i.id===l.imageId))?{...l,imageId:null,layout:'A',source:'auto',reason:'Falta imagen · recurso no confirmado'}:l);
     // Cada foto automática recibe su composición según su forma y lo que tiene (sin tapar texto ni caras).
     const manual=new Map(s.layouts.filter(l=>l.source==='manual').map(l=>[l.id,l]));
     s.layouts = compose().gentleEffects(compose().composeList(project.images, s.layouts).layouts).layouts.map(l=>manual.get(l.id)||l);
   }
-  if (patch.imageIds !== undefined) s.imageIds = [...new Set((patch.imageIds || []).filter(x => project.images.some(i => i.id === x)))];
+  if (patch.imageIds !== undefined) s.imageIds = [...new Set((patch.imageIds || []).filter(x => project.images.some(i => i.id === x&&!quarantinedImage(i))))];
   if(patch.imageIds!==undefined||patch.layouts!==undefined){const attached=new Set([...s.imageIds,...s.layouts.map(l=>l.imageId)]);s.autoImages=(s.autoImages||[]).filter(a=>!a.imageId||attached.has(a.imageId));}
   if (patch.transition) {
     const t = { ...s.transition, ...patch.transition };
     s.transition = { enabled: t.enabled !== false, style: pick(t.style, TRANSITION_STYLES, 'auto'), duration: clamp(t.duration, 2, 10, 4),
       narrator: t.narrator !== false, music: pick(t.music, ['trailer', 'ninguna'], 'trailer'), narration: s.transition.narration || null,
       title: text(t.title, 140), sound: pick(t.sound, SOUNDS, 'impacto'), volume: clamp(t.volume, 0, 1.5, 0.8),
-      image: t.image === 'none' || (t.image && project.images.some(i => i.id === t.image)) ? t.image : 'auto' };
+      image: t.image === 'none' || (t.image && project.images.some(i => i.id === t.image&&!quarantinedImage(i))) ? t.image : 'auto' };
   }
   if (patch.audio) {
     const a = { ...s.audio, ...patch.audio };
@@ -417,6 +444,7 @@ function updateSection(root, { id, sectionId, patch = {} }) {
   // Cambiar algo de un paso aprobado le quita el ✅ (para que no se olvide revisarlo).
   s.steps ||= { limpiar: null, imagenes: null, extras: null };
   for (const [k, fields] of Object.entries(STEP_FIELDS)) if (s.steps[k] && fields.some(f => JSON.stringify(s[f] ?? null) !== before[f])) s.steps[k] = null;
+  if(oldContext[0]!==s.title||oldContext[1]!==s.part?.title||oldContext[2]!==s.text||patch.transcript!==undefined)invalidateVisualContext(project,oldContext[0]!==s.title?project.sections.filter(z=>z.id===s.id||sameGroup(z,s)).map(z=>z.id):[s.id]);
   syncApproved(s);
   if(project.memeMontage){const M=require('./meme-montage.cjs');M.refreshCoverage(project,require('./direct-clips.cjs').list(root));}
   return write(root, project);
@@ -465,7 +493,7 @@ function saveSettings(root, { id, settings = {}, youtube }) {
   if(settings.scriptBudget){const b={...s.scriptBudget,...settings.scriptBudget};s.scriptBudget={minutes:clamp(b.minutes,3,30,8),wpm:clamp(b.wpm,100,220,150),overhead:clamp(b.overhead,0,Math.min(180,b.minutes*60-60),50)};}
   if(settings.editorialProfile!==undefined)s.editorialProfile=pick(settings.editorialProfile,['auto',...Object.keys(require('../renderer/direct-profiles.js').profiles)],'auto');
   if (settings.background) s.background = { style: pick(settings.background.style, BACKGROUNDS, s.background.style),
-    imageId: settings.background.imageId && project.images.some(i => i.id === settings.background.imageId) ? settings.background.imageId : null };
+    imageId: settings.background.imageId && project.images.some(i => i.id === settings.background.imageId&&!quarantinedImage(i)) ? settings.background.imageId : null };
   if (settings.subtitles) {
     const x = { ...s.subtitles, ...settings.subtitles };
     s.subtitles = { enabled: x.enabled !== false, burn: x.burn === true, style: pick(x.style, SUB_STYLES, 'impacto'), size: clamp(x.size, 30, 96, 58),
@@ -485,7 +513,7 @@ function saveSettings(root, { id, settings = {}, youtube }) {
   if (settings.voice) { const x = { ...s.voice, ...settings.voice }; s.voice = { gain: clamp(x.gain, 0.3, 3, 1), profile: pick(x.profile, ['original', 'natural', 'locutor', 'limpia', 'podcast', 'exterior'], 'natural'), enhance: x.enhance !== false }; }
   if (settings.autopilot) { const x = { ...s.autopilot, ...settings.autopilot }; s.autopilot = { enabled: x.enabled === true, export: x.export !== false, publish: x.publish === true, images: x.images !== false, cuts: x.cuts !== false, transcribe: x.transcribe === true }; }
   if (settings.cta) { const x = { ...s.cta, ...settings.cta }; s.cta = { enabled: x.enabled !== false, reminders: x.reminders !== false, endscreen: x.endscreen !== false, endscreenDuration: clamp(x.endscreenDuration, 5, 20, 20), every: pick(Number(x.every), [2, 3, 4], 3),
-    endscreenImage: x.endscreenImage === 'estadio' || x.endscreenImage === 'auto' || store.safeId(x.endscreenImage) ? x.endscreenImage : 'auto' }; }
+    endscreenImage: x.endscreenImage === 'estadio' || x.endscreenImage === 'auto' || (store.safeId(x.endscreenImage)&&project.images.some(i=>i.id===x.endscreenImage&&!quarantinedImage(i))) ? x.endscreenImage : 'auto' }; }
   if (settings.clips) {
     const ref = c => c && /^[a-f0-9]{16}$/.test(c.id) && /^Recursos\/Directos\/Clips\/(intro|ending)\/[a-f0-9]{16}\.mp4$/.test(c.file) && Number(c.duration) > 0
       ? { id: c.id, name: text(c.name, 80), file: c.file, duration: clamp(c.duration, 0.2, 120, 5), hasAudio: c.hasAudio === true } : null;
@@ -758,6 +786,7 @@ async function commitTake(root, { id, takeId, prompter = null }, media = require
   target.auto = null;
   target.layouts = target.layouts.length ? normalizeLayouts(target.layouts.map(l => ({ ...l })), target.take.duration) : [];
   if (target.layouts.length) target.layouts.at(-1).end = target.take.duration;
+  invalidateVisualContext(project,[target.id]);
   write(root, project);
   if (previous && previous.id !== takeId) removeTakeFiles(root, id, previous);
   discardTake(root, { id, takeId });

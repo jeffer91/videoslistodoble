@@ -35,6 +35,7 @@
   }
   const IMAGE_LAYOUTS = ['B', 'C', 'D', ...FAMILIES.cuadrada, ...FAMILIES.horizontal, ...FAMILIES.vertical];
   const usesImage = layout => IMAGE_LAYOUTS.includes(layout);
+  const visualSelectable=(img,p)=>Boolean(img&&!img.source?.visualRejected&&!['review-search','reserve-search','search'].includes(img.source?.slotOrigin)&&img.source?.visualCheck?.status!=='mismatch'&&(img.source?.slotOrigin!=='verified-search'||p?.sections?.some(s=>(s.imageIds||[]).includes(img.id))));
   /** Recorte normalizado (0–1) válido o el de la imagen completa. */
   function cropOf(c) {
     const n = v => Math.min(1, Math.max(0, Number(v) || 0));
@@ -353,5 +354,5 @@
     return (h ? h + ':' + String(m).padStart(2, '0') : String(m).padStart(2, '0')) + ':' + String(r).padStart(2, '0');
   }
 
-  return { MIRRORABLE, choices, FAMILIES, FAMILY_NAMES, IMAGE_LAYOUTS, usesImage, cropOf, cropRatio, familyOf, familyOfLayout, fitBox, W, H, FPS, NAMES, BACKGROUND_NAMES, effective, boxes, cover, fill, frames, at, normalize, tokens, similar, align, stamp, marks, stripMarks, subsections, SUBHEADER, kept, keptDuration, mapTime, skip, pieces, ctaBox };
+  return { MIRRORABLE, choices, FAMILIES, FAMILY_NAMES, IMAGE_LAYOUTS, usesImage, visualSelectable, cropOf, cropRatio, familyOf, familyOfLayout, fitBox, W, H, FPS, NAMES, BACKGROUND_NAMES, effective, boxes, cover, fill, frames, at, normalize, tokens, similar, align, stamp, marks, stripMarks, subsections, SUBHEADER, kept, keptDuration, mapTime, skip, pieces, ctaBox };
 });

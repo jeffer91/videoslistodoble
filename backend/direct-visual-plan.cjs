@@ -2,7 +2,13 @@
 const L = require('../renderer/direct-layout.js');
 const auto = require('./direct-auto.cjs');
 const fold = s => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'');
-const hasDirectives = s => L.marks(s.text).marks.some(m => ['ritmo','camara','grafico','imagen'].includes(m.type));
+const contextFold=s=>String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9 ]+/g,' ').trim();
+const contextKey=(p,s,slot)=>require('node:crypto').createHash('sha256').update(JSON.stringify([contextFold(p.title),contextFold(s.title),contextFold(s.part?.title),contextFold(s.text),contextFold(slot.query),contextFold(slot.text)])).digest('hex');
+function entryFor(p,s,slot){
+ const e=s?.visualSearch?.entries?.[slot?.order];
+ return s?.take&&s.visualSearch?.takeId===s.take.id&&e?.key===contextKey(p,s,slot)?e:null;
+}
+const hasDirectives = s => L.marks(s.text).marks.some(m => ['ritmo','camara','grafico'].includes(m.type));
 const hasContext = s => hasDirectives(s) ||
   Boolean(s.take?.id && s.transcript?.takeId === s.take.id && s.transcript.words?.length);
 const tag = s => 'visual:' + require('node:crypto').createHash('sha256').update(fold(s).replace(/\s+/g,' ').trim()).digest('hex');
@@ -17,14 +23,14 @@ function slots(s) {
   const tokens = L.tokens(s.text || ''), clean = L.stripMarks(s.text || '');
   const times = auto.wordTimes(s).map(t => L.mapTime(kept,t));
   const marks = auto.timedMarks(s).map(m=>({...m,at:L.mapTime(kept,m.time)}));
-  const spoken=s.transcript?.takeId===s.take.id?(s.transcript.words||[]):[];
+  const spoken=s.take?.id&&s.transcript?.takeId===s.take.id&&Array.isArray(s.transcript?.words)?s.transcript.words:[];
   const spokenTimes=spoken.map(w=>({at:L.mapTime(kept,w.start),text:w.text})).filter((_,i)=>kept.some(r=>spoken[i].start>=r.start&&spoken[i].start<r.end));
   const realAt=(a,b)=>spokenTimes.filter(w=>w.at>=a-1e-6&&w.at<b-1e-6).map(w=>w.text).join(' ');
   const textAt = (a,b) => tokens.filter((_,i)=>times[i]>=a-1e-6 && times[i]<b-1e-6).map(t=>clean.slice(t.index,t.index+t.length)).join(' ');
   if (!hasContext(s)) {
     const frames=Math.round(total*30), n=Math.ceil(frames/150), rem=frames%150;
     const bounds=Array.from({length:n+1},(_,i)=>(rem>0&&rem<15?Math.round(frames*i/n):Math.min(frames,i*150))/30);
-    return bounds.slice(0,-1).map((a,i)=>({from:a,to:bounds[i+1],text:textAt(a,bounds[i+1]),kind:'image',order:i+1,pace:'normal'}));
+    return bounds.slice(0,-1).map((a,i)=>({from:a,to:bounds[i+1],text:textAt(a,bounds[i+1]),kind:'image',order:i+1,pace:'normal',query:marks.find(m=>m.type==='imagen'&&m.at>=a-1e-6&&m.at<bounds[i+1]-1e-6)?.value||''}));
   }
   const cameras=marks.filter(m=>m.type==='camara').map(m=>({from:m.at,to:Math.min(total,m.at+5)}));
   if (!cameras.length && !s.intro) {
@@ -60,4 +66,4 @@ function slots(s) {
   return out;
 }
 function cameraRanges(s){const kept=L.kept(s.cuts||[],s.take?.duration||0);return slots(s).filter(x=>x.kind==='camera').map(x=>({start:toSource(kept,x.from),end:toSource(kept,x.to)}));}
-module.exports={slots,hasDirectives,hasContext,cameraRanges,toSource,tag,matchesTag};
+module.exports={contextKey,entryFor,slots,hasDirectives,hasContext,cameraRanges,toSource,tag,matchesTag};

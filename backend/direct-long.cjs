@@ -608,7 +608,7 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
     'get': ({ id }) => {
       const project = directStore.read(root, id);
       // Fotos de antes: se analiza en segundo plano dónde está lo importante y se recomponen los bloques automáticos.
-      if (!capturePriority && directStore.needsFocus(project) && !focusJobs.has(id)) {
+      if (!capturePriority && !visualSearch.busy() && directStore.needsFocus(project) && !focusJobs.has(id)) {
         focusJobs.add(id);
         directStore.refreshFocus(root, id)
           .then(r => send({ kind: 'compose', id, project: r.project, analyzed: r.analyzed }))
@@ -1112,8 +1112,11 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
     'audio.remove': data => directStore.removeAudio(root, data),
 
     // Exportación
-    'export.start': ({ id, quality, mode }) => trackedExport(id, 'export', quality === 'draft' ? 'Borrador 540p' : 'YouTube 1080p',
-      (signal, send) => render.exportProject(root, id, { quality: quality === 'draft' ? 'draft' : 'final', mode, signal, animation, send }, media)),
+    'export.start': ({ id, quality, mode }) => {
+      if(quality!=='draft'){const p=directStore.read(root,id);if(!p.sections.length||p.sections.some(s=>!s.take||!s.approved))throw Error('Para exportar el MP4 final, graba y aprueba todas las subsecciones. Puedes usar la vista previa mientras tanto.');}
+      return trackedExport(id, 'export', quality === 'draft' ? 'Borrador 540p' : 'YouTube 1080p',
+      (signal, send) => render.exportProject(root, id, { quality: quality === 'draft' ? 'draft' : 'final', mode, signal, animation, send,verifyFinal:quality!=='draft' }, media));
+    },
     'render.prewarm': async ({id,sectionId,mode})=>{
       if(capturePriority||exportJob||warmJob||masters.running||pilot.running||transcribeJob||packJob)return {status:'busy'};
       const project=directStore.read(root,id);
@@ -1236,7 +1239,7 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
       } finally { exportJob = null; }
     },
     'section.approve': async data => {
-      if(data.approved!==false){const p=directStore.read(root,data.id),Q=require('../renderer/direct-sequence.js'),s=p.sections.find(x=>x.id===data.sectionId);if(!Q.allowed(p.sections,data.sectionId))throw Error('Aprueba las subsecciones anteriores primero');if(data.step&&!Q.stepAllowed(s,data.step))throw Error('Aprueba el paso anterior primero');}
+      if(data.approved!==false){const p=directStore.read(root,data.id),Q=require('../renderer/direct-sequence.js'),s=p.sections.find(x=>x.id===data.sectionId);if(!Q.allowed(p.sections,data.sectionId))throw Error('Aprueba las subsecciones anteriores primero');if(data.step&&!Q.stepAllowed(s,data.step))throw Error('Aprueba el paso anterior primero');if(data.step==='imagenes'&&!data.allowPending){const row=visualSearch.report(p).parts.find(x=>x.sectionId===s.id);if(row&&(row.review||row.pending||row.unprocessed||row.graphicPending))throw Error('Confirma expresamente los intervalos pendientes antes de aprobar Imágenes.');}}
       const project = directStore.approveSection(root, data);
       // La aprobación de Extras confirma los memes de esta parte, sin otra revisión obligatoria.
       if(data.approved!==false&&(!data.step||data.step==='extras')&&project.memeMontage){
