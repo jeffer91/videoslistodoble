@@ -250,12 +250,14 @@ test('sugerencias de Extras, tono del narrador, mejora de voz y foto de la panta
       assert.match(narrator.TONE_FILTER[tone],/loudnorm=I=-16/);
     }
     assert.equal(narrator.spokenText('Formato Sudamericano Sub-20 2027'), 'Formato Sudamericano Sub veinte, dos mil veintisiete.');
-    // Pantalla final: la foto más grande usada (no las tarjetas).
-    const big = await directStore.saveImage(root, p.id, await jpeg(2400, 1600, '#123456'), { name: 'grande', source: { provider: 'bing', license: 'x' } });
-    const small = await directStore.saveImage(root, p.id, await jpeg(1000, 800, '#654321'), { name: 'chica', source: { provider: 'bing', license: 'x' } });
+    // Pantalla final: la foto más grande usada (no las tarjetas ni los gráficos propios).
+    const found = { provider: 'bing', assetType: 'REAL', slotOrigin: 'verified-search', visualCheck: { status: 'compatible' }, license: 'x' };
+    const big = await directStore.saveImage(root, p.id, await jpeg(2400, 1600, '#123456'), { name: 'grande', source: found });
+    const small = await directStore.saveImage(root, p.id, await jpeg(1000, 800, '#654321'), { name: 'chica', source: found });
     const card = await directStore.saveImage(root, p.id, await jpeg(3000, 2000, '#000000'), { name: 'tarjeta', source: { provider: 'tarjeta', license: 'x' } });
+    const graphic = await directStore.saveImage(root, p.id, await jpeg(3200, 1800, '#0b1f16'), { name: 'grafico', source: { ...found, provider: 'Once Records', assetType: 'LOCAL' } });
     const pr = directStore.read(root, p.id);
-    pr.sections[0].layouts = [big, small, card].map((x, i) => ({ start: i * 10, end: i * 10 + 5, layout: 'B', imageId: x.image.id }));
+    pr.sections[0].layouts = [big, small, card, graphic].map((x, i) => ({ start: i * 10, end: i * 10 + 5, layout: 'B', imageId: x.image.id }));
     directStore.write(root, pr);
     const file = render.endscreenPhoto(root, directStore.read(root, p.id));
     assert.equal(path.basename(file), path.basename(directStore.read(root, p.id).images.find(i => i.id === big.image.id).file));

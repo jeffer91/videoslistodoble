@@ -20,7 +20,7 @@ async function run(){
     const file=path.join(root,color+'.mp4');await ff('-f','lavfi','-i','color=c='+color+':s=320x180:r=30:d='+duration,'-f','lavfi','-i','sine=f='+freq+':d='+duration,'-c:v','libx264','-c:a','aac','-shortest',file);files.push({file,name:color,meta:{emotions:['sorpresa','risa']}});
   }
   const added=await clips.add(root,{kind:'meme',files},media);assert.equal(added.added,3);
-  const project=store.read(root,p.id),s=project.sections[0];assert.equal(s.intro,false);
+  const project=store.read(root,p.id),s=project.sections[0];assert.equal(s.intro,false);s.steps={...s.steps,limpiar:true,imagenes:true};
   s.transcript={takeId:s.take.id,words:[{start:.3,end:.7,text:'Nadie'},{start:.8,end:1.1,text:'esperaba'},{start:1.2,end:1.7,text:'esto.'},{start:3.5,end:3.8,text:'El'},{start:3.9,end:4.3,text:'equipo'},{start:4.4,end:5,text:'siguió'},{start:5.1,end:5.6,text:'jugando.'}]};
   const c=clips.list(root)[0],point=M.moments(s)[0];assert.ok(point);
   // 247 catalog records: only the selected clip may be loaded by default.

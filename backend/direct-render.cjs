@@ -144,7 +144,7 @@ function endscreenPhoto(root, project) {
   const fileOf = img => { try { const f = directStore.resolveFile(root, project.id, img.file); return fs.existsSync(f) ? f : null; } catch { return null; } };
   if (pick !== 'auto') { const img = project.images.find(i => i.id === pick); return require('./direct-image-pack.cjs').visiblePhoto(project,img) ? fileOf(img) : null; }
   const used = project.sections.filter(s => s.take).flatMap(s => (s.layouts || []).filter(l => l.imageId).map(l => l.imageId));
-  const photos = [...new Set(used)].map(id => project.images.find(i => i.id === id)).filter(i => i && require('./direct-image-pack.cjs').externalPhoto(i) && Math.max(i.width || 0, i.height || 0) >= 900);
+  const photos = [...new Set(used)].map(id => project.images.find(i => i.id === id)).filter(i => i && require('./direct-image-pack.cjs').externalPhoto(i) && i.source?.assetType !== 'LOCAL' && Math.max(i.width || 0, i.height || 0) >= 900);
   const best = photos.slice(-6).sort((a, b) => (b.width * b.height) - (a.width * a.height))[0];
   return best ? fileOf(best) : null;
 }
