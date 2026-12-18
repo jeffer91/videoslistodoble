@@ -84,6 +84,19 @@ function anchors(p,s,slot){
 }
 const category=x=>[...fold(x).matchAll(/\b(?:sub|u|under)\s?(1[5-9]|2[0-3])\b/g)].map(m=>m[1]);
 const FEMALE=/\b(femenin[oa]s?|feminin[oa]s?|women|womens|jugadoras?|futbolistas mujeres|ladies)\b/,MALE=/\b(masculin[oa]s?|mens)\b/;
+const SOCIAL=/(tiktok|instagram|fbcdn|ytimg|youtube|facebook|pinterest|twimg)/i;
+const COMMON=new Set('futbol jugador jugadores partido partidos equipo equipos seleccion torneo campeonato noticias foto fotos imagen imagenes historia mejor mejores todos sobre entre desde hasta para como cuando donde ellos ellas algunos algunas https'.split(' '));
+/** Apellidos sueltos («Messi») que la frase nombra a mitad de oración. */
+const loneNames=text=>[...String(text||'').matchAll(/(?<=[\p{Ll}\d,;:] )\p{Lu}\p{Ll}{3,}/gu)].map(m=>m[0]);
+/** Frase general (no nombra a nadie): vale una foto del tema de la parte o del video. */
+function topical(p,s,slot,text){
+ const full=[p.title,s.title,s.part?.title,s.text].map(x=>L.stripMarks(String(x||''))).join('. '),around=fold(full);
+ const teams=context.teamsIn(full).filter(x=>teamPresent(text,x)),people=context.namesIn(full).filter(x=>present(text,x)),comp=COMPETITIONS.filter(x=>present(around,x)&&present(text,x));
+ const cat=category(around).some(x=>category(text).includes(x)),words=[...new Set(text.split(' '))].filter(w=>w.length>5&&!COMMON.has(w)&&present(around,w));
+ if(!teams.length&&!people.length&&!comp.length&&!cat&&words.length<2)return null;
+ const found=[...people,...teams,...comp].slice(0,3);
+ return {score:.5+people.length*.5+teams.length*.5+comp.length+(cat?1:0),found:found.length?found:words.slice(0,2)};
+}
 /** Puntuación y motivo si la fuente respalda el contexto; null si no lo nombra o lo contradice. */
 function support(p,s,slot,c,e={}){
  let link='';try{link=decodeURIComponent(new URL(c.url).pathname+' '+(c.page?new URL(c.page).pathname:''));}catch{}
@@ -95,12 +108,17 @@ function support(p,s,slot,c,e={}){
  if(want.length&&have.length&&!have.some(x=>want.includes(x)))return null;
  const a=anchors(p,s,slot),team=a.teams.filter(x=>teamPresent(text,x)),contextTeam=[...new Set([...a.teams,...context.teamsIn(s.text),...context.teamsIn(p.title)])].some(x=>teamPresent(text,x));
  const person=a.people.filter(n=>{const w=fold(n).split(' ');return present(text,n)||(w.at(-1).length>3&&present(text,w.at(-1))&&(present(text,w[0])||contextTeam));});
- // Si la frase habla de una persona, una foto genérica de su equipo no sirve.
- if(a.people.length?!person.length:!team.length)return null;
  const year=context.yearIn(slot.text||''),years=[...text.matchAll(/\b(19[5-9]\d|20[0-4]\d)\b/g)].map(m=>Number(m[1]));
  if(year&&years.length&&!years.some(y=>Math.abs(y-year)<=1))return null;
+ // Un apellido suelto («Messi») en la frase también cuenta como protagonista.
+ if(a.scope!=='frase'&&loneNames(L.stripMarks(String(slot.text||''))).some(n=>!COMPETITIONS.some(c=>present(fold(c),n))&&!present(text,n)))return null;
+ // Si la frase habla de una persona o de un equipo, una foto genérica no sirve; si es general, basta el tema.
+ if(a.people.length?!person.length:!team.length){
+  if(a.scope==='frase')return null;
+  const t=topical(p,s,slot,text);return t&&{score:t.score-(SOCIAL.test(c.url)?3:0),reason:'Foto del tema ('+t.found.join(', ')+'): la frase no nombra a nadie. Confírmala viendo el video'};
+ }
  const comp=COMPETITIONS.filter(x=>present(around,x)&&present(text,x));
- const score=person.length*4+team.length*2+(contextTeam?1:0)+comp.length*2+(year&&years.length?2:0)+(want.length&&have.length?2:0)+(a.scope==='frase'?1:0)+(e.linked?1:0)-(/(tiktok|instagram|fbcdn|ytimg|youtube|facebook|pinterest|twimg)/i.test(c.url)?3:0);
+ const score=person.length*4+team.length*2+(contextTeam?1:0)+comp.length*2+(year&&years.length?2:0)+(want.length&&have.length?2:0)+(a.scope==='frase'?1:0)+(e.linked?1:0)-(SOCIAL.test(c.url)?3:0);
  return {score,reason:'La fuente nombra a '+[...person,...team].slice(0,3).join(', ')+(comp.length?' · '+comp[0]:'')+'. Colocada para que la confirmes viendo el video'};
 }
 /** Búsqueda corta y concreta cuando no hay IA que la redacte. */
@@ -245,17 +263,31 @@ function create({root,directStore:ds,ai,brain,fetcher,ensureTranscript,statImage
   if(!doubtful){entry('pending',{reason:'No se encontró una fotografía fiable; usar cámara, gráfico o ZIP'});return;}
   const img=await material(doubtful.d.buffer,doubtful.source,'review-search');if(img)entry('review',{candidateId:img.id,reason:doubtful.source.visualCheck.reason});
  }
- async function run(id,{sectionId=null,order=null,replace=null}={}){
+ /** Reabre Imágenes de una parte aprobada solo si tiene huecos. Devuelve cómo estaba, por si no se encuentra nada. */
+ function reopen(id,sid){
+  const p=read(id),row=report(p).parts.find(x=>x.sectionId===sid),s=p.sections.find(x=>x.id===sid);
+  if(!s?.take||unlocked(s)||!(row.review+row.pending+row.unprocessed))return null;
+  const was={steps:{...s.steps},approved:s.approved,layouts:structuredClone(s.layouts),imageIds:[...s.imageIds]};
+  s.steps={...s.steps,imagenes:null};s.approved=null;save(p);return was;
+ }
+ function settle(id,sid,was){
+  const p=read(id),s=p.sections.find(x=>x.id===sid),had=new Set(was.layouts.map(l=>l.imageId).filter(Boolean));
+  if(s.layouts.some(l=>l.imageId&&!had.has(l.imageId)))return true;
+  Object.assign(s,{steps:was.steps,approved:was.approved,layouts:was.layouts});save(p);return false;
+ }
+ /** includeApproved: en las partes aprobadas solo llena huecos; las que reciben fotos quedan por revisar. */
+ async function run(id,{sectionId=null,order=null,replace=null,includeApproved=false}={}){
   if(active)throw Error('Ya hay una búsqueda visual en curso');
   const controller=new AbortController();active=controller;cache=new Map();strikes=new Map();problems=new Map();const signal=controller.signal,budget={remaining:LIMITS.visionPerRun,vision:0,plans:LIMITS.plansPerRun};
   try{
    let p=read(id);if(!sectionId&&p.sections.some(s=>!s.take))throw Error('Graba todas las subsecciones antes de buscar para todo el video.');
-   const ids=p.sections.filter(s=>unlocked(s)&&(!sectionId||s.id===sectionId)).map(s=>s.id);
+   const ids=p.sections.filter(s=>s.take&&(unlocked(s)||includeApproved)&&(!sectionId||s.id===sectionId)).map(s=>s.id),reopened=[];
    for(let n=0;n<ids.length&&!signal.aborted;n++){
-    const sid=ids[n],s=read(id).sections.find(x=>x.id===sid);
+    const sid=ids[n],was=includeApproved?reopen(id,sid):null;let s=read(id).sections.find(x=>x.id===sid);if(!unlocked(s))continue;
+    try{
     send({id,kind:'images',message:'Analizando '+pack.describePart(s),percent:Math.round(n/Math.max(1,ids.length)*100)});
     if(!s.imagePlan&&ensureTranscript)await ensureTranscript(id,s,{signal}).catch(()=>null);
-    if(signal.aborted)break;p=read(id);if(pack.freezePlan(p,sid))save(p);
+    if(signal.aborted)continue;p=read(id);if(pack.freezePlan(p,sid))save(p);
     let now=p.sections.find(x=>x.id===sid);if(!unlocked(now))continue;
     if(statImages&&L.marks(now.text).marks.some(m=>m.type==='grafico'))await statImages(p,now).catch(()=>null);
     p=read(id);now=p.sections.find(x=>x.id===sid);
@@ -266,9 +298,10 @@ function create({root,directStore:ds,ai,brain,fetcher,ensureTranscript,statImage
      const t=slots[j];send({id,kind:'images',message:plan.code+' · imagen '+t.order+' ('+(j+1)+'/'+slots.length+')',percent:Math.round((n+j/Math.max(1,slots.length))/Math.max(1,ids.length)*100)});
      await resolveSlot(id,sid,t.order,briefs[t.order]||replace?.brief,signal,budget,replace);
     }
-    if(slots.length&&!replace)send({id,kind:'visual-update',project:read(id)}); // cada parte aparece montada en cuanto termina
+    }finally{if(was&&settle(id,sid,was))reopened.push(sid);}
+    if(!replace)send({id,kind:'visual-update',project:read(id)}); // cada parte aparece montada en cuanto termina
    }
-   p=read(id);return {project:p,report:report(p),canceled:signal.aborted,visionChecks:budget.vision,problems:[...problems].map(([engine,message])=>({engine,message}))};
+   p=read(id);return {project:p,report:report(p),canceled:signal.aborted,reopened,visionChecks:budget.vision,problems:[...problems].map(([engine,message])=>({engine,message}))};
   }finally{active=null;}
  }
  async function reject({id,sectionId,order,reason='otra',imageId=null}){

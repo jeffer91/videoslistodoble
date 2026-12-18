@@ -46,7 +46,9 @@ test('una candidata que ya estaba «Por revisar» pasa a la línea de tiempo al 
  const r=await f.engine.run(f.id);assert.equal(r.report.provisional,1);assert.ok(f.read().sections.find(x=>x.id===s.id).layouts.some(l=>l.imageId===image.id));
 });
 test('lo que no nombra al protagonista o la IA rechaza sigue sin entrar',async t=>{
- const a=await fixture(t,{titles:['Estadio del Tottenham vacío','Paisaje de montaña']});assert.equal((await a.engine.run(a.id)).report.provisional,0);
+ const a=await fixture(t,{titles:['Estadio del Tottenham vacío','Paisaje de montaña']});await a.engine.run(a.id);
+ for(const x of P.summaryPlan(a.read()).flatMap(r=>r.slots).filter(x=>/Harry Kane/.test(x.text||'')))assert.ok(!x.imageId,'una frase que nombra a Kane no acepta otra foto');
+ const none=await fixture(t,{titles:['Paisaje de montaña']});assert.equal((await none.engine.run(none.id)).report.provisional,0);
  const b=await fixture(t,{titles:['Harry Kane Tottenham'],linked:true,verifyPhoto:async()=>({status:'mismatch',reason:'otro jugador'})});assert.equal((await b.engine.run(b.id)).report.provisional,0);
  const c=await fixture(t,{titles:['Harry Kane Tottenham'],linked:true,verifyPhoto:async()=>({status:'unverified',reason:'dudoso'})});assert.ok((await c.engine.run(c.id)).report.provisional>0);
 });
@@ -54,4 +56,29 @@ test('género y categoría contrarios al guion se descartan',()=>{
  const s={title:'Ecuador',text:'Ecuador juega el Sudamericano Sub-20 masculino.'},p={title:'Sudamericano Sub-20 masculino'},slot={text:'Ecuador juega el torneo'},c=title=>({title,url:'https://a.example/x.jpg',page:''});
  assert.equal(V.support(p,s,slot,c('Ecuador femenino Sub-20')),null);assert.equal(V.support(p,s,slot,c('Ecuador Sub-17 masculino')),null);assert.ok(V.support(p,s,slot,c('Ecuador Sub-20 Sudamericano')));
  assert.equal(V.support(p,s,slot,c('Colombia Sub-20 Sudamericano')),null);
+});
+
+test('una frase general acepta una foto del tema; una que nombra a alguien, no',()=>{
+ const p={title:'Sudamericano Sub-20 2027'},s={title:'El futuro del continente',text:'Treinta elegidos y veinte alternativas. Chile, Brasil y Ecuador buscan el título.'},c=title=>({title,url:'https://a.example/x.jpg',page:''});
+ const general={text:'candidatos, treinta elegidos y veinte alternativas. Algunos'};
+ assert.ok(V.support(p,s,general,c('Chile Sub-20 celebra un gol')));assert.equal(V.support(p,s,general,c('Chile femenino Sub-20')),null);assert.equal(V.support(p,s,general,c('Receta de cocina')),null);
+ assert.equal(V.support(p,s,{text:'y entonces Messi apareció otra vez'},c('Chile Sub-20 celebra un gol')),null);
+ assert.equal(V.support(p,s,{text:'Ecuador llega como favorito'},c('Chile Sub-20 celebra un gol')),null);
+});
+test('búsqueda global en una parte aprobada: solo llena el hueco, respeta lo demás y la deja por revisar',async t=>{
+ const titles=['Harry Kane celebra un gol con el Tottenham','Harry Kane Tottenham entrenamiento','Harry Kane Bayern'],f=await fixture(t,{titles});await f.engine.run(f.id);
+ let p=f.read(),s=p.sections.find(x=>/Kane/.test(x.text));const hole=placed(s)[1],keep=placed(s).filter(l=>l!==hole);
+ Object.assign(keep[0],{source:'manual',effect:'impacto'});s.layouts=s.layouts.filter(l=>l!==hole);s.imageIds=s.imageIds.filter(i=>i!==hole.imageId);p.images=p.images.filter(i=>i.id!==hole.imageId);
+ s.visualSearch.entries={};s.steps={limpiar:{at:'x'},imagenes:{at:'x'},extras:{at:'x'}};s.approved={at:'x'};ds.write(f.root,p);
+ const before=JSON.stringify(f.read().sections.find(x=>x.id===s.id).layouts);
+ await f.engine.run(f.id);assert.equal(JSON.stringify(f.read().sections.find(x=>x.id===s.id).layouts),before,'sin la opción, lo aprobado no se toca');
+ const r=await f.engine.run(f.id,{includeApproved:true}),now=f.read().sections.find(x=>x.id===s.id);
+ assert.deepEqual(r.reopened,[s.id]);assert.equal(now.steps.imagenes,null);assert.ok(now.steps.limpiar&&now.steps.extras);assert.equal(now.approved,null);
+ assert.equal(placed(now).length,keep.length+1);
+ for(const k of keep){const same=now.layouts.find(l=>l.imageId===k.imageId);for(const x of ['start','end','layout','effect'])assert.equal(same[x],k[x],x);}
+});
+test('si no encuentra nada para una parte aprobada, sigue aprobada e igual',async t=>{
+ const f=await fixture(t,{titles:[]});let p=f.read(),s=p.sections.find(x=>/Kane/.test(x.text));s.steps={limpiar:{at:'x'},imagenes:{at:'x'},extras:{at:'x'}};s.approved={at:'x'};ds.write(f.root,p);
+ const before=f.read().sections.find(x=>x.id===s.id),r=await f.engine.run(f.id,{includeApproved:true}),now=f.read().sections.find(x=>x.id===s.id);
+ assert.deepEqual(r.reopened,[]);assert.ok(now.approved&&now.steps.imagenes);assert.equal(JSON.stringify(now.layouts),JSON.stringify(before.layouts));
 });

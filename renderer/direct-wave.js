@@ -272,7 +272,7 @@
     if(!document.getElementById('rv-wave')?.classList.contains('rv-step-imagenes'))return '';
     const v=tl(p),plan=W.imagePlans?.find(x=>x.sectionId===p.id);
     if(!plan)return '';
-    return plan.slots.filter(s=>s.kind==='image'&&s.status!=='placed').map(s=>{const left=v.X(s.sourceStart),right=v.X(s.sourceEnd);if(right-left<.001)return '';const title=s.name+' · '+(s.query||s.text||'Imagen pendiente');return '<button type="button" data-dl="wv-plan-slot" data-start="'+s.sourceStart+'" data-order="'+s.order+'" data-query="'+esc(s.query||s.text||'')+'" class="rv-blk rv-plan-pending" style="left:'+(left*100)+'%;width:'+((right-left)*100)+'%;border:1px dashed #d4aa48;background:rgba(212,170,72,.12);color:inherit;z-index:0" title="'+esc(title)+'"><small>'+esc(s.name.replace('.jpg',''))+' · '+(s.candidateId?'Por revisar':s.status==='unplaced'?'Ubicar':'Pendiente')+'</small></button>';}).join('');
+    return plan.slots.filter(s=>s.kind==='image'&&s.status!=='placed').map(s=>{const left=v.X(s.sourceStart),right=v.X(s.sourceEnd);if(right-left<.001)return '';const title=s.name+' · '+(s.query||s.text||'Imagen pendiente');return '<button type="button" data-dl="wv-plan-slot" data-start="'+s.sourceStart+'" data-order="'+s.order+'" data-query="'+esc(s.query||s.text||'')+'" class="rv-blk rv-plan-pending" style="left:'+(left*100)+'%;width:'+((right-left)*100)+'%;border:1px dashed #d4aa48;background:rgba(212,170,72,.12);color:inherit;z-index:0" title="'+esc(title)+'"><small>＋ Foto</small></button>';}).join('');
   }
   function legacyTracksHtml(p) {
     const v = tl(p), at = selectedBlock(p)?.start;
@@ -292,7 +292,7 @@
     const marks = [0, 1, ...segments(p).flatMap(x => [x.start, x.end]).map(t => v.X(t)), ...(p.reactions || []).filter(r => r.enabled !== false).map(r => v.X(r.start))].filter(x => x >= 0 && x <= 1).sort((a, b) => a - b);
     let bored = '';
     for (let i = 1; i < marks.length; i++) if ((marks[i] - marks[i - 1]) * v.out > 6) bored += '<span class="wv-bored" style="left:' + (100 * marks[i - 1]) + '%;width:' + (100 * (marks[i] - marks[i - 1])) + '%" title="' + s1((marks[i] - marks[i - 1]) * v.out) + ' s sin cambios: pon algo aquí o usa «🔎 Búsqueda inteligente»"></span>';
-    return '<div class="rv-track rv-track-img" data-track="img">' + (blocks || (pendingBlocks(p)?'':'<span class="rv-track-empty">Arrastra aquí una foto de la bandeja · donde no hay fotos sales tú</span>')) + pendingBlocks(p) + bored + '</div>';
+    return '<div class="rv-track rv-track-img" data-track="img">' + (blocks || (pendingBlocks(p)?'':'<span class="rv-track-empty">Donde no hay fotos sales tú</span>')) + pendingBlocks(p) + bored + '</div>';
   }
 
   /** Meme clips occupy their real duration on the same visual track. */
@@ -328,7 +328,7 @@
     const b = selectedBlock(p);
     const image = b && withImage(b) ? imageOf(b.imageId) : null;
     if (!b || b.filler || !image) return '<div class="rv-blkbar rv-blk-hint">' + (b && !b.filler && b.layout !== 'A' ? esc(LAY_NAME[b.layout] || '') + ' · ' + btn('wv-del', '🗑 Quitar', 'secondary') :
-      'Arrastra una foto de la bandeja a la pista · toca una foto de la pista para elegir composición y efecto · estírala por los bordes') + '</div>';
+      'Toca una foto para cambiar su composición o efecto · toca un hueco para poner una') + '</div>';
     const len = b.end - b.start, fam = familyFor(b, image), ratio = ratioOf(b, image);
     const opts = L.choices(fam);
     const isOn = o => b.layout === o.layout && ((b.side || 'left') === 'right') === (o.side === 'right' && L.MIRRORABLE.includes(o.layout));
@@ -341,18 +341,18 @@
       '<label>Dura <input id="wv-b-len" type="number" step=".1" min="0.5" value="' + len.toFixed(1) + '"> s</label>' + btn('wv-split', '✂ Partir en el cursor', 'secondary') +
       btn('wv-mute', b.mute ? '🔇 Sin sonido' : '🔊 Con sonido', 'secondary', 'title="Sonido del efecto (lápiz rayando, tijera, cámara…)"') + '</div>' : '';
     const manual = (p.layouts || []).some(l => l.source === 'manual');
-    return '<div class="rv-blkbar"><span class="rv-blk-tip">Composición de la foto elegida · toca otra foto de la pista para cambiarla</span><span class="rv-pgs">' + thumbs + '</span>' +
-      (manual ? btn('rv-recompose', '↺ Automático', 'secondary', 'title="Vuelve a colocar fotos y composiciones de esta parte automáticamente (se pierden tus cambios a mano)"') : '') +
+    return '<div class="rv-blkbar">' + (unconfirmed(image) ? btn('wv-keep', '✓ Está bien', '', 'title="Confirmar esta foto"') : '') + btn('wv-lays', '▦ ' + esc(LAY_NAME[b.layout] || 'Composición') + (W.lays ? ' ▴' : ' ▾'), 'secondary', 'title="Cambiar composición" aria-expanded="' + Boolean(W.lays) + '"') +
+      (manual && W.more ? btn('rv-recompose', '↺ Automático', 'secondary', 'title="Vuelve a colocar fotos y composiciones de esta parte automáticamente (se pierden tus cambios a mano)"') : '') +
       '<select id="wv-effect" title="Efecto">' + EFFECT_GROUPS.map(([g, list]) => '<optgroup label="' + g + '">' + list.map(([k, t]) => '<option value="' + k + '"' + (b.effect === k ? ' selected' : '') + '>' + t + '</option>').join('') + '</optgroup>').join('') + '</select>' +
       (b.effect === 'anime' ? '<select id="wv-emotion" title="Emoción">' + EMOTIONS.map(([k, t]) => '<option value="' + k + '"' + ((b.emotion || 'sorpresa') === k ? ' selected' : '') + '>' + t + '</option>').join('') + '</select>' : '') +
       (b.effect === 'duotono' ? '<label class="rv-duo" title="Colores del club">🎨 <input type="color" id="wv-duo1" value="' + esc(b.duo1 || '#0a1c5a') + '"><input type="color" id="wv-duo2" value="' + esc(b.duo2 || '#f5c83c') + '"></label>' : '') +
       ((DRAWN.includes(b.effect) && len < 4) ? '<span class="warn" title="El dibujo se ve mejor con 4 s o más">✏️ alárgala a 4 s</span>' : '') +
       btn('wv-crop', '✂ Recortar', 'secondary', 'title="Recorta a mano"') +
       '' + btn('wv-more', W.more ? '⋯ Menos' : '⋯', 'secondary', 'title="Intensidad, tiempos exactos y partir"') +
-      (image.source?.slotOrigin==='verified-search'?'<select id="wv-reject-reason" aria-label="Motivo de reemplazo"><option value="otra">Otra imagen</option><option value="persona">Persona incorrecta</option><option value="equipo">Equipo incorrecto</option><option value="epoca">Época incorrecta</option><option value="contexto">Contexto incorrecto</option><option value="calidad">Mala calidad</option></select>'+(unconfirmed(image)?btn('wv-keep','✓ Está bien','','title="Confirmar esta foto"'):'')+btn('wv-other','Buscar otra','secondary','title="Rechaza esta imagen y busca una diferente"')+btn('wv-noimg','Solo cámara','secondary','title="Quitar sin buscar reemplazo"'):'')+
+      (image.source?.slotOrigin==='verified-search'&&W.more?'<select id="wv-reject-reason" aria-label="Motivo de reemplazo"><option value="otra">Otra imagen</option><option value="persona">Persona incorrecta</option><option value="equipo">Equipo incorrecto</option><option value="epoca">Época incorrecta</option><option value="contexto">Contexto incorrecto</option><option value="calidad">Mala calidad</option></select>':'')+(image.source?.slotOrigin==='verified-search'?btn('wv-other','Buscar otra','secondary','title="Rechaza esta imagen y busca una diferente"')+btn('wv-noimg','Solo cámara','secondary','title="Quitar sin buscar reemplazo"'):'')+
       btn('wv-del', '🗑', 'secondary', 'title="Quitar esta foto (Supr)" aria-label="Quitar esta foto"') +
       (len > 5 ? '<span class="warn" id="wv-long" title="Más de 5 s con la misma imagen puede cansar">⚠ ' + s1(len) + ' s</span>' : '') +
-      (isClip(image) && len > image.duration + 0.05 ? '<span class="warn">El clip dura ' + s1(image.duration) + ' s: se repetirá</span>' : '') + more + '</div>';
+      (isClip(image) && len > image.duration + 0.05 ? '<span class="warn">El clip dura ' + s1(image.duration) + ' s: se repetirá</span>' : '') + (W.lays ? '<span class="rv-pgs">' + thumbs + '</span>' : '') + more + '</div>';
   }
 
   /** Tira de candidatas del momento (lo que encontró la búsqueda): un clic y se pone en ese tiempo. */
@@ -862,6 +862,7 @@
       if (sc && content) sc.scrollLeft = WaveZoom.scrollForTime((sel.start + sel.end) / 2, p.take.duration, content.scrollWidth, sc.clientWidth);
       return;
     }
+    if (action === 'wv-lays') { W.lays = !W.lays; return refresh(); }
     if (action === 'wv-more') { W.more = !W.more; return refresh(); }
     if (action==='wv-del'&&target?.dataset.blkStart) { W.blk[p.id]=Number(target.dataset.blkStart); W.seg=null; }
     if (['wv-keep', 'wv-lay', 'wv-noimg', 'wv-split', 'wv-del', 'wv-blk-close', 'wv-crop', 'wv-nudge', 'wv-b-here', 'wv-mute', 'wv-other', 'wv-choose', 'wv-pick', 'wv-google'].includes(action)) return blockAction(p, action, target);

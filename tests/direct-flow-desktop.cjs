@@ -1,0 +1,47 @@
+'use strict';
+/** Recorrido real de la app: Corte → Imágenes de todo el video → Edición → Exportar. `node tests/direct-flow-desktop.cjs [carpeta de capturas]` */
+const fs=require('node:fs'),path=require('node:path'),os=require('node:os'),cp=require('node:child_process'),assert=require('node:assert/strict');
+const {_electron:electron}=require('playwright'),ds=require('../backend/direct-store.cjs');
+const shots=process.argv[2];
+(async()=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'flujo-'));
+ let p=ds.createProject(root,{title:'Harry Kane: la historia'});
+ p=ds.importScript(root,{id:p.id,text:'SECCIÓN 01 · EL COMIENZO\n\nHarry Kane fue el gran goleador del Tottenham durante muchos años y la afición nunca dejó de cantar su nombre. Harry Kane salió después al Bayern y volvió a marcar desde el primer partido con una facilidad enorme para todos.\n\nSECCIÓN 02 · EL CAMBIO\n\nHarry Kane dejó el Tottenham y llegó al Bayern. Muchos candidatos, treinta elegidos y veinte alternativas quedaban en el camino de aquella temporada tan larga para el fútbol europeo.\n\nSECCIÓN 03 · EL FINAL\n\nHarry Kane ganó por fin con el Bayern y todos lo celebraron con él en la ciudad durante varios días seguidos.'});
+ const ffmpeg=require('ffmpeg-static');
+ for(const s of p.sections){const f='Tomas/t-'+s.id+'.mp4';cp.execFileSync(ffmpeg,['-loglevel','error','-f','lavfi','-i','testsrc2=s=1280x720:r=30:d=20','-f','lavfi','-i','sine=300:d=20','-c:v','libx264','-preset','ultrafast','-pix_fmt','yuv420p','-c:a','aac','-shortest',ds.resolveFile(root,p.id,f)]);
+  s.take={id:'t-'+s.id,duration:20,original:f,master:f,width:1280,height:720,fps:30,recordedAt:new Date().toISOString()};}
+ ds.write(root,p);const N=p.sections.length;
+ const web=await require('./fake-image-web.cjs').start();
+ const app=await electron.launch({args:[path.join(__dirname,'..'),'--no-sandbox','--disable-gpu'],env:{...process.env,NODE_OPTIONS:'',RECORDS_PIPER:'off',RECORDS_TEST_ROOT:root,RECORDS_IMAGE_FAKE:web.base}});
+ const page=await app.firstWindow();page.setDefaultTimeout(20000);page.on('dialog',d=>d.accept());const errors=[];page.on('pageerror',e=>errors.push(e.message));
+ await page.setViewportSize({width:1680,height:950}).catch(()=>{});
+ const shot=async n=>{if(shots){await page.waitForTimeout(600);await page.screenshot({path:path.join(shots,n+'.png')});}};
+ const tab=id=>page.locator('.dl-tabs [data-tab="'+id+'"]'),active=async id=>page.waitForFunction(id=>window.DirectLong.state.tab===id,id),idle=()=>page.waitForFunction(()=>!window.DirectReview.busy(),null,{timeout:180000});
+ const state=f=>page.evaluate(f);
+ try{
+  await page.getByRole('button',{name:'Videos largos directos',exact:true}).click();await page.getByRole('button',{name:'Abrir'}).first().click();
+  await active('corte');assert.deepEqual(await page.locator('.dl-tabs [data-tab]').evaluateAll(x=>x.map(e=>e.dataset.tab)),['guion','grabacion','corte','imagenes','edicion','exportar','ia']);
+  await page.locator('.rv-voice').waitFor();await shot('1-corte');
+  // Sin el corte terminado no se buscan imágenes.
+  await tab('imagenes').click();await page.getByText('Primero termina el corte').waitFor();await page.getByRole('button',{name:'Ir a Corte'}).click();
+  for(let i=0;i<N;i++){await idle();const before=await state(()=>window.DirectLong.state.project.sections.filter(s=>s.steps.limpiar).length);await page.locator('[data-dl="rv-approve"]').click();await page.waitForFunction(n=>window.DirectLong.state.project.sections.filter(s=>s.steps.limpiar).length===n,before+1);}
+  await active('imagenes');await page.locator('#rv-images [data-dl="rv-visual-all"]').waitFor();await shot('2-imagenes-antes');
+  await page.locator('[data-dl="rv-visual-all"]').click();await page.waitForTimeout(500);await idle();await page.waitForFunction(()=>document.querySelector('.rv-images header h2')?.textContent.includes('momentos'));await shot('3-imagenes-despues');
+  const withPhoto=await state(()=>window.DirectLong.state.project.sections.map(s=>s.layouts.filter(l=>l.imageId).length));assert.ok(withPhoto.every(n=>n>0),'todas las partes reciben fotos: '+withPhoto);
+  await tab('edicion').click();await page.locator('#rv-wave .rv-blk-img').first().waitFor();await shot('4-edicion');
+  assert.equal(await page.locator('#rv-panel img').count(),0,'las fotos ya no se repiten en un panel');
+  // ✕: otra foto en el mismo lugar. Hueco: se toca y ofrece opciones.
+  const ids=()=>state(()=>window.DirectLong.state.project.sections[0].layouts.filter(l=>l.imageId).map(l=>[l.start,l.imageId]));
+  const was=await ids();await page.locator('#rv-wave .rv-blk-x').first().click();await page.waitForFunction(id=>!window.DirectLong.state.project.sections[0].layouts.some(l=>l.imageId===id),was[0][1]);await idle();
+  const now=await ids();assert.equal(now[0][0],was[0][0]);assert.notEqual(now[0][1],was[0][1]);
+  await page.locator('#rv-wave .rv-blk-img').first().click();await page.locator('[data-dl="wv-lays"]').click();assert.ok(await page.locator('.rv-pg').count()>=13);await page.locator('[data-dl="rv-img-more"]').click();await shot('5-edicion-opciones');await page.locator('[data-dl="rv-img-more"]').click();await page.locator('[data-dl="wv-lays"]').click();
+  await page.locator('[data-dl="wv-noimg"]').click();await page.waitForTimeout(800);
+  // Aprobar Imágenes → Extras → parte siguiente en Imágenes.
+  await page.locator('[data-dl="rv-approve"]').click();await page.locator('.rv-steps3 [data-tab="extras"].active').waitFor();await shot('6-extras');
+  await page.locator('[data-dl="rv-approve"]').click();await page.locator('.rv-steps3 [data-tab="imagenes"].active').waitFor();assert.ok(await state(()=>Boolean(window.DirectLong.state.project.sections[0].approved)));
+  // Ir y volver entre pasos no pierde nada.
+  await tab('corte').click();await page.locator('.rv-ok').waitFor();await tab('exportar').click();await page.getByText('Ajustes de sonido y cartelas').click();await page.locator('#dl-narrator-voice').waitFor();await shot('7-exportar');
+  assert.deepEqual(errors,[]);console.log('✓ flujo completo');
+ }catch(error){console.error(error);console.error('errores de página:',errors);await page.screenshot({path:path.join(shots||root,'error.png')}).catch(()=>{});process.exitCode=1;}
+ await app.close();web.close();fs.rmSync(root,{recursive:true,force:true});
+})();

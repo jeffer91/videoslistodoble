@@ -812,3 +812,33 @@ details.dl-panel video,.dl-export video{width:100%;border-radius:12px;background
 
 /* Foto colocada por la búsqueda que aún no has confirmado. */
 #rv-wave .rv-blk .rv-blk-check{position:absolute;left:4px;bottom:3px;z-index:2;font-style:normal;font-size:10px;line-height:1.2;padding:1px 5px;border-radius:5px;background:#d4aa48;color:#17130a;white-space:nowrap;max-width:calc(100% - 8px);overflow:hidden;text-overflow:ellipsis;pointer-events:none}
+
+/* ── Edición sin panel lateral: el video y la línea de tiempo mandan ── */
+.rv-work-imagenes{grid-template-columns:minmax(0,1fr)}
+.rv-compact .rv-work-imagenes .rv-panel{max-height:none;overflow:visible;padding:0;border:0;background:none}
+.rv-imgbar{display:flex;flex-wrap:wrap;align-items:center;gap:10px;min-height:38px;font-size:14px}
+.rv-imgbar button{padding:6px 12px;font-size:13px}
+.rv-imgbar img{height:38px;width:60px;object-fit:cover;border-radius:6px}
+.rv-imgbar-right{margin-left:auto}
+.rv-slot-text{max-width:420px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#9fc4ae}
+.rv-img-more{display:flex;flex-wrap:wrap;gap:8px;padding:10px;margin-top:6px;border:1px solid rgba(255,255,255,.1);border-radius:10px}
+.rv-img-more button{padding:6px 12px;font-size:13px}
+.rv-img-more .rv-tray{flex-basis:100%;max-height:150px;overflow:auto}
+.rv-voice{margin-top:12px;border-top:1px solid rgba(255,255,255,.08);padding-top:10px}
+.rv-voice summary{cursor:pointer}
+#rv-wave .rv-blkbar .rv-pgs{flex-basis:100%;order:20}
+/* ── Paso 4 · Imágenes de todo el video ── */
+.rv-images{max-width:860px;margin:18px auto;display:grid;gap:14px}
+.rv-images header{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:16px}
+.rv-images header h2{margin:0;font-size:24px}.rv-images header p{margin:4px 0 0;color:#9fc4ae}
+.rv-images .rv-auto{padding:12px 20px;font-size:16px}
+.rv-meter{height:8px;border-radius:4px;background:rgba(255,255,255,.08);overflow:hidden}
+.rv-meter span{display:block;height:100%;background:#2fcb6b}
+.rv-images .rv-status:empty{display:none}
+.rv-allparts{list-style:none;margin:0;padding:0}
+.rv-allparts li{display:flex;flex-wrap:wrap;align-items:center;gap:12px;padding:10px 0;border-bottom:1px solid rgba(255,255,255,.08)}
+.rv-part-name{flex:1;min-width:200px}.rv-part-name small{margin-left:8px;color:#9fc4ae}
+.rv-miss{color:#ffd76a}.rv-full{color:#5fd48a}
+.rv-part-actions{display:flex;gap:6px;min-width:60px;justify-content:flex-end}
+.rv-part-actions button{padding:5px 12px;font-size:13px}
+.rv-images footer{display:flex;flex-wrap:wrap;justify-content:space-between;gap:10px}

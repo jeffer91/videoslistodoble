@@ -495,3 +495,9 @@ El programa limita las consultas y verificaciones de visión para evitar búsque
 ### Montaje automático de las imágenes encontradas
 
 «Buscar imágenes para todo el video» coloca cada foto en su intervalo con composición y efecto. Las que la IA no pudo verificar, pero cuya fuente nombra al protagonista o equipo de la frase, entran como «Por confirmar»: la ✕ pone otra en el mismo lugar, «✓ Está bien» la confirma y aprobar el paso Imágenes confirma el resto. Lo que contradice el contexto (otra persona, género o categoría) no se coloca.
+
+### Pasos de un video largo directo
+
+1 Guion · 2 Grabación · 3 Corte · 4 Imágenes · 5 Edición · 6 Exportar. Corte limpia todas las partes (y guarda el volumen y la mejora de voz). Imágenes trabaja todo el video de una vez; en las partes aprobadas solo llena huecos, sin cambiar sus fotos, y las que reciben alguna vuelven a quedar por revisar. Edición revisa parte por parte: ✕ cambia una foto y un hueco se toca para buscar, elegir o pegar. Si la frase no nombra a nadie se acepta una foto del tema de la parte. Música de fondo ya no existe; la de transiciones, el narrador y los sonidos de fotos están en Exportar → Ajustes de sonido y cartelas.
+
+Prueba de punta a punta con ventana: `node tests/direct-flow-desktop.cjs`.

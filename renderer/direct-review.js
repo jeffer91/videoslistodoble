@@ -23,7 +23,9 @@
   const R = { step: 'limpiar', busy: false, status: '', percent: 0, summary: null, mode: 'secciones', sec: null, tab: 'limpiar', search: null, timeline: null, clips: null, library: false, libPreview: null, busySection: null, view: 'editar', part: null, autoTried: {}, brain: null };
   const KIND = { pausa: 'Pausa', respiracion: 'Respiración', muletilla: 'Muletilla', click: 'Clic/ruido', repeticion: 'Frase repetida', inicio: 'Inicio de la toma', final: 'Final de la toma' };
   const LAYOUT_BUTTONS = [['A', 'Solo yo'], ['B', 'Los dos'], ['C', 'Yo pequeño'], ['D', 'Solo imagen'], ['E', 'Yo + fondo']];
-  const TABS = [['limpiar', '1 · ✂ Limpiar'], ['imagenes', '2 · 🖼 Imágenes'], ['extras', '3 · ⭐ Extras']];
+  const TABS = [['imagenes', '🖼 Imágenes'], ['extras', '⭐ Extras']];
+  /** Corte (paso 3) limpia todas las partes; Edición (paso 5) revisa imágenes y extras de cada una. */
+  const phase = () => S?.tab === 'corte' ? 'corte' : 'edicion';
   let api = null, S = null;
 
   const D = () => window.DirectLong;
@@ -44,11 +46,11 @@
   const stepOk = (x, k = R.tab) => Boolean(x?.steps?.[k]);
   const cur = () => {const p=project(),all=p.sections;
     if(R.projectId!==p.id){R.projectId=p.id;R.sec=null;R.tab='limpiar';R.mode='secciones';R.search=null;R.library=false;R.view='editar';}
-    const s=Seq.current(all,R.sec);if(s&&(R.sec!==s.id||!Seq.stepAllowed(s,R.tab))){R.sec=s.id;R.tab=Seq.nextStep(s);}return s;
+    const f=phase(),s=Seq.current(all,R.sec,f);if(s&&(R.sec!==s.id||!Seq.stepsOf(f).includes(R.tab)||!Seq.stepAllowed(s,R.tab))){R.sec=s.id;R.tab=Seq.nextStep(s,f);}return s;
   };
-  const canVisit=id=>Seq.allowed(project().sections,id);
-  function goPart(id){if(!canVisit(id)){api.toast('Termina y aprueba la subsección anterior antes de avanzar.',true);return false;}R.sec=id;R.tab=Seq.nextStep(project().sections.find(s=>s.id===id));R.search=null;R.view='editar';R.drawer=false;R.library=false;return true;}
-  const STEP_NAME = { limpiar: 'Limpiar', imagenes: 'Imágenes', extras: 'Extras' };
+  const canVisit=id=>Seq.allowed(project().sections,id,phase());
+  function goPart(id){if(!canVisit(id)){api.toast('Termina y aprueba la subsección anterior antes de avanzar.',true);return false;}R.sec=id;R.tab=Seq.nextStep(project().sections.find(s=>s.id===id),phase());R.search=null;R.view='editar';R.drawer=false;R.library=false;return true;}
+  const STEP_NAME = { limpiar: 'Corte', imagenes: 'Imágenes', extras: 'Extras' };
   const currentGroup = () => { const c = cur(); return c ? partsOf(c)[0] : null; };
   const editingPart = () => cur();
   const labelOf = x => x.intro ? 'Intro' : x.part ? x.part.label : String(x.number).padStart(2, '0');
@@ -96,11 +98,11 @@
   },true);
   function html(state) {
     S = state;closeQuick();closeBrowser();
-    const p = project();cur();if(!p.sections.every(Seq.done))R.mode='secciones';
+    const p = project();cur();if(phase()==='corte'||!p.sections.every(s=>Seq.done(s)))R.mode='secciones';
     if (!p.sections.some(s => s.take)) return '<div class="dl-empty"><h2>Primero graba y aprueba alguna parte</h2>' + btn('tab', 'Ir a Grabación', '', 'data-tab="grabacion"') + '</div>';
     const preview = p.preview;
     const seconds = p.settings.rhythm?.seconds || 4;
-    const modes = '<nav class="rv-modes">' + btn('rv-mode', 'Por secciones', R.mode === 'secciones' ? 'active' : '', 'data-mode="secciones"') + btn('rv-mode', 'Video completo', R.mode === 'video' ? 'active' : '', 'data-mode="video"') + '</nav>';
+    const modes = phase() === 'corte' ? '' : '<nav class="rv-modes">' + btn('rv-mode', 'Por secciones', R.mode === 'secciones' ? 'active' : '', 'data-mode="secciones"') + btn('rv-mode', 'Video completo', R.mode === 'video' ? 'active' : '', 'data-mode="video"') + '</nav>';
     if (R.mode === 'secciones') return '<div class="rv rv-compact">' + sectionsHtml(modes) + '</div>';
     return '<div class="rv">' + modes +
       '<div class="rv-top">' + btn('rv-auto', preview ? '✨ Volver a editar automáticamente' : '✨ Editar automáticamente', 'rv-auto', R.busy ? 'disabled' : '') +
@@ -229,11 +231,11 @@
   // ── Por secciones ─────────────────────────────────────────────────────────
   function stateOf(x) {
     if (!x.take) return ['🎙', 'Falta grabar'];
-    if (x.approved) return ['✅', 'Aprobada'];
-    return [stepOk(x) ? '☑️' : '✏️', 'Falta ' + ['limpiar', 'imagenes', 'extras'].filter(k => !stepOk(x, k)).map(k => STEP_NAME[k]).join(', ')];
+    if (Seq.done(x, phase())) return ['✅', phase() === 'corte' ? 'Corte listo' : 'Aprobada'];
+    return ['✏️', 'Falta ' + (phase() === 'corte' ? ['limpiar'] : ['limpiar', 'imagenes', 'extras']).filter(k => !stepOk(x, k)).map(k => STEP_NAME[k]).join(', ')];
   }
   /** Marcas ✂ 🖼 ⭐ de una parte: verdes = paso aprobado. */
-  const marks = x => x.take ? '<span class="rv-marks">' + [['limpiar', '✂'], ['imagenes', '🖼'], ['extras', '⭐']].map(([k, i]) => '<i class="' + (stepOk(x, k) ? 'ok' : '') + '" title="' + STEP_NAME[k] + (stepOk(x, k) ? ' aprobado' : ' pendiente') + '">' + i + '</i>').join('') + '</span>' : '';
+  const marks = x => x.take && phase() === 'edicion' ? '<span class="rv-marks">' + [['imagenes', '🖼'], ['extras', '⭐']].map(([k, i]) => '<i class="' + (stepOk(x, k) ? 'ok' : '') + '" title="' + STEP_NAME[k] + (stepOk(x, k) ? ' aprobado' : ' pendiente') + '">' + i + '</i>').join('') + '</span>' : '';
   /** Partes grabadas en orden (para ◀ ▶). */
   const takenParts = () => project().sections.filter(x => x.take);
 
@@ -248,28 +250,27 @@
       const d = gdur(g) ? ' · ' + clock(gdur(g)) : '';
       return parts.length > 1 ? '<li class="rv-grp">' + esc(String(g.number).padStart(2, '0') + ' · ' + g.title + d) + '</li>' + parts.map(item).join('') : item(g);
     }).join('');
-    const all = project().sections, done = all.filter(x => x.approved).length;
+    const all = project().sections, done = all.filter(x => Seq.done(x, phase())).length;
     const allDone = all.every(x => x.approved);
     // Barra única arriba: parte (abre la lista), pasos, reloj, ver, regrabar y aprobar.
     const bar = '<div class="rv-topbar">' + btn('rv-prev', '◀', 'secondary rv-nav', 'title="Parte anterior" aria-label="Parte anterior"') +
-      btn('rv-drawer', '☰ ' + labelOf(c) + ' · ' + titleOf(c) + ' ▾', 'secondary rv-drawer-btn', 'title="Ver todas las secciones (' + done + '/' + all.length + ' aprobadas)"') + btn('rv-next', '▶', 'secondary rv-nav', 'title="Parte siguiente" aria-label="Parte siguiente" '+(Seq.done(c)&&all[all.indexOf(c)+1]&&canVisit(all[all.indexOf(c)+1].id)?'':'disabled')) +
-      (c.take && !R.library ? '<nav class="rv-steps3">' + TABS.map(([id, t]) => '<button data-dl="rv-tab" data-tab="' + id + '" '+(Seq.stepAllowed(c,id)?'':'disabled title="Aprueba el paso anterior"')+' class="' + (R.tab === id ? 'active' : '') + (stepOk(c, id) ? ' done' : '') + '">' + t + '</button>').join('') + '</nav>' : '') +
+      btn('rv-drawer', '☰ ' + labelOf(c) + ' · ' + titleOf(c) + ' ▾', 'secondary rv-drawer-btn', 'title="Ver todas las secciones (' + done + '/' + all.length + ' listas)"') + btn('rv-next', '▶', 'secondary rv-nav', 'title="Parte siguiente" aria-label="Parte siguiente" '+(Seq.done(c,phase())&&all[all.indexOf(c)+1]&&canVisit(all[all.indexOf(c)+1].id)?'':'disabled')) +
+      (c.take && !R.library && phase() === 'edicion' ? '<nav class="rv-steps3">' + TABS.map(([id, t]) => '<button data-dl="rv-tab" data-tab="' + id + '" '+(Seq.stepAllowed(c,id)?'':'disabled title="Aprueba el paso anterior"')+' class="' + (R.tab === id ? 'active' : '') + (stepOk(c, id) ? ' done' : '') + '">' + t + '</button>').join('') + '</nav>' : '') +
       clockHtml(c) +
-      (R.tab!=='imagenes'&&pAllRecorded()?btn('rv-visual-all','Buscar imágenes del video','secondary',R.busy||R.imageJob?'disabled':''):'') +
       '<span class="rv-topbar-right">' +
       (c.take && !R.library ? '<span class="rv-views">' + btn('rv-view', '✂ En vivo', R.view === 'editar' ? 'active' : '', 'data-view="editar" aria-label="✂ Editar en vivo" title="Editar en vivo"') + btn('rv-view', '🎬 Final', R.view === 'resultado' ? 'active' : '', 'data-view="resultado" aria-label="🎬 Resultado final" title="El video ya montado (intro, imágenes animadas, narrador)"') + '</span>' +
         '<details class="rv-menu"><summary title="Volver a grabar">🎙</summary><div>' + btn('rv-rerecord', '🎙 Volver a grabar esta parte', 'secondary') + btn('rv-resume', '🎙 Regrabar desde aquí', 'secondary') + '</div></details>' : '') +
       (!c.take || R.library ? '' : stepOk(c) ? '<span class="rv-ok">✅ ' + STEP_NAME[R.tab] + ' aprobado</span>' + btn('rv-unapprove', '✏️ Editar de nuevo', 'secondary') :
-        btn('rv-approve', '✅ Aprobar', 'rv-auto', 'aria-label="✅ Aprobar y seguir" ' + (R.busy ? 'disabled' : 'title="Aprueba este paso; solo al completar los tres avanzas a la siguiente parte"'))) +
+        btn('rv-approve', '✅ Aprobar', 'rv-auto', 'aria-label="✅ Aprobar y seguir" ' + (R.busy ? 'disabled' : 'title="Aprueba y pasa a lo siguiente"'))) +
       '</span><div class="rv-status" id="rv-status">' + (R.busy ? statusHtml()+(R.visualRunning?btn('rv-visual-cancel','Detener búsqueda','secondary'):'') : '') + '</div></div>';
     // Lista de secciones, intro/ending y exportar: solo cuando la abres.
-    const drawer = R.drawer ? '<div class="rv-drawer"><div class="rv-drawer-head">' + modes + btn('rv-drawer', '✕', 'secondary', 'title="Cerrar"') + '</div><small>' + done + '/' + all.length + ' partes aprobadas</small><ol class="rv-seclist">' + list + '</ol>' + clipsBox() +
-      (allDone ? btn('rv-export', '⬇ Ir a exportar', 'rv-auto') : '<p class="dl-note">Cuando todas estén ✅ se une y se exporta el video.</p>') + '</div>' : '';
+    const drawer = R.drawer ? '<div class="rv-drawer"><div class="rv-drawer-head">' + modes + btn('rv-drawer', '✕', 'secondary', 'title="Cerrar"') + '</div><small>' + done + '/' + all.length + ' partes listas</small><ol class="rv-seclist">' + list + '</ol>' + (phase() === 'corte' ? '' : clipsBox()) +
+      (phase() === 'corte' ? '' : allDone ? btn('rv-export', '⬇ Ir a exportar', 'rv-auto') : '<p class="dl-note">Cuando todas estén ✅ se une y se exporta el video.</p>') + '</div>' : '';
     if (R.library) return bar + drawer + '<div class="rv-sec-main">' + libraryHtml() + '</div>';
     if (!c.take) return bar + drawer + '<div class="rv-sec-main"><p class="dl-note">Graba esta parte para editarla. ' + btn('tab', 'Ir a Grabación', 'secondary', 'data-tab="grabacion"') + '</p></div>';
+    if (!Seq.stepAllowed(c, R.tab)) return bar + drawer + '<div class="dl-empty"><h2>Falta el corte de «' + esc(labelOf(c) + ' · ' + titleOf(c)) + '»</h2><p>Termina el corte de esta parte para editar sus imágenes.</p>' + btn('rv-open', 'Ir a Corte', '', 'data-to="corte" data-id="' + esc(c.id) + '"') + '</div>';
     S.rvStep = R.tab;
-    const visualSummary=R.tab!=='imagenes'&&R.visualReportFor===project().id+'|'+project().updatedAt?'<details class="rv-pack" open><summary>Resultado visual del video</summary><small>'+R.visualReport.real+' reales · '+R.visualReport.local+' gráficos · '+R.visualReport.provisional+' colocadas por confirmar · '+R.visualReport.review+' por revisar · '+R.visualReport.pending+' ZIP · '+R.visualReport.unprocessed+' sin procesar</small>'+R.visualReport.parts.map(r=>'<small style="display:block">'+esc(r.code+' · '+r.name)+' — '+r.real+' reales, '+r.local+' gráficos, '+r.provisional+' por confirmar, '+r.review+' revisar, '+r.pending+' ZIP</small>').join('')+'</details>':'';
-    return bar + drawer + visualSummary + '<div class="rv-work rv-work-' + R.tab + '"><section class="rv-player">' + playerHtml() + '</section><div class="rv-panel" id="rv-panel">' + sectionPanel(c) + '</div></div>' +
+    return bar + drawer + '<div class="rv-work rv-work-' + R.tab + '"><section class="rv-player">' + playerHtml() + '</section><div class="rv-panel" id="rv-panel">' + sectionPanel(c) + '</div></div>' +
       (R.view === 'editar' && window.DirectWave ? window.DirectWave.bottom(editingPart(), S) : '');
   }
 
@@ -531,6 +532,74 @@
     R.mmChoice={projectId:p.id,groupId:groupKey(s),draftId:request.draftId||null,point:result.point,options:result.options,exclude:request.exclude||[],searchMode:false};
     refreshPanel();
   }
+  /** Voz del video: va con el corte, donde se escucha y se limpia el audio. */
+  function voiceBox() {
+    const v = project().settings.voice;
+    return '<details class="rv-voice"><summary>🎚 Voz de todo el video</summary><label class="dl-field">Volumen de la voz <output>' + Math.round(v.gain * 100) + '%</output><input type="range" id="dl-voice" min="0.5" max="2" step="0.05" value="' + v.gain + '"></label>' +
+      '<label class="dl-check"><input type="checkbox" id="dl-voice-enhance" ' + (v.enhance !== false ? 'checked' : '') + '> Mejorar la voz al exportar (menos siseo, volumen parejo)</label></details>';
+  }
+
+  const planNow = () => R.imagePlanFor === project().id + '|' + project().updatedAt ? R.imagePlan || [] : null;
+  const reportNow = () => R.visualReportFor === project().id + '|' + project().updatedAt ? R.visualReport : null;
+  const holesOf = r => r.review + r.pending + r.unprocessed;
+  const filledOf = r => r.real + r.provisional + r.local + r.existing + r.generated;
+
+  /** Edición → Imágenes: una sola línea bajo el video. Las fotos se revisan en la línea de tiempo. */
+  function imagesBar(c) {
+    const plan = planNow()?.find(x => x.sectionId === c.id), locked = Boolean(c.steps?.imagenes), off = R.busy || R.imageJob || locked ? 'disabled' : '';
+    if (R.imagePlanError && !plan) return '<div class="rv-imgbar"><span class="dl-warn">' + esc(R.imagePlanError) + '</span>' + btn('rv-pack-retry', 'Reintentar', 'secondary') + '</div>';
+    const pick = window.DirectWave?.state?.planSelection, slot = pick?.sectionId === c.id ? plan?.slots.find(s => s.order === pick.order && s.kind === 'image' && s.status !== 'placed') : null;
+    const main = !plan ? '<span>Calculando imágenes…</span>' : '<span><b>' + plan.placed + ' de ' + plan.need + '</b> con imagen</span>';
+    let actions = plan && plan.placed < plan.need && !locked ? btn('rv-visual-part', '🔍 Completar esta parte', '', off) : '';
+    if (slot && !locked) {
+      const idea = slot.candidateId && imageOf(slot.candidateId);
+      actions = '<span class="rv-slot-text" title="' + esc(slot.query || slot.text || '') + '">Hueco: ' + esc(String(slot.query || slot.text || '').slice(0, 70)) + '</span>' +
+        (idea && !idea.source?.visualRejected ? '<img src="' + esc(D().fileUrl(idea.file)) + '" alt="Foto sugerida">' + btn('rv-visual-accept', 'Usar esta', '', 'data-order="' + slot.order + '" ' + off) : '') +
+        btn('rv-visual-slot', '🔍 Buscar', idea ? 'secondary' : '', 'data-order="' + slot.order + '" ' + off) + btn('rv-slot-file', 'Elegir foto', 'secondary', off) + btn('rv-slot-paste', 'Pegar', 'secondary', off);
+    }
+    const more = R.imgMore ? '<div class="rv-img-more">' + btn('rv-img-upload', 'Añadir fotos mías', 'secondary', off) + btn('rv-pack-prompt-part', 'Copiar prompt de IA', 'secondary', off) + btn('rv-pack-import', 'Importar ZIP', 'secondary', off) +
+      (plan?.have ? btn('rv-pack-place', 'Reorganizar', 'secondary', off) : '') + btn('rv-pack-clear', 'Quitar fotos de esta parte', 'danger', off || !c.imageIds.some(id => imageOf(id)?.kind !== 'video') ? 'disabled' : '') +
+      (window.DirectWave ? window.DirectWave.trayHtml(c, S) : '') + '</div>' : '';
+    return '<div class="rv-imgbar">' + main + actions + '<span class="rv-imgbar-right">' + btn('rv-img-more', R.imgMore ? 'Cerrar' : '⋯', 'secondary', 'title="Más opciones de imágenes" aria-label="Más opciones de imágenes" aria-expanded="' + Boolean(R.imgMore) + '"') + '</span></div>' + more;
+  }
+
+  /** Paso 4 · Imágenes: todo el video de una vez. */
+  function imagesPage(state) {
+    S = state; closeQuick(); closeBrowser();
+    const p = project(), all = p.sections, noTake = all.filter(s => !s.take), noCut = all.filter(s => s.take && !s.steps?.limpiar);
+    const gate = !all.length || noTake.length ? ['Primero graba todas las partes', all.length ? 'Faltan ' + noTake.length + ' por grabar.' : 'Importa el guion y graba.', btn('tab', 'Ir a Grabación', '', 'data-tab="grabacion"')] :
+      noCut.length ? ['Primero termina el corte', 'Así las fotos quedan en su tiempo exacto. ' + (noCut.length === 1 ? 'Falta 1 parte.' : 'Faltan ' + noCut.length + ' partes.'), btn('tab', 'Ir a Corte', '', 'data-tab="corte"')] : null;
+    if (gate) return '<div class="rv"><div class="dl-empty"><h2>' + gate[0] + '</h2><p>' + gate[1] + '</p>' + gate[2] + '</div></div>';
+    return '<div class="rv rv-images" id="rv-images">' + imagesBody() + '</div>';
+  }
+  function imagesBody() {
+    const p = project(), report = reportNow(), off = R.busy || R.imageJob ? 'disabled' : '';
+    const parts = report?.parts || [], holes = parts.reduce((n, r) => n + holesOf(r), 0), filled = parts.reduce((n, r) => n + filledOf(r), 0), total = holes + filled, short = parts.filter(holesOf);
+    const approved = short.filter(r => r.locked).length;
+    const head = '<header><div><h2>' + (!report ? R.imagePlanError ? 'No se pudo calcular el plan' : 'Calculando las imágenes del video…' : total ? filled + ' de ' + total + ' momentos con imagen' : 'Este video no necesita imágenes') + '</h2><p>' +
+      (!report ? esc(R.imagePlanError || '') : holes ? 'Faltan ' + holes + ' en ' + short.length + (short.length === 1 ? ' parte.' : ' partes.') : 'Todo listo. Revisa cada parte en Edición.') + (report?.provisional ? ' ' + report.provisional + ' por confirmar.' : '') + '</p></div>' +
+      (R.visualRunning ? btn('rv-visual-cancel', 'Detener', 'secondary') : R.imagePlanError && !report ? btn('rv-pack-retry', 'Reintentar') : holes ? btn('rv-visual-all', '🔍 Buscar en todo el video', 'rv-auto', off) : btn('tab', 'Ir a Edición →', 'rv-auto', 'data-tab="edicion" ' + off)) + '</header>' +
+      '<div class="rv-meter" role="img" aria-label="' + filled + ' de ' + total + '"><span style="width:' + (total ? Math.round(filled / total * 100) : 0) + '%"></span></div>' +
+      '<div class="rv-status" id="rv-status">' + (R.busy ? statusHtml() : '') + '</div>' +
+      (approved ? '<label class="dl-check"><input type="checkbox" id="rv-fill-approved" ' + (R.fillApproved === false ? '' : 'checked') + ' ' + off + '> Completar también las partes aprobadas (' + approved + '). No cambia sus fotos; solo llena huecos y te las deja para revisar.</label>' : '');
+    const rows = p.sections.map(s => {
+      const r = parts.find(x => x.sectionId === s.id), n = r ? holesOf(r) : 0;
+      const state = !r ? '…' : n ? '<span class="rv-miss">' + (n === 1 ? 'Falta 1' : 'Faltan ' + n) + '</span>' : r.provisional ? '<span class="rv-miss">' + r.provisional + ' por confirmar</span>' : '<span class="rv-full">✓ Completa</span>';
+      return '<li><span class="rv-part-name">' + esc(labelOf(s) + ' · ' + D().niceTitle(titleOf(s))) + (r?.locked ? '<small>Aprobada</small>' : '') + '</span>' + state + '<span class="rv-part-actions">' +
+        (n && R.zipOpen ? r.locked ? btn('rv-img-reopen', 'Reabrir', 'secondary', 'data-id="' + esc(s.id) + '" ' + off) : btn('rv-pack-prompt-part', 'Copiar prompt', 'secondary', 'data-id="' + esc(s.id) + '" ' + off) + btn('rv-pack-import', 'Importar ZIP', 'secondary', 'data-id="' + esc(s.id) + '" ' + off) : '') +
+        (canVisit(s.id) ? btn('rv-open', 'Ver', 'secondary', 'data-to="edicion" data-id="' + esc(s.id) + '" ' + off) : '') + '</span></li>';
+    }).join('');
+    return head + '<ul class="rv-allparts">' + rows + '</ul>' + (report ? '<footer>' + (holes ? btn('rv-zip-open', R.zipOpen ? 'Ocultar opciones de IA' : '✨ Crear con IA (ZIP) lo que falta', 'secondary', off) + btn('tab', 'Ir a Edición →', 'secondary', 'data-tab="edicion" ' + off) : '') + '</footer>' : '');
+  }
+  function refreshImages() { const el = document.getElementById('rv-images'); if (!el) return; const next = imagesBody(); if (el._lastHtml !== next) { el.innerHTML = next; el._lastHtml = next; } }
+  let imagesTimer = null;
+  function mountImages(state, a) {
+    S = state; api = a; loadImagePlan();
+    // Si el proyecto cambia mientras se calcula (p. ej. termina un guardado), se vuelve a pedir.
+    clearInterval(imagesTimer);
+    imagesTimer = setInterval(() => { if (!document.getElementById('rv-images')) return clearInterval(imagesTimer); if (!R.busy && !reportNow()) loadImagePlan(); }, 800);
+  }
+
   function sectionPanel(c) {
     const p = project();
     if (!c?.take) return '';
@@ -544,38 +613,13 @@
           btn('rv-brain', '🧠 Lo que aprendí', 'secondary', 'title="Reglas que la app aprendió de tus correcciones, en tu PC"') + '</div>' +
         '<p class="dl-note" title="🗑 o «✗ Dejarlo» = estaba mal · «✓ Cortar» en una sugerencia = estaba bien · ✂ tus cortes = lo que faltó · mover los bordes = el margen que quieres">Rojo = se corta · amarillo = sugerencia. Corrige y la app aprende al ✅ Aprobar.</p>' +
         list(cuts.map(x => row({ at: x.start, text: (x.kind ? KIND[x.kind] + ' · ' : '') + (x.reason || 'Corte manual'), sub: (x.end - x.start).toFixed(1).replace('.', ',') + ' s' + (x.suggested && x.enabled === false ? ' · sugerencia' : '') + (x.moved ? ' · bordes ajustados' : ''), off: x.enabled === false,
-          actions: btn('rv-cut-try', '▶', 'secondary', 'data-cut="' + esc(x.id) + '" title="Escuchar cómo queda"') + btn('rv-cut-del', '🗑', 'secondary', 'data-cut="' + esc(x.id) + '" title="Eliminar este corte (si está mal)"') + (x.enabled === false ? btn('rv-cut', x.suggested ? '✓ Cortar' : '✓ Quitar de nuevo', 'secondary', data(c, 'data-cut="' + esc(x.id) + '" data-on="1"')) : btn('rv-cut', '✗ Dejarlo', 'secondary', data(c, 'data-cut="' + esc(x.id) + '" data-on="0"'))) })), 'Sin cortes todavía.') + autoDetect(c);
+          actions: btn('rv-cut-try', '▶', 'secondary', 'data-cut="' + esc(x.id) + '" title="Escuchar cómo queda"') + btn('rv-cut-del', '🗑', 'secondary', 'data-cut="' + esc(x.id) + '" title="Eliminar este corte (si está mal)"') + (x.enabled === false ? btn('rv-cut', x.suggested ? '✓ Cortar' : '✓ Quitar de nuevo', 'secondary', data(c, 'data-cut="' + esc(x.id) + '" data-on="1"')) : btn('rv-cut', '✗ Dejarlo', 'secondary', data(c, 'data-cut="' + esc(x.id) + '" data-on="0"'))) })), 'Sin cortes todavía.') + voiceBox() + autoDetect(c);
     }
     if (R.tab === 'imagenes') {
-      const search = R.search ? '<div class="rv-results">' + (R.search.results || []).map(r => '<button class="rv-result" data-dl="rv-search-pick" data-title="' + esc(r.title) + '">' + (r.thumb ? '<img src="' + r.thumb + '" alt="">' : '') + '<small>' + esc(r.site || '') + '</small></button>').join('') + '</div>' : '';
-      const autoN = (c.autoImages || []).filter(a => a.imageId).length;
-      // Imágenes de TODO el video: un prompt para el asistente y una sola subida (fotos o ZIP).
-      // Grande mientras el proyecto no tiene fotos (el momento de añadirlas); luego una línea compacta.
-      const disabled = R.busy||R.imageJob||c.steps?.imagenes ? 'disabled' : '';
-      const plan=R.imagePlanFor===p.id+'|'+p.updatedAt?(R.imagePlan||[]):[];
-      const current=plan.find(x=>x.sectionId===c.id);
-      const pick=window.DirectWave?.state?.planSelection,slot=pick?.sectionId===c.id?current?.slots.find(s=>s.order===pick.order&&s.kind==='image'&&s.status!=='placed'):null;
-      const reviewCount=current?.slots.filter(s=>s.candidateId&&!imageOf(s.candidateId)?.source?.visualRejected).length||0;
-      const importedTypes=current?.slots.filter(s=>s.kind==='image'&&s.imageId).reduce((a,s)=>{if(s.assetType==='IA')a.ia++;else if(s.assetType==='REAL')a.real++;else a.unknown++;return a;},{ia:0,real:0,unknown:0});
-      const slotPanel=slot?'<div class="rv-pack"><strong>'+esc(slot.name)+'</strong><p class="dl-note">'+esc(slot.query||slot.text||'Foto pendiente')+'</p><div class="rv-pack-row">'+btn('rv-slot-file','Elegir foto','secondary')+btn('rv-slot-paste','Pegar foto','secondary')+'</div></div>':'';
-      const missing = plan.reduce((n,x)=>n+Math.max(0,x.need-x.have),0);
-      const total = plan.reduce((n,x)=>n+x.need,0);
-      const report=R.visualReportFor===p.id+'|'+p.updatedAt?R.visualReport:null;
-      const global='<div class="rv-pack"><strong>Imágenes de todo el video</strong><div class="rv-pack-row">'+btn('rv-visual-all','Buscar imágenes para todo el video','rv-auto',R.busy||R.imageJob||p.sections.some(s=>!s.take)?'disabled':'')+(R.visualRunning?btn('rv-visual-cancel','Detener','secondary'):'')+'</div>'+
-        (report?'<small>En la línea de tiempo: '+(report.real+report.provisional+report.local+report.existing+report.generated)+' ('+report.real+' verificadas · '+report.provisional+' por confirmar)</small><small>Reservas listas: '+report.alternatives+' · Gráficos: '+report.local+' · Existentes: '+report.existing+' · IA ya importadas: '+report.generated+'</small><small>Dudosas sin colocar: '+report.review+' · Pendientes ZIP: '+report.pending+' · Sin procesar: '+report.unprocessed+' · Cámara: '+report.camera+(report.graphicPending?' · Gráficos pendientes: '+report.graphicPending:'')+'</small><details><summary>Resultado por subsección</summary>'+report.parts.map(r=>'<small style="display:block">'+esc(r.code+' · '+r.name)+' — '+r.real+' reales, '+r.local+' gráficos, '+r.provisional+' por confirmar, '+r.review+' sin colocar, '+r.pending+' ZIP, '+r.unprocessed+' sin buscar</small>').join('')+'</details>':'<small>Prepara todas las partes grabadas sin modificar las aprobadas.</small>')+'</div>';
-      const candidates=Object.entries(c.visualSearch?.takeId===c.take.id?c.visualSearch.entries||{}:{}).filter(([o,e])=>e.status==='review'&&current?.slots.some(t=>t.order===Number(o)&&t.candidateId===e.candidateId&&!t.imageId)&&imageOf(e.candidateId)&&!imageOf(e.candidateId).source?.visualRejected).map(([o,e])=>{
-        const img=imageOf(e.candidateId),t=current?.slots.find(t=>t.order===Number(o));return '<div class="rv-pack"><strong>'+esc(current.code+'_'+String(o).padStart(2,'0')+' · Por revisar')+'</strong><img style="width:100%;max-height:145px;object-fit:contain" src="'+esc(D().fileUrl(img.file))+'" alt="Candidata"><small>'+esc(t?.text||'')+'</small><small>'+esc(e.reason||'')+' · '+esc(img.source?.license||'Derechos por verificar')+'</small><small>'+esc(img.source?.pageUrl||'')+'</small><div class="rv-pack-row">'+btn('rv-visual-accept','Confirmar','secondary','data-order="'+o+'" '+disabled)+'<select class="rv-reject-reason" aria-label="Motivo del rechazo"><option value="otra">Otra imagen</option><option value="persona">Otra persona</option><option value="epoca">Otra época</option><option value="equipo">Otro equipo</option><option value="contexto">Otro contexto</option><option value="calidad">Mala calidad</option></select>'+btn('rv-visual-reject','Buscar otra','secondary','data-order="'+o+'" '+disabled)+'</div></div>';
-      }).join('');
-      const pack = '<div class="rv-pack"><strong>'+(current?current.code+' · '+current.placed+'/'+current.need+' colocadas · '+current.missing+' por conseguir':R.imagePlanError?'No se pudo calcular el plan de esta parte':'Imágenes · calculando esta parte')+'</strong>' +(R.imagePlanError?'<p class="dl-note">'+esc(R.imagePlanError)+'</p>'+btn('rv-pack-retry','Reintentar','secondary'):'')+
-        '<div class="rv-pack-row">' + btn('rv-pack-prompt-part','Copiar prompt maestro de esta subsección','rv-pack-btn',disabled) +
-        btn('rv-pack-import','Importar ZIP de esta parte','secondary',disabled) +
-        btn('rv-pack-clear','Quitar fotos de esta parte','danger',R.busy || c.steps?.imagenes || !c.imageIds.some(id=>imageOf(id)?.kind!=='video') ? 'disabled' : '') + '</div>' +
-        '<small>'+(current?'Disponibles: '+current.have+' · Sin colocar: '+current.unplaced+' · Cámara: '+current.camera+' · Gráficos: '+current.graphics:'')+'</small>'+(current&&current.have?btn('rv-pack-place','Reorganizar imágenes de esta parte','secondary',disabled):'')+'<small>'+(current?'Plan por subsección':'')+'</small><small>'+(plan.length?'Video completo: '+(total-missing)+'/'+total+' imágenes · '+missing+' pendientes':'')+'</small></div>';
-      return global + pack + candidates + '<p class="dl-note">Las fotos ya están montadas con su composición y efecto. Reproduce el video y pulsa ✕ en la que no te guste: entra otra en el mismo lugar. Al aprobar Imágenes confirmas las demás.</p>'+(reviewCount?'<p class="dl-note">'+reviewCount+' imágenes pendientes de confirmar visualmente.</p>':'')+ (importedTypes?'<small class="dl-note">Reales declaradas: '+importedTypes.real+' · Anime/IA declaradas: '+importedTypes.ia+' · Sin declarar: '+importedTypes.unknown+'</small>':'')+slotPanel+
-        (window.DirectWave ? window.DirectWave.trayHtml(c, S) : '');
+      return imagesBar(c);
     }
     const opened=R.mmLegacyOpen===legacyKey();
-    return montagePanel(c)+'<details class="rv-mm-legacy"'+legacyAttrs()+'><summary>Música, llamados y reacciones anteriores</summary><div class="rv-mm-legacy-body"'+(opened?' data-loaded="1"':'')+'>'+(opened?legacyMemePanel(c):'')+'</div></details>';
+    return montagePanel(c)+'<details class="rv-mm-legacy"'+legacyAttrs()+'><summary>Llamados y reacciones anteriores</summary><div class="rv-mm-legacy-body"'+(opened?' data-loaded="1"':'')+'>'+(opened?legacyMemePanel(c):'')+'</div></details>';
   }
   function legacyMemePanel(c){
     const p=project();
@@ -621,14 +665,6 @@
   const headOf = c => c.part ? project().sections.find(x => x.part?.group === c.part.group && !(x.part.index > 0)) || c : c;
   function extrasTop(c) {
     const d = extrasData(c);
-    const head = headOf(c);
-    const sug = d.music?.[head.id];
-    const mood = head.audio?.musicId ? 'propia' : head.audio?.mood || 'auto';
-    const music = '<h4 class="rv-sub-h">🎵 Música' + (c.part ? ' <small>(de toda la sección)</small>' : '') + '</h4><div class="rv-choice"><select id="rv-part-mood" data-section="' + esc(head.id) + '">' +
-      '<option value="auto"' + (mood === 'auto' ? ' selected' : '') + '>✨ Automática' + (sug ? ' · ' + sug.label : '') + '</option>' +
-      Object.entries(MOOD_NAMES).map(([k, v]) => '<option value="' + k + '"' + (mood === k ? ' selected' : '') + '>' + v + (sug?.mood === k ? ' ✨ sugerida' : '') + '</option>').join('') +
-      (mood === 'propia' ? '<option value="propia" selected>Pista propia</option>' : '') + '</select>' +
-      (sug ? '<small class="dl-note">Sugerida: <b>' + esc(sug.label) + '</b> porque ' + esc(sug.why) + '.</small>' : '') + '</div>';
     const ctas = (d.ctas || []).slice().sort((x, y) => x.start - y.start);
     const off = (c.ctaOff || []).length;
     const ctaHtml = '<h4 class="rv-sub-h">📣 Llamados a la acción</h4>' + (d.loading ? '<p class="dl-note">Calculando…</p>' : list(ctas.map(x => '<li class="rv-item"><button class="rv-time" data-dl="rv-seek-live" data-t="' + x.start.toFixed(2) + '">' + clock(x.start) + '</button>' +
@@ -641,7 +677,7 @@
     const funHtml = fun.length ? '<h4 class="rv-sub-h">✨ Sugerencias de memes y reacciones</h4>' + list(fun.map(x => '<li class="rv-item"><button class="rv-time" data-dl="rv-seek-live" data-t="' + x.start.toFixed(2) + '">' + clock(x.start) + '</button>' +
         '<span class="rv-text">' + (x.kind === 'meme' ? '😂 ' + esc(x.name) : '💥 ' + esc(x.text)) + '<small>' + esc(x.sentence) + '</small></span><span class="rv-actions">' + btn('rv-sug-add', '＋', 'secondary', 'data-id="' + esc(x.id) + '" title="Ponerla"') + '</span></li>')) +
       '<div class="rv-choice">' + btn('rv-sug-all', '＋ Poner todas (' + fun.length + ')', 'secondary') + '</div>' : '';
-    return music + ctaHtml + funHtml;
+    return ctaHtml + funHtml;
   }
   async function addSuggestion(c, x) {
     let item = { kind: 'texto', text: x.text, sound: x.sound || 'ding', start: x.start, length: 2.2, source: 'manual' };
@@ -711,10 +747,11 @@
   }
 
   async function nextAfterApprove() {
-    const all=project().sections,next=Seq.after(all,R.sec);R.search=null;R.view='editar';
+    const all=project().sections,f=phase(),next=Seq.after(all,R.sec,f);R.search=null;R.view='editar';
+    if(f==='corte'&&Seq.finished(all,'corte')){S.tab='imagenes';api.render();return api.toast('✂ Corte terminado en todo el video. Ahora busca las imágenes.');}
     if(next){R.sec=next.id;R.tab=next.step;}
     api.render();
-    if(all.every(Seq.done))api.toast('Todas las subsecciones aprobadas. Ya puedes exportar.');
+    if(all.every(s=>Seq.done(s)))api.toast('Todas las subsecciones aprobadas. Ya puedes exportar.');
   }
 
   async function runSection(sectionId, force = false) {
@@ -799,9 +836,9 @@
   function loadImagePlan(){
     if(!S?.project||!api)return;
     const id=project().id,version=project().updatedAt,key=id+'|'+version;
-    if(R.imagePlanFor===key||R.imagePlanLoading===key||R.imagePlanFailed===key)return;
+    if((R.imagePlanFor===key&&(R.visualReportFor===key||S.tab!=='imagenes'))||R.imagePlanLoading===key||R.imagePlanFailed===key)return;
     R.imagePlanLoading=key;R.imagePlanError=null;
-    api.call('images.plan',{id}).then(plan=>{if(project()?.id!==id||project()?.updatedAt!==version)return;R.imagePlan=plan;R.imagePlanFor=key;api.call('images.global.report',{id}).then(r=>{if(project()?.id===id&&project()?.updatedAt===version){R.visualReport=r;R.visualReportFor=key;refreshPanel();}}).catch(()=>{});R.imagePlanFailed=null;window.DirectWave?.setImagePlan(plan);}).catch(error=>{if(project()?.id===id&&project()?.updatedAt===version){R.imagePlanFailed=key;R.imagePlanError=error.message;}}).finally(()=>{if(R.imagePlanLoading===key)R.imagePlanLoading=null;if(project()?.id===id&&project()?.updatedAt===version)refreshPanel();});
+    api.call('images.plan',{id}).then(plan=>{if(project()?.id!==id||project()?.updatedAt!==version)return;R.imagePlan=plan;R.imagePlanFor=key;api.call('images.global.report',{id}).then(r=>{if(project()?.id===id&&project()?.updatedAt===version){R.visualReport=r;R.visualReportFor=key;refreshPanel();refreshImages();}}).catch(error=>{if(project()?.id===id&&project()?.updatedAt===version){R.imagePlanFailed=key;R.imagePlanError=error.message;refreshImages();}});R.imagePlanFailed=null;window.DirectWave?.setImagePlan(plan);}).catch(error=>{if(project()?.id===id&&project()?.updatedAt===version){R.imagePlanFailed=key;R.imagePlanError=error.message;}}).finally(()=>{if(R.imagePlanLoading===key)R.imagePlanLoading=null;if(project()?.id===id&&project()?.updatedAt===version){refreshPanel();refreshImages();}});
   }
   function refreshPanel() {
     if(R.tab==='imagenes')loadImagePlan();
@@ -919,7 +956,7 @@
     if (action === 'rv-view') { R.view = target.dataset.view; return api.render(); }
     if (action === 'rv-part') { R.part = target.dataset.id; return api.render(); }
     // ── Por secciones ──
-    if (action === 'rv-mode') { R.drawer=false;if(target.dataset.mode==='video'&&!p.sections.every(Seq.done))return api.toast('Completa las subsecciones en orden antes de revisar todo el video.',true);R.mode=target.dataset.mode;R.search=null;return api.render(); }
+    if (action === 'rv-mode') { R.drawer=false;if(target.dataset.mode==='video'&&!p.sections.every(s=>Seq.done(s)))return api.toast('Completa las subsecciones en orden antes de revisar todo el video.',true);R.mode=target.dataset.mode;R.search=null;return api.render(); }
     if (action === 'rv-sec') {if(R.busy)return;if(goPart(target.dataset.id))return api.render();return;}
     if (action === 'rv-drawer') { R.drawer = !R.drawer; return api.render(); }
     if (action === 'rv-seek-live') { const v = document.getElementById('rv-live'); if (v) v.currentTime = Number(target.dataset.t); return; }
@@ -958,7 +995,7 @@
     if (action === 'rv-unapprove') { S.project = await api.call('section.approve', { id: p.id, sectionId: c.id, approved: false, step: R.tab }); return api.render(); }
     if (action === 'rv-prev' || action === 'rv-next') {
       if(R.busy)return;const list=p.sections,i=list.findIndex(x=>x.id===c.id),to=list[i+(action==='rv-next'?1:-1)];
-      if(action==='rv-next'&&!Seq.done(c))return api.toast('Aprueba los tres pasos de esta parte antes de avanzar.',true);
+      if(action==='rv-next'&&!Seq.done(c,phase()))return api.toast('Aprueba esta parte antes de avanzar.',true);
       if(to&&goPart(to.id))return api.render();return;
     }
     if(action==='rv-global-library'){window.DirectLong.deactivate();return navigate('global-library');}
@@ -1186,20 +1223,28 @@
       } finally { target.disabled = false; }
       return;
     }
-    if (['rv-visual-all','rv-visual-accept','rv-visual-reject'].includes(action)) {
+    if (action === 'rv-open') { const to = target.dataset.to; if (R.busy) return; S.tab = to; R.mode = 'secciones'; if (!goPart(target.dataset.id)) return; return api.render(); }
+    if (action === 'rv-img-more') { R.imgMore = !R.imgMore; return refreshPanel(); }
+    if (action === 'rv-zip-open') { R.zipOpen = !R.zipOpen; return refreshImages(); }
+    if (action === 'rv-img-reopen') { S.project = await api.call('section.approve', { id: p.id, sectionId: target.dataset.id, approved: false, step: 'imagenes' }); return api.render(); }
+    if (['rv-visual-all','rv-visual-part','rv-visual-slot','rv-visual-accept'].includes(action)) {
       if(R.busy||R.imageJob)return;
-      const reason=target.closest('.rv-pack')?.querySelector('.rv-reject-reason')?.value||'otra';window.DirectWave?.pause();R.busy=true;R.imageJob=true;R.visualRunning=action!=='rv-visual-accept';R.status='Preparando búsqueda contextual…';R.percent=0;api.render();
+      const fill=document.getElementById('rv-fill-approved'),body=action==='rv-visual-all'?{id:p.id,includeApproved:fill?fill.checked:false}:{id:p.id,sectionId:c.id,...(target.dataset.order?{order:Number(target.dataset.order)}:{})};
+      R.fillApproved=fill?fill.checked:R.fillApproved;window.DirectWave?.pause();R.busy=true;R.imageJob=true;R.visualRunning=action!=='rv-visual-accept';R.status='Preparando búsqueda contextual…';R.percent=0;api.render();
       try{
-        const r=await api.call(action==='rv-visual-all'?'images.global.search':action==='rv-visual-accept'?'images.global.accept':'images.global.reject',{id:p.id,sectionId:c?.id,order:Number(target.dataset.order),reason});
+        const r=await api.call(action==='rv-visual-accept'?'images.global.accept':'images.global.search',body);
         if(project().id!==p.id)return;
         S.project=r.project;R.visualReport=r.report;R.visualReportFor=p.id+'|'+r.project.updatedAt;R.imagePlanFor=null;R.summary=null;
-        api.toast((r.canceled?'Búsqueda detenida':'Montaje listo')+' · '+(r.report.real+r.report.provisional)+' fotos en la línea de tiempo ('+r.report.provisional+' por confirmar) · '+r.report.local+' gráficos · '+r.report.review+' dudosas sin colocar · '+r.report.pending+' ZIP'+(r.problems?.length?' · Buscadores con fallos: '+r.problems.map(x=>x.engine).join(', '):''));
+        if(window.DirectWave?.state)window.DirectWave.state.planSelection=null;
+        if(action==='rv-visual-accept')api.toast('Foto colocada en la línea de tiempo');
+        else{const rows=r.report.parts.filter(x=>action==='rv-visual-all'||x.sectionId===c.id),left=rows.reduce((n,x)=>n+holesOf(x),0);
+          api.toast((r.canceled?'Búsqueda detenida':'Búsqueda terminada')+' · '+rows.reduce((n,x)=>n+filledOf(x),0)+' imágenes en la línea de tiempo'+(left?' · faltan '+left:'')+(r.reopened?.length?' · '+r.reopened.length+(r.reopened.length===1?' parte aprobada quedó':' partes aprobadas quedaron')+' por revisar':'')+(r.problems?.length?' · No respondieron: '+r.problems.map(x=>x.engine).join(', '):''));}
       }catch(error){api.toast(error.message,true);}
       finally{R.busy=false;R.imageJob=false;R.visualRunning=false;api.render();}
       return;
     }
     if (action === 'rv-pack-prompt' || action === 'rv-pack-prompt-part') {
-      R.imageJob=true;let r;try{r=await api.call('images.prompt',{id:p.id,sectionId:c.id});}finally{R.imageJob=false;}
+      R.imageJob=true;let r;try{r=await api.call('images.prompt',{id:p.id,sectionId:target.dataset.id||c.id});}finally{R.imageJob=false;}
       if(r.project) S.project=r.project;
       api.toast('Prompt copiado: '+r.missing+' imágenes pendientes · '+r.available+' disponibles · '+r.parts+' partes'+(r.pending?' · '+r.pending+' sin grabar':'')+'. Trabaja una parte a la vez.');
       return api.render();
@@ -1222,7 +1267,7 @@
       target.disabled = true;
       try {
         R.imageJob=true;
-        const r = await api.call('images.bulk', { id: p.id, sectionId:c.id });
+        const r = await api.call('images.bulk', { id: p.id, sectionId:target.dataset.id||c.id });
         S.project = r.project;
         if (r.canceled) return;
         const pending=(r.plan||[]).reduce((n,x)=>n+x.missing,0);
@@ -1434,5 +1479,5 @@
     if (el) el.textContent = R.packing;
   }
 
-  window.DirectReview = { visualUpdate:(p)=>{if(S?.project?.id!==p.id)return;S.project=p;R.imagePlanFor=null;R.summary=null;refreshPanel();window.DirectWave?.refresh();}, resetSequence:()=>{R.projectId=null;R.sec=null;R.tab='limpiar';R.mode='secciones';}, html, mount, handles, click, progress, packProgress, busy: () => R.busy||R.imageJob||R.mmEditing, moveMeme };
+  window.DirectReview = { visualUpdate:(p)=>{if(S?.project?.id!==p.id)return;S.project=p;R.imagePlanFor=null;R.summary=null;if(S.tab==='imagenes')return loadImagePlan();refreshPanel();window.DirectWave?.refresh();}, open:id=>{R.projectId=project()?.id||S?.project?.id;R.sec=id;R.mode='secciones';}, imagesPage, mountImages, resetSequence:()=>{R.projectId=null;R.sec=null;R.tab='limpiar';R.mode='secciones';}, html, mount, handles, click, progress, packProgress, busy: () => R.busy||R.imageJob||R.mmEditing, moveMeme };
 })();

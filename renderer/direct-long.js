@@ -21,11 +21,13 @@
     const appr = p.sections.filter(s => s.take && s.steps?.limpiar && s.steps?.imagenes && s.steps?.extras).length;
     if (id === 'guion') return all ? { text: all + (all === 1 ? ' parte' : ' partes'), done: true } : { text: 'vacío', done: false };
     if (id === 'grabacion') return { text: rec + '/' + all, done: all > 0 && rec === all };
+    if (id === 'corte') { const cut = p.sections.filter(s => s.take && s.steps?.limpiar).length; return { text: cut + '/' + all, done: all > 0 && cut === all }; }
+    if (id === 'imagenes') { const ok = p.sections.filter(s => s.take && s.steps?.imagenes).length; return { text: p.images.length ? p.images.filter(i => i.kind !== 'video' && p.sections.some(s => s.layouts.some(l => l.imageId === i.id))).length + ' fotos' : '', done: all > 0 && ok === all }; }
     if (id === 'edicion') return { text: appr + '/' + rec + ' ✓', done: rec > 0 && appr === rec };
     if (id === 'exportar') { const fin = (p.exports || []).some(e => e.quality === 'final'); return { text: fin ? 'MP4 listo' : '', done: fin }; }
     return { text: '', done: false };
   }
-  const TABS = [['guion', '1 · Guion'], ['grabacion', '2 · Grabación'], ['edicion', '3 · Edición'], ['audio', '4 · Música y efectos'], ['subtitulos', '5 · Subtítulos'], ['exportar', '6 · Exportar y publicar'], ['ia', '🧠 IA del editor']];
+  const TABS = [['guion', '1 · Guion'], ['grabacion', '2 · Grabación'], ['corte', '3 · Corte'], ['imagenes', '4 · Imágenes'], ['edicion', '5 · Edición'], ['subtitulos', '6 · Subtítulos'], ['exportar', '7 · Exportar'], ['ia', '🧠 IA del editor']];
   const MOODS = { auto: 'Automática según el contenido', epica: 'Épica', emotiva: 'Emotiva', tension: 'Tensión', ambiental: 'Ambiental deportiva', ninguna: 'Sin música' };
   const SOUND_NAMES = { ninguno: 'Sin sonido', impacto: 'Impacto', whoosh: 'Transición (whoosh)', estadio: 'Sonido de estadio', multitud: 'Multitud que celebra', cinematico: 'Efecto cinematográfico', musica: 'Música deportiva breve' };
 
@@ -103,7 +105,7 @@
     S.narrator = await call('narrator.preferences');
     S.renderHistory = await call('render.history', { id }).catch(e => { toast(e.message, true); return []; });
     S.page = 'project';
-    S.tab = tab || (S.project.sections.length ? (S.project.sections.every(s => s.take) ? 'edicion' : 'grabacion') : 'guion');
+    S.tab = tab || (S.project.sections.length ? (!S.project.sections.every(s => s.take) ? 'grabacion' : !S.project.sections.every(s => s.steps?.limpiar) ? 'corte' : S.project.sections.some(s => s.steps?.imagenes || s.visualSearch || s.layouts.some(l => l.imageId)) ? 'edicion' : 'imagenes') : 'guion');
     S.sectionId = S.project.sections.find(s => !s.take)?.id || S.project.sections[0]?.id || null;
     S.pending = await call('take.pending', { id }).catch(() => []);
     S.finalChapters = await call('chapters.get', {id}).catch(e=>{toast(e.message,true);return null;});
@@ -131,8 +133,9 @@
   function after() {
     if (S.page !== 'project') return;
     if (S.tab === 'grabacion') Recorder.mountStage();
-    if (S.tab === 'edicion') {
-      if (S.fine) window.DirectEditor?.mount(S, { call, refresh, render, toast, section });
+    if (S.tab === 'imagenes') window.DirectReview?.mountImages(S, { call, render, toast });
+    if (S.tab === 'edicion' || S.tab === 'corte') {
+      if (S.fine && S.tab === 'edicion') window.DirectEditor?.mount(S, { call, refresh, render, toast, section });
       else window.DirectReview?.mount(S, { call, render, toast });
     }
     if (S.tab === 'guion') loadCards();
@@ -262,8 +265,8 @@
 
   function projectPage() {
     // Edición sencilla (revisión en 5 pasos) o, si se pide, el editor detallado («Ajuste fino»).
-    const editing = () => S.fine ? '<div class="dl-row"><button class="rv-link" data-dl="rv-back">← Volver a la edición sencilla</button></div>' + (window.DirectEditor ? window.DirectEditor.html(S) : '') : (window.DirectReview ? window.DirectReview.html(S) : '');
-    const body = { guion: scriptTab, grabacion: recordTab, edicion: editing, audio: audioTab, subtitulos: subtitlesTab, exportar: exportTab, ia: aiTab }[S.tab]();
+    const editing = () => S.fine && S.tab === 'edicion' ? '<div class="dl-row"><button class="rv-link" data-dl="rv-back">← Volver a la edición sencilla</button></div>' + (window.DirectEditor ? window.DirectEditor.html(S) : '') : (window.DirectReview ? window.DirectReview.html(S) : '');
+    const body = { guion: scriptTab, grabacion: recordTab, corte: editing, imagenes: () => window.DirectReview?.imagesPage(S) || '', edicion: editing, subtitulos: subtitlesTab, exportar: exportTab, ia: aiTab }[S.tab]();
     return '<div class="dl-shell">' + projectHeader() + body + progressPanel() + '</div>';
   }
 
@@ -290,7 +293,7 @@
   }
   for(const event of ['pointerdown','keydown','input'])document.addEventListener(event,()=>{lastInput=Date.now();if(warmBusy)stopPrewarm();},true);
   async function idlePrewarm(){
-    if(!warmEnabled()||warmBusy||!S.active||S.page!=='project'||!['edicion','audio'].includes(S.tab)||S.exportBusy||S.uploadBusy||S.progress||Recorder.busy()||Recorder.reviewing()||Date.now()-lastInput<20000)return;
+    if(!warmEnabled()||warmBusy||!S.active||S.page!=='project'||!['corte','imagenes','edicion'].includes(S.tab)||S.exportBusy||S.uploadBusy||S.progress||Recorder.busy()||Recorder.reviewing()||Date.now()-lastInput<20000)return;
     if(Array.from(view().querySelectorAll('video,audio')).some(el=>!el.paused&&!el.ended))return;
     const project=S.project;
     if(!project?.sections.every(s=>s.take))return;
@@ -564,36 +567,14 @@
       '<p class="dl-note">Primera escucha: descarga de 63–114 MB por voz. Después funciona sin internet. Modelos y licencias de sus datasets: ' + n.voices.map(v => esc(v.label + ' · ' + v.license)).join(' | ') + '.</p>';
   }
 
-  function audioTab() {
+  /** Sonido que no es música de fondo: cartelas, efectos, intro y narrador. La voz se ajusta en Corte. */
+  function soundSettings() {
     const p = S.project, m = p.settings.music;
-    const cat = S.catalog || { music: [], sounds: [] };
-    const music = p.audio.filter(a => a.kind === 'music');
-    return '<div class="dl-two">' +
-      '<section class="dl-panel"><h2>Música de fondo</h2>' +
-      '<p class="dl-note">Música de fondo desactivada para todos los videos largos directos.</p>' +
-      '<label class="dl-check"><input type="checkbox" id="dl-transition-music-on" ' + (m.transitionEnabled !== false ? 'checked' : '') + '> Música de las transiciones</label>' +
-      '<label class="dl-field">Volumen de las transiciones <output>' + Math.round((m.transitionVolume ?? 0.25) * 100) + '%</output><input type="range" id="dl-transition-music-volume" min="0" max="0.6" step="0.01" value="' + (m.transitionVolume ?? 0.25) + '"></label>' +
+    return '<label class="dl-check"><input type="checkbox" id="dl-transition-music-on" ' + (m.transitionEnabled !== false ? 'checked' : '') + '> Música corta en las transiciones entre secciones</label>' +
+      '<label class="dl-field">Volumen de esa música <output>' + Math.round((m.transitionVolume ?? 0.25) * 100) + '%</output><input type="range" id="dl-transition-music-volume" min="0" max="0.6" step="0.01" value="' + (m.transitionVolume ?? 0.25) + '"></label>' +
       '<label class="dl-check"><input type="checkbox" id="dl-intro-audio" ' + (p.settings.clips?.introAudio === true ? 'checked' : '') + '> Audio original del intro del canal</label>' +
-      '<p class="dl-note">La música de fondo, la de las transiciones y el audio del intro son independientes. No se cambia el archivo original ni el audio del ending.</p>' +
-      
-      '<label class="dl-field">Sonidos de los efectos de foto (lápiz, tijera, cámara…) <output>' + Math.round((S.project.settings.photoFx?.volume ?? 1) * 100) + '%</output><input type="range" id="dl-photofx-volume" min="0" max="2" step="0.05" value="' + (S.project.settings.photoFx?.volume ?? 1) + '"></label>' +
-      '<label class="dl-field">Estilo por defecto<select id="dl-music-default">' + ['epica', 'emotiva', 'tension', 'ambiental'].map(k => '<option value="' + k + '"' + (m.defaultMood === k ? ' selected' : '') + '>' + MOODS[k] + '</option>').join('') + '</select></label>' +
-      '<h3>Por sección</h3><table class="dl-table"><thead><tr><th>Sección</th><th>Música</th><th>Volumen</th></tr></thead><tbody>' +
-      p.sections.filter(s => !(s.part?.index > 0)).map(s => '<tr data-section="' + esc(s.id) + '"><td>' + esc((s.part ? String(s.number).padStart(2, '0') : label(s)) + ' · ' + s.title) + (s.part ? ' <small>(' + S.project.sections.filter(x => x.part?.group === s.part.group).length + ' subsecciones, música continua)</small>' : '') + '</td><td><select data-audio="music">' +
-        Object.entries(MOODS).map(([k, v]) => '<option value="mood:' + k + '"' + (!s.audio.musicId && s.audio.mood === k ? ' selected' : '') + '>' + esc(v) + '</option>').join('') +
-        music.map(a => '<option value="own:' + esc(a.id) + '"' + (s.audio.musicId === a.id ? ' selected' : '') + '>Propia · ' + esc(a.name) + '</option>').join('') + '</select></td>' +
-        '<td><input type="number" data-audio="volume" min="0" max="100" step="1" placeholder="General" value="' + (s.audio.volume === null || s.audio.volume === undefined ? '' : Math.round(s.audio.volume * 100)) + '"></td></tr>').join('') + '</tbody></table>' +
-      '<p class="dl-note">Entre secciones la música se funde para evitar cortes bruscos. La voz se mantiene protagonista.</p></section>' +
-      '<section class="dl-panel"><h2>Biblioteca de audio</h2><p class="dl-note">Música y efectos originales creados por la aplicación en tu equipo: no dependen de licencias de terceros y pueden publicarse en YouTube.</p>' +
-      '<h3>Música</h3><div class="dl-audio-list">' + cat.music.map(t => '<div><span>' + esc(t.label) + '</span>' + btn('audio-play', '▶ Escuchar', 'secondary', 'data-kind="music" data-name="' + t.id + '"') + '</div>').join('') + '</div>' +
-      '<h3>Efectos de las transiciones</h3><div class="dl-audio-list">' + cat.sounds.map(t => '<div><span>' + esc(t.label) + '</span>' + btn('audio-play', '▶ Escuchar', 'secondary', 'data-kind="sfx" data-name="' + t.id + '"') + '</div>').join('') + '</div>' +
-      '<audio id="dl-audio-player" controls hidden></audio>' +
-      '<h3>Pistas propias</h3><p class="dl-note">Importa solo música con derechos de uso para YouTube (por ejemplo, de la Biblioteca de audio de YouTube). Indica su licencia:</p>' +
-      '<label class="dl-field">Licencia o fuente<input id="dl-license" maxlength="300" placeholder="Biblioteca de audio de YouTube · sin atribución"></label>' + btn('audio-import', 'Importar música', 'secondary') +
-      '<ul class="dl-list">' + p.audio.map(a => '<li><span>' + esc(a.name) + ' · ' + clock(a.duration) + '<small>' + esc(a.license) + '</small></span>' + btn('audio-remove', '✕', 'danger', 'data-id="' + esc(a.id) + '"') + '</li>').join('') + '</ul>' +
-      '<h3>Voz</h3><label class="dl-field">Ganancia de la voz <output>' + Math.round(p.settings.voice.gain * 100) + '%</output><input type="range" id="dl-voice" min="0.5" max="2" step="0.05" value="' + p.settings.voice.gain + '"></label>' +
-      '<label class="dl-check"><input type="checkbox" id="dl-voice-enhance" ' + (p.settings.voice.enhance !== false ? 'checked' : '') + '> ✨ Mejorar la voz al exportar (quita eses que silban, iguala el volumen y da presencia)</label>' +
-      narratorSettings() + '</section></div>';
+      '<label class="dl-field">Sonidos de los efectos de foto <output>' + Math.round((p.settings.photoFx?.volume ?? 1) * 100) + '%</output><input type="range" id="dl-photofx-volume" min="0" max="2" step="0.05" value="' + (p.settings.photoFx?.volume ?? 1) + '"></label>' +
+      narratorSettings();
   }
 
   function cueLines(s) {
@@ -747,10 +728,10 @@
     const yt = S.youtube;
     const chapters = last?.chaptersText ? '<pre class="dl-pre">' + esc(last.chaptersText) + '</pre>' + (last.chaptersValid ? '' : '<p class="dl-warn">' + esc(last.chapterProblems.join(' · ')) + '</p>') : '<p class="dl-note">Se calculan al exportar, con la duración real de cada sección y transición.</p>';
     return '<div class="dl-two"><section class="dl-panel"><h2>Exportar el video</h2>' +
-      '<p class="dl-note dl-specline">MP4 1920 × 1080 · 30 fps · H.264 + AAC · música, efectos y subtítulos ' + (p.settings.subtitles.burn ? 'integrados' : 'en .srt') + '</p>' +
+      '<p class="dl-note dl-specline">MP4 1920 × 1080 · 30 fps · H.264 + AAC · subtítulos ' + (p.settings.subtitles.burn ? 'integrados' : 'en .srt') + '</p>' +
       (missing.length ? '<p class="dl-warn">Sin grabar: ' + missing.map(s => esc(fullName(s))).join(', ') + '. Solo puedes exportar una vista previa.</p>' : '') +
       (unapproved.length?'<p class="dl-warn">Revisa y aprueba '+unapproved.length+' subsecciones antes de exportar el MP4 final.</p>':'') +
-      renderResultHtml() + introEndingHtml() + animeSettings(p) +
+      renderResultHtml() + introEndingHtml() + '<details class="dl-panel"><summary>⚙ Ajustes de sonido y cartelas</summary>' + soundSettings() + animeSettings(p) + '</details>' +
       '<label class="dl-field">Motor de renderizado<select id="dl-render-mode" ' + (S.exportBusy?'disabled':'') + '>' + [['auto','Automático (recomendado)'],['fast','Máxima velocidad'],['nvidia','NVIDIA NVENC + composición CPU'],['quality','Calidad CPU'],['safe','Modo seguro']].map(([k,v])=>'<option value="'+k+'" '+(renderMode()===k?'selected':'')+'>'+v+'</option>').join('')+'</select></label><p class="dl-note">Full HD · 30 fps · reutilización automática de tramos válidos. El motor prueba los codificadores compatibles.</p>' +
       '<div class="dl-row wrap">' + btn('export', 'Vista previa rápida (960 × 540)', 'secondary', 'data-quality="draft" ' + (S.exportBusy ? 'disabled' : '')) + btn('export', 'Exportar MP4 final', '', 'data-quality="final" ' + (S.exportBusy || missing.length || unapproved.length || !p.sections.length ? 'disabled' : '')) + '</div>' +
       '<div class="dl-row wrap">'+btn('render-warm-toggle',warmEnabled()?'Preparación anticipada: activada':'Preparación anticipada: desactivada','secondary')+'</div><p class="dl-note">Prepara en caché las partes aprobadas cuando no estás grabando, reproduciendo ni editando activamente. No publica ni exporta automáticamente.'+(warmLabel?' '+esc(warmLabel):'')+'</p>' +
@@ -1499,7 +1480,7 @@
       return render();
     }
     if (action === 'review-check') { S.review = await call('review.check', { id: S.project.id }); return render(); }
-    if (action === 'review-go') { S.sectionId = target.dataset.section; S.tab = 'edicion'; return render(); }
+    if (action === 'review-go') { S.sectionId = target.dataset.section; const x = section(); S.tab = !x?.take ? 'grabacion' : x.steps?.limpiar ? 'edicion' : 'corte'; window.DirectReview?.open(S.sectionId); return render(); }
     if (action === 'hook-suggest') { target.disabled = true; S.hook = await call('hook.suggest', { id: S.project.id }); return render(); }
     if (action === 'hook-apply') { S.project = await call('hook.apply', { id: S.project.id, hook: S.hook }); render(); return toast('✨ Enganche puesto al inicio'); }
     if(action==='thumbs-prompts'){const plans=window.DirectProfiles.thumbnailPlans(S.project.title,S.project.settings.editorialProfile);const box=modal('<h2>Miniaturas y publicación</h2>'+plans.map((x,i)=>'<section class="dl-panel"><h3>'+esc(x.name)+'</h3><p>'+esc(x.title)+' · '+esc(x.text)+'</p><p>'+esc(x.composition)+'</p><textarea rows="5" readonly>'+esc(x.prompt)+'</textarea><button data-thumb-copy="'+i+'">Copiar prompt</button></section>').join('')+'<button id="dl-modal-close">Cerrar</button>');box.querySelector('#dl-modal-close').onclick=closeModal;box.querySelectorAll('[data-thumb-copy]').forEach(b=>b.onclick=()=>copyText(plans[Number(b.dataset.thumbCopy)].prompt).then(()=>toast('Prompt copiado')));return;}
@@ -1517,7 +1498,6 @@
       if (S.tab === 'grabacion') await Recorder.close();
       window.DirectEditor?.stop();
       S.tab = target.dataset.tab;
-      if (S.tab === 'audio' && !S.catalog) S.catalog = await call('audio.catalog');
       if (S.tab === 'grabacion') S.pending = await call('take.pending', { id: S.project.id }).catch(() => []);
       if (S.tab === 'ia') { S.ai = null; call('ai.status').then(a => { S.ai = a; if (S.tab === 'ia') render(); }).catch(e => toast(e.message, true)); }
       if (S.tab === 'exportar') {
@@ -2060,5 +2040,5 @@
     if (rendering) updateRenderClock();
   });
 
-  window.DirectLong = { activate, deactivate, busy: () => Recorder.busy() || S.exportBusy || S.uploadBusy || S.chapterBusy, state: S, call, render, refresh, section, fileUrl, esc, clock, btn, label, name, fullName, toast };
+  window.DirectLong = { activate, deactivate, busy: () => Recorder.busy() || S.exportBusy || S.uploadBusy || S.chapterBusy, state: S, call, render, refresh, section, fileUrl, esc, clock, btn, label, name, fullName, niceTitle, toast };
 })();
