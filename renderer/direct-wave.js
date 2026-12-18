@@ -263,6 +263,11 @@
         (cuts.length ? btn('wv-clear', 'Restaurar todos', 'secondary') : '') + '</div></div>';
   }
 
+  const unconfirmed=i=>i?.source?.visualCheck?.status==='provisional';
+  const confirmTag=i=>unconfirmed(i)?'<i class="rv-blk-check" title="'+esc(i.source.visualCheck.reason||'')+'">Por confirmar</i>':'';
+  // La ✕ está en todas las fotos del paso Imágenes: no hace falta elegir antes la foto.
+  const canReject=(p,i)=>S.rvStep==='imagenes'&&!p.approved&&!p.steps?.imagenes&&i?.source?.slotOrigin==='verified-search';
+
   function pendingBlocks(p){
     if(!document.getElementById('rv-wave')?.classList.contains('rv-step-imagenes'))return '';
     const v=tl(p),plan=W.imagePlans?.find(x=>x.sectionId===p.id);
@@ -278,10 +283,10 @@
       const image = withImage(x) ? imageOf(x.imageId) : null;
       const on = at !== undefined && Math.abs(x.start - at) < 0.02;
       const lay = '<i class="rv-blk-lay" title="' + (x.source === 'manual' ? 'Composición elegida por ti' : 'Composición automática') + '">' + (x.source === 'manual' ? '✋ ' : '') + esc(LAY_NAME[x.layout] || x.layout) + '</i>';
-      const inner = image ? lay + '<img src="' + D().fileUrl(image.file) + '" alt="" draggable="false"><small>' + (isClip(image) ? '🎞 ' : '') + '<b>' + s1(wid * v.out) + ' s</b></small>'
+      const inner = image ? lay + confirmTag(image) + '<img src="' + D().fileUrl(image.file) + '" alt="" draggable="false"><small>' + (isClip(image) ? '🎞 ' : '') + '<b>' + s1(wid * v.out) + ' s</b></small>'
         : '<small>' + esc(LAY_NAME[x.layout] || x.layout) + '</small>';
       return '<div class="rv-blk ' + (image ? 'rv-blk-img' : 'rv-blk-plain') + (on ? ' rv-blk-on' : '') + (image && x.end - x.start > 5 ? ' rv-blk-long' : '') + '" data-blk="' + i + '" style="left:' + (100 * left) + '%;width:' + (100 * wid) + '%" title="' + esc((image?.name || LAY_NAME[x.layout] || '') + ' · ' + dec(x.start) + '–' + dec(x.end)) + '">' + inner +
-        '<span class="rv-blk-edge" data-edge="start"></span><span class="rv-blk-edge" data-edge="end"></span>' + (on ? '<button class="rv-blk-x" data-dl="wv-del" title="Rechazar y buscar otra (Supr)" aria-label="Rechazar imagen">✕</button>' : '') + '</div>';
+        '<span class="rv-blk-edge" data-edge="start"></span><span class="rv-blk-edge" data-edge="end"></span>' + (on||canReject(p,image) ? '<button class="rv-blk-x" data-dl="wv-del" data-blk-start="' + x.start + '" title="Rechazar y buscar otra (Supr)" aria-label="Rechazar imagen">✕</button>' : '') + '</div>';
     }).join('');
     // Mapa de aburrimiento: tramos de más de 6 s (en el video final) sin ningún cambio en pantalla.
     const marks = [0, 1, ...segments(p).flatMap(x => [x.start, x.end]).map(t => v.X(t)), ...(p.reactions || []).filter(r => r.enabled !== false).map(r => v.X(r.start))].filter(x => x >= 0 && x <= 1).sort((a, b) => a - b);
@@ -300,9 +305,9 @@
       const lay='<i class="rv-blk-lay">'+esc(LAY_NAME[x.layout]||x.layout)+'</i>';
       return spans.map((s,j)=>{
         const wid=(s.end-s.start)/v.out;if(wid<=.0005)return '';
-        const inner=image?lay+'<img src="'+D().fileUrl(image.file)+'" alt="" draggable="false"><small>'+s1(s.end-s.start)+' s</small>':lay+'<small>'+s1(s.end-s.start)+' s</small>';
+        const inner=image?lay+confirmTag(image)+'<img src="'+D().fileUrl(image.file)+'" alt="" draggable="false"><small>'+s1(s.end-s.start)+' s</small>':lay+'<small>'+s1(s.end-s.start)+' s</small>';
         return '<div class="rv-blk '+(image?'rv-blk-img':'rv-blk-plain')+(on?' rv-blk-on':'')+'" data-blk="'+i+'" style="left:'+(100*s.start/v.out)+'%;width:'+(100*wid)+'%">'+inner+
-         (j===0?'<span class="rv-blk-edge" data-edge="start"></span>':'')+(j===spans.length-1?'<span class="rv-blk-edge" data-edge="end"></span>':'')+(on&&j===0?'<button class="rv-blk-x" data-dl="wv-del" title="Quitar">✕</button>':'')+'</div>';
+         (j===0?'<span class="rv-blk-edge" data-edge="start"></span>':'')+(j===spans.length-1?'<span class="rv-blk-edge" data-edge="end"></span>':'')+((on||canReject(p,image))&&j===0?'<button class="rv-blk-x" data-dl="wv-del" data-blk-start="'+x.start+'" title="Rechazar y buscar otra">✕</button>':'')+'</div>';
       }).join('');
     }).join('');
     const memes=(v.montage?.memes||[]).map(m=>{const c=clips.get(m.draft.clipId);return '<div class="rv-meme-block" data-draft="'+esc(m.draft.id)+'" data-section="'+esc(p.id)+'" style="left:'+(100*m.start/v.out)+'%;width:'+(100*(m.end-m.start)/v.out)+'%" title="'+esc((c?.name||'Meme')+' · Arrastra a izquierda o derecha')+'"><img src="records://direct/clip/'+esc(c.id)+'.jpg" alt="" draggable="false"><button class="rv-meme-face" data-dl="rv-mm-select" data-draft="'+esc(m.draft.id)+'" data-section="'+esc(p.id)+'"><span>'+esc(c.name||'Meme')+'</span><small>'+s1(m.end-m.start)+' s</small></button><button class="rv-meme-arrow" data-dl="rv-mm-quick" data-draft="'+esc(m.draft.id)+'" data-section="'+esc(p.id)+'" aria-label="Elegir alternativa de meme" aria-haspopup="dialog" aria-expanded="false" title="Elegir entre tres memes">⌄</button></div>';}).join('');
@@ -344,7 +349,7 @@
       ((DRAWN.includes(b.effect) && len < 4) ? '<span class="warn" title="El dibujo se ve mejor con 4 s o más">✏️ alárgala a 4 s</span>' : '') +
       btn('wv-crop', '✂ Recortar', 'secondary', 'title="Recorta a mano"') +
       '' + btn('wv-more', W.more ? '⋯ Menos' : '⋯', 'secondary', 'title="Intensidad, tiempos exactos y partir"') +
-      (image.source?.slotOrigin==='verified-search'?'<select id="wv-reject-reason" aria-label="Motivo de reemplazo"><option value="otra">Otra imagen</option><option value="persona">Persona incorrecta</option><option value="equipo">Equipo incorrecto</option><option value="epoca">Época incorrecta</option><option value="contexto">Contexto incorrecto</option><option value="calidad">Mala calidad</option></select>'+btn('wv-other','Buscar otra','secondary','title="Rechaza esta imagen y busca una diferente"')+btn('wv-noimg','Solo cámara','secondary','title="Quitar sin buscar reemplazo"'):'')+
+      (image.source?.slotOrigin==='verified-search'?'<select id="wv-reject-reason" aria-label="Motivo de reemplazo"><option value="otra">Otra imagen</option><option value="persona">Persona incorrecta</option><option value="equipo">Equipo incorrecto</option><option value="epoca">Época incorrecta</option><option value="contexto">Contexto incorrecto</option><option value="calidad">Mala calidad</option></select>'+(unconfirmed(image)?btn('wv-keep','✓ Está bien','','title="Confirmar esta foto"'):'')+btn('wv-other','Buscar otra','secondary','title="Rechaza esta imagen y busca una diferente"')+btn('wv-noimg','Solo cámara','secondary','title="Quitar sin buscar reemplazo"'):'')+
       btn('wv-del', '🗑', 'secondary', 'title="Quitar esta foto (Supr)" aria-label="Quitar esta foto"') +
       (len > 5 ? '<span class="warn" id="wv-long" title="Más de 5 s con la misma imagen puede cansar">⚠ ' + s1(len) + ' s</span>' : '') +
       (isClip(image) && len > image.duration + 0.05 ? '<span class="warn">El clip dura ' + s1(image.duration) + ' s: se repetirá</span>' : '') + more + '</div>';
@@ -858,7 +863,8 @@
       return;
     }
     if (action === 'wv-more') { W.more = !W.more; return refresh(); }
-    if (['wv-lay', 'wv-noimg', 'wv-split', 'wv-del', 'wv-blk-close', 'wv-crop', 'wv-nudge', 'wv-b-here', 'wv-mute', 'wv-other', 'wv-choose', 'wv-pick', 'wv-google'].includes(action)) return blockAction(p, action, target);
+    if (action==='wv-del'&&target?.dataset.blkStart) { W.blk[p.id]=Number(target.dataset.blkStart); W.seg=null; }
+    if (['wv-keep', 'wv-lay', 'wv-noimg', 'wv-split', 'wv-del', 'wv-blk-close', 'wv-crop', 'wv-nudge', 'wv-b-here', 'wv-mute', 'wv-other', 'wv-choose', 'wv-pick', 'wv-google'].includes(action)) return blockAction(p, action, target);
     if (action === 'wv-crop-img') return cropImage(target.dataset.image);
     if (action === 'wv-video') return videoClips(p);
     if(action==='wv-play-v')return togglePlay(true);
@@ -932,6 +938,11 @@
     if (action === 'wv-b-here') { const t = live()?.currentTime ?? 0; return setBlockTime(p, b, target.dataset.edge === 'start' ? { start: t } : { end: t }); }
     if (action === 'wv-crop') return cropBlock(p, b);
     const selectedImage=imageOf(seg?.imageId),planned=(W.imagePlans||[]).find(r=>r.sectionId===p.id)?.slots?.find(t=>t.imageId===selectedImage?.id);
+    if (action === 'wv-keep') {
+      if(!planned)return api.toast('Esta foto ya no corresponde a un intervalo',true);
+      try{const r=await api.call('images.global.accept',{id:S.project.id,sectionId:p.id,order:planned.order});S.project=r.project;W.seg=null;onChange();refresh();api.toast('Foto confirmada');}catch(error){api.toast(error.message,true);}
+      return;
+    }
     if (action === 'wv-other'||(action==='wv-del'&&selectedImage&&selectedImage.kind!=='video'&&!selectedImage.source?.stat&&!selectedImage.source?.graphic&&(selectedImage.source?.slotOrigin==='verified-search'||planned))) {
       const img=selectedImage;
       if(W.visualReplacing)return;

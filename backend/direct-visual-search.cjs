@@ -21,16 +21,16 @@ function report(p){
  const plan=pack.summaryPlan(p);
  const parts=plan.map(row=>{
   const s=p.sections.find(x=>x.id===row.sectionId);
-  const r={sectionId:s.id,unplaced:row.unplaced,code:row.code,name:pack.describePart(s),recorded:row.recorded,locked:!unlocked(s),real:0,local:0,existing:0,generated:0,review:0,pending:0,camera:row.camera,graphics:0,graphicPending:0,unprocessed:0,alternatives:0};
+  const r={sectionId:s.id,unplaced:row.unplaced,code:row.code,name:pack.describePart(s),recorded:row.recorded,locked:!unlocked(s),real:0,local:0,existing:0,provisional:0,generated:0,review:0,pending:0,camera:row.camera,graphics:0,graphicPending:0,unprocessed:0,alternatives:0};
   for(const slot of row.slots){
    if(slot.kind==='graphic'){if(p.images.some(i=>i.source?.graphic==='editorial:'+slot.graphic)){r.graphics++;r.local++;}else r.graphicPending++;continue;}
    if(slot.kind!=='image')continue;
-   if(slot.imageId){r.alternatives+=(visual.entryFor(p,s,slot)?.alternatives||[]).filter(id=>p.images.some(i=>i.id===id&&!i.source?.visualRejected&&i.source?.slotOrigin==='reserve-search')).length;const img=p.images.find(i=>i.id===slot.imageId), t=img?.source?.assetType;if(t==='LOCAL')r.local++;else if(t==='IA')r.generated++;else if(img?.source?.visualCheck?.status==='compatible' )r.real++;else r.existing++;continue;}
+   if(slot.imageId){r.alternatives+=(visual.entryFor(p,s,slot)?.alternatives||[]).filter(id=>p.images.some(i=>i.id===id&&!i.source?.visualRejected&&i.source?.slotOrigin==='reserve-search')).length;const img=p.images.find(i=>i.id===slot.imageId), t=img?.source?.assetType;if(t==='LOCAL')r.local++;else if(t==='IA')r.generated++;else if(img?.source?.visualCheck?.status==='compatible' )r.real++;else if(img?.source?.visualCheck?.status==='provisional')r.provisional++;else r.existing++;continue;}
    const e=visual.entryFor(p,s,slot);if(e?.status==='review'&&p.images.some(i=>i.id===e.candidateId&&!i.source?.visualRejected))r.review++;
    else if(e?.status==='pending')r.pending++;else r.unprocessed++;
   }return r;
  });
- const fields=['unplaced','real','local','existing','generated','review','pending','camera','graphics','graphicPending','unprocessed','alternatives'];
+ const fields=['unplaced','real','local','existing','provisional','generated','review','pending','camera','graphics','graphicPending','unprocessed','alternatives'];
  return {parts,recorded:parts.filter(p=>p.recorded).length,totalParts:parts.length,...Object.fromEntries(fields.map(k=>[k,parts.reduce((n,p)=>n+p[k],0)]))};
 }
 function localSpec(slot){
@@ -68,8 +68,49 @@ async function evidence(c,fetcher){
  return linkedEvidence(html,c);
  }catch{return {linked:false,caption:'',title:''};}
 }
+// ── Respaldo textual: ¿el título, la descripción o el enlace nombran lo que se está contando? ──
+const present=(text,name)=>{const k=fold(name);return k.length>2&&(' '+text+' ').includes(' '+k+' ');};
+const teamPresent=(text,name)=>present(text,name)||Boolean(context.EN_COUNTRY[name]&&present(text,context.EN_COUNTRY[name]));
+const COMPETITIONS=['Sudamericano','Libertadores','Champions League','Copa América','Eliminatorias','Copa Sudamericana','Eurocopa','Mundial'];
+/** Protagonistas y equipos del intervalo; si la frase no nombra a nadie, los de la parte o el video. */
+function anchors(p,s,slot){
+ const strip=x=>L.stripMarks(String(x||''));
+ const of=(source,scope)=>{const teams=context.teamsIn(source),isTeam=n=>teams.some(q=>(' '+fold(q)+' ').includes(' '+fold(n)+' ')||(' '+fold(n)+' ').includes(' '+fold(q)+' '));
+  return {scope,people:context.namesIn(source).filter(n=>!isTeam(n)&&!COMPETITIONS.some(c=>present(fold(n),c))&&!/\bsub$/i.test(n)),teams};};
+ for(const [source,scope] of [[(slot.query||'')+'. '+strip(slot.text),'frase'],[[s.part?.title,s.title].map(strip).join('. '),'parte'],[strip(s.text),'parte'],[p.title,'video']]){
+  const a=of(source,scope);if(a.people.length||a.teams.length)return a;
+ }
+ return {scope:'video',people:[],teams:[]};
+}
+const category=x=>[...fold(x).matchAll(/\b(?:sub|u|under)\s?(1[5-9]|2[0-3])\b/g)].map(m=>m[1]);
+const FEMALE=/\b(femenin[oa]s?|feminin[oa]s?|women|womens|jugadoras?|futbolistas mujeres|ladies)\b/,MALE=/\b(masculin[oa]s?|mens)\b/;
+/** Puntuación y motivo si la fuente respalda el contexto; null si no lo nombra o lo contradice. */
+function support(p,s,slot,c,e={}){
+ let link='';try{link=decodeURIComponent(new URL(c.url).pathname+' '+(c.page?new URL(c.page).pathname:''));}catch{}
+ const text=fold([c.title,c.description,e.caption,e.title,link].filter(Boolean).join(' '));
+ const around=fold([p.title,s.title,s.part?.title,s.text].join(' ')),said=fold(slot.text);
+ const female=FEMALE.test(said)||(!MALE.test(said)&&FEMALE.test(around)&&!MALE.test(around));
+ if(FEMALE.test(text)!==female&&(FEMALE.test(text)||MALE.test(text)))return null;
+ const want=category(said).length?category(said):category(around),have=category(text);
+ if(want.length&&have.length&&!have.some(x=>want.includes(x)))return null;
+ const a=anchors(p,s,slot),team=a.teams.filter(x=>teamPresent(text,x)),contextTeam=[...new Set([...a.teams,...context.teamsIn(s.text),...context.teamsIn(p.title)])].some(x=>teamPresent(text,x));
+ const person=a.people.filter(n=>{const w=fold(n).split(' ');return present(text,n)||(w.at(-1).length>3&&present(text,w.at(-1))&&(present(text,w[0])||contextTeam));});
+ // Si la frase habla de una persona, una foto genérica de su equipo no sirve.
+ if(a.people.length?!person.length:!team.length)return null;
+ const year=context.yearIn(slot.text||''),years=[...text.matchAll(/\b(19[5-9]\d|20[0-4]\d)\b/g)].map(m=>Number(m[1]));
+ if(year&&years.length&&!years.some(y=>Math.abs(y-year)<=1))return null;
+ const comp=COMPETITIONS.filter(x=>present(around,x)&&present(text,x));
+ const score=person.length*4+team.length*2+(contextTeam?1:0)+comp.length*2+(year&&years.length?2:0)+(want.length&&have.length?2:0)+(a.scope==='frase'?1:0)+(e.linked?1:0)-(/(tiktok|instagram|fbcdn|ytimg|youtube|facebook|pinterest|twimg)/i.test(c.url)?3:0);
+ return {score,reason:'La fuente nombra a '+[...person,...team].slice(0,3).join(', ')+(comp.length?' · '+comp[0]:'')+'. Colocada para que la confirmes viendo el video'};
+}
+/** Búsqueda corta y concreta cuando no hay IA que la redacte. */
+function plainQuery(p,s,x){
+ const a=anchors(p,s,x),names=[...a.people.slice(0,2),...a.teams.slice(0,2)];if(x.query||!names.length)return null;
+ const around=p.title+' '+s.title+' '+s.text,cat=category(x.text)[0]||category(around)[0],comp=COMPETITIONS.find(c=>present(fold(x.text),c))||COMPETITIONS.find(c=>present(fold(p.title),c));
+ return [...names,comp,cat&&'Sub-'+cat,context.yearIn(x.text||''),'fútbol'].filter(Boolean).join(' ');
+}
 async function brief(ai,p,s,slots,correction=null,signal){
- const fallback=Object.fromEntries(slots.map(x=>{const mark=/^(escudo|bandera)\s+(?:de(?:l| la)?\s+)?(.+)$/i.exec(x.query||'');return [x.order,{query:mark?mark[2].trim():[x.query||x.text,s.part?.title||s.title,p.title].filter(Boolean).join(' ').slice(0,350),required:[],kind:mark?(fold(mark[1])==='escudo'?'crest':'flag'):'photo'}];}));
+ const fallback=Object.fromEntries(slots.map(x=>{const mark=/^(escudo|bandera)\s+(?:de(?:l| la)?\s+)?(.+)$/i.exec(x.query||'');return [x.order,{query:mark?mark[2].trim():plainQuery(p,s,x)||[x.query||x.text,s.part?.title||s.title,p.title].filter(Boolean).join(' ').slice(0,350),required:[],kind:mark?(fold(mark[1])==='escudo'?'crest':'flag'):'photo'}];}));
  if(!ai?.available?.()||!slots.length)return fallback;
  try{
  const r=await ai.ask('Eres editor deportivo. Devuelve SOLO JSON {"slots":[{"order":1,"query":"búsqueda específica","required":["entidad exacta","categoría","género","club","época","evento"],"kind":"photo|crest|flag|camera"}]}. Para cada intervalo identifica el sujeto exacto; conserva el contexto global, no inventes datos. Cada requisito debe estar respaldado por el guion; para torneo futuro no pedir una foto de un evento que aún no ocurrió. Usa camera solo si es una opinión/concepto sin entidad ni escena visual. crest/flag solo si se pide explícitamente el escudo/bandera, con query igual al nombre oficial de la entidad. No inventes requisitos ni imágenes. Datos: '+JSON.stringify({video:p.title,section:s.title,part:s.part?.title,text:s.text.slice(0,14000),correction,slots:slots.map(x=>({order:x.order,text:x.text,query:x.query}))}),{timeoutMs:22000,signal});
@@ -90,7 +131,8 @@ function fingerprintOf(img){const s=img?.source||{};return [s.url,s.hash,s.entit
 function blocked(img,events){const banned=new Set(events.filter(e=>e.type==='reject').flatMap(e=>[e.url,e.hash,e.entityId&&'entity:'+e.entityId,...(e.fingerprints||[])].filter(Boolean)));return fingerprintOf(img).some(k=>banned.has(k)||(/^[0-9a-f]{16}$/i.test(k)&&[...banned].some(h=>/^[0-9a-f]{16}$/i.test(h)&&smart.distance(h,k)<=6)));}
 
 function create({root,directStore:ds,ai,brain,fetcher,ensureTranscript,statImages,send=()=>{},search,download,verifyPhoto,sourceEvidence}){
- let active=null;
+ let active=null,cache=new Map(),strikes=new Map(),problems=new Map();
+ const usableCheck=i=>['compatible','provisional'].includes(i?.source?.visualCheck?.status);
  const read=id=>ds.read(root,id),save=p=>ds.write(root,p);
  const boundedFetch=(url,opts={})=>fetcher(url,{...opts,signal:AbortSignal.any([AbortSignal.timeout(15000),...(opts.signal?[opts.signal]:[]),...(active?[active.signal]:[])])});
  const searchFn=search||((q,o)=>sources.search(q,{fetcher:boundedFetch,...o})),get=download||((c)=>smart.download(c,{fetcher:boundedFetch})),check=verifyPhoto||verify,ev=sourceEvidence||((c)=>evidence(c,boundedFetch));
@@ -116,11 +158,26 @@ function create({root,directStore:ds,ai,brain,fetcher,ensureTranscript,statImage
   return true;
  }
  const existingFile=(p,img)=>{try{return typeof ds.resolveFile!=='function'||fs.existsSync(ds.resolveFile(root,p.id,img.file));}catch{return false;}};
- const available=(p,s,slot,e)=> (e?.alternatives||[]).map(id=>p.images.find(i=>i.id===id)).filter(i=>i&&i.source?.slotOrigin==='reserve-search'&&i.source.visualCheck?.status==='compatible'&&!i.source.visualRejected&&i.source.visualContextKey===keyFor(p,s,slot)&&i.source.visualTakeId===s.take.id&&i.source.visualSectionId===s.id&&i.source.visualOrder===slot.order&&existingFile(p,i));
+ const available=(p,s,slot,e)=> (e?.alternatives||[]).map(id=>p.images.find(i=>i.id===id)).filter(i=>i&&i.source?.slotOrigin==='reserve-search'&&usableCheck(i)&&!i.source.visualRejected&&i.source.visualContextKey===keyFor(p,s,slot)&&i.source.visualTakeId===s.take.id&&i.source.visualSectionId===s.id&&i.source.visualOrder===slot.order&&existingFile(p,i));
+ /** Una búsqueda por motor y consulta en cada pasada; un buscador que falla tres veces seguidas se deja descansar. */
+ async function searchEngine(engine,query){
+  const key=engine+'|'+query;if(cache.has(key))return cache.get(key);
+  if((strikes.get(engine)||0)>=3)return {results:[]};
+  try{const r=await searchFn(query,{order:[engine],want:12});
+   const problem=r?.problems?.[0];if(problem&&!r.results?.length){strikes.set(engine,(strikes.get(engine)||0)+1);problems.set(engine,problem.message);return r;}
+   strikes.delete(engine);cache.set(key,r);return r;
+  }catch(error){strikes.set(engine,(strikes.get(engine)||0)+1);problems.set(engine,error.message);return {results:[]};}
+ }
  async function resolveSlot(id,sid,order,b,signal,budget,replace){
   let {p,s,plan,slot}=current(id,sid,order);if(plan.assigned.has(order))return;
   const take=s.take.id,key=keyFor(p,s,slot),old=visual.entryFor(p,s,slot);
-  if(old?.status==='review'&&p.images.some(x=>x.id===old.candidateId&&!x.source?.visualRejected&&existingFile(p,x)))return;
+  const waiting=old?.status==='review'?p.images.find(x=>x.id===old.candidateId&&!x.source?.visualRejected&&existingFile(p,x)):null;
+  if(waiting){ // encontrada en una búsqueda anterior: si su fuente la respalda, va a la línea de tiempo
+   const o=waiting.source,why=support(p,s,slot,{title:o.title,url:o.url,page:o.pageUrl},o.evidence||{});
+   if(why){waiting.source={...o,visualCheck:{status:'provisional',reason:why.reason}};save(p);
+    if(attach(id,sid,order,waiting.id,take,key)){setEntry(id,sid,order,{status:'resolved',key,brief:old.brief||b,imageId:waiting.id,alternatives:[]},take);return;}}
+   ({p,s,plan,slot}=current(id,sid,order));
+  }
   const scope=scopeFor(b),events=feedback(root,key,scope),name=plan.code+'_'+String(order).padStart(2,'0')+'.jpg';
   const entry=(status,more={})=>setEntry(id,sid,order,{status,key,brief:b,...more},take);
   const material=async(input,source,origin='reserve-search')=>{if(signal.aborted)return null;const now=current(id,sid,order);if(now.s.take.id!==take||keyFor(now.p,now.s,now.slot)!==key)return null;
@@ -138,6 +195,8 @@ function create({root,directStore:ds,ai,brain,fetcher,ensureTranscript,statImage
   }
   const allImages=p.sections.flatMap(z=>z.layouts||[]).map(l=>p.images.find(i=>i.id===l.imageId)).filter(Boolean);
   const usedHashes=allImages.map(x=>x.source?.hash).filter(Boolean),usedUrls=new Set(allImages.map(x=>x.source?.url).filter(Boolean));
+  // Reservas de otros intervalos: se usan solo si no hay otra foto, para que su ✕ siga siendo inmediata.
+  const held=new Set(p.sections.flatMap(z=>z.visualSearch?.takeId===z.take?.id?Object.entries(z.visualSearch?.entries||{}).filter(([o])=>z.id!==sid||Number(o)!==Number(order)).flatMap(([,x])=>x.alternatives||[]):[]).map(i=>p.images.find(x=>x.id===i)?.source?.url).filter(Boolean));
   const reused=library.list(root).filter(x=>x.approved&&(x.tags?.includes(visual.tag(key))||(b.required.length&&x.tags?.includes('contexto:'+scope)))&&x.source?.visualCheck?.status==='compatible'&&!blocked(x,events));
   for(const x of reused){if(signal.aborted||chosen.length>=1+LIMITS.reserves)break;if(x.source.url&&usedUrls.has(x.source.url)||x.source.hash&&usedHashes.some(h=>smart.distance(h,x.source.hash)<=6))continue;try{await add(library.resolve(root,x.id),{...x.source,assetType:x.source.assetType||'REAL'});if(x.source.url)usedUrls.add(x.source.url);if(x.source.hash)usedHashes.push(x.source.hash);}catch{}}
   if(chosen.length)return; // reutilizar biblioteca no consume cuota
@@ -148,16 +207,16 @@ function create({root,directStore:ds,ai,brain,fetcher,ensureTranscript,statImage
     if(f){let meta={},imageHash;try{meta=store.readJSON(f+'.json');}catch{}try{imageHash=await smart.dhash(fs.readFileSync(f));}catch{}await add(f,{hash:imageHash,provider:'Wikidata/Commons',assetType:'REAL',license:'Derechos de uso por verificar en Wikimedia',pageUrl:meta.source||'https://www.wikidata.org/wiki/'+entity.id,entityId:entity.id,visualCheck:{status:'compatible',reason:'Identificador exacto de la entidad; propiedad de escudo o bandera en Wikidata'}});if(chosen.length)return;}
    }}catch{}
   }
-  let doubtful=null,seen=new Set(),tries=0,checks=0,searches=0;
+  const provisional=[];let doubtful=null,seen=new Set(),tries=0,checks=0,searches=0;
   const reasons=events.filter(x=>x.type==='reject').map(x=>x.reason).filter(Boolean);
   const refinement=reasons.some(x=>x==='epoca')?' archivo temporada fecha':reasons.some(x=>x==='persona'||x==='equipo'||x==='contexto')?' fotografía oficial competición selección futbol':reasons.some(x=>x==='calidad')?' fotografía alta resolución':'';
   const q=[b.query+refinement,[b.query,...b.required].join(' ')+refinement].map(x=>short(x,450));
   const jobs=[['commons',q[0]],['bing',q[0]],['duckduckgo',q[0]],['sitios',q[1]],['yandex',q[1]]];
   for(const [engine,query] of jobs){
    if(signal.aborted||Date.now()>Math.min(deadline,reserveDeadline)||chosen.length>=1+LIMITS.reserves||tries>=LIMITS.downloadsPerSlot||checks>=LIMITS.visionPerSlot||searches++>=LIMITS.searchesPerSlot||(chosen.length&&budget.remaining<=0))break;
-   let result;try{result=await searchFn(query,{order:[engine],want:12});}catch{continue;}
+   const result=await searchEngine(engine,query);
    const candidates=(result?.results||[]).filter(c=>allowedURL(c.url)&&!seen.has(c.url)&&!usedUrls.has(c.url)&&!blocked({source:{url:c.url}},events)&&!sources.STOCK.test(c.url)&&!sources.STOCK.test(c.page||''));
-   const rank=c=>b.required.filter(x=>fold(c.title+' '+c.description).includes(fold(x))).length*10+(c.engine==='commons'?4:0)+(brain?.sourceBonus(c.page)||0);
+   const rank=c=>(held.has(c.url)?-500:0)+(support(p,s,slot,c)?.score||0)*5+b.required.filter(x=>fold(c.title+' '+c.description).includes(fold(x))).length*10+(c.engine==='commons'?4:0)+(brain?.sourceBonus(c.page)||0);
    for(const c of candidates.sort((a,b)=>rank(b)-rank(a)).slice(0,3)){
     if(signal.aborted||Date.now()>Math.min(deadline,reserveDeadline)||chosen.length>=1+LIMITS.reserves||checks>=LIMITS.visionPerSlot||tries++>=LIMITS.downloadsPerSlot)break;seen.add(c.url);
     try{
@@ -170,19 +229,25 @@ function create({root,directStore:ds,ai,brain,fetcher,ensureTranscript,statImage
      if(v.status==='mismatch'){const event={type:'reject',key,scope,...identity,reason:'contexto',detail:v.reason};record(root,event);events.push(event);continue;}
      const source={provider:c.engine,assetType:'REAL',visualCheck:v,...identity,pageUrl:c.page,title:c.title,query:b.query,evidence:e,license:e.license||'Derechos de uso por verificar',attribution:e.credit||''};
      if(v.status==='compatible'){await add(d.buffer,source);usedHashes.push(d.hash);usedUrls.add(c.url);}
-     else if(!doubtful&&e.linked&&e.caption)doubtful={d,source};
-     if(doubtful&&!canCheck&&!chosen.length)break;
+     else{const why=support(p,s,slot,c,e);if(why)provisional.push({d,source:{...source,visualCheck:{status:'provisional',reason:why.reason}},score:why.score-(held.has(c.url)?100:0)});else if(!doubtful&&e.linked&&e.caption)doubtful={d,source};}
+     if(!canCheck&&chosen.length+provisional.filter(x=>x.score>-50).length>=1+LIMITS.reserves)break;
     }catch{}
    }
-   if(doubtful&&!chosen.length&&(!budget.remaining||(!verifyPhoto&&!ai?.available?.())))break;
+   if(chosen.length+provisional.filter(x=>x.score>-50).length>=1+LIMITS.reserves&&(!budget.remaining||(!verifyPhoto&&!ai?.available?.())))break;
   }
-  if(signal.aborted||chosen.length)return;
+  // Sin confirmación total pero respaldadas por su fuente: se colocan ya compuestas y quedan marcadas «por confirmar».
+  for(const x of provisional.sort((a,b)=>b.score-a.score)){
+   if(signal.aborted||chosen.length>=1+LIMITS.reserves)break;
+   if(usedHashes.some(h=>smart.distance(h,x.d.hash)<=6))continue;
+   try{await add(x.d.buffer,x.source);usedHashes.push(x.d.hash);}catch{}
+  }
+  if(signal.aborted||chosen.length||waiting)return;
   if(!doubtful){entry('pending',{reason:'No se encontró una fotografía fiable; usar cámara, gráfico o ZIP'});return;}
   const img=await material(doubtful.d.buffer,doubtful.source,'review-search');if(img)entry('review',{candidateId:img.id,reason:doubtful.source.visualCheck.reason});
  }
  async function run(id,{sectionId=null,order=null,replace=null}={}){
   if(active)throw Error('Ya hay una búsqueda visual en curso');
-  const controller=new AbortController();active=controller;const signal=controller.signal,budget={remaining:LIMITS.visionPerRun,vision:0,plans:LIMITS.plansPerRun};
+  const controller=new AbortController();active=controller;cache=new Map();strikes=new Map();problems=new Map();const signal=controller.signal,budget={remaining:LIMITS.visionPerRun,vision:0,plans:LIMITS.plansPerRun};
   try{
    let p=read(id);if(!sectionId&&p.sections.some(s=>!s.take))throw Error('Graba todas las subsecciones antes de buscar para todo el video.');
    const ids=p.sections.filter(s=>unlocked(s)&&(!sectionId||s.id===sectionId)).map(s=>s.id);
@@ -195,14 +260,15 @@ function create({root,directStore:ds,ai,brain,fetcher,ensureTranscript,statImage
     if(statImages&&L.marks(now.text).marks.some(m=>m.type==='grafico'))await statImages(p,now).catch(()=>null);
     p=read(id);now=p.sections.find(x=>x.id===sid);
     if(!replace?.original)p=ds.updateSection(root,{id,sectionId:sid,patch:{layouts:pack.mergeLayouts(p,now)}});now=p.sections.find(x=>x.id===sid);
-    const plan=pack.requirements(p).find(x=>x.sectionId===sid),slots=plan.slots.filter(t=>t.kind==='image'&&!plan.assigned.has(t.order)&&(order==null||t.order===Number(order))&&!(visual.entryFor(p,now,t)?.status==='review'&&p.images.some(i=>i.id===visual.entryFor(p,now,t).candidateId&&!i.source?.visualRejected&&existingFile(p,i))));
+    const plan=pack.requirements(p).find(x=>x.sectionId===sid),slots=plan.slots.filter(t=>t.kind==='image'&&!plan.assigned.has(t.order)&&(order==null||t.order===Number(order)));
     const briefs=await brief(budget.remaining>0&&slots.length&&budget.plans-->0?ai:null,p,now,slots,replace?.correction,signal);
     for(let j=0;j<slots.length&&!signal.aborted;j++){
      const t=slots[j];send({id,kind:'images',message:plan.code+' · imagen '+t.order+' ('+(j+1)+'/'+slots.length+')',percent:Math.round((n+j/Math.max(1,slots.length))/Math.max(1,ids.length)*100)});
      await resolveSlot(id,sid,t.order,briefs[t.order]||replace?.brief,signal,budget,replace);
     }
+    if(slots.length&&!replace)send({id,kind:'visual-update',project:read(id)}); // cada parte aparece montada en cuanto termina
    }
-   p=read(id);return {project:p,report:report(p),canceled:signal.aborted,visionChecks:budget.vision};
+   p=read(id);return {project:p,report:report(p),canceled:signal.aborted,visionChecks:budget.vision,problems:[...problems].map(([engine,message])=>({engine,message}))};
   }finally{active=null;}
  }
  async function reject({id,sectionId,order,reason='otra',imageId=null}){
@@ -237,7 +303,13 @@ function create({root,directStore:ds,ai,brain,fetcher,ensureTranscript,statImage
  }
  async function accept({id,sectionId,order}){
   if(active)throw Error('Espera a que termine la búsqueda');
-  let {p,s,plan,slot}=current(id,sectionId,order);order=Number(order);const e=visual.entryFor(p,s,slot),img=p.images.find(i=>i.id===e?.candidateId);
+  let {p,s,plan,slot}=current(id,sectionId,order);order=Number(order);const e=visual.entryFor(p,s,slot),placed=p.images.find(i=>i.id===plan.assigned.get(order));
+  if(placed?.source?.visualCheck?.status==='provisional'){
+   placed.source={...placed.source,visualCheck:{status:'compatible',reason:'Confirmada manualmente por el usuario'}};save(p);
+   record(root,{type:'keep',key:keyFor(p,s,slot),url:placed.source.url,hash:placed.source.hash});
+   p=read(id);return {project:p,report:report(p)};
+  }
+  const img=p.images.find(i=>i.id===e?.candidateId);
   if(!img||e.status!=='review'||plan.assigned.has(order)||img.source?.visualRejected||!existingFile(p,img))throw Error('La candidata ya no corresponde al contexto actual');
   img.source={...img.source,visualCheck:{status:'compatible',reason:'Confirmada manualmente por el usuario'}};save(p);
   const key=keyFor(p,s,slot);if(attach(id,sectionId,order,img.id,s.take.id,key)){setEntry(id,sectionId,order,{status:'resolved',key,imageId:img.id,brief:e.brief},s.take.id);record(root,{type:'keep',key,url:img.source.url,hash:img.source.hash});}
@@ -245,4 +317,4 @@ function create({root,directStore:ds,ai,brain,fetcher,ensureTranscript,statImage
  }
  return {run,reject,accept,report,cancel:()=>{active?.abort();return Boolean(active);},busy:()=>Boolean(active)};
 }
-module.exports={create,report,feedback,record,keyFor,linkedEvidence,localSpec,brief,verify};
+module.exports={create,report,feedback,record,keyFor,linkedEvidence,localSpec,brief,verify,support,anchors,plainQuery};

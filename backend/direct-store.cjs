@@ -145,6 +145,9 @@ function approveSection(root, { id, sectionId, approved = true, step = null }) {
   if (approved && !target.take) throw Error('Graba esta parte antes de aprobarla');
   const steps = step ? [pick(step, STEPS, 'limpiar')] : STEPS;
   for (const k of steps) target.steps[k] = approved ? { at: now() } : null;
+  // Aprobar Imágenes confirma las fotos colocadas que seguían «por confirmar».
+  if (approved && steps.includes('imagenes')) for (const img of project.images)
+    if (img.source?.visualCheck?.status === 'provisional' && target.layouts.some(l => l.imageId === img.id)) img.source.visualCheck = { status: 'compatible', reason: 'Confirmada al aprobar la parte' };
   syncApproved(target);
   write(root, project);
   return project;

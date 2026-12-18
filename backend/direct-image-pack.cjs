@@ -27,7 +27,7 @@ function describePart(section) {
 
 const L = require('../renderer/direct-layout.js');
 const MIN=0.5;
-const externalPhoto=img=>Boolean(img&&!img.source?.visualRejected&&(!img.source?.provider||img.source.provider==='propia'||img.source.slotOrigin==='import'||img.source.slotOrigin==='verified-search')&&!['search','review-search','reserve-search'].includes(img.source?.slotOrigin)&&(img.source?.slotOrigin!=='verified-search'||img.source?.visualCheck?.status==='compatible')&&img.source?.visualCheck?.status!=='mismatch');
+const externalPhoto=img=>Boolean(img&&!img.source?.visualRejected&&(!img.source?.provider||img.source.provider==='propia'||img.source.slotOrigin==='import'||img.source.slotOrigin==='verified-search')&&!['search','review-search','reserve-search'].includes(img.source?.slotOrigin)&&(img.source?.slotOrigin!=='verified-search'||['compatible','provisional'].includes(img.source?.visualCheck?.status))&&img.source?.visualCheck?.status!=='mismatch');
 // Solo los recursos de búsqueda del contexto y toma actuales pueden cubrir un intervalo.
 function validSearchPhoto(p,s,slot,img){
  if(!externalPhoto(img))return false;

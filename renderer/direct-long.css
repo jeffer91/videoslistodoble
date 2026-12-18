@@ -809,3 +809,6 @@ details.dl-panel video,.dl-export video{width:100%;border-radius:12px;background
 .rv-st-img.rv-st-inspecting.fxb-aparecer,.rv-st-img.rv-st-inspecting.fxb-deslizar,.rv-st-img.rv-st-inspecting.fxb-brillo{animation:none!important;opacity:1!important;transform:none!important}
 .rv-st-img.rv-st-inspecting.fxb-brillo::after{display:none}
 #rv-wave .rv-plan-pending{cursor:pointer;z-index:2;justify-content:center;min-width:12px}
+
+/* Foto colocada por la búsqueda que aún no has confirmado. */
+#rv-wave .rv-blk .rv-blk-check{position:absolute;left:4px;bottom:3px;z-index:2;font-style:normal;font-size:10px;line-height:1.2;padding:1px 5px;border-radius:5px;background:#d4aa48;color:#17130a;white-space:nowrap;max-width:calc(100% - 8px);overflow:hidden;text-overflow:ellipsis;pointer-events:none}

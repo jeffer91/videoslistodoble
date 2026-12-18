@@ -1,0 +1,57 @@
+'use strict';
+// Con el almacén real de la app: lo encontrado tiene que terminar EN la línea de tiempo, compuesto y con efecto.
+const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),os=require('node:os'),path=require('node:path'),sharp=require('sharp');
+const ds=require('../backend/direct-store.cjs'),V=require('../backend/direct-visual-search.cjs'),P=require('../backend/direct-image-pack.cjs'),smart=require('../backend/image-smart.cjs');
+const TEXT='Harry Kane fue el gran goleador del Tottenham durante muchos años y la afición nunca dejó de cantar su nombre. Harry Kane salió después al Bayern y volvió a marcar desde el primer partido con una facilidad enorme para todos.';
+async function fixture(t,{titles,ai=null,verifyPhoto,linked=false}){
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'visual-place-'));t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+ fs.mkdirSync(path.join(root,'Proyectos'),{recursive:true});
+ let p=ds.createProject(root,{title:'Harry Kane: la historia'});
+ p=ds.importScript(root,{id:p.id,text:'SECCIÓN 01 · EL COMIENZO\n\n'+TEXT});
+ for(const s of p.sections)s.take={id:'toma-'+s.id,duration:20,original:'x.mp4'};
+ ds.write(root,p);
+ const images=new Map();let n=0;const queries=[];
+ const engine=V.create({root,directStore:ds,ai,verifyPhoto,fetcher:async()=>{throw Error('sin red');},
+  search:async(q,{order})=>{queries.push(q);return {results:titles.map((title,i)=>({url:'https://prensa.example/'+order[0]+'-'+i+'.jpg',page:'https://prensa.example/nota-'+order[0]+'-'+i,title,engine:order[0]}))};},
+  sourceEvidence:async()=>({linked,caption:linked?'Foto':'',title:''}),
+  download:async c=>{if(!images.has(c.url)){const k=++n,raw=Buffer.from(Array.from({length:81},(_,i)=>(i*i*(k*37+11)+k*91*i)%256));const buffer=await sharp(raw,{raw:{width:9,height:9,channels:1}}).resize(1600,k%2?900:1600,{kernel:'nearest',fit:'fill'}).jpeg().toBuffer();images.set(c.url,{buffer,hash:await smart.dhash(buffer)});}return images.get(c.url);}});
+ return {root,id:p.id,engine,queries,read:()=>ds.read(root,p.id)};
+}
+const placed=s=>s.layouts.filter(l=>l.imageId);
+test('sin IA de visión: todo el video queda montado con composición y efecto, no en «Por revisar»',async t=>{
+ const f=await fixture(t,{titles:['Harry Kane celebra un gol con el Tottenham','Harry Kane Tottenham entrenamiento','Harry Kane Bayern']});
+ const r=await f.engine.run(f.id),s=f.read().sections.find(x=>x.take&&/Kane/.test(x.text)),row=P.summaryPlan(f.read()).find(x=>x.sectionId===s.id);
+ assert.ok(row.need>=3);assert.equal(row.placed,row.need);assert.equal(r.report.review,0);assert.equal(r.report.unplaced,0);assert.equal(r.report.provisional,row.need);
+ for(const l of placed(s)){assert.ok(require('../renderer/direct-layout.js').usesImage(l.layout));assert.ok(l.composed);assert.ok(l.effect);assert.equal(l.source,'auto');}
+ assert.ok(new Set(placed(s).map(l=>l.effect)).size>1,'los efectos se alternan');
+ assert.equal(new Set(placed(s).map(l=>l.imageId)).size,row.need,'sin fotos repetidas');
+ assert.match(P.buildPrompt(f.read(),{sectionId:s.id}),/TOTAL PENDIENTES: 0/);
+});
+test('la ✕ pone otra al instante en el mismo lugar y aprobar Imágenes confirma las demás',async t=>{
+ const f=await fixture(t,{titles:['Harry Kane celebra un gol con el Tottenham','Harry Kane Tottenham entrenamiento','Harry Kane Bayern']});
+ await f.engine.run(f.id);const s=f.read().sections.find(x=>/Kane/.test(x.text)),old=placed(s)[0],asked=f.queries.length;
+ const r=await f.engine.reject({id:f.id,sectionId:s.id,order:null,imageId:old.imageId}),now=r.project.sections.find(x=>x.id===s.id).layouts.find(l=>Math.abs(l.start-old.start)<.02);
+ assert.equal(r.cached,true);assert.equal(f.queries.length,asked);assert.ok(now.imageId);assert.notEqual(now.imageId,old.imageId);assert.equal(now.end,old.end);assert.equal(now.effect,old.effect);
+ const order=P.summaryPlan(r.project).find(x=>x.sectionId===s.id).slots.find(x=>x.imageId===now.imageId).order;
+ assert.equal((await f.engine.accept({id:f.id,sectionId:s.id,order})).report.real,1);
+ const done=ds.approveSection(f.root,{id:f.id,sectionId:s.id,step:'imagenes'});
+ assert.equal(f.engine.report(done).provisional,0);
+});
+test('una candidata que ya estaba «Por revisar» pasa a la línea de tiempo al volver a buscar',async t=>{
+ const f=await fixture(t,{titles:[]});await f.engine.run(f.id);
+ let p=f.read(),s=p.sections.find(x=>/Kane/.test(x.text));const slot=P.requirements(p).find(x=>x.sectionId===s.id).slots.find(x=>x.kind==='image'),key=V.keyFor(p,s,slot);
+ const jpg=await sharp({create:{width:1200,height:800,channels:3,background:'#357'}}).jpeg().toBuffer();
+ const {image}=await ds.saveImage(f.root,f.id,jpg,{name:'P01_01.jpg',source:{provider:'bing',slotOrigin:'review-search',title:'Harry Kane con el Tottenham',url:'https://prensa.example/kane.jpg',pageUrl:'https://prensa.example/kane',visualCheck:{status:'unverified',reason:'Sin IA'},evidence:{linked:true,caption:'Harry Kane'}}});
+ p=f.read();s=p.sections.find(x=>x.id===s.id);s.visualSearch.entries[slot.order]={status:'review',key,candidateId:image.id};ds.write(f.root,p);
+ const r=await f.engine.run(f.id);assert.equal(r.report.provisional,1);assert.ok(f.read().sections.find(x=>x.id===s.id).layouts.some(l=>l.imageId===image.id));
+});
+test('lo que no nombra al protagonista o la IA rechaza sigue sin entrar',async t=>{
+ const a=await fixture(t,{titles:['Estadio del Tottenham vacío','Paisaje de montaña']});assert.equal((await a.engine.run(a.id)).report.provisional,0);
+ const b=await fixture(t,{titles:['Harry Kane Tottenham'],linked:true,verifyPhoto:async()=>({status:'mismatch',reason:'otro jugador'})});assert.equal((await b.engine.run(b.id)).report.provisional,0);
+ const c=await fixture(t,{titles:['Harry Kane Tottenham'],linked:true,verifyPhoto:async()=>({status:'unverified',reason:'dudoso'})});assert.ok((await c.engine.run(c.id)).report.provisional>0);
+});
+test('género y categoría contrarios al guion se descartan',()=>{
+ const s={title:'Ecuador',text:'Ecuador juega el Sudamericano Sub-20 masculino.'},p={title:'Sudamericano Sub-20 masculino'},slot={text:'Ecuador juega el torneo'},c=title=>({title,url:'https://a.example/x.jpg',page:''});
+ assert.equal(V.support(p,s,slot,c('Ecuador femenino Sub-20')),null);assert.equal(V.support(p,s,slot,c('Ecuador Sub-17 masculino')),null);assert.ok(V.support(p,s,slot,c('Ecuador Sub-20 Sudamericano')));
+ assert.equal(V.support(p,s,slot,c('Colombia Sub-20 Sudamericano')),null);
+});
