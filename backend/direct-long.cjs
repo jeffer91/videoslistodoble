@@ -715,21 +715,27 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
       return { added, errors, project: directStore.read(root, id) };
     },
     // 📦 Imágenes de todo el video: prompt único y subida de una vez (fotos o ZIP).
-    'images.prompt': async ({ id, sectionId }) => {
-      if(!sectionId)throw Error('Copia un único prompt de la subsección activa');
-      let project = directStore.read(root, id);
-      if(sectionId){const s=project.sections.find(x=>x.id===sectionId);if(s?.take&&!s.imagePlan&&require('../renderer/direct-sequence.js').allowed(project.sections,sectionId)){await ensureTranscript(id,s).catch(()=>null);project=directStore.read(root,id);}}
-      if(imagePack.freezePlan(project,sectionId)){directStore.write(root,project);project=directStore.read(root,id);}
-      const sec=project.sections.find(s=>s.id===sectionId);
-      if(!sec?.take||sec.approved||sec.steps?.imagenes||!require('../renderer/direct-sequence.js').allowed(project.sections,sectionId))throw Error('Selecciona una subsección grabada y desbloqueada en Imágenes');
-      if(Layout.marks(sec.text).marks.some(m=>m.type==='grafico'))project=(await statImages(project,sec)).project;
-      const fresh=project.sections.find(s=>s.id===sectionId);
-      project=directStore.updateSection(root,{id,sectionId,patch:{layouts:imagePack.mergeLayouts(project,fresh),imageIds:fresh.imageIds.filter(i=>{const x=project.images.find(y=>y.id===i);return x&&(imagePack.externalPhoto(x)||x.kind==='video'||x.source?.graphic||x.source?.stat);})}});
-      directStore.setAutoImages(root,{id,sectionId,list:[]});project=directStore.read(root,id);
-      const plan = imagePack.requirements(project).filter(x => !sectionId || x.sectionId === sectionId);
-      const text = imagePack.buildPrompt(project, { sectionId });
-      clipboard.writeText(text);
-      return { text, project, parts: plan.length, count: plan.reduce((n,x)=>n+x.count,0), missing:visualSearch.report(project).parts.filter(x=>!sectionId||x.sectionId===sectionId).reduce((n,x)=>n+x.pending+x.unprocessed,0), available:plan.reduce((n,x)=>n+x.have,0), pending: plan.filter(x=>!x.recorded).length };
+    /** Prompt para la IA del usuario: de una parte o, sin `sectionId`, de todo lo que falta en el video. `copy:false` solo lo muestra. */
+    'images.prompt': async ({ id, sectionId = null, copy = true }) => {
+      const Q=require('../renderer/direct-sequence.js'),first=directStore.read(root,id);
+      const ids=sectionId?[sectionId]:first.sections.filter(s=>s.take&&!s.approved&&!s.steps?.imagenes&&Q.allowed(first.sections,s.id)).map(s=>s.id);
+      for(const sid of ids){
+        let project=directStore.read(root,id),s=project.sections.find(x=>x.id===sid);
+        if(s?.take&&!s.imagePlan&&Q.allowed(project.sections,sid)){await ensureTranscript(id,s).catch(()=>null);project=directStore.read(root,id);}
+        if(imagePack.freezePlan(project,sid)){directStore.write(root,project);project=directStore.read(root,id);}
+        const sec=project.sections.find(s=>s.id===sid);
+        if(!sec?.take||sec.approved||sec.steps?.imagenes||!Q.allowed(project.sections,sid)){if(sectionId)throw Error('Selecciona una subsección grabada y desbloqueada en Imágenes');continue;}
+        if(Layout.marks(sec.text).marks.some(m=>m.type==='grafico'))project=(await statImages(project,sec)).project;
+        const fresh=project.sections.find(s=>s.id===sid);
+        project=directStore.updateSection(root,{id,sectionId:sid,patch:{layouts:imagePack.mergeLayouts(project,fresh),imageIds:fresh.imageIds.filter(i=>{const x=project.images.find(y=>y.id===i);return x&&(imagePack.externalPhoto(x)||x.kind==='video'||x.source?.graphic||x.source?.stat);})}});
+        directStore.setAutoImages(root,{id,sectionId:sid,list:[]});
+      }
+      const project=directStore.read(root,id),plan=sectionId?imagePack.requirements(project).filter(x=>x.sectionId===sectionId):imagePack.openParts(project);
+      const missing=plan.reduce((n,x)=>n+imagePack.pendingOf(project,x).length,0);
+      if(!sectionId&&!missing)throw Error('No faltan imágenes en las partes abiertas');
+      const text=imagePack.buildPrompt(project,{sectionId,onlyMissing:!sectionId});
+      if(copy)clipboard.writeText(text);
+      return { text, project, parts: plan.length, count: plan.reduce((n,x)=>n+x.count,0), missing, available:plan.reduce((n,x)=>n+x.have,0), scope:sectionId?plan[0]?.code:'Todo el video' };
     },
     'images.clear.part':async({id,sectionId})=>{
       const p=directStore.read(root,id),s=p.sections.find(x=>x.id===sectionId);
@@ -781,13 +787,15 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
     'images.place': ({id,sectionId})=>{const p=directStore.read(root,id),s=p.sections.find(s=>s.id===sectionId);if(!s?.take||s.approved||s.steps?.imagenes||!require('../renderer/direct-sequence.js').allowed(p.sections,sectionId))throw Error('Reabre el paso Imágenes de esta parte');return directStore.updateSection(root,{id,sectionId,patch:{layouts:imagePack.mergeLayouts(p,s)}});},
     'images.bulk': async ({ id, sectionId=null }) => {
       const initial=directStore.read(root,id),selected=sectionId?initial.sections.find(s=>s.id===sectionId):null;
-      if(!sectionId||!selected)throw Error('Importa el ZIP de la subsección activa');
+      if(sectionId&&!selected)throw Error('La subsección ya no existe');
+      if(!sectionId&&!imagePack.openParts(initial).length)throw Error('No faltan imágenes en las partes abiertas');
+      const takes=new Map(initial.sections.map(s=>[s.id,s.take?.id]));
       if(sectionId&&!require('../renderer/direct-sequence.js').allowed(initial.sections,sectionId))throw Error('Completa las subsecciones anteriores');
       if(selected&&(selected.approved||selected.steps?.imagenes))throw Error('Reabre el paso Imágenes de esta parte antes de importar.');
       const scope=selected?imagePack.codeOf(initial.sections.indexOf(selected))+' · '+imagePack.describePart(selected):'todo el video';
       // Windows no permite elegir archivos y carpetas en el mismo diálogo: se pregunta primero.
       const choice = (await dialog.showMessageBox(window(), { type: 'question', title: 'Subir imágenes de '+scope,
-        message: '¿Qué quieres subir?', detail: selected?'Solo se importarán imágenes pendientes con el código de esta parte. Las imágenes existentes se conservan.':'Carpeta completa: incluye sus subcarpetas (P02, P03…) y los ZIP que tenga dentro.\nFotos o ZIP: eliges uno o varios archivos.',
+        message: '¿Qué quieres subir?', detail: selected?'Solo se importarán imágenes pendientes con el código de esta parte. Las imágenes existentes se conservan.':'Cada imagen va sola a su parte por su código (P02_01, P03_04…). Las existentes y las partes aprobadas no se tocan.',
         buttons: ['Carpeta completa', 'Fotos o ZIP', 'Cancelar'], defaultId: 0, cancelId: 2 })).response;
       if (choice === 2) return { canceled: true, project: directStore.read(root, id) };
       let files;
@@ -801,10 +809,11 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
       }
       if (!files.length) return { canceled: true, project: directStore.read(root, id) };
       send({ kind: 'images', id, message: 'Repartiendo las imágenes por partes…', percent: 10 });
-      const before=directStore.read(root,id),current=before.sections.find(s=>s.id===sectionId);if(!current?.take||current.take.id!==selected.take?.id||current.approved||current.steps?.imagenes||!require('../renderer/direct-sequence.js').allowed(before.sections,sectionId))throw Error('La subsección cambió. Vuelve a generar su prompt.');if(imagePack.freezePlan(before,sectionId))directStore.write(root,before);
+      const before=directStore.read(root,id),current=before.sections.find(s=>s.id===sectionId);if(sectionId&&(!current?.take||current.take.id!==selected.take?.id||current.approved||current.steps?.imagenes||!require('../renderer/direct-sequence.js').allowed(before.sections,sectionId)))throw Error('La subsección cambió. Vuelve a generar su prompt.');if(imagePack.freezePlan(before,sectionId))directStore.write(root,before);
+      const skippedParts=[];
       const result = await imagePack.importPack(directStore.read(root, id), files, {
         saveImage: async (input,name,tags,context)=>{
-          const checker=require('./direct-image-check.cjs'),check=await checker.inspect(editorAI,input,{...context?.slot,videoTitle:initial.title,sectionTitle:selected.title,sectionText:selected.text});
+          const checker=require('./direct-image-check.cjs'),part=selected||initial.sections.find(s=>s.id===context?.sectionId),check=await checker.inspect(editorAI,input,{...context?.slot,videoTitle:initial.title,sectionTitle:part?.title,sectionText:part?.text});
           if(check.status==='mismatch')throw Error('La foto no corresponde al intervalo: '+check.reason);
           const hash=require('node:crypto').createHash('sha256').update(input).digest('hex');
           const latest=directStore.read(root,id),s=latest.sections.find(x=>x.id===context?.sectionId);
@@ -817,13 +826,13 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
           const project = directStore.read(root, id);
           const index = project.sections.findIndex(x => x.id === sectionId);
           const s = project.sections[index];
-          if (!s || s.approved || s.steps?.imagenes || s.take?.id!==selected.take?.id) throw Error('Cambió la subsección durante la importación');
+          if (!s?.take || s.approved || s.steps?.imagenes || s.take.id!==takes.get(sectionId)) { if(selected)throw Error('Cambió la subsección durante la importación'); skippedParts.push(imagePack.codeOf(index)+': sin grabar o cambió durante la importación'); return; }
           const keep = s.imageIds; // Importación aditiva; nunca quitar una imagen existente.
           directStore.updateSection(root, { id, sectionId, patch: { imageIds: [...new Set([...keep, ...entries.map(e => e.id)])] } });
         }
       },{sectionId});
       // Colocar en la pista las partes ya grabadas; una composición manual se respeta.
-      const notes = [];
+      const notes = [...skippedParts];
       const recover=new Set(result.parts.map(x=>x.sectionId));
       if(sectionId&&result.imageFiles>0)recover.add(sectionId);
       const Q=require('../renderer/direct-sequence.js');

@@ -511,3 +511,9 @@ Prueba de punta a punta con ventana: `node tests/direct-flow-desktop.cjs`.
 `backend/story-cards.cjs` dibuja una sola familia de gráficos (cifra, cifras, trofeos, marcador, cara a cara, trayectoria, cita y fecha). `specFor` decide cuál corresponde usando solo lo que dice la frase: si falta un dato o es aproximado («casi», «más de», «le faltan»), no hay gráfico. Usa la foto aprobada del protagonista, banderas y escudos si existen; si no, queda solo con texto.
 
 En **4 · Imágenes → Comprobar** se revisan únicamente las fotos del buscador (nunca las tuyas, las del ZIP ni los gráficos). Cada foto dudosa se muestra en grande con el audio de ese momento, saltando los cortes, y una sugerencia: cambiarla, usar un gráfico o crearla con IA. El comprobador solo señala; una foto se reemplaza cuando la persona la quita. «Dejar para IA» apunta el momento en el prompt del ZIP y la búsqueda general ya no lo rellena. En las partes aprobadas no se toca nada sin reabrirlas. La comprobación lee la fuente, la categoría, el año, la calidad y los parecidos; no reconoce caras.
+
+Los gráficos entran animados al exportar (la cifra sube, los trofeos caen, la línea de la trayectoria avanza); en la edición se ven ya terminados. En **5 · Edición → Imágenes**, los botones 👁, 📋 Prompt y ⬆ Subir ven, copian y suben el paquete de la parte actual o de todo el video; el global trae solo lo que falta y cada imagen va a su parte por su código.
+
+**6 · Exportar** tiene tres vistas: Video, YouTube y TikTok y Facebook. El botón principal dice siempre el siguiente paso (grabar, aprobar o exportar).
+
+Los video memes ya no se usan ni se exigen: solo aparecen, con un botón para quitarlos, en proyectos que aún conservan alguno.

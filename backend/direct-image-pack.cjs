@@ -209,8 +209,17 @@ const SHAPES = ['H', 'C', 'V', 'H', 'C', 'H', 'V', 'C', 'H', 'V'];
 const SHAPE_TEXT = { H: 'HORIZONTAL 16:9 (1920×1080)', C: 'CUADRADA 1:1 (1080×1080)', V: 'VERTICAL 9:16 tipo TikTok (1080×1920)' };
 const shapeAt = n => SHAPES[n % SHAPES.length];
 
-function buildPrompt(project, { sectionId = null } = {}) {
-  const all=requirements(project), plan=all.filter(x=>!sectionId||x.sectionId===sectionId);
+/** Huecos que una IA todavía puede llenar en una parte (las candidatas por revisar no cuentan). */
+function pendingOf(project,x){
+  const s=project.sections.find(y=>y.id===x.sectionId);
+  return x.slots.filter(t=>{if(t.kind!=='image'||x.assigned.has(t.order))return false;const e=entryFor(project,s,t);return !(e?.status==='review'&&project.images.some(i=>i.id===e.candidateId&&!i.source?.visualRejected));});
+}
+/** Partes grabadas y abiertas a las que aún les faltan imágenes. */
+const openParts=project=>requirements(project).filter(x=>{const s=project.sections.find(y=>y.id===x.sectionId);return x.recorded&&!s.approved&&!s.steps?.imagenes&&pendingOf(project,x).length>0;});
+/** `sectionId`: una parte. `onlyMissing`: todo el video en un solo encargo, únicamente con lo que falta. */
+function buildPrompt(project, { sectionId = null, onlyMissing = false } = {}) {
+  const all=requirements(project), global=onlyMissing&&!sectionId, plan=global?openParts(project):all.filter(x=>!sectionId||x.sectionId===sectionId);
+  const waiting=plan.reduce((n,x)=>n+pendingOf(project,x).length,0);
   let n=0;const startOf={};for(const x of all){startOf[x.sectionId]=n;n+=x.count;}
   const title=clean(project.title);
   const parts=plan.map(x=>{
@@ -220,6 +229,7 @@ function buildPrompt(project, { sectionId = null } = {}) {
     const context=clean(s.text),marks=L.marks(s.text).marks.filter(m=>['imagen','grafico'].includes(m.type)).map(m=>m.value);
     const reference=[title,s.title,s.part?.title,context,...marks].filter(Boolean).join(' | ');
     const lines=x.slots.map((t,i)=>{
+      if(global&&!pending.includes(t))return '';
       const time='['+t.from.toFixed(2)+'–'+t.to.toFixed(2)+' s]';
       if(t.kind==='camera')return time+' SOLO PRESENTADOR: no buscar imagen · '+t.text+' · no entregar archivo.';
       if(t.kind==='graphic')return time+' GRÁFICO LOCAL: '+t.graphic+' · no entregar archivo de foto.';
@@ -244,21 +254,21 @@ function buildPrompt(project, { sectionId = null } = {}) {
       'Narración completa de esta subsección: '+context,
       'Contexto anterior: '+clean(project.sections[index-1]?.text).slice(-500),'Contexto siguiente: '+clean(project.sections[index+1]?.text).slice(0,500),
       x.recorded?'Archivos a entregar: '+pending.map(t=>x.code+'_'+pad(t.order)+'.jpg').join(', '):'Sin grabación: no generar imágenes todavía.',
-      ...lines].join('\n');
+      ...lines.filter(Boolean)].join('\n');
   });
   return [
     'PROMPT MAESTRO DE IMÁGENES · ONCE RECORDS / 11 Récords',
     'Video: «'+title+'». Formato final 1920×1080. Perfil editorial: '+(project.settings?.editorialProfile||'auto')+'.',
-    'Trabaja UNA subsección por respuesta. Este es un único encargo: entrega juntas TODAS las imágenes pendientes de esa subsección, no una respuesta por imagen. No avances a otra parte.',
+    global?'Este encargo es de TODO EL VIDEO y trae solo '+(waiting===1?'la imagen que falta':'las '+waiting+' imágenes que faltan')+', de '+plan.length+(plan.length===1?' parte':' partes')+'. Entrégalas todas juntas en un único ZIP, sin carpetas. Cada parte tiene su propio contexto: no lo mezcles con el de otra. Si no puedes crear todas de una vez, avanza en orden y entrega un ZIP por tanda; no repitas las ya entregadas.':'Trabaja UNA subsección por respuesta. Este es un único encargo: entrega juntas TODAS las imágenes pendientes de esa subsección, no una respuesta por imagen. No avances a otra parte.',
     'PRIMERO IMÁGENES REALES; LA IA SOLO CUANDO HACE FALTA',
     'Para cada intervalo investiga el contexto antes de elegir la imagen: comprueba nombres completos, selección o club, país, competición, edición, categoría de edad, género, temporada, uniformes y acontecimiento. El título general y la narración de la subsección mandan sobre términos ambiguos. No confundas Sudamericano Sub-20 masculino con femenino; no uses imágenes femeninas para ilustrar la competición masculina ni fotos de otra edición como prueba de un evento futuro. Si no se especifica género, dedúcelo solo de evidencia del guion o verifica fuentes.',
     '1. Busca primero una foto REAL auténtica que pueda descargarse y entregarse. Descárgala tú, verifica que sea un archivo de imagen y conserva la referencia de origen en el manifiesto. NO la generes si existe una foto adecuada que puedes entregar. No uses capturas erróneas, marcas de agua ni imágenes inaccesibles o ajenas al contexto.',
     '2. Usa IA solo cuando no exista una foto auténtica adecuada o no puedas obtenerla, o la idea sea conceptual (futuro, metáfora, comparación no fotografiable). Genera y entrega una ilustración anime futbolero original: estética de anime deportivo japonés clásico, tipo Supercampeones/Captain Tsubasa solo como referencia de lenguaje visual, trazos limpios, cel shading, poses dinámicas y líneas de movimiento discretas. No copies personajes, viñetas ni logos de la obra. No inventes uniformes, resultados, edades o hechos. Las recreaciones no son evidencia documental: decláralas IA en el manifiesto; si es indispensable, una pequeña etiqueta RECREACIÓN.',
     '3. Todas las imágenes deben ser minimalistas, sencillas, con muy poco texto y muy didácticas. Una idea principal, 1–3 elementos como máximo cuando sea posible, sin emojis, pegatinas, saturación gráfica ni fondos ruidosos. Texto solo si es imprescindible (máximo unas pocas palabras), legible y verificado. Deja espacio para el presentador. Respeta las formas de cada intervalo: '+Object.values(SHAPE_TEXT).join(' / ')+'. Lado mayor recomendado ≥1600 px; no deformes ni recortes caras.',
     '4. Mantén EXACTAMENTE el código, inicio y fin de cada intervalo; no renumeres ni sustituyas una imagen disponible. Una imagen distinta por intervalo. No entregues imágenes para SOLO PRESENTADOR o GRÁFICO LOCAL. No inventes imágenes para completar cantidad a costa de precisión.',
-    '5. Devuelve un único ZIP de archivos de imagen reales JPG/PNG/WEBP, con nombres exactos (preferiblemente JPG). Incluye todas las pendientes que puedas producir; no incluyas otras partes, duplicados, guías TXT disfrazadas de ZIP, enlaces en lugar de imágenes ni archivos vacíos. Si no puedes descargar o generar alguna, indícala como pendiente fuera del ZIP. No afirmes haber creado archivos que no existen.',
+    '5. Devuelve un único ZIP de archivos de imagen reales JPG/PNG/WEBP, con nombres exactos (preferiblemente JPG). Incluye todas las pendientes que puedas producir; no incluyas '+(global?'':'otras partes, ')+'duplicados, guías TXT disfrazadas de ZIP, enlaces en lugar de imágenes ni archivos vacíos. Si no puedes descargar o generar alguna, indícala como pendiente fuera del ZIP. No afirmes haber creado archivos que no existen.',
     '6. Adjunta opcionalmente manifiesto.json: {"imagenes":[{"archivo":"P01_02.jpg","parte":"P01","inicio":2.4,"fin":4.8,"tipo":"REAL o IA","contexto":"sujeto y escena","fuente":"URL real o ilustración original IA"}]}. Copia los tiempos exactos del plan. La app no modifica el tiempo a partir de ese archivo. Indica qué imágenes son ilustraciones.',
-    'PARTES DEL GUION · TOTAL PENDIENTES: '+plan.reduce((n,x)=>{const s=project.sections.find(y=>y.id===x.sectionId);return n+x.slots.filter(t=>t.kind==='image'&&!x.assigned.has(t.order)&&!(s.visualSearch?.takeId===s.take?.id&&s.visualSearch?.entries?.[t.order]?.status==='review'&&project.images.some(i=>i.id===s.visualSearch.entries[t.order].candidateId))).length;},0),
+    'PARTES DEL GUION · TOTAL PENDIENTES: '+waiting,
     ...parts
   ].join('\n\n');
 }
@@ -440,4 +450,4 @@ async function importPack(project, inputs, deps, {sectionId=null}={}) {
   }
 }
 
-module.exports = { externalPhoto, validSearchPhoto, entryFor, visiblePhoto, SHAPES, shapeAt, requirements, summaryPlan, freezePlan, mergeLayouts, packLayouts, buildPrompt, matchFile, nameParts, importPack, extractZip, walkFolder, codeOf, describePart, IMAGE_EXT };
+module.exports = { pendingOf, openParts, externalPhoto, validSearchPhoto, entryFor, visiblePhoto, SHAPES, shapeAt, requirements, summaryPlan, freezePlan, mergeLayouts, packLayouts, buildPrompt, matchFile, nameParts, importPack, extractZip, walkFolder, codeOf, describePart, IMAGE_EXT };

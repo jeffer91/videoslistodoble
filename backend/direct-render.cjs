@@ -619,15 +619,14 @@ async function exportProjectOnce(root, id, { quality = 'final', signal = new Abo
   const montageLibrary=clipsLib.list(root);
   const { pieces: planned, missing } = plan(project, montageLibrary, only);
   if(!preview&&quality==='final'&&project.memeMontage){
-    const check=require('./meme-montage.cjs').validation(project,montageLibrary,{legacyUsable:m=>{try{return fs.existsSync(directStore.resolveFile(root,id,m.file));}catch{return false;}}});
-    if(!check.ok)throw Error('Falta al menos un video meme en: '+check.missing.map(x=>x.title).join(', ')+'. Agrega uno o marca la sección como seria en Extras.');
+    // Los video memes son opcionales: su falta nunca impide exportar.
     require('./channel-library.cjs').syncMontage(root,project);
   }
   const pieces = planned.filter(inGroup);
   if (!pieces.length) throw Error('Graba al menos una sección para exportar');
   directStore.ensureSpace(root, 1.5 * 1024 * 1024 * 1024);
   const recorded = pieces.filter(p => p.kind === 'section');
-  if(!preview){const duplicate=require('./channel-library.cjs').duplicates(project)[0];if(duplicate)throw Error('Meme repetido: '+duplicate.name+'. Revisa Extras y elimina la repetición antes de exportar.');}
+  if(!preview){const duplicate=require('./channel-library.cjs').duplicates(project)[0];if(duplicate){const warning='Meme repetido: '+duplicate.name+'. Puedes quitarlo en Extras.';send({stage:'prepare',percent:2,message:warning,warning});}}
   const narration = await narrator.prepare(root,id,{signal,send,sectionIds:only?recorded.map(p=>p.section.id):null},media);
   if(narration.warning){
     send({stage:'prepare',percent:5,message:narration.warning,warning:narration.warning});

@@ -349,6 +349,9 @@ function edit(project,library,request){
   if(!draft)throw Error('Meme inexistente');
   if(action==='layout')draft.layout=request.layout==='split'?'split':'full';
   else draft.memeAudio=request.enabled!==false;
+ }else if(action==='clear'){
+  for(const d of plan.drafts)log('remove',d,null);
+  plan.drafts=[];plan.positionHistory={};
  }else if(action==='remove'){
   if(!draft)throw Error('Meme inexistente');
   plan.drafts=plan.drafts.filter(d=>d.id!==draft.id);delete plan.positionHistory[draft.id];

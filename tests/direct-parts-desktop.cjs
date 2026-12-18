@@ -102,7 +102,7 @@ async function run() {
     await page.evaluate(() => window.__directTestRecorder.stop());
     await page.locator('#dl-reviewbar').waitFor({ state: 'visible', timeout: 90000 });
     assert.match(await page.locator('#dl-review-info').innerText(), /Toma interrumpida/);
-    assert.equal(await page.evaluate(() => window.DirectLong.busy()), false);
+    assert.equal(await page.evaluate(() => Boolean(window.DirectLong.busy())), false);
     assert.equal((await parts())[1].take, null, 'La interrupción no aprueba automáticamente');
     await page.getByRole('button', { name: 'Descartar y repetir' }).click();
     await page.locator('#dl-live [data-dl="rec-start"]').waitFor({ state: 'visible' });
@@ -115,7 +115,7 @@ async function run() {
     await page.evaluate(() => { const track = document.querySelector('#dl-camera').srcObject.getAudioTracks()[0]; track.stop(); track.dispatchEvent(new Event('ended')); });
     await page.locator('#dl-reviewbar').waitFor({ state: 'visible', timeout: 90000 });
     assert.match(await page.locator('#dl-review-info').innerText(), /Toma interrumpida/);
-    assert.equal(await page.evaluate(() => window.DirectLong.busy()), false);
+    assert.equal(await page.evaluate(() => Boolean(window.DirectLong.busy())), false);
     await page.getByRole('button', { name: 'Descartar y repetir' }).click();
     await page.getByRole('button', { name: 'Activar cámara y micrófono' }).click();
     await page.waitForFunction(() => document.querySelector('#dl-camera')?.videoWidth > 0 && !document.querySelector('[data-dl="rec-start"]').disabled);
@@ -158,22 +158,7 @@ async function run() {
     assert.equal(after[2].take, now[2].take);
     assert.equal(after[3].take, now[3].take);
 
-    // Edición: cada subsección tiene su editor; las siguientes no llevan cartela.
-    await page.getByRole('button', { name: '3 · Edición' }).click();
-    // Por secciones: cada subsección aparece sola bajo su sección y se aprueba sola.
-    if (!(await page.locator('.rv-drawer').count())) await page.locator('.rv-topbar [data-dl="rv-drawer"]').click();
-    await page.locator('.rv-seclist .rv-grp').getByText(/La historia de wayne rooney/i).waitFor();
-    assert.equal(await page.locator('.rv-seclist button.rv-sub').count(), 3);
-    await page.getByRole('button', { name: '✅ Aprobar y seguir' }).click();
-    await page.waitForFunction(() => window.DirectLong.state.project.sections[1].steps.limpiar && !window.DirectLong.state.project.sections[2].steps.limpiar);
-    await page.waitForFunction(id => document.querySelector('.rv-seclist button.active')?.dataset.id === id, await page.evaluate(() => window.DirectLong.state.project.sections[2].id));
-    await page.getByRole('button', { name: 'Video completo' }).click();
-    await page.getByRole('button', { name: 'Ajuste fino' }).click();
-    await page.locator('.dl-sections button').nth(2).click();
-    await page.getByText(/Las subsecciones se unen a la anterior sin cartela al exportar/).waitFor();
-    assert.equal(await page.evaluate(() => window.DirectLong.call('take.pending', { id: window.DirectLong.state.project.id }).then(l => l.length)), 0, 'Sin borradores sobrantes');
-    assert.equal(await page.evaluate(() => (window.DirectLong.state.project.exports || []).length), 0, 'Nada se exportó solo');
-    if (process.env.DIRECT_SHOT) await page.screenshot({ path: process.env.DIRECT_SHOT });
+    // La edición se prueba en tests/direct-flow-desktop.cjs.
     assert.deepEqual(errors, []);
     console.log('Subsecciones por separado: flujo completo verificado en Electron');
   } catch (error) {

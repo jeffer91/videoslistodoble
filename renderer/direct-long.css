@@ -877,3 +877,18 @@ details.dl-panel video,.dl-export video{width:100%;border-radius:12px;background
 .dl-exp-box[open]>summary::before{transform:rotate(90deg)}
 .dl-exp-box>summary small{color:#9fc4ae}.dl-exp-box[open]>summary{margin-bottom:12px}
 .dl-exp .dl-finish,.dl-exp .dl-ie-box{margin-top:0;border-top:0}
+
+/* ── Crear con IA: por parte o todo el video ── */
+.rv-ai{display:grid;gap:8px;margin-top:8px;padding:10px 14px;border:1px solid rgba(255,255,255,.12);border-radius:12px}
+.rv-ai-row{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.rv-ai-row>span{flex:1;min-width:200px}.rv-ai-row small{display:block;color:#9fc4ae}
+.rv-ai-row button{padding:6px 12px;font-size:13px}
+.rv-prompt{width:min(860px,92vw);border:1px solid rgba(255,255,255,.16);border-radius:14px;background:#0f1d15;color:#fff;padding:20px}
+.rv-prompt::backdrop{background:rgba(0,0,0,.6)}
+.rv-prompt h2{margin:0 0 12px;font-size:20px}
+.rv-prompt textarea{width:100%;height:min(56vh,520px);box-sizing:border-box;margin-bottom:12px;font:13px/1.5 ui-monospace,Consolas,monospace}
+
+.rv-imgbar-right{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px}
+.rv-aipack{display:inline-flex;align-items:center;gap:4px}
+.rv-aipack small{color:#9fc4ae;margin-right:4px;white-space:nowrap}
+.rv-imgbar .rv-aipack button{padding:4px 9px;font-size:12px}

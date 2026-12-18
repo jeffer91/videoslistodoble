@@ -10,6 +10,8 @@ const shots=process.argv[2];
  const ffmpeg=require('ffmpeg-static');
  for(const s of p.sections){const f='Tomas/t-'+s.id+'.mp4';cp.execFileSync(ffmpeg,['-loglevel','error','-f','lavfi','-i','testsrc2=s=1280x720:r=30:d=20','-f','lavfi','-i','sine=300:d=20','-c:v','libx264','-preset','ultrafast','-pix_fmt','yuv420p','-c:a','aac','-shortest',ds.resolveFile(root,p.id,f)]);
   s.take={id:'t-'+s.id,duration:20,original:f,master:f,width:1280,height:720,fps:30,recordedAt:new Date().toISOString()};}
+ // Proyecto que conserva un plan de memes vacío: ya no se exigen y no debe impedir exportar.
+ p.memeMontage={version:1,drafts:[],coverage:[],dismissed:[],decisions:[],exceptions:{}};
  ds.write(root,p);const N=p.sections.length;
  const web=await require('./fake-image-web.cjs').start();
  const app=await electron.launch({args:[path.join(__dirname,'..'),'--no-sandbox','--disable-gpu'],env:{...process.env,NODE_OPTIONS:'',RECORDS_PIPER:'off',RECORDS_TEST_ROOT:root,RECORDS_IMAGE_FAKE:web.base}});
@@ -53,6 +55,17 @@ const shots=process.argv[2];
   await page.locator('[data-dl="wv-noimg"]').click();await page.locator('.rv-cam-choice').waitFor();await shot('5b-solo-camara');
   // «Solo cámara» se puede deshacer tocando el espacio: vuelve a ser un hueco.
   await page.locator('.rv-cam-choice').click();await page.locator('.rv-plan-pending').waitFor();await page.locator('.rv-plan-pending').click();await page.locator('[data-dl="rv-visual-slot"]').click();await page.waitForTimeout(500);await idle();await page.locator('.rv-plan-pending').waitFor({state:'detached'});
+  // Crear con IA desde Edición: prompt de esta parte o de todo el video, y subir las imágenes ahí mismo.
+  const holes=await page.evaluate(async()=>{const D=window.DirectLong,id=D.state.project.id,x=(await D.call('images.check',{id})).items.filter(i=>i.imageId),a=x[0],b=x.find(i=>i.sectionId!==a.sectionId);for(const i of [a,b])D.state.project=(await D.call('images.check.ai',{id,sectionId:i.sectionId,order:i.order})).project;D.render();return [a.code,b.code];});
+  assert.equal(await page.locator('.rv-aipack').count(),2);await shot('5c-crear-con-ia');
+  await page.locator('[data-dl="rv-pack-prompt"][data-id]').click();await page.getByText(/Prompt copiado · P01 · 1 imagen/).waitFor();
+  await page.locator('[data-dl="rv-pack-view"][data-all]').click();await page.locator('#rv-prompt').waitFor();await shot('5d-prompt-global');
+  const whole=await page.locator('#rv-prompt textarea').inputValue();for(const h of holes)assert.ok(whole.includes(h+'.jpg'),h);assert.ok(!/YA DISPONIBLE/.test(whole));assert.match(whole,/TOTAL PENDIENTES: 2/);
+  await page.locator('#rv-prompt [data-dl="rv-pack-prompt"]').click();await page.getByText(/Prompt copiado · Todo el video · 2 imágenes/).waitFor();assert.equal((await app.evaluate(({clipboard})=>clipboard.readText())).replace(/\r/g,''),whole);
+  const made=[];for(const [i,h] of holes.entries()){const f=path.join(root,h+'.jpg');await require('sharp')({create:{width:1600,height:900,channels:3,background:i?'#836':'#386'}}).jpeg().toFile(f);made.push(f);}
+  await app.evaluate(({dialog},files)=>{dialog.showMessageBox=async()=>({response:1});dialog.showOpenDialog=async()=>({canceled:false,filePaths:files});},made);
+  await page.locator('[data-dl="rv-pack-import"][data-all]').click();await page.getByText(/2 imágenes añadidas/).waitFor();await page.locator('[data-dl="rv-pack-prompt"][data-all][disabled]').waitFor();
+  assert.equal(await state(()=>{const p=window.DirectLong.state.project;return p.sections.filter(s=>s.layouts.some(l=>p.images.find(i=>i.id===l.imageId)?.source?.slotOrigin==='import')).length;}),2,'cada imagen va a su parte');
   // Aprobar Imágenes → Extras → parte siguiente en Imágenes.
   await page.locator('[data-dl="rv-approve"]').click();await page.locator('.rv-steps3 [data-tab="extras"].active').waitFor();await shot('6-extras');
   await page.locator('[data-dl="rv-approve"]').click();await page.locator('.rv-steps3 [data-tab="imagenes"].active').waitFor();assert.ok(await state(()=>Boolean(window.DirectLong.state.project.sections[0].approved)));
