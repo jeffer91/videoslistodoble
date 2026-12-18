@@ -57,6 +57,9 @@ function fullNames(text) {
   for (const n of found.flatMap(x => / del? /.test(x) && teamsOf(x).length ? x.split(/ del? /) : [x])) {
     const w = n.split(/\s+/);
     while (w.length && START.has(fold(w[0]))) w.shift();
+    // «llegó al Chelsea Moisés Caicedo»: se separa el equipo que quedó pegado.
+    const stuck = teamsOf(w.join(' ')).find(t => fold(w.join(' ')).startsWith(fold(t) + ' ') && w.length - t.split(' ').length >= 2);
+    if (stuck) w.splice(0, stuck.split(' ').length);
     const name = w.join(' ');
     if (w.length < 2 || w.some(x => NOT_PERSON.has(fold(x))) || teamsOf(name).length) { if (w.length === 1 && FAMOUS[w[0]]) out.push(FAMOUS[w[0]]); continue; }
     out.push(name);

@@ -3,7 +3,7 @@
 const fs=require('node:fs'), path=require('node:path'), crypto=require('node:crypto');
 const pack=require('./direct-image-pack.cjs'), visual=require('./direct-visual-plan.cjs');
 const L=require('../renderer/direct-layout.js'), sources=require('./image-sources.cjs');
-const smart=require('./image-smart.cjs'), cards=require('./image-cards.cjs'), graphics=require('./direct-graphics.cjs');
+const smart=require('./image-smart.cjs'), story=require('./story-cards.cjs');
 const library=require('./direct-library.cjs'), scene=require('./image-scene.cjs'), context=require('./image-context.cjs'), store=require('./store.cjs');
 const fold=s=>String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9 ]+/g,' ').trim();
 const clean=s=>String(s||'').replace(/<[^>]*>/g,' ').replace(/&amp;/g,'&').replace(/&quot;/g,'"').replace(/\s+/g,' ').trim();
@@ -21,25 +21,21 @@ function report(p){
  const plan=pack.summaryPlan(p);
  const parts=plan.map(row=>{
   const s=p.sections.find(x=>x.id===row.sectionId);
-  const r={sectionId:s.id,unplaced:row.unplaced,code:row.code,name:pack.describePart(s),recorded:row.recorded,locked:!unlocked(s),real:0,local:0,existing:0,provisional:0,generated:0,review:0,pending:0,camera:row.camera,graphics:0,graphicPending:0,unprocessed:0,alternatives:0};
+  const r={sectionId:s.id,unplaced:row.unplaced,code:row.code,name:pack.describePart(s),recorded:row.recorded,locked:!unlocked(s),real:0,local:0,existing:0,provisional:0,generated:0,review:0,pending:0,camera:row.camera,graphics:0,graphicPending:0,unprocessed:0,alternatives:0,forAI:0};
   for(const slot of row.slots){
    if(slot.kind==='graphic'){if(p.images.some(i=>i.source?.graphic==='editorial:'+slot.graphic)){r.graphics++;r.local++;}else r.graphicPending++;continue;}
    if(slot.kind!=='image')continue;
    if(slot.imageId){r.alternatives+=(visual.entryFor(p,s,slot)?.alternatives||[]).filter(id=>p.images.some(i=>i.id===id&&!i.source?.visualRejected&&i.source?.slotOrigin==='reserve-search')).length;const img=p.images.find(i=>i.id===slot.imageId), t=img?.source?.assetType;if(t==='LOCAL')r.local++;else if(t==='IA')r.generated++;else if(img?.source?.visualCheck?.status==='compatible' )r.real++;else if(img?.source?.visualCheck?.status==='provisional')r.provisional++;else r.existing++;continue;}
    const e=visual.entryFor(p,s,slot);if(e?.status==='review'&&p.images.some(i=>i.id===e.candidateId&&!i.source?.visualRejected))r.review++;
-   else if(e?.status==='pending')r.pending++;else r.unprocessed++;
+   else if(e?.status==='pending'){r.pending++;if(e.forAI)r.forAI++;}else r.unprocessed++;
   }return r;
  });
- const fields=['unplaced','real','local','existing','provisional','generated','review','pending','camera','graphics','graphicPending','unprocessed','alternatives'];
+ const fields=['unplaced','real','local','existing','provisional','generated','review','pending','camera','graphics','graphicPending','unprocessed','alternatives','forAI'];
  return {parts,recorded:parts.filter(p=>p.recorded).length,totalParts:parts.length,...Object.fromEntries(fields.map(k=>[k,parts.reduce((n,p)=>n+p[k],0)]))};
 }
-function localSpec(slot){
- // Only literal statistics actually present in the narration, no fabricated sports data.
- const t=slot.text||'', nums=cards.numbersIn(t);
- if(nums.length>=1&&!slot.query&&!/\b(?:no|sin|casi|menos de|mas de|más de|o mas|o más|o menos|al menos|por lo menos|hasta|aproximadamente|cerca de|entre|podria|podría|quizas|quizás|si llega|si marca|supera|superó)\b/i.test(t)&&/goles|partidos|asistencias|titulos|títulos|trofeos|copas|champions|balones de oro/i.test(nums[0].label))
-  return nums.length===1?{kind:'dato',value:String(nums[0].n),label:nums[0].label}:new Set(nums.map(n=>n.label)).size===nums.length?{kind:'comparacion',title:'Datos del relato',rows:nums.map(n=>({label:n.label,value:String(n.n)}))}:null;
- return null;
-}
+/** Gráfico que la frase sostiene por sí sola (cifra, resultado, cita); null si haría falta inventar algo. */
+const graphicSpec=(p,s,slot)=>story.specFor(slot,anchors(p,s,slot));
+const localSpec=(slot,p=null,s=null)=>{const x=p?graphicSpec(p,s,slot):story.specFor(slot,{scope:'general',people:[],teams:[]});return x?.strong?x:null;};
 function allowedURL(s){try{const u=new URL(s);return ['http:','https:'].includes(u.protocol)&&!u.username&&!u.password&&(!/^(localhost|127\.|0\.|10\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.|\[)/i.test(u.hostname)||process.env.RECORDS_IMAGE_FAKE);}catch{return false;}}
 function linkedEvidence(html,c){
  // A filename in alt text, or in another domain's URL, is not evidence.
@@ -211,11 +207,35 @@ function create({root,directStore:ds,ai,brain,fetcher,ensureTranscript,statImage
   for(const c of lists.flatMap(x=>x?.results||[])){const old=pool.get(c.url);if(old){old.seen=(old.seen||1)+1;if(!old.title)old.title=c.title;}else pool.set(c.url,{...c});}
   return [...pool.values()].filter(c=>allowedURL(c.url)&&!sources.STOCK.test(c.url)&&!sources.STOCK.test(c.page||''));
  }
+ /** Fotos aprobadas, banderas y escudos para el gráfico. Lo que no se encuentre se dibuja sin imagen. */
+ const quick=(job,ms=9000)=>Promise.race([job.catch(()=>null),new Promise(r=>setTimeout(()=>r(null),ms).unref?.())]);
+ function portrait(p,name){
+  if(!name)return null;const named=x=>present(fold(x||''),name);
+  const mine=p.images.find(i=>i.kind!=='video'&&!i.source?.visualRejected&&i.source?.assetType!=='LOCAL'&&i.source?.visualCheck?.status==='compatible'&&named(i.source?.title)&&existingFile(p,i));
+  if(mine&&typeof ds.resolveFile==='function')return ds.resolveFile(root,p.id,mine.file);
+  const saved=library.list(root).find(x=>x.approved&&!['LOCAL','IA'].includes(x.source?.assetType)&&named(x.source?.title));
+  try{return saved?library.resolve(root,saved.id):null;}catch{return null;}
+ }
+ async function emblem(name){
+  if(context.COUNTRIES.includes(name)){const place=await context.placeOf(root,name,{fetcher:boundedFetch});return place?.id?context.entityImage(root,place.id,['P41'],{fetcher:boundedFetch,width:600}):null;}
+  const club=await context.resolve(root,name,{fetcher:boundedFetch});
+  return club?.id&&[club.name,...(club.aliases||[])].some(n=>fold(n)===fold(name)||fold(n).includes(fold(name)))?context.entityImage(root,club.id,['P154'],{fetcher:boundedFetch,width:600}):null;
+ }
+ async function drawGraphic(p,spec){
+  const d=spec.data,art={},face=n=>story.uri(portrait(p,n),{cover:true}),logo=async n=>story.uri(await quick(emblem(n)),{w:600,h:600});
+  if(spec.kind==='versus')[art.imgA,art.imgB]=d.people?await Promise.all([face(d.a),face(d.b)]):await Promise.all([logo(d.a),logo(d.b)]);
+  else if(spec.kind==='marcador')[art.imgA,art.imgB]=await Promise.all([logo(d.a),logo(d.b)]);
+  else if(spec.kind==='trayectoria')art.logos=await Promise.all(d.teams.map(logo));
+  else art.photo=await face(d.who);
+  if(spec.kind==='versus'&&Boolean(art.imgA)!==Boolean(art.imgB))art.imgA=art.imgB=null; // los dos lados iguales
+  return story.render(spec.kind,d,art);
+ }
+ const graphicSource=(slot,spec)=>({provider:'Once Records',assetType:'LOCAL',graphicKind:spec.kind,title:story.LABEL[spec.kind],query:slot.text,license:'Gráfico original de la aplicación; dato narrado',visualCheck:{status:'compatible',reason:'Dato literal del guion'}});
  /** Adelanta búsquedas y descargas de varios intervalos a la vez; después se colocan uno por uno. */
  async function warm(id,sid,slots,briefs,signal){
   const p=read(id),s=p.sections.find(x=>x.id===sid),taken=new Set(p.images.map(i=>i.source?.url).filter(Boolean)),todo=[...slots];
   await Promise.all(Array.from({length:LIMITS.parallel},async()=>{for(let t;(t=todo.shift())&&!signal.aborted;){
-   const b=briefs[t.order];if(!b||b.kind!=='photo'||localSpec(t))continue;
+   const b=briefs[t.order];if(!b||b.kind!=='photo'||localSpec(t,p,s))continue;
    const top=(await gather((b.queries||[b.query])[0])).filter(c=>!taken.has(c.url)).map(c=>({c,x:support(p,s,t,c)})).filter(x=>x.x).sort((a,b)=>b.x.score-a.x.score).slice(0,3);
    for(const {c} of top)taken.add(c.url);
    await Promise.allSettled(top.map(({c})=>fetchFile(c)));
@@ -242,9 +262,9 @@ function create({root,directStore:ds,ai,brain,fetcher,ensureTranscript,statImage
    if(chosen.length===1){reserveDeadline=Date.now()+LIMITS.reserveMs;if(!attach(id,sid,order,img.id,take,key,null,replace?.original)){chosen.pop();return;}entry('resolved',{imageId:img.id,alternatives:[]});}
    else entry('resolved',{imageId:chosen[0].id,alternatives:chosen.slice(1).map(x=>x.id)});
   };
-  const local=localSpec(slot);
+  const local=localSpec(slot,p,s);
   if(local&&!events.some(x=>x.type==='reject'&&x.assetType==='LOCAL')){
-   try{const f=local.kind==='comparacion'?await graphics.editorialCard(root,local):await graphics.statCard(root,{value:local.value,label:local.label});await add(f,{provider:'Once Records',assetType:'LOCAL',query:slot.text,license:'Gráfico original de la aplicación; dato narrado',visualCheck:{status:'compatible',reason:'Cifra literal del guion'}});if(chosen.length)return;}catch{}
+   try{await add(await drawGraphic(p,local),graphicSource(slot,local));if(chosen.length)return;}catch{}
   }
   const allImages=p.sections.flatMap(z=>z.layouts||[]).map(l=>p.images.find(i=>i.id===l.imageId)).filter(Boolean);
   const usedHashes=allImages.map(x=>x.source?.hash).filter(Boolean),usedUrls=new Set(allImages.map(x=>x.source?.url).filter(Boolean));
@@ -334,7 +354,7 @@ function create({root,directStore:ds,ai,brain,fetcher,ensureTranscript,statImage
     if(statImages&&L.marks(now.text).marks.some(m=>m.type==='grafico'))await statImages(p,now).catch(()=>null);
     p=read(id);now=p.sections.find(x=>x.id===sid);
     if(!replace?.original)p=ds.updateSection(root,{id,sectionId:sid,patch:{layouts:pack.mergeLayouts(p,now)}});now=p.sections.find(x=>x.id===sid);
-    const plan=pack.requirements(p).find(x=>x.sectionId===sid),slots=plan.slots.filter(t=>t.kind==='image'&&!plan.assigned.has(t.order)&&(order==null||t.order===Number(order)));
+    const plan=pack.requirements(p).find(x=>x.sectionId===sid),slots=plan.slots.filter(t=>t.kind==='image'&&!plan.assigned.has(t.order)&&(order==null?!visual.entryFor(p,now,t)?.forAI:t.order===Number(order)));
     const briefs=await brief(budget.remaining>0&&slots.length&&budget.plans-->0?ai:null,p,now,slots,replace?.correction,signal);
     files.clear();pages.clear();if(slots.length>1&&!replace)await warm(id,sid,slots,briefs,signal);
     for(let j=0;j<slots.length&&!signal.aborted;j++){
@@ -380,7 +400,7 @@ function create({root,directStore:ds,ai,brain,fetcher,ensureTranscript,statImage
  async function accept({id,sectionId,order}){
   if(active)throw Error('Espera a que termine la búsqueda');
   let {p,s,plan,slot}=current(id,sectionId,order);order=Number(order);const e=visual.entryFor(p,s,slot),placed=p.images.find(i=>i.id===plan.assigned.get(order));
-  if(placed?.source?.visualCheck?.status==='provisional'){
+  if(placed&&(placed.source?.visualCheck?.status==='provisional'||placed.source?.slotOrigin==='verified-search'&&placed.source?.assetType==='REAL')){
    placed.source={...placed.source,visualCheck:{status:'compatible',reason:'Confirmada manualmente por el usuario'}};save(p);
    record(root,{type:'keep',key:keyFor(p,s,slot),url:placed.source.url,hash:placed.source.hash,...traitsOf(placed.source.title)});
    p=read(id);return {project:p,report:report(p)};
@@ -391,16 +411,80 @@ function create({root,directStore:ds,ai,brain,fetcher,ensureTranscript,statImage
   const key=keyFor(p,s,slot);if(attach(id,sectionId,order,img.id,s.take.id,key)){setEntry(id,sectionId,order,{status:'resolved',key,imageId:img.id,brief:e.brief},s.take.id);record(root,{type:'keep',key,url:img.source.url,hash:img.source.hash,...traitsOf(img.source.title)});}
   p=read(id);return {project:p,report:report(p)};
  }
+ // ── Comprobador: señala, no cambia nada ──
+ const PRIVATE=/\b(familia|madre|padre|mama|papa|abuel[ao]|herman[oa]s?|barrio|casa|suen[oa]s?|sonaba|imagin\w+|infancia|pobreza|escuela)\b/;
+ function diagnose(p,s,slot,img,others){
+  const o=img.source||{},c={title:o.title||'',url:o.url||'',page:o.pageUrl||'',width:img.width,height:img.height},e=o.evidence||{},a=anchors(p,s,slot),text=textOf(c,e),bad=[],warn=[];
+  const around=fold([p.title,s.title,s.part?.title,s.text].join(' ')),said=fold(slot.text),want=category(said).length?category(said):category(around),have=category(text),years=[...text.matchAll(/\b(19[5-9]\d|20[0-4]\d)\b/g)].map(m=>Number(m[1]));
+  const female=FEMALE.test(said)||(!MALE.test(said)&&FEMALE.test(around)&&!MALE.test(around)),teams=context.teamsIn(c.title),names=a.scope!=='general';
+  if(scene.notPhoto(fold(c.title)))bad.push('Parece un logo, una tabla o una miniatura, no una fotografía');
+  if(want.length&&have.length&&!have.some(x=>want.includes(x)))bad.push('Es de la categoría Sub-'+have[0]+' y hablas de Sub-'+want[0]);
+  if(FEMALE.test(text)!==female&&(FEMALE.test(text)||MALE.test(text)))bad.push(female?'La foto es de fútbol masculino':'La foto es de fútbol femenino');
+  if(a.year&&years.length&&!years.some(y=>Math.abs(y-a.year)<=1))bad.push('La foto es de '+years[0]+' y hablas de '+a.year);
+  if(names&&a.teams.length&&teams.length&&!a.teams.some(x=>teamPresent(text,x)))bad.push('La fuente habla de '+teams.slice(0,2).join(' y ')+', no de '+a.teams[0]);
+  if(!bad.length&&!support(p,s,slot,c,e))bad.push(names&&(a.people[0]||a.teams[0])?'La fuente no nombra a '+(a.people[0]||a.teams[0]):'La fuente no tiene relación clara con lo que dices');
+  const big=Math.max(img.width||0,img.height||0);if(big&&big<1000)bad.push('Se verá borrosa ('+img.width+'×'+img.height+')');else if(big&&big<1280)warn.push('Resolución justa ('+img.width+'×'+img.height+')');
+  if(SOCIAL.test(c.url))warn.push('Viene de una red social: puede traer textos encima');
+  const twin=o.hash&&others.find(x=>x.img.id!==img.id&&x.img.source?.hash&&smart.distance(x.img.source.hash,o.hash)<=10);if(twin)warn.push('Se parece mucho a la de '+twin.code);
+  return {bad,warn};
+ }
+ function inspect(id){
+  const p=read(id),now=new Date().getFullYear(),rows=pack.summaryPlan(p).filter(r=>r.recorded),items=[],codeOf=(r,x)=>r.code+'_'+String(x.order).padStart(2,'0');
+  const placed=rows.flatMap(r=>r.slots.filter(x=>x.kind==='image'&&x.imageId).map(x=>({code:codeOf(r,x),img:p.images.find(i=>i.id===x.imageId)}))).filter(x=>x.img);
+  const events=memory(root).events||[];
+  for(const r of rows){const s=p.sections.find(x=>x.id===r.sectionId);
+   for(const slot of r.slots){
+    if(slot.kind!=='image')continue;
+    const img=p.images.find(i=>i.id===slot.imageId),o=img?.source,entry=visual.entryFor(p,s,slot);
+    // Solo fotos del buscador: ni las tuyas, ni las del ZIP, ni los gráficos.
+    if(img&&(o?.slotOrigin!=='verified-search'||o.assetType!=='REAL'))continue;
+    if(!img&&entry?.forAI)continue;
+    const spec=graphicSpec(p,s,slot),a=anchors(p,s,slot),said=fold(slot.text),key=keyFor(p,s,slot),confirmed=/^Confirmada/.test(o?.visualCheck?.reason||'');
+    const d=img&&!confirmed?diagnose(p,s,slot,img,placed):{bad:[],warn:[]},tries=events.filter(x=>x.type==='reject'&&x.key===key&&!x.detail).length;
+    const unreal=a.scenes.includes('infancia')||PRIVATE.test(said)?'Es un momento privado o de la infancia: casi nunca hay foto real':a.year&&a.year>now?'Todavía no ha ocurrido: no puede haber foto real':a.year&&a.year<1975?'Es de '+a.year+': hay muy pocas fotos buenas':tries>=3?'Ya descartaste '+tries+' fotos para esta frase':'';
+    let advice='bien';const reasons=[...d.bad,...d.warn];
+    if(!confirmed){
+     if(spec?.strong){advice='grafico';reasons.unshift('La frase tiene un dato exacto: se entiende mejor en un gráfico');}
+     else if(unreal&&(!img||reasons.length||!scene.sceneHits(textOf({title:o.title,url:o.url})).some(x=>a.scenes.includes(x)))){advice='ia';reasons.unshift(unreal);}
+     else if(!img){advice=spec?'grafico':'ia';reasons.push('No se encontró una foto fiable');}
+     else if(reasons.length)advice='cambiar';
+    }
+    const spans=L.kept(s.cuts||[],s.take.duration).map(k=>({start:Math.max(k.start,slot.sourceStart),end:Math.min(k.end,slot.sourceEnd)})).filter(k=>k.end-k.start>.03);
+    items.push({key:s.id+'|'+slot.order,sectionId:s.id,order:slot.order,code:codeOf(r,slot),part:pack.describePart(s),text:slot.text||slot.query||'',imageId:img?.id||null,file:img?.file||null,audio:s.take.master||s.take.original,title:o?.title||'',page:o?.pageUrl||'',confirmed,advice,reasons,graphic:spec?story.LABEL[spec.kind]:'',locked:!unlocked(s),spans});
+   }
+  }
+  const count=k=>items.filter(x=>x.advice===k&&x.imageId).length;
+  return {items,total:items.filter(x=>x.imageId).length,good:count('bien'),change:count('cambiar'),graphic:items.filter(x=>x.advice==='grafico').length,ai:items.filter(x=>x.advice==='ia').length,holes:items.filter(x=>!x.imageId).length};
+ }
+ /** Cambia la foto (o llena el hueco) por un gráfico propio en el mismo lugar. */
+ async function toGraphic({id,sectionId,order}){
+  if(active)throw Error('Espera a que termine la búsqueda');active=new AbortController();
+  try{
+   order=Number(order);const {p,s,plan,slot}=current(id,sectionId,order),spec=graphicSpec(p,s,slot);if(!spec)throw Error('La frase no tiene un dato suficiente para un gráfico');
+   const take=s.take.id,key=keyFor(p,s,slot),oldId=plan.assigned.get(order)||null,buffer=await drawGraphic(p,spec);
+   const {image}=await ds.saveImage(root,id,buffer,{name:plan.code+'_'+String(order).padStart(2,'0')+'.png',source:graphicSource(slot,spec),tags:[]});
+   if(!attach(id,sectionId,order,image.id,take,key,oldId))throw Error('El intervalo cambió; vuelve a comprobar');
+   setEntry(id,sectionId,order,{status:'resolved',key,imageId:image.id,alternatives:[]},take);return {project:read(id),image:{id:image.id,file:image.file}};
+  }finally{active=null;}
+ }
+ /** Quita la foto y deja el momento apuntado para el ZIP de imágenes con IA. */
+ function toAI({id,sectionId,order}){
+  if(active)throw Error('Espera a que termine la búsqueda');
+  order=Number(order);const {p,s,plan,slot}=current(id,sectionId,order),key=keyFor(p,s,slot),old=plan.assigned.get(order);
+  if(old){const block=s.layouts.find(l=>l.imageId===old&&l.start<slot.sourceEnd&&l.end>slot.sourceStart),shared=s.layouts.some(l=>l.imageId===old&&l!==block);
+   ds.updateSection(root,{id,sectionId,patch:{layouts:s.layouts.map(l=>l===block?{...l,layout:'A',imageId:null,source:'auto',reason:'Falta imagen '+plan.code+'_'+order,crop:null}:l),imageIds:shared?s.imageIds:s.imageIds.filter(i=>i!==old)}});}
+  setEntry(id,sectionId,order,{status:'pending',key,forAI:true,reason:'Elegida para crear con IA'},s.take.id);return {project:read(id)};
+ }
  /** Al aprobar Imágenes, lo que dejaste puesto enseña qué clase de fotos prefieres. */
  function learn(id,sectionId){const p=read(id),s=p.sections.find(x=>x.id===sectionId),known=new Set((memory(root).events||[]).filter(e=>e.type==='keep').map(e=>e.url));
   for(const l of s?.layouts||[]){const o=p.images.find(i=>i.id===l.imageId)?.source;if(o?.slotOrigin==='verified-search'&&o.url&&!known.has(o.url)){known.add(o.url);record(root,{type:'keep',url:o.url,hash:o.hash,...traitsOf(o.title)});}}}
  /** Momentos sin foto (o todos, si ya están completos) para pedirle búsquedas a cualquier IA por chat. */
  function guideRows(p){
-  const rows=pack.summaryPlan(p).filter(r=>r.recorded).map(r=>{const s=p.sections.find(x=>x.id===r.sectionId);return {s,code:r.code,name:pack.describePart(s),slots:r.slots.filter(x=>x.kind==='image').map(x=>({...x,code:r.code+'_'+String(x.order).padStart(2,'0'),guided:Boolean(guideFor(p,s,x))}))};});
+  const rows=pack.summaryPlan(p).filter(r=>r.recorded).map(r=>{const s=p.sections.find(x=>x.id===r.sectionId);return {s,code:r.code,name:pack.describePart(s),slots:r.slots.filter(x=>x.kind==='image').map(x=>({...x,code:r.code+'_'+String(x.order).padStart(2,'0'),guided:Boolean(guideFor(p,s,x)),forAI:Boolean(visual.entryFor(p,s,x)?.forAI)}))};});
   return rows;
  }
- function guideStatus(p){const all=guideRows(p).flatMap(r=>r.slots),open=all.filter(x=>!x.imageId);return {open:open.length,guided:open.filter(x=>x.guided).length,missing:open.filter(x=>!x.guided).map(x=>x.code)};}
- function guidePrompt(id){const p=read(id),rows=guideRows(p),left=rows.map(r=>({...r,slots:r.slots.filter(x=>!x.imageId&&!x.guided)})).filter(r=>r.slots.length),redo=rows.map(r=>({...r,slots:r.slots.filter(x=>!x.imageId)})).filter(r=>r.slots.length),use=left.length?left:redo;
+ function guideStatus(p){const all=guideRows(p).flatMap(r=>r.slots),open=all.filter(x=>!x.imageId&&!x.forAI);return {open:open.length,guided:open.filter(x=>x.guided).length,missing:open.filter(x=>!x.guided).map(x=>x.code)};}
+ function guidePrompt(id){const p=read(id),rows=guideRows(p),left=rows.map(r=>({...r,slots:r.slots.filter(x=>!x.imageId&&!x.guided&&!x.forAI)})).filter(r=>r.slots.length),redo=rows.map(r=>({...r,slots:r.slots.filter(x=>!x.imageId&&!x.forAI)})).filter(r=>r.slots.length),use=left.length?left:redo;
   if(!use.length)throw Error('Todos los momentos ya tienen imagen');return {text:scene.guidePrompt(p,use),count:use.reduce((n,r)=>n+r.slots.length,0)};}
  function importGuides(id,text){
   if(active)throw Error('Espera a que termine la búsqueda');
@@ -411,6 +495,6 @@ function create({root,directStore:ds,ai,brain,fetcher,ensureTranscript,statImage
   const valid=new Set(guideRows(p).flatMap(r=>r.slots.map(x=>keyFor(p,r.s,x))));for(const k of Object.keys(p.visualGuides))if(!valid.has(k))delete p.visualGuides[k];
   save(p);return {project:read(id),added,unknown:[...unknown],...guideStatus(read(id))};
  }
- return {run,reject,accept,learn,guidePrompt,importGuides,guideStatus,report,cancel:()=>{active?.abort();return Boolean(active);},busy:()=>Boolean(active)};
+ return {run,reject,accept,inspect,toGraphic,toAI,learn,guidePrompt,importGuides,guideStatus,report,cancel:()=>{active?.abort();return Boolean(active);},busy:()=>Boolean(active)};
 }
 module.exports={create,report,feedback,record,keyFor,linkedEvidence,localSpec,brief,verify,support,anchors,plainQuery};

@@ -753,6 +753,12 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
     'images.global.report': ({id})=>visualSearch.report(directStore.read(root,id)),
     'images.global.search': ({id,sectionId=null,order=null,includeApproved=false})=>visualSearch.run(id,{sectionId,order,includeApproved:Boolean(includeApproved)}),
     'images.global.cancel': ()=>visualSearch.cancel(),
+    'images.check': ({id})=>visualSearch.inspect(id),
+    'images.check.graphic': data=>visualSearch.toGraphic(data),
+    'images.check.ai': data=>visualSearch.toAI(data),
+    // El comprobador recorre todo el video: no depende del orden de revisión de Edición.
+    'images.check.reject': data=>visualSearch.reject(data),
+    'images.check.accept': data=>visualSearch.accept(data),
     'images.guide.status': ({id})=>visualSearch.guideStatus(directStore.read(root,id)),
     'images.guide.prompt': ({id})=>{const r=visualSearch.guidePrompt(id);clipboard.writeText(r.text);return {count:r.count};},
     'images.guide.import': ({id,text})=>visualSearch.importGuides(id,text||clipboard.readText()),
@@ -1740,7 +1746,7 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
 
   register('direct:call', async ({ action, data }) => {
     if (!Object.hasOwn(handlers, action)) throw Error('Acción no permitida');
-    if(visualSearch.busy()&&!['images.global.cancel','images.global.report','images.plan','get','list','storage','timeline.summary','edit.summary','take.waveform'].includes(action))throw Error('Termina o detén primero la búsqueda de imágenes');
+    if(visualSearch.busy()&&!['images.global.cancel','images.global.report','images.check','images.guide.status','images.plan','get','list','storage','timeline.summary','edit.summary','take.waveform'].includes(action))throw Error('Termina o detén primero la búsqueda de imágenes');
     // No se permiten nuevos trabajos interactivos pesados durante la captura.
     // Los IPC ligeros necesarios para el teleprompter y la escritura siguen activos.
     const captureAction = action.startsWith('capture.') || action.startsWith('take.') || action === 'intel.status' || action === 'intel.listen';

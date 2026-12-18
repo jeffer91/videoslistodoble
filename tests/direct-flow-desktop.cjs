@@ -33,6 +33,16 @@ const shots=process.argv[2];
   await page.locator('[data-dl="rv-guide-paste"]').click();await page.getByText(/ya tienen su búsqueda/).waitFor();await shot('2b-guia');
   await page.locator('[data-dl="rv-visual-all"]').click();await page.waitForTimeout(500);await idle();await page.waitForFunction(()=>document.querySelector('.rv-images header h2')?.textContent.includes('momentos'));await shot('3-imagenes-despues');
   const withPhoto=await state(()=>window.DirectLong.state.project.sections.map(s=>s.layouts.filter(l=>l.imageId).length));assert.ok(withPhoto.every(n=>n>0),'todas las partes reciben fotos: '+withPhoto);
+  // Comprobador: se ve la foto, suena ese momento y nada cambia hasta quitarla.
+  const all=()=>state(()=>JSON.stringify(window.DirectLong.state.project.sections.map(s=>s.layouts.map(l=>l.imageId)))),before=await all();
+  await page.locator('[data-dl="rv-check-open"]').click();await page.locator('[data-dl="rv-check-mode"][data-mode="todas"]').first().click();await page.locator('.rv-check img').waitFor();
+  await page.waitForFunction(()=>document.getElementById('rv-check-play')?.textContent.includes('Detener'));await shot('3b-comprobador');
+  await page.waitForFunction(()=>document.getElementById('rv-check-play')?.textContent.includes('Escuchar'),null,{timeout:30000}); // se detiene solo al terminar la frase
+  await page.locator('[data-dl="rv-check-next"]').click();await page.locator('[data-dl="rv-check-prev"]').click();assert.equal(await all(),before,'mirar no cambia nada');
+  const src=await page.locator('.rv-check img').getAttribute('src');await page.locator('[data-dl="rv-check-reject"]').click();await page.getByText('Foto nueva: mírala').waitFor();await idle();assert.notEqual(await page.locator('.rv-check img').getAttribute('src'),src);await shot('3c-foto-nueva');
+  await page.locator('[data-dl="rv-check-accept"]').click();await page.getByText(/^2 de /).waitFor();await page.locator('[data-dl="rv-check-prev"]').click();await page.getByText('✓ Ya la aprobaste').waitFor();
+  await page.locator('[data-dl="rv-check-next"]').click();await page.locator('[data-dl="rv-check-ai"]').click();await page.getByText('Anotada para IA').waitFor();await idle();await page.locator('[data-dl="rv-check-reject"]').click();await page.getByText('Foto nueva: mírala').waitFor();await idle();
+  await page.locator('[data-dl="rv-check-close"]').click();await page.locator('.rv-allparts').waitFor();
   await tab('edicion').click();await page.locator('#rv-wave .rv-blk-img').first().waitFor();await shot('4-edicion');
   assert.equal(await page.locator('#rv-panel img').count(),0,'las fotos ya no se repiten en un panel');
   // ✕: otra foto en el mismo lugar. Hueco: se toca y ofrece opciones.

@@ -566,6 +566,7 @@
     return '<div class="rv rv-images" id="rv-images">' + imagesBody() + '</div>';
   }
   function imagesBody() {
+    if (R.check?.id === project().id) return checkView();
     const p = project(), report = reportNow(), off = R.busy || R.imageJob ? 'disabled' : '';
     const parts = report?.parts || [], holes = parts.reduce((n, r) => n + holesOf(r), 0), filled = parts.reduce((n, r) => n + filledOf(r), 0), total = holes + filled, short = parts.filter(holesOf);
     const approved = short.filter(r => r.locked).length;
@@ -582,7 +583,8 @@
         (n && R.zipOpen ? r.locked ? btn('rv-img-reopen', 'Reabrir', 'secondary', 'data-id="' + esc(s.id) + '" ' + off) : btn('rv-pack-prompt-part', 'Copiar prompt', 'secondary', 'data-id="' + esc(s.id) + '" ' + off) + btn('rv-pack-import', 'Importar ZIP', 'secondary', 'data-id="' + esc(s.id) + '" ' + off) : '') +
         (canVisit(s.id) ? btn('rv-open', 'Ver', 'secondary', 'data-to="edicion" data-id="' + esc(s.id) + '" ' + off) : '') + '</span></li>';
     }).join('');
-    return head + (report && !R.visualRunning ? guideBox(holes, off) : '') + '<ul class="rv-allparts">' + rows + '</ul>' + (report ? '<footer>' + (holes ? btn('rv-zip-open', R.zipOpen ? 'Ocultar opciones de IA' : '✨ Crear con IA (ZIP) lo que falta', 'secondary', off) + btn('tab', 'Ir a Edición →', 'secondary', 'data-tab="edicion" ' + off) : '') + '</footer>' : '');
+    const found = parts.reduce((n, r) => n + r.real + r.provisional, 0);
+    return head + (found && !R.visualRunning ? '<section class="rv-guide"><div><b>🔎 Comprobar imágenes</b><small>Te muestra las fotos dudosas del buscador y te hace oír ese momento. Nada cambia hasta que tú quites la foto.</small></div>' + btn('rv-check-open', 'Comprobar', holes ? 'secondary' : '', off) + '</section>' : '') + (report && !R.visualRunning ? guideBox(holes, off) : '') + '<ul class="rv-allparts">' + rows + '</ul>' + (report ? '<footer>' + (holes ? btn('rv-zip-open', R.zipOpen ? 'Ocultar opciones de IA' : '✨ Crear con IA (ZIP) lo que falta', 'secondary', off) + btn('tab', 'Ir a Edición →', 'secondary', 'data-tab="edicion" ' + off) : '') + '</footer>' : '');
   }
   /** Tu IA de siempre (Gemini, Grok, Claude, ChatGPT) entiende el guion y escribe las búsquedas. No crea imágenes. */
   function guideBox(holes, off) {
@@ -597,12 +599,85 @@
     api.call('images.guide.status', { id: p.id }).then(g => { if (project()?.id + '|' + project()?.updatedAt === key) { R.guide = g; R.guideFor = key; refreshImages(); } }).catch(() => {}).finally(() => { if (R.guideLoading === key) R.guideLoading = null; });
   }
   function refreshImages() { const el = document.getElementById('rv-images'); if (!el) return; const next = imagesBody(); if (el._lastHtml !== next) { el.innerHTML = next; el._lastHtml = next; } }
+  // ── Comprobador: una foto a la vez, con el audio de ese momento. Solo señala; decide la persona. ──
+  const ADVICE = { cambiar: ['Conviene cambiarla', 'rv-miss'], grafico: ['Mejor un gráfico', 'rv-miss'], ia: ['Mejor crearla con IA', 'rv-miss'], bien: ['Sin avisos', 'rv-full'] };
+  const checkNow = () => { const k = R.check; return k ? k.map.get(k.keys[k.i]) || null : null; };
+  async function loadCheck(mode) {
+    const p = project(), r = await api.call('images.check', { id: p.id }), map = new Map(r.items.map(x => [x.key, x]));
+    if (mode) {
+      const all = r.items.filter(x => x.imageId || x.advice !== 'bien');
+      R.check = { id: p.id, mode, keys: all.filter(x => mode === 'todas' || x.advice !== 'bien').map(x => x.key), i: 0, flagged: all.filter(x => x.advice !== 'bien').length, total: all.length, done: {} };
+    }
+    if (R.check) R.check.map = map;
+    return r;
+  }
+  function checkView() {
+    const k = R.check, x = checkNow(), key = k.keys[k.i], did = k.done[key], off = R.busy || R.imageJob ? 'disabled' : '', locked = x?.locked, act = off || (locked ? 'disabled' : '');
+    const top = '<header class="rv-check-top"><h2>Comprobar imágenes</h2><div class="rv-sil">' + [['dudosas', 'Por revisar (' + k.flagged + ')'], ['todas', 'Todas (' + k.total + ')']].map(([m, t]) => '<button data-dl="rv-check-mode" data-mode="' + m + '" class="' + (k.mode === m ? 'active' : '') + '" ' + off + '>' + t + '</button>').join('') + '</div>' + btn('rv-check-close', 'Cerrar', 'secondary', off) + '</header>';
+    const status = '<div class="rv-status" id="rv-status">' + (R.busy ? statusHtml() + (R.visualRunning ? btn('rv-visual-cancel', 'Detener búsqueda', 'secondary') : '') : '') + '</div>';
+    if (k.i >= k.keys.length) return top + '<div class="dl-empty"><h2>' + (k.keys.length ? '✓ Terminaste la revisión' : '✓ No encontré fotos dudosas') + '</h2><p>' + (k.keys.length ? 'Lo que no tocaste sigue igual.' : 'Puedes mirarlas todas si quieres.') + '</p>' + (k.keys.length ? btn('rv-check-prev', '‹ Volver', 'secondary') : k.total ? btn('rv-check-mode', 'Ver todas', 'secondary', 'data-mode="todas"') : '') + btn('rv-check-close', 'Listo') + '</div>';
+    const file = did?.file || x?.file, gone = did?.type === 'ia' || !x && !did, advice = ADVICE[x?.advice || 'bien'], suggest = !did && x ? x.advice : '';
+    const tone = (name) => suggest === name ? '' : 'secondary';
+    const actions = did?.type === 'ia' ? '<p>Queda para el ZIP de imágenes con IA. Está en «Crear con IA (ZIP) lo que falta».</p>' + btn('rv-check-reject', '🔍 Mejor busca una foto', 'secondary', act) :
+      did?.type === 'grafico' ? btn('rv-check-next', '✓ Está bien', '', off) + btn('rv-check-reject', '✕ Quitar y buscar una foto', 'secondary', off) :
+      !x ? '' : (x.imageId ? btn('rv-check-accept', '✓ Está bien', tone('bien'), act) : '') + btn('rv-check-reject', x.imageId ? '✕ Quitar y buscar otra' : '🔍 Buscar foto', tone('cambiar'), act) +
+        (x.graphic ? btn('rv-check-graphic', '📊 Usar gráfico: ' + x.graphic, tone('grafico'), act) : '') + btn('rv-check-ai', '✨ Dejar para IA', tone('ia'), act);
+    const why = did?.type === 'nueva' ? '<b class="rv-full">Foto nueva: mírala antes de seguir</b>' : did?.type === 'nada' ? '<b class="rv-miss">No encontré otra foto fiable</b>' : did?.type === 'grafico' ? '<b class="rv-full">Gráfico colocado</b>' : did?.type === 'ia' ? '<b class="rv-full">Anotada para IA</b>' : x?.confirmed ? '<b class="rv-full">✓ Ya la aprobaste</b>' : '<b class="' + advice[1] + '">' + advice[0] + '</b>';
+    return top + status + '<div class="rv-check"><figure>' + (file && !gone ? '<img src="' + esc(D().fileUrl(file)) + '" alt="' + esc(x?.title || 'Imagen colocada') + '">' : '<div class="rv-check-empty">Sin imagen: se te ve a ti</div>') + '</figure>' +
+      '<div class="rv-check-side"><small>' + esc((x || did).code + ' · ' + (x || did).part) + '</small><blockquote>' + esc((x || did).text) + '</blockquote>' +
+      btn('rv-check-play', '▶ Escuchar este momento', 'secondary', 'id="rv-check-play"') + '<div class="rv-check-why">' + why + (x && x.reasons.length && did?.type !== 'grafico' && did?.type !== 'ia' ? '<ul>' + x.reasons.map(r => '<li>' + esc(r) + '</li>').join('') + '</ul>' : '') + '</div>' +
+      (locked ? '<p>Parte aprobada: sus imágenes no se tocan.</p>' + btn('rv-check-reopen', 'Reabrir esta parte', 'secondary', off) : '') +
+      '<div class="rv-check-actions">' + actions + '</div></div></div>' +
+      '<footer>' + btn('rv-check-prev', '‹ Anterior', 'secondary', k.i ? off : 'disabled') + '<span>' + (k.i + 1) + ' de ' + k.keys.length + '</span>' + btn('rv-check-next', 'Siguiente ›', 'secondary', off) + '</footer>';
+  }
+  const ear = { audio: null, spans: [], n: 0 };
+  function hush() { ear.spans = []; ear.audio?.pause(); earLabel(false); }
+  function earLabel(on) { const b = document.getElementById('rv-check-play'); if (b) b.textContent = on ? '⏸ Detener' : '▶ Escuchar este momento'; }
+  /** Suena solo lo que queda en el video: se saltan los cortes. */
+  function listen() {
+    const x = checkNow() || R.check?.done[R.check.keys[R.check.i]]; hush(); if (!x?.audio || !x.spans?.length) return;
+    const a = ear.audio ||= new Audio(), url = D().fileUrl(x.audio), spans = x.spans; ear.spans = spans; ear.n = 0;
+    const go = () => { if (ear.spans !== spans) return; a.currentTime = spans[0].start; a.play().then(() => ear.spans === spans ? earLabel(true) : a.pause()).catch(() => {}); };
+    a.ontimeupdate = () => { const now = ear.spans[ear.n]; if (!now || a.currentTime < now.end - .03) return; const next = ear.spans[++ear.n]; if (next) { if (next.start - a.currentTime > .05) a.currentTime = next.start; } else hush(); };
+    a.onended = hush; a.onerror = () => { if (ear.spans === spans) { hush(); api.toast('No se pudo abrir el audio de esta toma', true); } };
+    if (ear.url !== url) { ear.url = url; a.src = url; } if (a.readyState >= 1) go(); else a.onloadedmetadata = go;
+  }
+  async function checkAction(action, target) {
+    const k = R.check, p = project();
+    if (action === 'rv-check-open' || action === 'rv-check-mode') { await loadCheck(target.dataset.mode || 'dudosas'); refreshImages(); window.scrollTo(0, 0); return listen(); }
+    if (!k) return;
+    if (action === 'rv-check-close') { hush(); R.check = null; loadImagePlan(); return refreshImages(); }
+    if (action === 'rv-check-play') return ear.spans.length ? hush() : listen();
+    const move = n => { k.i = Math.max(0, Math.min(k.keys.length, k.i + n)); refreshImages(); if (k.i < k.keys.length) listen(); else hush(); };
+    if (action === 'rv-check-next') return move(1);
+    if (action === 'rv-check-prev') return move(-1);
+    if (R.busy || R.imageJob) return;
+    const key = k.keys[k.i], x = checkNow() || k.done[key], body = { id: p.id, sectionId: x.sectionId, order: x.order };
+    const was = k.done[key]?.imageId || x.imageId, find = action === 'rv-check-reject';
+    hush(); R.busy = true; R.imageJob = true; R.visualRunning = find; R.percent = 0; R.status = find ? 'Buscando otra foto…' : action === 'rv-check-graphic' ? 'Dibujando el gráfico…' : 'Guardando…'; refreshImages();
+    let advance = false;
+    try {
+      const r = action === 'rv-check-accept' ? await api.call('images.check.accept', body) : action === 'rv-check-graphic' ? await api.call('images.check.graphic', body) : action === 'rv-check-ai' ? await api.call('images.check.ai', body) :
+        action === 'rv-check-reopen' ? { project: await api.call('section.approve', { id: p.id, sectionId: x.sectionId, approved: false, step: 'imagenes' }) } :
+        was ? await api.call('images.check.reject', { ...body, imageId: was, reason: 'otra' }) : await api.call('images.global.search', body);
+      if (project()?.id !== p.id || R.check !== k) return;
+      S.project = r.project; R.imagePlanFor = null; R.summary = null; await loadCheck();
+      const now = k.map.get(key), save = type => k.done[key] = { ...x, type, imageId: null, file: null };
+      if (action === 'rv-check-accept') { delete k.done[key]; advance = true; }
+      else if (action === 'rv-check-graphic') Object.assign(save('grafico'), { imageId: r.image.id, file: r.image.file });
+      else if (action === 'rv-check-ai') save('ia');
+      else if (find) save(now?.imageId ? 'nueva' : 'nada');
+      if (find && now?.file) Object.assign(k.done[key], { imageId: now.imageId, file: now.file });
+    } catch (error) { api.toast(error.message, true); }
+    finally { R.busy = false; R.imageJob = false; R.visualRunning = false; refreshImages(); }
+    if (advance) move(1); else if (find) listen();
+  }
   let imagesTimer = null;
   function mountImages(state, a) {
     S = state; api = a; loadImagePlan(); loadGuide();
     // Si el proyecto cambia mientras se calcula (p. ej. termina un guardado), se vuelve a pedir.
     clearInterval(imagesTimer);
-    imagesTimer = setInterval(() => { if (!document.getElementById('rv-images')) return clearInterval(imagesTimer); if (R.busy) return; if (!reportNow()) loadImagePlan(); loadGuide(); }, 800);
+    imagesTimer = setInterval(() => { if (!document.getElementById('rv-images')) { hush(); R.check = null; return clearInterval(imagesTimer); } if (R.busy) return; if (!reportNow()) loadImagePlan(); loadGuide(); }, 800);
   }
 
   function sectionPanel(c) {
@@ -883,7 +958,8 @@
   async function click(action, target) {
     const p = project();
     if(action==='rv-visual-cancel')return api.call('images.global.cancel',{});
-    if(R.imageJob)return api.toast('Espera a que termine el procesamiento visual.',true);
+    if(R.imageJob&&action!=='rv-check-play')return api.toast('Espera a que termine el procesamiento visual.',true);
+    if(action.startsWith('rv-check-'))return checkAction(action,target);
     const s = target.dataset.section ? p.sections.find(x => x.id === target.dataset.section) : null;
     const layouts = () => s.layouts.map(l => ({ ...l }));
     if(action.startsWith('rv-mm-')){

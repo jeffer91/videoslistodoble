@@ -241,16 +241,8 @@ function sweep(root) {
 
 /** Tarjeta gráfica de estadística (número grande y concepto) para el modo inteligente. */
 function statCard(root, { value, label, context = '' }) {
-  return cached(root, ['stat', value, label, context], () => {
-    const w = 1600, h = 900;
-    return '<svg xmlns="http://www.w3.org/2000/svg" width="' + w + '" height="' + h + '"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#06140c"/><stop offset="1" stop-color="#0f3a22"/></linearGradient>' +
-      '<pattern id="hex" width="56" height="48" patternUnits="userSpaceOnUse"><path d="M14 0h28l14 24-14 24H14L0 24z" fill="none" stroke="#2b7a4d" stroke-opacity=".25" stroke-width="2"/></pattern></defs>' +
-      '<rect width="' + w + '" height="' + h + '" fill="url(#g)"/><rect width="' + w + '" height="' + h + '" fill="url(#hex)"/>' +
-      '<rect x="0" y="0" width="22" height="' + h + '" fill="' + GOLD + '"/>' +
-      '<text x="' + w / 2 + '" y="470" text-anchor="middle" font-family="' + FONT + '" font-weight="900" font-size="' + (String(value).length > 6 ? 220 : 300) + '" fill="' + GOLD_LIGHT + '">' + esc(value) + '</text>' +
-      '<text x="' + w / 2 + '" y="600" text-anchor="middle" font-family="' + FONT_TEXT + '" font-weight="800" font-size="72" letter-spacing="8" fill="#ffffff">' + esc(String(label).toUpperCase()) + '</text>' +
-      (context ? textLines(context, w / 2, 720, 44, 1400, FONT_TEXT, '#a9d9b9', 2, 'middle') : '') +
-      badge(w - 90, 90, 44) + '</svg>';
+  return cached(root, ['relato', value, label, context], () => {
+    return require('./story-cards.cjs').svg('dato', { value: String(value), label, who: context });
   });
 }
 

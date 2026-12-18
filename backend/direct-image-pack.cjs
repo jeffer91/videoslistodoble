@@ -226,14 +226,15 @@ function buildPrompt(project, { sectionId = null } = {}) {
       const name=x.code+'_'+pad(t.order)+'.jpg';
       if(x.assigned.has(t.order))return name+' '+time+' YA DISPONIBLE: conservar, no entregar de nuevo.';
       if(needsReview(t))return name+' '+time+' POR REVISAR: candidata real pendiente de confirmar; no generar todavía.';
+      const ai=entryFor(project,s,t)?.forAI;
       const prev=x.slots[i-1]?.text||'',next=x.slots[i+1]?.text||'';
       return [
-        name+' '+time+' PENDIENTE → '+SHAPE_TEXT[shapeAt(startOf[x.sectionId]+t.order-1)],
+        name+' '+time+(ai?' ILUSTRACIÓN CON IA (elegida por el usuario; no busques foto) → ':' PENDIENTE → ')+SHAPE_TEXT[shapeAt(startOf[x.sectionId]+t.order-1)],
         '  Duración: '+(t.to-t.from).toFixed(2)+' s; ritmo: '+t.pace+'.',
         '  Narración exacta del intervalo: «'+(t.text||'(pausa)')+'».',
         '  Contexto inmediato (solo para resolver referencias): antes «'+prev+'»; después «'+next+'».',
         '  Tema visual solicitado: '+(t.query||'Identifica el sujeto y la acción de esta frase; si es abstracta, representa únicamente esa idea de forma simbólica.')+'.',
-        '  Buscar primero: persona/equipo/selección/evento/fecha/categoría/género que correspondan a la frase y al contexto completo. No traslades protagonistas de otros intervalos.',
+        ai?'  Crear: ilustración de exactamente lo que dice la narración, con el sujeto, uniforme y época correctos.':'  Buscar primero: persona/equipo/selección/evento/fecha/categoría/género que correspondan a la frase y al contexto completo. No traslades protagonistas de otros intervalos.',
         '  Si no hay foto auténtica adecuada y descargable: ilustración anime futbolero original, mismo sujeto o concepto, uniforme y época correctos, encuadre según la forma pedida, fondo limpio. No hacer pasar una recreación por fotografía.',
         '  Evitar: sujetos parecidos, equipos o camisetas de otra época, torneos y categorías distintos, competición femenina si se trata de masculina (y viceversa), texto decorativo y elementos ajenos.'
       ].join('\n');

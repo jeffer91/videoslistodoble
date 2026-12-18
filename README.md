@@ -505,3 +505,9 @@ Prueba de punta a punta con ventana: `node tests/direct-flow-desktop.cjs`.
 ### Cómo entiende y elige las fotos
 
 `backend/image-scene.cjs` lee cada frase sin IA: protagonista (apodos, gentilicios, apellidos sueltos, «él»), rival, lugar, época y escena. Se consultan cinco buscadores a la vez, se juntan las candidatas y se elige la mejor; logos, tablas y calendarios quedan fuera. Compiten también tus fotos aprobadas, y los motivos de la ✕ (época, equipo, calidad) cambian la siguiente búsqueda. En 4 · Imágenes, «Mejora la búsqueda con tu IA» copia un prompt para cualquier chat (Gemini, Grok, Claude, ChatGPT) y acepta su respuesta pegada: solo escribe qué buscar, no genera imágenes. Examen de comprensión: `node --test tests/image-scene.test.cjs`.
+
+### Gráficos propios y comprobador de imágenes
+
+`backend/story-cards.cjs` dibuja una sola familia de gráficos (cifra, cifras, trofeos, marcador, cara a cara, trayectoria, cita y fecha). `specFor` decide cuál corresponde usando solo lo que dice la frase: si falta un dato o es aproximado («casi», «más de», «le faltan»), no hay gráfico. Usa la foto aprobada del protagonista, banderas y escudos si existen; si no, queda solo con texto.
+
+En **4 · Imágenes → Comprobar** se revisan únicamente las fotos del buscador (nunca las tuyas, las del ZIP ni los gráficos). Cada foto dudosa se muestra en grande con el audio de ese momento, saltando los cortes, y una sugerencia: cambiarla, usar un gráfico o crearla con IA. El comprobador solo señala; una foto se reemplaza cuando la persona la quita. «Dejar para IA» apunta el momento en el prompt del ZIP y la búsqueda general ya no lo rellena. En las partes aprobadas no se toca nada sin reabrirlas. La comprobación lee la fuente, la categoría, el año, la calidad y los parecidos; no reconoce caras.

@@ -846,3 +846,18 @@ details.dl-panel video,.dl-export video{width:100%;border-radius:12px;background
 .rv-guide div{flex:1;min-width:260px}.rv-guide small{display:block;margin-top:3px;color:#9fc4ae}
 .rv-guide button{padding:7px 14px;font-size:13px}
 .rv-blk.rv-cam-choice{z-index:0;border:1px dashed rgba(255,255,255,.22);background:transparent;color:#9fc4ae}
+
+/* ── Comprobador: foto grande a un lado; frase, audio y decisión al otro ── */
+.rv-images:has(.rv-check){width:min(100%,1240px)}
+.rv-images .rv-check-top .rv-sil{margin:0 auto 0 0}
+.rv-check{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(300px,1fr);gap:24px;align-items:start}
+.rv-check figure{margin:0;border-radius:12px;overflow:hidden;background:#07120c}
+.rv-check img,.rv-check-empty{display:block;width:100%;height:min(60vh,560px);object-fit:contain}
+.rv-check-empty{display:grid;place-items:center;color:#9fc4ae}
+.rv-check-side{display:grid;gap:14px;justify-items:start}
+.rv-check-side small{color:#9fc4ae}.rv-check-side p{margin:0}
+.rv-check blockquote{margin:0;font-size:20px;line-height:1.4}
+.rv-check-why ul{margin:6px 0 0;padding-left:18px;color:#c8dccf}
+.rv-check-actions{display:flex;flex-wrap:wrap;gap:8px}
+.rv-images footer>span{align-self:center;color:#9fc4ae}
+@media(max-width:900px){.rv-check{grid-template-columns:1fr}.rv-check img,.rv-check-empty{height:42vh}}
