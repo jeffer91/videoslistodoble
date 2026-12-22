@@ -25,3 +25,7 @@ subprocess.run([engine, 'assets/logo-11-records.png', build / 'animation-smoke-c
 for style in ('impacto', 'profundidad', 'in', 'pegatina', 'periodico', 'var', 'mosaico', 'tinta'):
     subprocess.run([engine, 'assets/logo-11-records.png', build / f'animation-smoke-{style}.mp4',
                     style, '2', ffmpeg, '{"focus": [0.5, 0.5]}'], check=True)
+# Filtro anime de fotos (motor 3 de imágenes): entrega una imagen fija.
+subprocess.run([engine, 'assets/logo-11-records.png', build / 'animation-smoke-foto.png', 'foto-anime', '1', ffmpeg], check=True)
+if not (build / 'animation-smoke-foto.png').is_file():
+    raise SystemExit('El filtro anime no generó la imagen')

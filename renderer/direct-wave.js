@@ -264,7 +264,7 @@
   }
 
   const unconfirmed=i=>i?.source?.visualCheck?.status==='provisional';
-  const confirmTag=i=>unconfirmed(i)?'<i class="rv-blk-check" title="'+esc(i.source.visualCheck.reason||'')+'">Por confirmar</i>':'';
+  const confirmTag=i=>unconfirmed(i)?'<i class="rv-blk-check" title="'+esc(i.source.visualCheck.reason||'')+'">Por confirmar</i>':i?.source?.recreation?'<i class="rv-blk-check rv-blk-ai" title="'+esc(i.source.visualCheck?.reason||'Ilustración')+'">Ilustración</i>':'';
   // La ✕ está en todas las fotos del paso Imágenes: no hace falta elegir antes la foto.
   const canReject=(p,i)=>S.rvStep==='imagenes'&&!p.approved&&!p.steps?.imagenes&&i?.source?.slotOrigin==='verified-search';
 
@@ -356,7 +356,7 @@
       ((DRAWN.includes(b.effect) && len < 4) ? '<span class="warn" title="El dibujo se ve mejor con 4 s o más">✏️ alárgala a 4 s</span>' : '') +
       btn('wv-crop', '✂ Recortar', 'secondary', 'title="Recorta a mano"') +
       '' + btn('wv-more', W.more ? '⋯ Menos' : '⋯', 'secondary', 'title="Intensidad, tiempos exactos y partir"') +
-      (image.source?.slotOrigin==='verified-search'&&W.more?'<select id="wv-reject-reason" aria-label="Motivo de reemplazo"><option value="otra">Otra imagen</option><option value="persona">Persona incorrecta</option><option value="equipo">Equipo incorrecto</option><option value="epoca">Época incorrecta</option><option value="contexto">Contexto incorrecto</option><option value="calidad">Mala calidad</option></select>':'')+(image.source?.slotOrigin==='verified-search'?btn('wv-other','Buscar otra','secondary','title="Rechaza esta imagen y busca una diferente"')+btn('wv-noimg','Solo cámara','secondary','title="Quitar sin buscar reemplazo"'):'')+
+      (image.source?.slotOrigin==='verified-search'&&W.more?'<select id="wv-reject-reason" aria-label="Motivo de reemplazo"><option value="otra">Otra imagen</option><option value="persona">Persona incorrecta</option><option value="equipo">Equipo incorrecto</option><option value="epoca">Época incorrecta</option><option value="contexto">Contexto incorrecto</option><option value="calidad">Mala calidad</option></select>':'')+(image.source?.slotOrigin==='verified-search'?btn('wv-other',image.source.recreation?'✨ Cambiar':'Buscar otra','secondary','title="'+(image.source.recreation?'Crea otra ilustración para este momento':'Rechaza esta imagen y busca una diferente')+'"')+btn('wv-noimg','Solo cámara','secondary','title="Quitar sin buscar reemplazo"'):'')+
       btn('wv-del', '🗑', 'secondary', 'title="Quitar esta foto (Supr)" aria-label="Quitar esta foto"') +
       (len > 5 ? '<span class="warn" id="wv-long" title="Más de 5 s con la misma imagen puede cansar">⚠ ' + s1(len) + ' s</span>' : '') +
       (isClip(image) && len > image.duration + 0.05 ? '<span class="warn">El clip dura ' + s1(image.duration) + ' s: se repetirá</span>' : '') + (W.lays ? '<span class="rv-pgs">' + thumbs + '</span>' : '') + more + '</div>';
@@ -955,10 +955,10 @@
     if (action === 'wv-other'||(action==='wv-del'&&selectedImage&&selectedImage.kind!=='video'&&!selectedImage.source?.stat&&!selectedImage.source?.graphic&&(selectedImage.source?.slotOrigin==='verified-search'||planned))) {
       const img=selectedImage;
       if(W.visualReplacing)return;
-      W.visualReplacing=true;togglePlay(false);if(target){target.disabled=true;target.textContent='Buscando…';}
+      W.visualReplacing=true;togglePlay(false);if(target){target.disabled=true;target.textContent=img.source?.recreation?'Creando…':'Buscando…';}
       try {
         const r=await api.call('images.global.reject',{id:S.project.id,sectionId:p.id,order:planned?.order??null,imageId:img.id,reason:document.getElementById('wv-reject-reason')?.value||'otra'});
-        S.project=r.project;W.seg=null;onChange();refresh();api.toast(r.cached?'Imagen reemplazada al instante · '+r.report.alternatives+' alternativas listas':'Búsqueda actualizada: '+r.report.review+' por revisar · '+r.report.pending+' pendientes ZIP');
+        S.project=r.project;W.seg=null;onChange();refresh();api.toast(r.cached?'Imagen reemplazada al instante · '+r.report.alternatives+' alternativas listas':r.createdTotal?'Ilustración nueva colocada':'Búsqueda actualizada: '+r.report.review+' por revisar · '+r.report.pending+' pendientes');
       }catch(error){api.toast(error.message,true);}
       finally{W.visualReplacing=false;if(target)target.disabled=false;}
       return;

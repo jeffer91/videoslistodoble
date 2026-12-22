@@ -14,7 +14,7 @@
     "prestart": "node scripts/ensure-deps.cjs",
     "studio": "node scripts/studio.cjs",
     "test:desktop": "node tests/studio-desktop.cjs",
-    "test:direct": "node tests/capture-desktop.cjs && node tests/direct-desktop.cjs && node tests/direct-parts-desktop.cjs && node tests/match-desktop.cjs && node tests/direct-flow-desktop.cjs",
+    "test:direct": "node tests/capture-desktop.cjs && node tests/direct-desktop.cjs && node tests/direct-parts-desktop.cjs && node tests/match-desktop.cjs && node tests/direct-flow-desktop.cjs && node tests/anime-desktop.cjs",
     "test:shorts": "node tests/shorts-browser.cjs",
     "pages": "node scripts/build-pages.cjs",
     "predist:win": "python scripts/build-animation.py",

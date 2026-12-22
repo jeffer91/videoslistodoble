@@ -136,7 +136,10 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
     if (memes.summary().provider) fillMemes();
   }, 15000).unref?.();
   // Búsqueda explícita, independiente de la sesión de grabación.
-  const visualSearch=require('./direct-visual-search.cjs').create({root,directStore,ai:editorAI,brain,fetcher:smartFetcher(),ensureTranscript,statImages,send});
+  // ✨ Lo que la búsqueda no encuentra se crea en estilo anime (nube gratis, PC o armador propio).
+  const animeEngines=require('./anime-engines.cjs').create({root,ai:editorAI,library,runtime:animation,media});
+  const creator={...animeEngines,enabled:()=>editorAI.cloud().enabled};
+  const visualSearch=require('./direct-visual-search.cjs').create({root,directStore,creator,ai:editorAI,brain,fetcher:smartFetcher(),ensureTranscript,statImages,send});
   /** El momento automático que cambias: su foto anterior cuenta como «no me gustó» de ese sitio. */
   function rejectAuto(id, sectionId, autoId) {
     try {
@@ -864,7 +867,7 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
     'images.other':()=>{throw Error('Buscador desactivado. Importa una foto desde tu ZIP.');},
     'images.pick':()=>{throw Error('Buscador desactivado. Importa una foto desde tu ZIP.');},
     // ── 🧠 IA del editor ──
-    'ai.status': () => ({ ...editorAI.status(), youtube:youtube.status(), memes: memes.summary(), whisper: (() => { const w = intel.whisperConfig(root); return { ready: w.ready, model: w.model ? path.basename(w.model) : null }; })(), brain: brain.summary() }),
+    'ai.status': () => ({ ...editorAI.status(), animeStatus: animeEngines.status(), youtube:youtube.status(), memes: memes.summary(), whisper: (() => { const w = intel.whisperConfig(root); return { ready: w.ready, model: w.model ? path.basename(w.model) : null }; })(), brain: brain.summary() }),
     'ai.key': ({ provider, key }) => { const r = editorAI.setKey(provider, key); if ((provider === 'giphy' || provider === 'klipy') && key) fillMemes(); return r; },
     /** Conectar sin escribir: lee la clave que copiaste (Gemini «AIza…», Groq «gsk_…», GIPHY/Klipy) y la guarda. */
     'ai.clipboard': async ({ expect } = {}) => {
@@ -879,12 +882,16 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
       if (['giphy', 'klipy'].includes(provider)) fillMemes();
       return { found: true, provider, ...test, status: editorAI.status() };
     },
+    // ✨ Imágenes anime: conectar la nube gratis, probarla y ver una muestra del armador.
+    'anime.connect': ({ key, account }) => { editorAI.setCloudflare({ key, account }); animeEngines.begin(); return animeEngines.status(); },
+    'anime.test': () => animeEngines.test(),
+    'anime.sample': () => animeEngines.sample().then(sample => ({ sample })),
     'memes.summary': () => memes.summary(),
     'memes.fill': () => memes.fill({ batch: 12 }),
     'memes.block': ({ memeId }) => memes.block(memeId),
     'ai.options': x => editorAI.setOptions(x),
     'ai.test': ({ provider }) => editorAI.test(provider),
-    'ai.open': ({ provider }) => shell.openExternal({ gemini: 'https://aistudio.google.com/apikey', groq: 'https://console.groq.com/keys', ollama: 'https://ollama.com/download', giphy: 'https://developers.giphy.com/dashboard/', klipy: 'https://klipy.com/developers' }[provider] || 'https://aistudio.google.com/apikey'),
+    'ai.open': ({ provider }) => shell.openExternal({ cloudflare: 'https://dash.cloudflare.com/?to=/:account/ai/workers-ai', gemini: 'https://aistudio.google.com/apikey', groq: 'https://console.groq.com/keys', ollama: 'https://ollama.com/download', giphy: 'https://developers.giphy.com/dashboard/', klipy: 'https://klipy.com/developers' }[provider] || 'https://aistudio.google.com/apikey'),
     /** IA local: pide a Ollama (ya instalado) que baje el modelo de visión gratuito. */
     'ai.ollama.pull': async ({ model = 'qwen2.5vl:3b' } = {}) => {
       const url = (editorAI.status().ollama.url || 'http://127.0.0.1:11434') + '/api/pull';

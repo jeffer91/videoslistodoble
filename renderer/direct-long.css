@@ -895,3 +895,12 @@ details.dl-panel video,.dl-export video{width:100%;border-radius:12px;background
 
 /* Prueba antes de grabar */
 .dl-pretest{align-items:center;margin-top:8px}.dl-pretest[hidden]{display:none}.dl-pretest span{flex:1;min-width:240px}.dl-pretest button{padding:6px 12px;font-size:13px}
+
+/* ── Ilustraciones anime ── */
+#rv-wave .rv-blk .rv-blk-ai{background:#3b2f7a;color:#e6deff}
+.rv-anime{max-height:88vh;overflow:auto}
+.rv-anime h3{margin:18px 0 6px;font-size:16px}
+.rv-anime ol{margin:0 0 10px;padding-left:20px;line-height:1.6}
+.rv-anime details{margin:14px 0}
+.rv-anime summary{cursor:pointer}
+#rv-anime-out img{display:block;width:100%;border-radius:10px;margin:10px 0}

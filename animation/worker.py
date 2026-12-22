@@ -9,6 +9,10 @@ from animacion_app.trabajos import Trabajo, procesar
 
 def main():
     source, destination, style, seconds, ffmpeg = sys.argv[1:6]
+    if style == "foto-anime":  # imagen fija: foto real → ilustración
+        import filtro_anime
+        filtro_anime.render(source, destination)
+        return
     import movimiento  # movimientos de cámara y efectos con capas
     if style in movimiento.STYLES:
         options = json.loads(sys.argv[6]) if len(sys.argv) > 6 else {}

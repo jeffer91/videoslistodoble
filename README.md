@@ -521,3 +521,23 @@ Los video memes ya no se usan ni se exigen: solo aparecen, con un botón para qu
 ### Grabar sin trabas
 
 La cámara se graba en un proceso aparte (`backend/capture-window.cjs`, `renderer/capture.js`): si la pantalla del teleprompter se queda ocupada, el video no pierde imágenes. Al activar la cámara se hace una prueba real de 6 s (cámara, luz, equipo y disco); usa H.264 por tarjeta de video si existe, si no VP8 a 1080p y, como último recurso, 720p. Mientras se graba, `renderer/take-watch.js` mide los tiempos de lo que de verdad llega al archivo: con más de 90 ms sin imagen la grabación se detiene, se conserva lo bueno hasta la pausa anterior y queda lista para «Grabar desde aquí». La revisión final usa el mismo límite y 0,4 s de imagen clavada. Prueba: `node tests/capture-desktop.cjs`.
+
+## Ilustraciones anime para lo que no tiene foto
+
+En **4 · Imágenes**, **✨ Completar todo el video** busca primero fotos reales y, donde no encuentra ninguna fiable, crea una ilustración y la coloca en su segundo exacto. El video queda sin huecos. En la línea de tiempo estas imágenes llevan la marca **Ilustración**, con **✨ Cambiar** (crea otra distinta) y **Solo cámara** (la quita).
+
+Quién crea cada imagen se decide solo, en este orden (`backend/anime-engines.cjs`):
+
+1. **Biblioteca**: ilustraciones que ya aprobaste y encajan con la escena.
+2. **IA en la nube**: Cloudflare Workers AI, máximo dos intentos por momento. Rinde unas 95 al día gratis; la app cuenta el cupo y se detiene antes de pasarlo.
+3. **IA de tu PC** (opcional): Forge, SD.Next o AUTOMATIC1111 abiertos con `--api`.
+4. **Foto con estilo anime**: si la frase nombra a un jugador adulto, convierte una foto real suya con OpenCV (`animation/filtro_anime.py`). Cambia el estilo, no a la persona. Cada foto base se usa una vez por video.
+5. **Armador de escenas** (`backend/anime-art.cjs`): fondos, personajes y objetos propios. No usa internet ni cupo, así que siempre entrega una imagen.
+
+**Conectar Cloudflare (gratis, sin tarjeta)**: en 4 · Imágenes → **Conectar gratis**, abre Cloudflare, entra en Workers AI → **Use REST API**, copia el **Account ID**, crea el **API Token** y pulsa **Guardar y probar**. La clave se guarda cifrada en tu PC. Sin conectar nada también funciona, con las escenas de la app.
+
+**Control de calidad**: cada imagen de IA se revisa antes de colocarse (archivo sano y, con Gemini o Groq conectados, anatomía, texto y escena). Si falla dos veces, pasa al siguiente motor.
+
+**Límites a propósito** (`backend/anime-scene.cjs`): las escenas salen de un catálogo cerrado. A la nube nunca se envían nombres ni el guion; los personajes son anónimos y las escenas de niños son siempre cotidianas (potrero, barrio, familia, entrenamiento). Las recreaciones no son fotos documentales.
+
+Pruebas: `node --test tests/anime-engines.test.cjs` y `node tests/anime-desktop.cjs [carpeta de capturas]`.

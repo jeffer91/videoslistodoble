@@ -593,8 +593,8 @@
     const parts = report?.parts || [], holes = parts.reduce((n, r) => n + holesOf(r), 0), filled = parts.reduce((n, r) => n + filledOf(r), 0), total = holes + filled, short = parts.filter(holesOf);
     const approved = short.filter(r => r.locked).length;
     const head = '<header><div><h2>' + (!report ? R.imagePlanError ? 'No se pudo calcular el plan' : 'Calculando las imágenes del video…' : total ? filled + ' de ' + total + ' momentos con imagen' : 'Este video no necesita imágenes') + '</h2><p>' +
-      (!report ? esc(R.imagePlanError || '') : holes ? 'Faltan ' + holes + ' en ' + short.length + (short.length === 1 ? ' parte.' : ' partes.') : 'Todo listo. Revisa cada parte en Edición.') + (report?.provisional ? ' ' + report.provisional + ' por confirmar.' : '') + '</p></div>' +
-      (R.visualRunning ? btn('rv-visual-cancel', 'Detener', 'secondary') : R.imagePlanError && !report ? btn('rv-pack-retry', 'Reintentar') : holes ? btn('rv-visual-all', '🔍 Buscar en todo el video', 'rv-auto', off) : btn('tab', 'Ir a Edición →', 'rv-auto', 'data-tab="edicion" ' + off)) + '</header>' +
+      (!report ? esc(R.imagePlanError || '') : holes ? 'Faltan ' + holes + ' en ' + short.length + (short.length === 1 ? ' parte.' : ' partes.') : 'Todo listo. Revisa cada parte en Edición.') + (report && filled ? ' ' + [[parts.reduce((n, r) => n + r.real + r.provisional + r.existing, 0), 'fotos'], [parts.reduce((n, r) => n + r.generated, 0), 'ilustraciones'], [parts.reduce((n, r) => n + r.local, 0), 'gráficos']].filter(x => x[0]).map(x => x[0] + ' ' + x[1]).join(' · ') + '.' : '') + (report?.provisional ? ' ' + report.provisional + ' por confirmar.' : '') + '</p></div>' +
+      (R.visualRunning ? btn('rv-visual-cancel', 'Detener', 'secondary') : R.imagePlanError && !report ? btn('rv-pack-retry', 'Reintentar') : holes ? btn('rv-visual-all', '✨ Completar todo el video', 'rv-auto', (off || 'title="Busca fotos reales y crea en estilo anime las que no existan"')) : btn('tab', 'Ir a Edición →', 'rv-auto', 'data-tab="edicion" ' + off)) + '</header>' +
       '<div class="rv-meter" role="img" aria-label="' + filled + ' de ' + total + '"><span style="width:' + (total ? Math.round(filled / total * 100) : 0) + '%"></span></div>' +
       '<div class="rv-status" id="rv-status">' + (R.busy ? statusHtml() : '') + '</div>' +
       (approved ? '<label class="dl-check"><input type="checkbox" id="rv-fill-approved" ' + (R.fillApproved === false ? '' : 'checked') + ' ' + off + '> Completar también las partes aprobadas (' + approved + '). No cambia sus fotos; solo llena huecos y te las deja para revisar.</label>' : '');
@@ -606,15 +606,49 @@
         (canVisit(s.id) ? btn('rv-open', 'Ver', 'secondary', 'data-to="edicion" data-id="' + esc(s.id) + '" ' + off) : '') + '</span></li>';
     }).join('');
     const found = parts.reduce((n, r) => n + r.real + r.provisional, 0);
-    return head + (found && !R.visualRunning ? '<section class="rv-guide"><div><b>🔎 Comprobar imágenes</b><small>Te muestra las fotos dudosas del buscador y te hace oír ese momento. Nada cambia hasta que tú quites la foto.</small></div>' + btn('rv-check-open', 'Comprobar', holes ? 'secondary' : '', off) + '</section>' : '') + (report && !R.visualRunning ? guideBox(holes, off) : '') + (R.zipOpen && allMissing().n ? '<div class="rv-ai">' + aiRow('Todo el video', allMissing().n, 'data-all="1"', allMissing()) + '</div>' : '') + '<ul class="rv-allparts">' + rows + '</ul>' + (report ? '<footer>' + (holes ? btn('rv-zip-open', R.zipOpen ? 'Ocultar opciones de IA' : '✨ Crear con IA lo que falta', 'secondary', off) + btn('tab', 'Ir a Edición →', 'secondary', 'data-tab="edicion" ' + off) : '') + '</footer>' : '');
+    return head + (found && !R.visualRunning ? '<section class="rv-guide"><div><b>🔎 Comprobar imágenes</b><small>Te muestra las fotos dudosas del buscador y te hace oír ese momento. Nada cambia hasta que tú quites la foto.</small></div>' + btn('rv-check-open', 'Comprobar', holes ? 'secondary' : '', off) + '</section>' : '') + (report && !R.visualRunning ? guideBox(holes, off) + animeBox(off) : '') + (R.zipOpen && allMissing().n ? '<div class="rv-ai">' + aiRow('Todo el video', allMissing().n, 'data-all="1"', allMissing()) + '</div>' : '') + '<ul class="rv-allparts">' + rows + '</ul>' + (report ? '<footer>' + (holes ? btn('rv-zip-open', R.zipOpen ? 'Ocultar prompt y ZIP' : 'Usar otra IA (prompt y ZIP)', 'secondary', off) + btn('tab', 'Ir a Edición →', 'secondary', 'data-tab="edicion" ' + off) : '') + '</footer>' : '');
   }
   /** Tu IA de siempre (Gemini, Grok, Claude, ChatGPT) entiende el guion y escribe las búsquedas. No crea imágenes. */
   function guideBox(holes, off) {
     const g = R.guideFor === project().id + '|' + project().updatedAt ? R.guide : null;
     if (!holes) return '';
     const done = g && g.guided >= g.open;
-    return '<section class="rv-guide"><div><b>🧠 Mejora la búsqueda con tu IA</b><small>' + (!g ? 'Calculando…' : done ? '✓ Los ' + g.open + ' momentos ya tienen su búsqueda. Pulsa «Buscar en todo el video».' : g.guided ? 'Listos ' + g.guided + ' de ' + g.open + '. Copia el prompt otra vez: trae solo los que faltan.' : 'Copia el prompt, pégalo en Gemini, Grok, Claude o ChatGPT, copia su respuesta y vuelve aquí. Solo escribe qué buscar; no gasta cuota de imágenes.') + '</small></div>' +
+    return '<section class="rv-guide"><div><b>🧠 Mejora la búsqueda con tu IA</b><small>' + (!g ? 'Calculando…' : done ? '✓ Los ' + g.open + ' momentos ya tienen su búsqueda. Pulsa «Completar todo el video».' : g.guided ? 'Listos ' + g.guided + ' de ' + g.open + '. Copia el prompt otra vez: trae solo los que faltan.' : 'Copia el prompt, pégalo en Gemini, Grok, Claude o ChatGPT, copia su respuesta y vuelve aquí. Solo escribe qué buscar; no gasta cuota de imágenes.') + '</small></div>' +
       (done ? '' : btn('rv-guide-copy', '1 · Copiar prompt', 'secondary', off) + btn('rv-guide-paste', '2 · Pegar respuesta', 'secondary', off)) + '</section>';
+  }
+  /** ✨ Ilustraciones para lo que no tiene foto. Funciona siempre; la nube gratis solo añade variedad. */
+  function animeBox(off) {
+    const a = R.anime; if (!a) return '';
+    const on = a.anime?.enabled !== false, cloud = a.cloudflare?.connected, q = a.animeStatus || {};
+    return '<section class="rv-guide"><div><b>✨ Si no hay foto, crear ilustración anime</b><small>' + (!on ? 'Apagado: los momentos sin foto quedan vacíos.' : cloud ? (q.off ? esc(q.off) + '. Mientras tanto se usan las escenas de la app.' : 'Activo · te quedan unas ' + (q.left || 0) + ' creaciones con IA hoy. Después siguen las escenas de la app.') : 'Activo con las escenas de la app, sin internet ni límite. Conecta Cloudflare gratis para tener también escenas hechas con IA.') + '</small></div>' + btn('rv-anime-open', cloud ? 'Ajustes' : 'Conectar gratis', 'secondary', off) + '</section>';
+  }
+  const loadAnime = () => api.call('ai.status').then(a => { R.anime = a; refreshImages(); }).catch(() => {});
+  function animeDialog(sample = '') {
+    document.getElementById('rv-anime')?.remove(); const a = R.anime || {}, cloud = a.cloudflare?.connected, el = document.createElement('dialog'); el.id = 'rv-anime'; el.className = 'rv-prompt rv-anime';
+    el.innerHTML = '<h2>Ilustraciones anime</h2><label class="dl-check"><input type="checkbox" id="rv-anime-on"' + (a.anime?.enabled !== false ? ' checked' : '') + '> Crear una ilustración cuando no haya foto</label>' +
+      '<h3>IA en la nube (Cloudflare, gratis) ' + (cloud ? '<span class="rv-full">✓ conectada</span>' : '') + '</h3><ol><li>Abre Cloudflare y crea tu cuenta gratis. No hace falta tarjeta.</li><li>En <b>Workers AI</b> pulsa <b>Use REST API</b>.</li><li>Copia el <b>Account ID</b> y crea el <b>API Token</b>. Pégalos aquí.</li></ol>' +
+      '<div class="dl-row wrap">' + btn('rv-anime-web', 'Abrir Cloudflare', 'secondary') + '</div>' +
+      '<label class="dl-field">Account ID<input id="rv-anime-account" autocomplete="off" spellcheck="false" placeholder="' + (cloud ? esc(a.cloudflare.account) : '32 letras y números') + '"></label><label class="dl-field">API Token<input id="rv-anime-key" type="password" autocomplete="off" placeholder="' + (cloud ? 'Guardado' : 'Pega aquí tu clave') + '"></label>' +
+      '<div class="dl-row wrap">' + btn('rv-anime-save', 'Guardar y probar') + (cloud ? btn('rv-anime-test', 'Probar otra vez', 'secondary') + btn('rv-anime-forget', 'Desconectar', 'secondary') : '') + '</div>' +
+      '<details' + (a.anime?.local ? ' open' : '') + '><summary>IA en tu PC (opcional, con buena tarjeta gráfica)</summary><p class="dl-note">Solo si ya usas Stable Diffusion con Forge, SD.Next o AUTOMATIC1111. Ábrelo con su opción <b>--api</b> y márcalo aquí.</p><label class="dl-check"><input type="checkbox" id="rv-anime-local"' + (a.anime?.local ? ' checked' : '') + '> Usar la IA de mi PC cuando esté abierta</label><label class="dl-field">Dirección<input id="rv-anime-url" value="' + esc(a.anime?.localUrl || 'http://127.0.0.1:7860') + '"></label></details>' +
+      '<div id="rv-anime-out" role="status">' + (sample ? '<img src="' + sample + '" alt="Muestra">' : '') + '</div><div class="dl-row wrap">' + btn('rv-anime-sample', 'Ver una escena de la app', 'secondary') + btn('rv-anime-close', 'Listo') + '</div>';
+    el.addEventListener('close', () => { el.remove(); loadAnime(); });
+    (document.getElementById('direct-view') || document.body).append(el); el.showModal();
+  }
+  async function animeAction(action, target) {
+    if (action === 'rv-anime-open') { R.anime = await api.call('ai.status'); return animeDialog(); }
+    const el = document.getElementById('rv-anime'); if (!el) return; const out = el.querySelector('#rv-anime-out'), val = id => el.querySelector(id).value.trim();
+    const say = (text, bad) => { out.innerHTML = '<p class="' + (bad ? 'dl-warn' : 'rv-full') + '">' + esc(text) + '</p>'; };
+    if (action === 'rv-anime-close') { await api.call('ai.options', { animeEnabled: el.querySelector('#rv-anime-on').checked, animeLocal: el.querySelector('#rv-anime-local').checked, animeLocalUrl: val('#rv-anime-url') }).catch(e => api.toast(e.message, true)); return el.close(); }
+    if (action === 'rv-anime-web') return api.call('ai.open', { provider: 'cloudflare' });
+    target.disabled = true;
+    try {
+      if (action === 'rv-anime-forget') { await api.call('anime.connect', {}); R.anime = await api.call('ai.status'); el.close(); return animeDialog(); }
+      if (action === 'rv-anime-sample') { say('Dibujando…'); const r = await api.call('anime.sample'); out.innerHTML = '<img src="' + r.sample + '" alt="Escena de muestra">'; return; }
+      if (action === 'rv-anime-save') { if (!val('#rv-anime-account') || !val('#rv-anime-key')) return say('Pega los dos datos: Account ID y API Token', true); await api.call('anime.connect', { account: val('#rv-anime-account'), key: val('#rv-anime-key') }); }
+      say('Creando una imagen de prueba…'); const r = await api.call('anime.test'); R.anime = await api.call('ai.status');
+      out.innerHTML = '<p class="rv-full">✓ Funciona. Te quedan unas ' + r.left + ' creaciones hoy.</p><img src="' + r.sample + '" alt="Imagen de prueba">';
+    } catch (error) { say(error.message, true); } finally { target.disabled = false; }
   }
   function loadGuide() {
     const p = project(), key = p.id + '|' + p.updatedAt; if (R.guideFor === key || R.guideLoading === key) return; R.guideLoading = key;
@@ -640,14 +674,14 @@
     if (k.i >= k.keys.length) return top + '<div class="dl-empty"><h2>' + (k.keys.length ? '✓ Terminaste la revisión' : '✓ No encontré fotos dudosas') + '</h2><p>' + (k.keys.length ? 'Lo que no tocaste sigue igual.' : 'Puedes mirarlas todas si quieres.') + '</p>' + (k.keys.length ? btn('rv-check-prev', '‹ Volver', 'secondary') : k.total ? btn('rv-check-mode', 'Ver todas', 'secondary', 'data-mode="todas"') : '') + btn('rv-check-close', 'Listo') + '</div>';
     const file = did?.file || x?.file, gone = did?.type === 'ia' || !x && !did, advice = ADVICE[x?.advice || 'bien'], suggest = !did && x ? x.advice : '';
     const tone = (name) => suggest === name ? '' : 'secondary';
-    const actions = did?.type === 'ia' ? '<p>Queda para el ZIP de imágenes con IA. Está en «Crear con IA lo que falta».</p>' + btn('rv-check-reject', '🔍 Mejor busca una foto', 'secondary', act) :
-      did?.type === 'grafico' ? btn('rv-check-next', '✓ Está bien', '', off) + btn('rv-check-reject', '✕ Quitar y buscar una foto', 'secondary', off) :
+    const actions = did?.type === 'ia' ? '<p>Queda para el ZIP de imágenes con IA. Está en «Usar otra IA (prompt y ZIP)».</p>' + btn('rv-check-reject', '🔍 Mejor busca una foto', 'secondary', act) :
+      did?.type === 'grafico' || did?.type === 'creada' ? btn('rv-check-next', '✓ Está bien', '', off) + btn('rv-check-reject', '✕ Quitar y buscar una foto', 'secondary', off) :
       !x ? '' : (x.imageId ? btn('rv-check-accept', '✓ Está bien', tone('bien'), act) : '') + btn('rv-check-reject', x.imageId ? '✕ Quitar y buscar otra' : '🔍 Buscar foto', tone('cambiar'), act) +
-        (x.graphic ? btn('rv-check-graphic', '📊 Usar gráfico: ' + x.graphic, tone('grafico'), act) : '') + btn('rv-check-ai', '✨ Dejar para IA', tone('ia'), act);
-    const why = did?.type === 'nueva' ? '<b class="rv-full">Foto nueva: mírala antes de seguir</b>' : did?.type === 'nada' ? '<b class="rv-miss">No encontré otra foto fiable</b>' : did?.type === 'grafico' ? '<b class="rv-full">Gráfico colocado</b>' : did?.type === 'ia' ? '<b class="rv-full">Anotada para IA</b>' : x?.confirmed ? '<b class="rv-full">✓ Ya la aprobaste</b>' : '<b class="' + advice[1] + '">' + advice[0] + '</b>';
+        (x.graphic ? btn('rv-check-graphic', '📊 Usar gráfico: ' + x.graphic, tone('grafico'), act) : '') + btn('rv-check-ai', '✨ Crear ilustración', tone('ia'), act);
+    const why = did?.type === 'nueva' ? '<b class="rv-full">Foto nueva: mírala antes de seguir</b>' : did?.type === 'nada' ? '<b class="rv-miss">No encontré otra foto fiable</b>' : did?.type === 'creada' ? '<b class="rv-full">Ilustración colocada</b>' : did?.type === 'grafico' ? '<b class="rv-full">Gráfico colocado</b>' : did?.type === 'ia' ? '<b class="rv-full">Anotada para IA</b>' : x?.confirmed ? '<b class="rv-full">✓ Ya la aprobaste</b>' : '<b class="' + advice[1] + '">' + advice[0] + '</b>';
     return top + status + '<div class="rv-check"><figure>' + (file && !gone ? '<img src="' + esc(D().fileUrl(file)) + '" alt="' + esc(x?.title || 'Imagen colocada') + '">' : '<div class="rv-check-empty">Sin imagen: se te ve a ti</div>') + '</figure>' +
       '<div class="rv-check-side"><small>' + esc((x || did).code + ' · ' + (x || did).part) + '</small><blockquote>' + esc((x || did).text) + '</blockquote>' +
-      btn('rv-check-play', '▶ Escuchar este momento', 'secondary', 'id="rv-check-play"') + '<div class="rv-check-why">' + why + (x && x.reasons.length && did?.type !== 'grafico' && did?.type !== 'ia' ? '<ul>' + x.reasons.map(r => '<li>' + esc(r) + '</li>').join('') + '</ul>' : '') + '</div>' +
+      btn('rv-check-play', '▶ Escuchar este momento', 'secondary', 'id="rv-check-play"') + '<div class="rv-check-why">' + why + (x && x.reasons.length && !['grafico', 'ia', 'creada'].includes(did?.type) ? '<ul>' + x.reasons.map(r => '<li>' + esc(r) + '</li>').join('') + '</ul>' : '') + '</div>' +
       (locked ? '<p>Parte aprobada: sus imágenes no se tocan.</p>' + btn('rv-check-reopen', 'Reabrir esta parte', 'secondary', off) : '') +
       '<div class="rv-check-actions">' + actions + '</div></div></div>' +
       '<footer>' + btn('rv-check-prev', '‹ Anterior', 'secondary', k.i ? off : 'disabled') + '<span>' + (k.i + 1) + ' de ' + k.keys.length + '</span>' + btn('rv-check-next', 'Siguiente ›', 'secondary', off) + '</footer>';
@@ -676,7 +710,7 @@
     if (R.busy || R.imageJob) return;
     const key = k.keys[k.i], x = checkNow() || k.done[key], body = { id: p.id, sectionId: x.sectionId, order: x.order };
     const was = k.done[key]?.imageId || x.imageId, find = action === 'rv-check-reject';
-    hush(); R.busy = true; R.imageJob = true; R.visualRunning = find; R.percent = 0; R.status = find ? 'Buscando otra foto…' : action === 'rv-check-graphic' ? 'Dibujando el gráfico…' : 'Guardando…'; refreshImages();
+    hush(); R.busy = true; R.imageJob = true; R.visualRunning = find; R.percent = 0; R.status = find ? 'Buscando otra foto…' : action === 'rv-check-graphic' ? 'Dibujando el gráfico…' : action === 'rv-check-ai' ? 'Creando la ilustración…' : 'Guardando…'; refreshImages();
     let advance = false;
     try {
       const r = action === 'rv-check-accept' ? await api.call('images.check.accept', body) : action === 'rv-check-graphic' ? await api.call('images.check.graphic', body) : action === 'rv-check-ai' ? await api.call('images.check.ai', body) :
@@ -687,7 +721,7 @@
       const now = k.map.get(key), save = type => k.done[key] = { ...x, type, imageId: null, file: null };
       if (action === 'rv-check-accept') { delete k.done[key]; advance = true; }
       else if (action === 'rv-check-graphic') Object.assign(save('grafico'), { imageId: r.image.id, file: r.image.file });
-      else if (action === 'rv-check-ai') save('ia');
+      else if (action === 'rv-check-ai') { if (r.image) Object.assign(save('creada'), { imageId: r.image.id, file: r.image.file }); else save('ia'); }
       else if (find) save(now?.imageId ? 'nueva' : 'nada');
       if (find && now?.file) Object.assign(k.done[key], { imageId: now.imageId, file: now.file });
     } catch (error) { api.toast(error.message, true); }
@@ -696,7 +730,7 @@
   }
   let imagesTimer = null;
   function mountImages(state, a) {
-    S = state; api = a; loadImagePlan(); loadGuide();
+    S = state; api = a; loadImagePlan(); loadGuide(); if (!R.anime) loadAnime();
     // Si el proyecto cambia mientras se calcula (p. ej. termina un guardado), se vuelve a pedir.
     clearInterval(imagesTimer);
     imagesTimer = setInterval(() => { if (!document.getElementById('rv-images')) { hush(); R.check = null; return clearInterval(imagesTimer); } if (R.busy) return; if (!reportNow()) loadImagePlan(); loadGuide(); }, 800);
@@ -1320,6 +1354,7 @@
     }
     if (action === 'rv-open') { const to = target.dataset.to; if (R.busy) return; S.tab = to; R.mode = 'secciones'; if (!goPart(target.dataset.id)) return; return api.render(); }
     if (action === 'rv-img-more') { R.imgMore = !R.imgMore; return refreshPanel(); }
+    if (action.startsWith('rv-anime-')) return animeAction(action, target);
     if (action === 'rv-guide-copy') { const g = await api.call('images.guide.prompt', { id: p.id }); return api.toast('Prompt copiado (' + g.count + ' momentos). Pégalo en tu IA y copia su respuesta completa.'); }
     if (action === 'rv-guide-paste') { const g = await api.call('images.guide.import', { id: p.id }); S.project = g.project; R.guideFor = null; api.render(); return api.toast('Recibí ' + g.added + ' búsquedas' + (g.missing.length ? ' · faltan ' + g.missing.length + ': copia el prompt otra vez y trae solo esas' : ' · ya puedes buscar en todo el video')); }
     if (action === 'rv-zip-open') { R.zipOpen = !R.zipOpen; return refreshImages(); }
@@ -1327,7 +1362,7 @@
     if (['rv-visual-all','rv-visual-part','rv-visual-slot','rv-visual-accept'].includes(action)) {
       if(R.busy||R.imageJob)return;
       const fill=document.getElementById('rv-fill-approved'),body=action==='rv-visual-all'?{id:p.id,includeApproved:fill?fill.checked:false}:{id:p.id,sectionId:c.id,...(target.dataset.order?{order:Number(target.dataset.order)}:{})};
-      R.fillApproved=fill?fill.checked:R.fillApproved;window.DirectWave?.pause();R.busy=true;R.imageJob=true;R.visualRunning=action!=='rv-visual-accept';R.status='Preparando búsqueda contextual…';R.percent=0;api.render();
+      R.fillApproved=fill?fill.checked:R.fillApproved;window.DirectWave?.pause();R.busy=true;R.imageJob=true;R.visualRunning=action!=='rv-visual-accept';R.status='Buscando fotos y preparando ilustraciones…';R.percent=0;api.render();
       try{
         const r=await api.call(action==='rv-visual-accept'?'images.global.accept':'images.global.search',body);
         if(project().id!==p.id)return;
@@ -1335,7 +1370,8 @@
         if(window.DirectWave?.state)window.DirectWave.state.planSelection=null;
         if(action==='rv-visual-accept')api.toast('Foto colocada en la línea de tiempo');
         else{const rows=r.report.parts.filter(x=>action==='rv-visual-all'||x.sectionId===c.id),left=rows.reduce((n,x)=>n+holesOf(x),0);
-          api.toast((r.canceled?'Búsqueda detenida':'Búsqueda terminada')+' · '+rows.reduce((n,x)=>n+filledOf(x),0)+' imágenes en la línea de tiempo'+(left?' · faltan '+left:'')+(r.reopened?.length?' · '+r.reopened.length+(r.reopened.length===1?' parte aprobada quedó':' partes aprobadas quedaron')+' por revisar':'')+(r.problems?.length?' · No respondieron: '+r.problems.map(x=>x.engine).join(', '):''));}
+          R.anime=null;loadAnime();const photos=rows.reduce((n,x)=>n+x.real+x.provisional+x.existing,0),drawn=rows.reduce((n,x)=>n+x.generated,0),charts=rows.reduce((n,x)=>n+x.local,0);
+          api.toast((r.canceled?'Detenido':left?'Terminado':'Imágenes completas')+' · '+photos+' fotos'+(drawn?' · '+drawn+' ilustraciones':'')+(charts?' · '+charts+' gráficos':'')+(left?' · faltan '+left:'')+(r.reopened?.length?' · '+r.reopened.length+(r.reopened.length===1?' parte aprobada quedó':' partes aprobadas quedaron')+' por revisar':'')+(r.problems?.length?' · No respondieron: '+r.problems.map(x=>x.engine).join(', '):''));}
       }catch(error){api.toast(error.message,true);}
       finally{R.busy=false;R.imageJob=false;R.visualRunning=false;api.render();}
       return;

@@ -43,7 +43,7 @@ const shots=process.argv[2];
   await page.locator('[data-dl="rv-check-next"]').click();await page.locator('[data-dl="rv-check-prev"]').click();assert.equal(await all(),before,'mirar no cambia nada');
   const src=await page.locator('.rv-check img').getAttribute('src');await page.locator('[data-dl="rv-check-reject"]').click();await page.getByText('Foto nueva: mírala').waitFor();await idle();assert.notEqual(await page.locator('.rv-check img').getAttribute('src'),src);await shot('3c-foto-nueva');
   await page.locator('[data-dl="rv-check-accept"]').click();await page.getByText(/^2 de /).waitFor();await page.locator('[data-dl="rv-check-prev"]').click();await page.getByText('✓ Ya la aprobaste').waitFor();
-  await page.locator('[data-dl="rv-check-next"]').click();await page.locator('[data-dl="rv-check-ai"]').click();await page.getByText('Anotada para IA').waitFor();await idle();await page.locator('[data-dl="rv-check-reject"]').click();await page.getByText('Foto nueva: mírala').waitFor();await idle();
+  await page.locator('[data-dl="rv-check-next"]').click();await page.locator('[data-dl="rv-check-ai"]').click();await page.getByText('Ilustración colocada').waitFor();await idle();await page.locator('.rv-check img').waitFor();await shot('3d-ilustracion');
   await page.locator('[data-dl="rv-check-close"]').click();await page.locator('.rv-allparts').waitFor();
   await tab('edicion').click();await page.locator('#rv-wave .rv-blk-img').first().waitFor();await shot('4-edicion');
   assert.equal(await page.locator('#rv-panel img').count(),0,'las fotos ya no se repiten en un panel');
@@ -56,7 +56,8 @@ const shots=process.argv[2];
   // «Solo cámara» se puede deshacer tocando el espacio: vuelve a ser un hueco.
   await page.locator('.rv-cam-choice').click();await page.locator('.rv-plan-pending').waitFor();await page.locator('.rv-plan-pending').click();await page.locator('[data-dl="rv-visual-slot"]').click();await page.waitForTimeout(500);await idle();await page.locator('.rv-plan-pending').waitFor({state:'detached'});
   // Crear con IA desde Edición: prompt de esta parte o de todo el video, y subir las imágenes ahí mismo.
-  const holes=await page.evaluate(async()=>{const D=window.DirectLong,id=D.state.project.id,x=(await D.call('images.check',{id})).items.filter(i=>i.imageId),a=x[0],b=x.find(i=>i.sectionId!==a.sectionId);for(const i of [a,b])D.state.project=(await D.call('images.check.ai',{id,sectionId:i.sectionId,order:i.order})).project;D.render();return [a.code,b.code];});
+  // Con «crear ilustración» apagado se conserva el camino manual: prompt y ZIP.
+  const holes=await page.evaluate(async()=>{const D=window.DirectLong,id=D.state.project.id;await D.call('ai.options',{animeEnabled:false});const x=(await D.call('images.check',{id})).items.filter(i=>i.imageId),a=x[0],b=x.find(i=>i.sectionId!==a.sectionId);for(const i of [a,b])D.state.project=(await D.call('images.check.ai',{id,sectionId:i.sectionId,order:i.order})).project;D.render();return [a.code,b.code];});
   assert.equal(await page.locator('.rv-aipack').count(),2);await shot('5c-crear-con-ia');
   await page.locator('[data-dl="rv-pack-prompt"][data-id]').click();await page.getByText(/Prompt copiado · P01 · 1 imagen/).waitFor();
   await page.locator('[data-dl="rv-pack-view"][data-all]').click();await page.locator('#rv-prompt').waitFor();await shot('5d-prompt-global');

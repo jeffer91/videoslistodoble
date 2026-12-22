@@ -4,6 +4,7 @@ const fs=require('node:fs'), path=require('node:path'), crypto=require('node:cry
 const pack=require('./direct-image-pack.cjs'), visual=require('./direct-visual-plan.cjs');
 const L=require('../renderer/direct-layout.js'), sources=require('./image-sources.cjs');
 const smart=require('./image-smart.cjs'), story=require('./story-cards.cjs');
+const animeScene=require('./anime-scene.cjs');
 const library=require('./direct-library.cjs'), scene=require('./image-scene.cjs'), context=require('./image-context.cjs'), store=require('./store.cjs');
 const fold=s=>String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9 ]+/g,' ').trim();
 const clean=s=>String(s||'').replace(/<[^>]*>/g,' ').replace(/&amp;/g,'&').replace(/&quot;/g,'"').replace(/\s+/g,' ').trim();
@@ -148,11 +149,11 @@ async function verify(ai,b,p,s,slot,c,d,e,signal){
  const status=r?.data?.status;return {status:['compatible','mismatch','unverified'].includes(status)?status:'unverified',reason:short(r?.data?.reason||'Sin confirmación suficiente',240)};
  }catch{return {status:'unverified',reason:'Validación de visión no disponible'};}
 }
-const LIMITS={downloadsPerSlot:9,visionPerSlot:3,visionPerRun:180,plansPerRun:40,reserves:2,enough:6,slotMs:40000,reserveMs:18000,parallel:4,perEngine:2};
+const LIMITS={downloadsPerSlot:9,visionPerSlot:3,visionPerRun:180,plansPerRun:40,reserves:2,enough:6,slotMs:40000,reserveMs:18000,parallel:4,perEngine:2,creators:3};
 function fingerprintOf(img){const s=img?.source||{};return [s.url,s.hash,s.entityId&&'entity:'+s.entityId,s.assetType==='LOCAL'&&'local:'+String(s.query||'')].filter(Boolean);}
 function blocked(img,events){const banned=new Set(events.filter(e=>e.type==='reject').flatMap(e=>[e.url,e.hash,e.entityId&&'entity:'+e.entityId,...(e.fingerprints||[])].filter(Boolean)));return fingerprintOf(img).some(k=>banned.has(k)||(/^[0-9a-f]{16}$/i.test(k)&&[...banned].some(h=>/^[0-9a-f]{16}$/i.test(h)&&smart.distance(h,k)<=6)));}
 
-function create({root,directStore:ds,ai,brain,fetcher,ensureTranscript,statImages,send=()=>{},search,download,verifyPhoto,sourceEvidence}){
+function create({root,directStore:ds,ai,brain,fetcher,ensureTranscript,statImages,send=()=>{},search,download,verifyPhoto,sourceEvidence,creator=null}){
  let active=null,files=new Map(),pages=new Map(),cache=new Map(),strikes=new Map(),problems=new Map();
  const usableCheck=i=>['compatible','provisional'].includes(i?.source?.visualCheck?.status);
  const read=id=>ds.read(root,id),save=p=>ds.write(root,p);
@@ -211,7 +212,7 @@ function create({root,directStore:ds,ai,brain,fetcher,ensureTranscript,statImage
  const quick=(job,ms=9000)=>Promise.race([job.catch(()=>null),new Promise(r=>setTimeout(()=>r(null),ms).unref?.())]);
  function portrait(p,name){
   if(!name)return null;const named=x=>present(fold(x||''),name);
-  const mine=p.images.find(i=>i.kind!=='video'&&!i.source?.visualRejected&&i.source?.assetType!=='LOCAL'&&i.source?.visualCheck?.status==='compatible'&&named(i.source?.title)&&existingFile(p,i));
+  const mine=p.images.find(i=>i.kind!=='video'&&!i.source?.visualRejected&&!['LOCAL','IA'].includes(i.source?.assetType)&&i.source?.visualCheck?.status==='compatible'&&named(i.source?.title)&&existingFile(p,i));
   if(mine&&typeof ds.resolveFile==='function')return ds.resolveFile(root,p.id,mine.file);
   const saved=library.list(root).find(x=>x.approved&&!['LOCAL','IA'].includes(x.source?.assetType)&&named(x.source?.title));
   try{return saved?library.resolve(root,saved.id):null;}catch{return null;}
@@ -325,6 +326,48 @@ function create({root,directStore:ds,ai,brain,fetcher,ensureTranscript,statImage
   if(!doubtful){entry('pending',{reason:'No se encontró una fotografía fiable; usar cámara, gráfico o ZIP'});return;}
   const img=await material(doubtful.d.buffer,doubtful.source,'review-search');if(img)entry('review',{candidateId:img.id,reason:doubtful.source.visualCheck.reason});
  }
+ // ── ✨ Completar: lo que la búsqueda no encontró se crea con los motores anime ──
+ const creating=()=>Boolean(creator?.enabled?.());
+ async function realPhoto(p,name){
+  if(!name)return null;let file=portrait(p,name),meta={};
+  if(!file){const who=await quick(context.resolve(root,name,{fetcher:boundedFetch}));if(!who?.id||!who.image)return null;file=await quick(context.entityImage(root,who.id,['P18'],{fetcher:boundedFetch,width:1400}),15000);if(!file)return null;try{meta=store.readJSON(file+'.json');}catch{}}
+  // Cada foto base se usa una sola vez por video.
+  return p.images.some(i=>i.source?.basePhoto===file&&!i.source.visualRejected)?null:{file,page:meta.source||''};
+ }
+ async function fill(id,sid,{order=null,replace=null,signal,budget}){
+  let p=read(id),s=p.sections.find(x=>x.id===sid);if(!creating()||!unlocked(s))return 0;
+  const plan=pack.requirements(p).find(x=>x.sectionId===sid),holes=plan.slots.filter(t=>t.kind==='image'&&!plan.assigned.has(t.order)&&(order==null||t.order===Number(order)));if(!holes.length)return 0;
+  const take=s.take.id,events=memory(root).events||[],alive=p.images.filter(i=>!i.source?.visualRejected),scenes=new Set(alive.map(i=>i.source?.sceneKey).filter(Boolean)),hashes=[...alive.map(i=>i.source?.hash),...events.filter(e=>e.type==='reject'&&e.assetType==='IA').slice(-200).map(e=>e.hash)].filter(Boolean);
+  const ideas=replace?{}:await animeScene.direct(budget.plans-->0?ai:null,{title:p.title,section:[s.title,s.part?.title].filter(Boolean).join(' · '),text:s.text,slots:holes},{signal});
+  const jobs=holes.map(t=>{
+   const a=anchors(p,s,t),key=keyFor(p,s,t),tries=events.filter(e=>e.type==='reject'&&e.key===key&&e.assetType==='IA').length,data={text:t.text,query:t.query,section:[s.title,s.part?.title].filter(Boolean).join(' '),title:p.title,teams:a.teams,rivals:a.rivals};
+   const base=animeScene.fromText(data,tries),idea=ideas[t.order];
+   let pick=idea&&!tries?animeScene.sanitize({...base,...idea,child:base.child||idea.child},t.order):base;
+   // Que dos momentos del video no cuenten lo mismo con la misma escena.
+   for(let n=1;scenes.has(animeScene.keyOf(pick))&&n<9;n++)pick=animeScene.fromText(data,tries+n);
+   scenes.add(animeScene.keyOf(pick));return {t,a,key,tries,scene:pick};
+  });
+  let done=0,line=Promise.resolve();const near=(a,b)=>smart.distance(a,b)<=4;
+  const work=async()=>{for(let job;(job=jobs.shift())&&!signal.aborted;){
+   const {t,a,key,tries,scene:pick}=job,name=a.people[0]||null;let own=null;
+   const distinct=async b=>{const h=await smart.dhash(b);if(hashes.some(x=>near(x,h)))return false;if(own)hashes.splice(hashes.indexOf(own),1);own=h;hashes.push(h);return true;};
+   let r;try{r=await creator.produce({scene:pick,text:t.text||t.query,seed:Number.parseInt(hash(key).slice(0,7),16)+tries*97,distinct,skip:replace?.skip||[],signal,photo:name&&!pick.child?()=>realPhoto(read(id),name):null});}catch(error){if(signal.aborted)return;problems.set('crear',error.message);continue;}
+   // Guardar y colocar de una en una: el proyecto es un solo archivo.
+   line=line.then(async()=>{
+    if(signal.aborted)return;const now=read(id),z=now.sections.find(x=>x.id===sid);if(!unlocked(z)||z.take.id!==take)return;const slot=pack.requirements(now).find(x=>x.sectionId===sid)?.slots.find(x=>x.kind==='image'&&x.order===t.order);if(!slot||keyFor(now,z,slot)!==key)return;
+    const label=animeScene.describe(pick),source={provider:'Once Records',assetType:'IA',engine:r.engine,engineLabel:r.label,sceneKey:animeScene.keyOf(pick),title:'Ilustración · '+(r.engine==='foto'?'foto con estilo anime':label),query:short(t.text||t.query,300),hash:own||await smart.dhash(r.buffer),recreation:true,...(r.base?{basePhoto:r.base.file,pageUrl:r.base.page}:{}),
+     license:r.engine==='foto'?'Estilo anime sobre una fotografía; comprueba los derechos de la foto original':'Ilustración original creada por la aplicación',attribution:'',visualCheck:{status:'compatible',reason:(r.engine==='foto'?'Foto real con estilo anime':'Recreación: '+label)+(r.checked?'':'. Sin revisión de IA: mírala antes de exportar')},
+     slotOrigin:'reserve-search',visualContextKey:key,visualTakeId:take,visualSectionId:sid,visualOrder:t.order};
+    const {image}=await ds.saveImage(root,id,r.buffer,{name:plan.code+'_'+String(t.order).padStart(2,'0')+'.jpg',source,tags:[...(r.engine==='foto'?[]:[r.tag]),visual.tag(key)]});
+    if(!attach(id,sid,t.order,image.id,take,key,null,replace?.original))return;
+    setEntry(id,sid,t.order,{status:'resolved',key,imageId:image.id,alternatives:[]},take);done++;created[r.engine]=(created[r.engine]||0)+1;
+    const all=report(read(id)),on=all.real+all.provisional+all.local+all.existing+all.generated,total=on+all.review+all.pending+all.unprocessed;
+    send({id,kind:'images',message:'Completando imágenes… '+on+' de '+total,percent:Math.round(on/Math.max(1,total)*100)});
+   }).catch(error=>{problems.set('crear',error.message);});
+  }};
+  await Promise.all(Array.from({length:LIMITS.creators},work));await line;return done;
+ }
+ let created={};
  /** Reabre Imágenes de una parte aprobada solo si tiene huecos. Devuelve cómo estaba, por si no se encuentra nada. */
  function reopen(id,sid){
   const p=read(id),row=report(p).parts.find(x=>x.sectionId===sid),s=p.sections.find(x=>x.id===sid);
@@ -340,7 +383,7 @@ function create({root,directStore:ds,ai,brain,fetcher,ensureTranscript,statImage
  /** includeApproved: en las partes aprobadas solo llena huecos; las que reciben fotos quedan por revisar. */
  async function run(id,{sectionId=null,order=null,replace=null,includeApproved=false}={}){
   if(active)throw Error('Ya hay una búsqueda visual en curso');
-  const controller=new AbortController();active=controller;cache=new Map();files=new Map();pages=new Map();lanes.clear();strikes=new Map();problems=new Map();const signal=controller.signal,budget={remaining:LIMITS.visionPerRun,vision:0,plans:LIMITS.plansPerRun};
+  const controller=new AbortController();active=controller;cache=new Map();files=new Map();pages=new Map();lanes.clear();strikes=new Map();problems=new Map();created={};creator?.begin?.({vision:LIMITS.visionPerRun});const signal=controller.signal,budget={remaining:LIMITS.visionPerRun,vision:0,plans:LIMITS.plansPerRun};
   try{
    let p=read(id);if(!sectionId&&p.sections.some(s=>!s.take))throw Error('Graba todas las subsecciones antes de buscar para todo el video.');
    const ids=p.sections.filter(s=>s.take&&(unlocked(s)||includeApproved)&&(!sectionId||s.id===sectionId)).map(s=>s.id),reopened=[];
@@ -354,17 +397,18 @@ function create({root,directStore:ds,ai,brain,fetcher,ensureTranscript,statImage
     if(statImages&&L.marks(now.text).marks.some(m=>m.type==='grafico'))await statImages(p,now).catch(()=>null);
     p=read(id);now=p.sections.find(x=>x.id===sid);
     if(!replace?.original)p=ds.updateSection(root,{id,sectionId:sid,patch:{layouts:pack.mergeLayouts(p,now)}});now=p.sections.find(x=>x.id===sid);
-    const plan=pack.requirements(p).find(x=>x.sectionId===sid),slots=plan.slots.filter(t=>t.kind==='image'&&!plan.assigned.has(t.order)&&(order==null?!visual.entryFor(p,now,t)?.forAI:t.order===Number(order)));
+    const plan=pack.requirements(p).find(x=>x.sectionId===sid),slots=replace?.createOnly&&creating()?[]:plan.slots.filter(t=>t.kind==='image'&&!plan.assigned.has(t.order)&&(order==null?!visual.entryFor(p,now,t)?.forAI:t.order===Number(order)));
     const briefs=await brief(budget.remaining>0&&slots.length&&budget.plans-->0?ai:null,p,now,slots,replace?.correction,signal);
     files.clear();pages.clear();if(slots.length>1&&!replace)await warm(id,sid,slots,briefs,signal);
     for(let j=0;j<slots.length&&!signal.aborted;j++){
      const t=slots[j];send({id,kind:'images',message:plan.code+' · imagen '+t.order+' ('+(j+1)+'/'+slots.length+')',percent:Math.round((n+j/Math.max(1,slots.length))/Math.max(1,ids.length)*100)});
      await resolveSlot(id,sid,t.order,briefs[t.order]||replace?.brief,signal,budget,replace);
     }
+    if(!signal.aborted)await fill(id,sid,{order,replace,signal,budget});
     }finally{if(was&&settle(id,sid,was))reopened.push(sid);}
     if(!replace)send({id,kind:'visual-update',project:read(id)}); // cada parte aparece montada en cuanto termina
    }
-   p=read(id);return {project:p,report:report(p),canceled:signal.aborted,reopened,visionChecks:budget.vision,problems:[...problems].map(([engine,message])=>({engine,message}))};
+   p=read(id);return {project:p,report:report(p),canceled:signal.aborted,reopened,visionChecks:budget.vision,created:{...created},createdTotal:Object.values(created).reduce((n,x)=>n+x,0),notes:creator?.notes?.()||[],problems:[...problems].map(([engine,message])=>({engine,message}))};
   }finally{active=null;files.clear();pages.clear();cache.clear();}
  }
  async function reject({id,sectionId,order,reason='otra',imageId=null}){
@@ -375,7 +419,7 @@ function create({root,directStore:ds,ai,brain,fetcher,ensureTranscript,statImage
   if(!img||img.id!==plan.assigned.get(order)&&img.id!==e?.candidateId)throw Error('La imagen no pertenece al intervalo actual');
   const key=keyFor(p,s,slot),scope=e?.brief?scopeFor(e.brief):null;
   let rejectedHash=img.source?.hash;try{if(!rejectedHash&&typeof ds.resolveFile==='function')rejectedHash=await smart.dhash(fs.readFileSync(ds.resolveFile(root,id,img.file)));}catch{}
-  const event={type:'reject',key,scope,url:img.source?.url,hash:rejectedHash,entityId:img.source?.entityId,assetType:img.source?.assetType,fingerprints:fingerprintOf(img),reason,...traitsOf(img.source?.title)};
+  const event={type:'reject',key,scope,url:img.source?.url,hash:rejectedHash,entityId:img.source?.entityId,assetType:img.source?.assetType,fingerprints:fingerprintOf(img),reason,...traitsOf(img.source?.assetType==='IA'?'':img.source?.title)};
   record(root,event);if(img.source?.url)brain?.record({type:'reject',url:img.source.url});
   const elsewhere=p.sections.flatMap(z=>z.layouts).map(l=>p.images.find(i=>i.id===l.imageId)).filter(i=>i&&i.id!==img.id);
   const rest=available(p,s,slot,e).filter(i=>!blocked(i,feedback(root,key,scope))&&!elsewhere.some(j=>j.id===i.id||j.source?.url&&j.source.url===i.source?.url||j.source?.hash&&i.source?.hash&&smart.distance(j.source.hash,i.source.hash)<=6));
@@ -395,7 +439,7 @@ function create({root,directStore:ds,ai,brain,fetcher,ensureTranscript,statImage
   }
   setEntry(id,sectionId,order,{status:'pending',key,reason:'Buscando otra imagen'},s.take.id);
   send({id,kind:'visual-update',project:read(id),message:'Buscando otra imagen; mientras tanto se muestra el presentador'});
-  return run(id,{sectionId,order,replace:{original,brief:e?.brief,correction:{reason,previous:e?.brief,rejected:img.source?.title,observed:img.source?.visualCheck?.reason}}});
+  return run(id,{sectionId,order,replace:{original,brief:e?.brief,...(img.source?.recreation?{createOnly:true,skip:['foto','biblioteca'].includes(img.source.engine)?[img.source.engine]:[]}:{}),correction:{reason,previous:e?.brief,rejected:img.source?.title,observed:img.source?.visualCheck?.reason}}});
  }
  async function accept({id,sectionId,order}){
   if(active)throw Error('Espera a que termine la búsqueda');
@@ -467,13 +511,14 @@ function create({root,directStore:ds,ai,brain,fetcher,ensureTranscript,statImage
    setEntry(id,sectionId,order,{status:'resolved',key,imageId:image.id,alternatives:[]},take);return {project:read(id),image:{id:image.id,file:image.file}};
   }finally{active=null;}
  }
- /** Quita la foto y deja el momento apuntado para el ZIP de imágenes con IA. */
+ /** Quita la foto y crea una ilustración en su lugar (o la deja apuntada para el ZIP si «Completar» está apagado). */
  function toAI({id,sectionId,order}){
   if(active)throw Error('Espera a que termine la búsqueda');
   order=Number(order);const {p,s,plan,slot}=current(id,sectionId,order),key=keyFor(p,s,slot),old=plan.assigned.get(order);
   if(old){const block=s.layouts.find(l=>l.imageId===old&&l.start<slot.sourceEnd&&l.end>slot.sourceStart),shared=s.layouts.some(l=>l.imageId===old&&l!==block);
    ds.updateSection(root,{id,sectionId,patch:{layouts:s.layouts.map(l=>l===block?{...l,layout:'A',imageId:null,source:'auto',reason:'Falta imagen '+plan.code+'_'+order,crop:null}:l),imageIds:shared?s.imageIds:s.imageIds.filter(i=>i!==old)}});}
-  setEntry(id,sectionId,order,{status:'pending',key,forAI:true,reason:'Elegida para crear con IA'},s.take.id);return {project:read(id)};
+  setEntry(id,sectionId,order,{status:'pending',key,forAI:true,reason:'Elegida para crear con IA'},s.take.id);if(!creating())return {project:read(id)};
+  return run(id,{sectionId,order,replace:{createOnly:true}}).then(r=>{const made=pack.requirements(r.project).find(x=>x.sectionId===sectionId)?.assigned.get(order),image=r.project.images.find(i=>i.id===made);return {...r,image:image?{id:image.id,file:image.file}:null};});
  }
  /** Al aprobar Imágenes, lo que dejaste puesto enseña qué clase de fotos prefieres. */
  function learn(id,sectionId){const p=read(id),s=p.sections.find(x=>x.id===sectionId),known=new Set((memory(root).events||[]).filter(e=>e.type==='keep').map(e=>e.url));

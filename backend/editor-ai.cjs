@@ -35,6 +35,17 @@ function create(root, vault = null, { fetcher = (...a) => fetch(...a) } = {}) {
   const keyOf = name => process.env['RECORDS_' + name.toUpperCase() + '_KEY'] || open(read().keys?.[name]);
   const exhausted = new Map(); // proveedor → hora hasta la que no se usa (límite del día alcanzado)
 
+  const accountOf = () => process.env.RECORDS_CLOUDFLARE_ACCOUNT || read().cloudflareAccount || '';
+  /** Datos para el motor de imágenes anime (la clave no sale nunca hacia la interfaz). */
+  const cloud = () => { const a = read().anime || {}; return { key: keyOf('cloudflare'), account: accountOf(), enabled: a.enabled !== false, local: a.local === true, localUrl: a.localUrl || '' }; };
+  function setCloudflare({ key, account } = {}) {
+    const id = String(account || '').trim().toLowerCase(), token = String(key || '').trim(), c = read();
+    if (!id && !token) { if (c.keys) delete c.keys.cloudflare; delete c.cloudflareAccount; write(c); return status(); }
+    if (!/^[0-9a-f]{32}$/.test(id)) throw Error('El Account ID son 32 letras y números. Cópialo de la página «Use REST API» de Cloudflare');
+    if (!/^[0-9A-Za-z_-]{30,200}$/.test(token)) throw Error('La clave (API Token) no parece completa. Cópiala otra vez');
+    c.keys ||= {}; c.keys.cloudflare = seal(token); c.cloudflareAccount = id; write(c); return status();
+  }
+
   function status() {
     const c = read();
     return {
@@ -42,6 +53,7 @@ function create(root, vault = null, { fetcher = (...a) => fetch(...a) } = {}) {
       groq: { connected: Boolean(keyOf('groq')), model: c.models?.groq || null, vision: c.models?.groqVision || null },
       ollama: { model: c.models?.ollama || null, url: c.ollamaUrl || OLLAMA },
       giphy: { connected: Boolean(keyOf('giphy')) }, klipy: { connected: Boolean(keyOf('klipy')) },
+      cloudflare: { connected: Boolean(keyOf('cloudflare') && accountOf()), account: accountOf() ? '…' + accountOf().slice(-4) : '' }, anime: { enabled: c.anime?.enabled !== false, local: c.anime?.local === true, localUrl: c.anime?.localUrl || '' },
       enabled: c.enabled !== false, searchWhileRecording: c.searchWhileRecording !== false
     };
   }
@@ -54,8 +66,12 @@ function create(root, vault = null, { fetcher = (...a) => fetch(...a) } = {}) {
     write(c);
     return status();
   }
-  function setOptions({ enabled, ollamaModel, ollamaUrl, searchWhileRecording } = {}) {
+  function setOptions({ enabled, ollamaModel, ollamaUrl, searchWhileRecording, animeEnabled, animeLocal, animeLocalUrl } = {}) {
     const c = read();
+    if (animeEnabled !== undefined || animeLocal !== undefined || animeLocalUrl !== undefined) {
+      c.anime ||= {}; if (animeEnabled !== undefined) c.anime.enabled = animeEnabled !== false; if (animeLocal !== undefined) c.anime.local = animeLocal === true;
+      if (animeLocalUrl !== undefined) { const u = String(animeLocalUrl || '').trim().replace(/\/$/, ''); if (u && !/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(u)) throw Error('La IA local debe estar en este PC, por ejemplo http://127.0.0.1:7860'); c.anime.localUrl = u; }
+    }
     if (enabled !== undefined) c.enabled = enabled !== false;
     if (searchWhileRecording !== undefined) c.searchWhileRecording = searchWhileRecording !== false;
     if (ollamaModel !== undefined) { c.models ||= {}; c.models.ollama = String(ollamaModel || '').trim() || null; }
@@ -217,7 +233,7 @@ function create(root, vault = null, { fetcher = (...a) => fetch(...a) } = {}) {
     return { index: Number.isInteger(index) && index >= -1 && index < sheet.length ? index : -1, why: str(r.data.why, 120), provider: r.provider };
   }
 
-  return { status, setKey, setOptions, ask, available, test, plan, judge, keyOf };
+  return { status, cloud, setCloudflare, setKey, setOptions, ask, available, test, plan, judge, keyOf };
 }
 
 function parseJson(raw) {
