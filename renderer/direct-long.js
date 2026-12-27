@@ -820,11 +820,13 @@
       const node = q('#dl-quality'); if (!node) return;
       const l = current.live, running = recorder?.state === 'recording';
       node.classList.toggle('dl-warn', Boolean(l && l.pending >= 6));
+      if (S.semi) { node.textContent = inspecting || !recorder || recorder.state === 'inactive' ? '' : !running ? 'En pausa' : l && l.pending >= 6 ? 'El disco va lento, pero se sigue guardando' : 'Grabando sin parar'; return; }
       node.textContent = !running ? 'En pausa' : !l ? 'Comprobando…' : '✓ ' + Math.round(l.fps) + ' imágenes por segundo, sin trabas' + (l.pending >= 6 ? ' · disco lento' : '');
     }
     function reviewQuality(info) {
       const node = q('#dl-review-quality'), keep = q('[data-dl="rec-keep"]');
-      if (node) { node.hidden = !info; node.textContent = info ? qualityText(info.quality) : ''; node.classList.toggle('dl-warn', Boolean(info?.quality && !info.quality.ok)); }
+      if (node && S.semi) { const n = info?.quality?.issues?.filter(i => i.kind !== 'interrumpida').length || 0; node.hidden = !n; node.textContent = n ? 'Hay ' + (n === 1 ? 'un salto pequeño' : n + ' saltos pequeños') + ' de imagen (' + (info.quality.issues.filter(i => i.kind !== 'interrumpida').slice(0, 3).map(i => clock(i.start)).join(', ')) + '). Mírala: si se ve bien, úsala.' : ''; }
+      else if (node) { node.hidden = !info; node.textContent = info ? qualityText(info.quality) : ''; node.classList.toggle('dl-warn', Boolean(info?.quality && !info.quality.ok)); }
       if (keep) keep.disabled = Boolean(info && info.approvable === false);
     }
     const bounded = (promise, ms, label) => {
@@ -890,7 +892,7 @@
       const el = q('#dl-pretest'); if (!el) return;
       el.hidden = !live() || Boolean(take) || recorder?.state === 'recording';
       const html = testing ? '<span>' + esc(check?.message || 'Probando la grabación…') + '</span>' : !check ? '' : check.ok ? '<span class="dl-ok">✓ Listo: grabación fluida en ' + esc(check.name) + '</span>' + btn('rec-test', 'Probar otra vez', 'secondary') :
-        '<span class="dl-warn">' + esc(check.text) + '</span>' + btn('rec-test', 'Probar otra vez') + (check.forced ? '' : btn('rec-force', 'Grabar con vigilancia', 'secondary', 'title="Puedes grabar; si el video se traba, la app se detiene al momento"'));
+        '<span class="dl-warn">' + esc(check.text) + '</span>' + btn('rec-test', 'Probar otra vez') + (check.forced ? '' : btn('rec-force', 'Grabar con vigilancia', 'secondary', 'title="Puedes grabar; si el video se traba, la app se detiene al momento"').replace('Grabar con vigilancia', S.semi ? 'Grabar así' : 'Grabar con vigilancia').replace(/title="Puedes[^"]*"/, m => S.semi ? '' : m));
       if (el.innerHTML !== html) el.innerHTML = html;
     }
     async function pretest(force = false) {
@@ -904,7 +906,7 @@
         const r = await cap('test', { seconds: 6 });
         check = r.ok ? r : { ok: false, text: (CAUSE[r.cause] || CAUSE.equipo)(r) };
       } catch (error) { check = { ok: false, text: 'No se pudo probar la grabación: ' + error.message }; }
-      finally { testing = false; if (mine && !session) await releasePriority(); controls(); showTest(); }
+      finally { testing = false; if (mine && !session && !S.semi) await releasePriority(); controls(); showTest(); } // en semilargos nada vuelve a trabajar hasta salir de Grabar
     }
     function force() { if (check) { check = { ...check, forced: true }; controls(); showTest(); } }
     const cleared = () => Boolean(check?.ok || check?.forced);
@@ -915,6 +917,7 @@
       if (d.type === 'live') { current.live = d; current.lastChunk = Date.now(); if (recorder?.state === 'recording') status('Grabando · Guardando en disco · ' + clock(((pausedAt || performance.now()) - started) / 1000)); return showQuality(current); }
       if (d.type === 'ended') return stop(d.reason, current).catch(e => toast(e.message, true));
       if (d.type === 'issue') {
+        if (d.minor) return; // no se corta: se mira al revisar la toma
         const at = d.issue.at;
         stop(d.text, current).then(() => resumeBefore(at, d.text)).catch(e => toast(e.message, true));
       }
@@ -1154,7 +1157,7 @@
       };
       // La cámara se graba en otro proceso: si esta pantalla se atasca, el video no pierde imágenes.
       await bounded(cap('open', chosen()), 15000, 'El grabador no abrió la cámara');
-      const began = await bounded(cap('start', { id: S.project.id, takeId: take.id }), 20000, 'El grabador no arrancó');
+      const began = await bounded(cap('start', { id: S.project.id, takeId: take.id, tolerant: Boolean(S.semi) }), 20000, 'El grabador no arrancó');
       let finish; current.done = new Promise(resolve => { finish = resolve; });
       recorder = { state: 'recording', pause() { this.state = 'paused'; cap('pause').catch(() => {}); }, resume() { this.state = 'recording'; cap('resume').catch(() => {}); },
         stop() {
@@ -1220,7 +1223,7 @@
       clearInterval(promptTimer);
       DirectPrompter.stop();
       controls();
-      status('Finalizando grabación · guardando últimos fragmentos…');
+      status('Finalizando grabación · guardando últimos fragmentos…'); if (S.semi && q('#dl-quality')) q('#dl-quality').textContent = '';
       try {
         if (active.state !== 'inactive') active.stop();
         await bounded(current.done, 55000, 'La grabadora no confirmó el cierre');
@@ -1311,8 +1314,8 @@
     function rest(approved, next) {
       const stage = q('#dl-stage');
       if (!stage || !stream) return;
-      stage.insertAdjacentHTML('beforeend', '<div class="dl-rest" id="dl-rest"><span>✓ ' + esc(approved) + ' aprobada</span>' +
-        (next ? '<strong>Lista para grabar: ' + esc(shortName(next)) + '</strong><small>Grabación prioritaria: procesamiento en espera. No se grabará nada hasta que pulses «Grabar».</small>' + btn('rec-rest-start', '● Grabar', 'dl-rec')
+      stage.insertAdjacentHTML('beforeend', '<div class="dl-rest" id="dl-rest"><span>✓ ' + esc(approved) + (S.semi ? ' guardada</span>' : ' aprobada</span>') +
+        (next && S.semi ? '<strong>Sigue: ' + esc(shortName(next)) + '</strong>' + btn('rec-rest-start', '● Grabar', 'dl-rec') : next ? '<strong>Lista para grabar: ' + esc(shortName(next)) + '</strong><small>Grabación prioritaria: procesamiento en espera. No se grabará nada hasta que pulses «Grabar».</small>' + btn('rec-rest-start', '● Grabar', 'dl-rec')
           : '<strong>¡Todo grabado!</strong><small>Revisa y edita cada parte; el video se une al pulsar «Exportar».</small>') + '</div>');
     }
 
@@ -1339,12 +1342,13 @@
       setProject(result.project);
       committing = false;
       S.saving = 'Toma guardada';
-      if (S.semi) { closeReview(); await close(); return window.Semi.recorded(); }
       const approved = S.project.sections.find(x => x.id === result.sectionId);
       const next = nextPending(result.sectionId);
+      if (S.semi && !next) { closeReview(); await close(); return window.Semi.recorded(); }
       if (next) S.sectionId = next.id;
       else await releasePriority();
       closeReview();
+      if (S.semi) await window.Semi.refresh();
       render();
       rest(approved ? shortName(approved) : 'Toma', next);
     }

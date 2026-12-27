@@ -93,13 +93,17 @@ La línea de tiempo permite reordenar los récords y grabar introducción y cier
 
 ## Videos semilargos (uno al día, unos 4 minutos)
 
-Para YouTube horizontal, con lo mínimo por hacer. Menú **Videos semilargos** → escribe el tema → **Empezar**.
+Para YouTube horizontal, un paso a la vez. Menú **Videos semilargos** → escribe el tema → **Empezar**.
 
-1. **Guion**: pega el texto completo, de corrido y sin secciones (unas 600 palabras son 4 minutos). **Copiar instrucciones para la IA** deja listo el encargo para Claude, ChatGPT o Gemini. Si quieres una foto exacta, escribe `[IMAGEN: Messi debut Barcelona 2004]` antes de la frase: no se lee.
-2. **Grabar**: una sola toma con teleprompter. Si te equivocas, repite la frase; con Whisper instalado, la app se queda con la última. También puedes usar **✂ Bueno hasta aquí** y seguir desde ese punto. Las imágenes se empiezan a buscar al salir del guion y se pausan mientras grabas.
-3. **Publicar**: al usar la toma, el video se edita solo (silencios y errores, fotos, zooms, subtítulos, música y MP4). Míralo, elige título y miniatura y pulsa **Programar en YouTube**. Sale a la hora fijada en la portada de la sección (19:30 al empezar), un video por día, o **Ahora mismo**.
+1. **Guion.** «Copiar prompt para la IA», pégalo en Claude, ChatGPT o Gemini y trae el resultado con «Pegar el guion». Viene en 8 secciones, con los llamados a la acción dentro de la historia. Un guion sin secciones también sirve: la app lo divide sola en partes de medio minuto.
+2. **Grabar.** Parte por parte; si te equivocas, repites solo esa. Mientras estás aquí la app no hace nada más, y un salto pequeño de imagen ya no detiene la toma: se avisa al revisarla.
+3. **Cortar.** Quita silencios, ruidos y frases repetidas y te enseña la onda. Toca un tramo rojo para recuperarlo o arrastra para quitar otro.
+4. **Imágenes.** Busca una para cada momento. Toca la que quieras cambiar y pulsa «Armar el video».
+5. **Publicar.** Música original que sigue la historia, título, miniatura y hora de salida. Las partes van de corrido: en el video no se notan.
 
-- **Cambiar una imagen**: tócala en la tira de abajo → **Otra**, **Pegar**, **Subir** o **Mejor yo**. Después **Actualizar video**: solo se rehace lo que cambió. Las marcadas con `?` conviene mirarlas.
+Puedes volver a cualquier paso: repetir una parte o cambiar su texto conserva las demás con sus cortes e imágenes. Si quieres una foto exacta, escribe `[IMAGEN: Messi debut Barcelona 2004]` antes de la frase: no se lee.
+
+- **Cambiar una imagen**: tócala en **Imágenes** → **Otra**, **Pegar**, **Subir** o **Mejor yo**. Después **Actualizar video**: solo se rehace lo que cambió. Las marcadas con `?` conviene mirarlas.
 - **Imágenes**: primero fotos reales cuya fuente nombra a quien mencionas; gráficos propios para cifras y resultados; ilustraciones anime cuando falta una foto; y tú en cámara. Los derechos de las fotos los revisa quien publica.
 - **Música**: la compone la app nota por nota (`backend/semi-music.cjs`), sin grabaciones ni muestras de terceros. Sigue la emoción del guion, cambia en los momentos de la historia, baja cuando hablas y es distinta en cada video. **Otra música** hace una versión nueva; **Baja / Normal / Alta** cambia el volumen.
 - **YouTube**: usa la conexión de Estadísticas → Conexiones. La publicación la hace YouTube a su hora, aunque el equipo esté apagado.

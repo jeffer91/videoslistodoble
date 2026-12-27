@@ -72,12 +72,14 @@
   }
 
   // ── Grabación ──
-  function issue(s, i) { if (s.flagged) return; s.flagged = true; window.capture.event({ type: 'issue', issue: i, text: window.TakeWatch.explain(i) }); }
-  async function start({ id, takeId }) {
+  // `tolerant`: los saltos pequeños se avisan sin cortar la toma; solo se detiene si la cámara se queda parada de verdad.
+  const FROZEN = 4;
+  function issue(s, i) { if (s.tolerant) return window.capture.event({ type: 'issue', minor: true, issue: i, text: window.TakeWatch.explain(i) }); if (s.flagged) return; s.flagged = true; window.capture.event({ type: 'issue', issue: i, text: window.TakeWatch.explain(i) }); }
+  async function start({ id, takeId, tolerant = false }) {
     if (session) throw Error('Ya hay una grabación activa'); if (!live()) throw Error('La cámara no está activa');
     // El arranque del codificador puede perder alguna imagen: se comprueba el primer tramo antes de dar la señal.
     for (let attempt = 0; ; attempt++) {
-      const rec = recorderOf(mode), s = { rec, id, takeId, n: 0, writes: Promise.resolve(), pending: 0, bytes: 0, watch: window.TakeWatch.create(), error: null, flagged: false, warm: true, first: [], began: performance.now() };
+      const rec = recorderOf(mode), s = { rec, id, takeId, n: 0, writes: Promise.resolve(), pending: 0, bytes: 0, watch: window.TakeWatch.create(), error: null, flagged: false, tolerant, warm: true, first: [], began: performance.now() };
       s.stopped = new Promise(r => { rec.onstop = () => { r(); if (session === s && !s.stopping) window.capture.event({ type: 'ended', reason: 'La grabación se detuvo inesperadamente' }); }; });
       rec.onerror = e => { s.error ||= e.error?.message || 'codificador'; window.capture.event({ type: 'ended', reason: 'Error de captura: ' + s.error }); };
       const save = (bytes, size) => {
@@ -93,6 +95,7 @@
         if (s.warm) { s.first.push([bytes, size]); s.early = (s.early || []).concat(found); return; }
         save(bytes, size);
         if (found.length && !s.stopping) issue(s, found[0]);
+        if (s.tolerant && !s.stopping && !s.flagged && r.audioLast !== null && r.last !== null && r.audioLast - r.last > FROZEN) { s.flagged = true; window.capture.event({ type: 'ended', reason: 'La cámara dejó de enviar imagen' }); }
         window.capture.event({ type: 'live', fps: r.fps, frames: r.frames, pending: s.pending, seconds: r.last || 0 });
       }); };
       session = s; rec.start(500);

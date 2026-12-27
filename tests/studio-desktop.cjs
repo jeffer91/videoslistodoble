@@ -84,7 +84,7 @@ async function run() {
     await page.getByText('🤖 Gemini (IA principal)').waitFor();
     await page.getByRole('button', { name: 'Publicación', exact: true }).click();
     await page.getByRole('heading', { name: 'Cola' }).waitFor();
-    await page.getByRole('button', { name: 'Estadísticas', exact: true }).click();
+    await page.getByRole('button', { name: 'Canal y estadísticas', exact: true }).click();
     await page.getByRole('heading', { name: 'Estadísticas', level: 1 }).waitFor();
     await page.getByRole('tab', { name: /Conexiones/ }).click();
     await page.getByRole('button', { name: 'Conectar paso a paso' }).first().waitFor();

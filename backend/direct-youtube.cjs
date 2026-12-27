@@ -17,7 +17,7 @@ const RETRIES = 6;
 
 function description(project, entry) {
   const parts = [String(project.youtube.description || '').trim()];
-  if (entry.chaptersText && entry.chaptersValid !== false) parts.push(entry.chaptersText);
+  if (entry.chaptersText && entry.chaptersValid !== false && project.format !== 'semilargo') parts.push(entry.chaptersText);
   const used = new Set(project.sections.flatMap(s => s.layouts.map(l => l.imageId)).filter(Boolean));
   if (project.settings.background.imageId) used.add(project.settings.background.imageId);
   const credits = project.images.filter(i => used.has(i.id) && i.source?.provider === 'Wikimedia Commons').map(i => '• ' + (i.source.attribution || intel.attribution(i.source)) + (i.source.pageUrl ? ' — ' + i.source.pageUrl : ''));

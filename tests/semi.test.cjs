@@ -6,9 +6,20 @@ const ff = (...a) => media.command(media.toolPath('ffmpeg'), ['-hide_banner', '-
 
 test('guion: se limpia lo que no se lee y se mide la duración', () => {
   const clean = semi.cleanScript('━━━━━\nSECCIÓN 01 · EL INICIO\n━━━━━\n▸ SUBSECCIÓN 1.1 · LA FAMILIA\n**GANCHO:** Hola mundo.\n- Una viñeta [MÚSICA: épica] aquí.\n[IMAGEN: Messi 2004] Debutó.');
-  assert.equal(clean, 'Hola mundo.\nUna viñeta aquí.\n[IMAGEN: Messi 2004] Debutó.');
-  assert.equal(Layout.subsections(clean).length, 0); assert.equal(semi.measure('').state, 'vacio'); assert.equal(semi.measure('gol '.repeat(600)).state, 'bien'); assert.equal(semi.measure('gol '.repeat(900)).state, 'largo');
+  assert.equal(clean, 'SECCIÓN 1 · EL INICIO\n\nSECCIÓN 2 · LA FAMILIA\n\nHola mundo.\nUna viñeta aquí.\n[IMAGEN: Messi 2004] Debutó.'); assert.equal(semi.cleanScript(clean), clean, 'limpiar dos veces no cambia nada');
+  assert.deepEqual(semi.partsOf(clean), [{ title: 'LA FAMILIA', text: 'Hola mundo.\nUna viñeta aquí.\n[IMAGEN: Messi 2004] Debutó.' }], 'las secciones vacías no cuentan'); assert.equal(semi.measure(clean).words, 6, 'los títulos no se leen'); assert.equal(semi.measure('').state, 'vacio'); assert.equal(semi.measure('gol '.repeat(600)).state, 'bien'); assert.equal(semi.measure('gol '.repeat(900)).state, 'largo');
   assert.ok(Math.abs(semi.measure('gol '.repeat(600)).seconds - 240) < 10, '600 palabras son unos 4 minutos');
+});
+test('secciones: las tuyas se respetan; sin títulos se divide sola y siempre en frases completas', () => {
+  const mine = semi.partsOf('Aquí tienes el guion:\n**SECCIÓN 1 · GANCHO (30 segundos)**\nPerdió la final. ¿Por qué?\n## El origen\nNació en Rosario.\nParte 3: El debut\nDebutó en 2004.\nParte 2 de la historia empieza aquí y casi nadie la recuerda bien.');
+  assert.deepEqual(mine.map(x => x.title), ['GANCHO', 'El origen', 'El debut']); assert.match(mine[2].text, /Parte 2 de la historia/, 'una frase leída no es un título');
+  const line = 'Lionel Messi jugaba cada tarde en la misma cancha de su barrio en Rosario.', auto = semi.partsOf(Array.from({ length: 45 }, () => line).join(' ')); assert.ok(auto.length >= 7 && auto.length <= 9, 'partes: ' + auto.length); assert.ok(auto.every(x => x.text.endsWith('.') && Layout.tokens(x.text).length <= 115)); assert.equal(auto[0].title, 'Parte 1');
+  assert.ok(semi.partsOf('SECCIÓN 1 · LARGA\n' + Array.from({ length: 20 }, () => line).join(' ')).length >= 3, 'una sección larguísima también se divide'); assert.equal(semi.partsOf(TEXT).length, 1);
+  const p = semi.scriptPrompt('Messi'); for (const w of ['SECCIÓN 1 · TÍTULO', 'suscríbete', '«like»', '«comentarios»', 'Messi', '580 y 640']) assert.ok(p.includes(w), w);
+});
+test('golpes: ninguno salta de una parte a otra', () => {
+  const texts = ['Con once años, a Messi le dijeron que nunca sería futbolista. ¿Cómo llegó tan lejos?', 'Creció en Rosario y jugaba en Newell\'s. En 2004 debutó con el Barcelona.', 'Y fue campeón del mundo.'], beats = semi.beatsOf(texts);
+  texts.forEach((t, i) => { const mine = beats.filter(b => b.part === i); assert.equal(mine[0].a, 0); assert.equal(mine.at(-1).b, Layout.tokens(t).length); mine.slice(1).forEach((b, k) => assert.equal(b.a, mine[k].b)); }); assert.deepEqual(beats.map(b => b.order), beats.map((_, i) => i + 1));
 });
 test('golpes: cubren todo el guion, cortos, y empiezas y terminas tú', () => {
   const beats = semi.beatsOf(TEXT), n = Layout.tokens(TEXT).length;
@@ -60,30 +71,59 @@ async function studio(root, web, more = {}) {
   semi.install({ root, register: reg, dialog: {}, clipboard, shell: {}, window: () => win, direct });
   return { direct, events, uploads, call: (action, data) => Promise.resolve().then(() => calls['semi:call']({ action, data })), old: (action, data) => calls['direct:call']({ action, data }) };
 }
-test('de la toma al MP4 programado: cortes, fotos, música, subtítulos, miniaturas y una sola subida', { timeout: 600000 }, async () => {
+const PARTS = 'SECCIÓN 1 · Gancho\n' + TEXT.split('\n')[0] + '\nSECCIÓN 2 · El camino\n' + TEXT.split('\n')[1] + '\nSECCIÓN 3 · La gloria\n' + TEXT.split('\n')[2];
+/** Graba una parte de mentira: voz con pausas y una transcripción que coincide. */
+async function shoot(s, root, id, sectionId) {
+  const section = ds.read(root, id).sections.find(x => x.id === sectionId), words = Layout.stripMarks(section.text).match(/\S+/g).map((text, i) => ({ text, start: 0.8 + i * 0.36, end: 1.1 + i * 0.36 })), duration = Math.ceil(words.at(-1).end + 1.5), take = path.join(root, 't.webm');
+  await ff('-f', 'lavfi', '-i', 'testsrc2=s=640x640:r=30:d=' + duration, '-f', 'lavfi', '-i', "aevalsrc='0.35*sin(2*PI*220*t)*gt(sin(2*PI*0.45*t),-0.6)*(0.7+0.3*sin(2*PI*4*t))*between(t,0.8," + words.at(-1).end + ")':d=" + duration, '-c:v', 'libvpx', '-b:v', '900k', '-deadline', 'realtime', '-cpu-used', '8', '-c:a', 'libopus', take);
+  await s.old('capture.reserve'); const draft = await s.old('take.begin', { id, sectionId }), data = fs.readFileSync(take);
+  for (let i = 0, n = 0; i < data.length; i += 400000, n++) await s.old('take.append', { id, takeId: draft.id, sequence: n, data: data.subarray(i, i + 400000).toString('base64') });
+  await s.old('take.commit', { id, takeId: draft.id }); await s.old('capture.release');
+  const p = ds.read(root, id), x = p.sections.find(z => z.id === sectionId); x.transcript = { takeId: x.take.id, words, edited: false, engine: 'prueba' }; ds.write(root, p); return x.take.id;
+}
+test('por partes: grabar → cortar → imágenes → armar → publicar, y repetir solo una', { timeout: 900000 }, async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'semi-')), web = await require('./fake-image-web.cjs').start(); require('../backend/store.cjs').ensureRoot(root);
   try {
-    const s = await studio(root, web), id = (await s.call('create', { title: 'Messi: el niño que no crecía' })).view.id; let v = await s.call('script.save', { id, text: TEXT }); assert.ok(v.beats.length > 8);
+    const s = await studio(root, web), id = (await s.call('create', { title: 'Messi: el niño que no crecía' })).view.id; let v = await s.call('script.save', { id, text: PARTS }); assert.deepEqual(v.parts.map(p => p.title), ['Gancho', 'El camino', 'La gloria']); assert.ok(v.beats.length > 8);
     assert.equal((await s.old('list')).projects.length, 0, 'no aparece en Videos largos directos');
-    const words = Layout.stripMarks(TEXT).match(/\S+/g).map((text, i) => ({ text, start: 0.8 + i * 0.36, end: 1.1 + i * 0.36 })), duration = Math.ceil(words.at(-1).end + 1.5), take = path.join(root, 't.webm');
-    await ff('-f', 'lavfi', '-i', 'testsrc2=s=640x640:r=30:d=' + duration, '-f', 'lavfi', '-i', "aevalsrc='0.35*sin(2*PI*220*t)*gt(sin(2*PI*0.45*t),-0.6)*(0.7+0.3*sin(2*PI*4*t))*between(t,0.8," + words.at(-1).end + ")':d=" + duration, '-c:v', 'libvpx', '-b:v', '900k', '-deadline', 'realtime', '-cpu-used', '8', '-c:a', 'libopus', take);
-    // Volver a la portada y escribir no toca nada más; la búsqueda empieza antes de grabar y se detiene al hacerlo.
-    await s.call('images.start', { id }); await s.old('capture.reserve'); const section = ds.read(root, id).sections[0], draft = await s.old('take.begin', { id, sectionId: section.id }), data = fs.readFileSync(take);
-    for (let i = 0, n = 0; i < data.length; i += 400000, n++) await s.old('take.append', { id, takeId: draft.id, sequence: n, data: data.subarray(i, i + 400000).toString('base64') });
-    await s.old('take.commit', { id, takeId: draft.id }); await s.old('capture.release');
-    let p = ds.read(root, id); p.sections[0].transcript = { takeId: p.sections[0].take.id, words, edited: false, engine: 'prueba' }; ds.write(root, p);
+    const wait = async () => { for (;;) { const o = (await s.call('open', { id })).view; if (!o.job && !o.queued) return o; await new Promise(r => setTimeout(r, 300)); } };
+    // Grabar: solo se graba.
+    v = await s.call('record', { id }); assert.equal(v.stage, 'grabar'); for (const p of v.parts.slice(0, 2)) await shoot(s, root, id, p.id);
+    v = await wait(); assert.equal(v.take, false); assert.equal(v.stage, 'grabar'); assert.deepEqual([v.images.ready, v.images.searching], [0, false], 'no se busca nada mientras grabas'); await assert.rejects(s.call('recorded', { id }), /Faltan partes/); await assert.rejects(s.call('make', { id }), /cortes/);
     await assert.rejects(s.call('script.save', { id, text: 'Otro guion distinto.' }), /Ya grabaste/);
-    await s.call('recorded', { id }); const wait = async () => { for (;;) { const o = (await s.call('open', { id })).view; if (!o.job && !o.queued && o.stage !== 'editando') return o; await new Promise(r => setTimeout(r, 300)); } };
-    v = await wait(); assert.equal(v.stage, 'listo', v.error); assert.ok(v.images.ready >= 5); assert.ok(v.subtitles); assert.equal(v.card.thumbs.length, 3); assert.ok(v.cut > 1, 'quitó el silencio del inicio y del final: ' + JSON.stringify([v.cut, v.take, ds.read(root, id).sections[0].cuts]));
-    p = ds.read(root, id); const file = ds.resolveFile(root, id, v.video.file), used = p.sections[0].layouts.map(l => l.imageId).filter(Boolean); assert.equal(new Set(used).size, used.length, 'ninguna imagen se repite'); assert.ok(fs.existsSync(ds.resolveFile(root, id, p.semi.music.file)));
+    await shoot(s, root, id, v.parts[2].id);
+    // Cortar: solo corta, y te espera.
+    await s.call('recorded', { id }); v = await wait(); assert.equal(v.stage, 'cortar', v.error); assert.ok(v.ready && v.cut > 3, 'quitó el silencio de cada parte: ' + v.cut); assert.equal(v.images.ready, 0); assert.equal(v.video, null);
+    const one = v.parts[0], added = await s.call('cuts.save', { id, sectionId: one.id, cuts: [...one.cuts, { start: 3, end: 3.5, enabled: true, auto: false }] }); assert.ok(added.kept < v.kept); await s.call('cuts.save', { id, sectionId: one.id, cuts: one.cuts });
+    // Imágenes.
+    v = await s.call('cuts.done', { id }); assert.equal(v.stage, 'imagenes'); for (;;) { v = (await s.call('open', { id })).view; if (!v.images.searching) break; await new Promise(r => setTimeout(r, 300)); } assert.ok(v.images.ready >= 5); assert.equal(v.video, null, 'no arma el video hasta que lo pidas'); assert.ok(v.beats.every(b => b.at === null || b.at <= v.kept));
+    await s.call('make', { id }); v = await wait(); assert.equal(v.stage, 'listo', v.error); assert.ok(v.subtitles); assert.equal(v.card.thumbs.length, 3); assert.ok(Math.abs(v.video.duration - v.kept) < 0.4, 'las partes van de corrido, sin cartelas: ' + v.video.duration + ' / ' + v.kept);
+    let p = ds.read(root, id); const file = ds.resolveFile(root, id, v.video.file), used = p.sections.flatMap(x => x.layouts.map(l => l.imageId)).filter(Boolean); assert.equal(new Set(used).size, used.length, 'ninguna imagen se repite'); assert.ok(fs.existsSync(ds.resolveFile(root, id, p.semi.music.file)));
     assert.equal(p.exports.at(-1).ctas, 1, 'la tarjeta de comentar sale cuando lo dices'); assert.ok(p.exports.at(-1).burnedSubtitles); assert.ok(Math.abs((await media.probe(file)).duration - v.video.duration) < 0.1);
-    // Cambiar una foto exige actualizar antes de publicar.
-    const beat = v.beats.find(b => b.by === 'foto'); v = await s.call('image.other', { id, beatId: beat.id }); assert.ok(v.dirty); assert.notEqual(v.beats.find(b => b.id === beat.id).imageId, beat.imageId); await assert.rejects(s.call('publish', { id, mode: 'programar' }), /cambios sin aplicar/);
-    v = await s.call('image.camera', { id, beatId: beat.id }); v = await s.call('music.set', { id, enabled: false }); await s.call('update', { id }); v = await wait(); assert.equal(v.dirty, false); assert.ok(!fs.existsSync(file));
+    // Repetir solo una parte: las otras conservan toma, cortes e imágenes.
+    const takes = v.parts.map(x => x.take.id), pics = v.beats.map(b => b.imageId); await s.call('record', { id }); const again = await shoot(s, root, id, v.parts[1].id); await s.call('recorded', { id }); v = await wait(); assert.equal(v.stage, 'cortar', v.error); assert.deepEqual(v.parts.map(x => x.take.id), [takes[0], again, takes[2]]); assert.deepEqual(v.beats.map(b => b.imageId), pics); assert.ok(v.dirty); await assert.rejects(s.call('publish', { id, mode: 'programar' }), /todavía no está listo|cambios sin aplicar/);
+    // Cambiar una foto y quitar la música; actualizar.
+    await s.call('cuts.done', { id }); const beat = v.beats.find(b => b.by === 'foto'); for (;;) { if (!(await s.call('open', { id })).view.images.searching) break; await new Promise(r => setTimeout(r, 200)); }
+    v = await s.call('image.other', { id, beatId: beat.id }); assert.notEqual(v.beats.find(b => b.id === beat.id).imageId, beat.imageId); await s.call('image.camera', { id, beatId: beat.id }); await s.call('music.set', { id, enabled: false }); await s.call('make', { id }); v = await wait(); assert.equal(v.stage, 'listo', v.error); assert.equal(v.dirty, false); assert.ok(!fs.existsSync(file));
     await s.call('card.save', { id, title: 'Mi título', thumb: v.card.thumbs[1] });
     const r = await s.call('publish', { id, mode: 'programar' }); assert.equal(s.uploads.length, 1); assert.equal(s.uploads[0].title, 'Mi título'); assert.equal(s.uploads[0].thumbFile, v.card.thumbs[1]); assert.equal(s.uploads[0].privacy, 'private'); assert.ok(Date.parse(s.uploads[0].publishAt) > Date.now()); assert.ok(r.view.published.current);
     await assert.rejects(s.call('publish', { id, mode: 'ahora' }), /ya está en YouTube/);
+    // Cambiar el texto de una parte: solo esa pierde su grabación.
+    v = await s.call('script.save', { id, text: PARTS.replace('Pero en Catar', 'Y en Catar'), force: true }); assert.deepEqual(v.parts.map(x => x.take?.id || null), [takes[0], again, null]); assert.equal(v.stage, 'grabar');
     const other = (await s.call('create', { title: 'Mañana' })); assert.notEqual(new Date(other.slot).toDateString(), new Date(s.uploads[0].publishAt).toDateString(), 'el siguiente va otro día');
+    // Un video creado con la versión anterior (todo en una sola parte) se reparte al abrirlo.
+    const old = ds.read(root, other.view.id), long = Array.from({ length: 30 }, () => 'Lionel Messi jugaba cada tarde en la misma cancha de su barrio en Rosario.').join(' '); ds.addSection(root, { id: old.id, title: 'Mañana', text: long }); const x = ds.read(root, old.id); delete x.semi.script; delete x.semi.cut; x.semi.stage = 'grabar'; ds.write(root, x);
+    v = (await s.call('open', { id: old.id })).view; assert.ok(v.parts.length >= 4); assert.equal(v.stage, 'grabar'); assert.equal(v.beats.at(-1).id !== undefined, true);
     await s.call('remove', { id }); assert.equal((await s.call('home')).cards.length, 1);
   } finally { web.close(); for (const k of ['RECORDS_IMAGE_FAKE', 'RECORDS_PIPER', 'RECORDS_TEST_ROOT']) delete process.env[k]; fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 }); }
+});
+test('una toma con saltos pequeños se puede usar en semilargos', { timeout: 60000 }, async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'saltos-')); require('../backend/store.cjs').ensureRoot(root);
+  try {
+    const clip = path.join(root, 's.webm'); await ff('-f', 'lavfi', '-i', 'testsrc2=s=320x240:r=30:d=6', '-f', 'lavfi', '-i', 'sine=d=6', '-vf', "select='not(between(t,2,2.3))'", '-vsync', 'vfr', '-c:v', 'libvpx', '-c:a', 'libopus', clip); const data = fs.readFileSync(clip).toString('base64');
+    for (const format of ['semilargo', null]) {
+      const p = ds.createProject(root, { title: 'x' }); if (format) { p.format = format; p.semi = { stage: 'grabar', beats: [] }; ds.write(root, p); } const sectionId = ds.addSection(root, { id: p.id, title: 'a', text: 'Hola.' }).sections[0].id, t = ds.beginTake(root, { id: p.id, sectionId, native: true }); ds.appendTake(root, { id: p.id, takeId: t.id, sequence: 0, data });
+      const info = await ds.inspectTake(root, { id: p.id, takeId: t.id }); assert.equal(info.quality.ok, false); assert.equal(info.approvable, Boolean(format)); if (format) assert.ok((await ds.commitTake(root, { id: p.id, takeId: t.id })).take);
+    }
+  } finally { fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 }); }
 });

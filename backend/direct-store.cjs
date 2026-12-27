@@ -700,7 +700,9 @@ async function inspectTake(root, { id, takeId, interrupted = '', analyze = false
     }
     store.atomic(path.join(tempDir(root, id, takeId), 'toma.json'), { ...draft, interrupted: reason, quality, qualitySignature: signature });
   }
-  return { ...info, ok, size: stat.size, quality, strict, approvable: ok && (!strict || quality?.ok === true) };
+  // Semilargos: un salto pequeño se avisa, pero decides tú. Solo se rechaza una toma sin imagen o sin sonido.
+  const yours = read(root, id).format === 'semilargo';
+  return { ...info, ok, size: stat.size, quality, strict, approvable: ok && (!strict || yours || quality?.ok === true) };
 }
 
 async function analyzeActive(root, { id, sectionId }, media = require('./media.cjs')) {
