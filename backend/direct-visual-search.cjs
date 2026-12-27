@@ -540,6 +540,6 @@ function create({root,directStore:ds,ai,brain,fetcher,ensureTranscript,statImage
   const valid=new Set(guideRows(p).flatMap(r=>r.slots.map(x=>keyFor(p,r.s,x))));for(const k of Object.keys(p.visualGuides))if(!valid.has(k))delete p.visualGuides[k];
   save(p);return {project:read(id),added,unknown:[...unknown],...guideStatus(read(id))};
  }
- return {run,reject,accept,inspect,toGraphic,toAI,learn,guidePrompt,importGuides,guideStatus,report,cancel:()=>{active?.abort();return Boolean(active);},busy:()=>Boolean(active)};
+ return {drawGraphic,emblem,run,reject,accept,inspect,toGraphic,toAI,learn,guidePrompt,importGuides,guideStatus,report,cancel:()=>{active?.abort();return Boolean(active);},busy:()=>Boolean(active)};
 }
-module.exports={create,report,feedback,record,keyFor,linkedEvidence,localSpec,brief,verify,support,anchors,plainQuery};
+module.exports={graphicSpec,flatness,queriesFor,textOf,create,report,feedback,record,keyFor,linkedEvidence,localSpec,brief,verify,support,anchors,plainQuery};

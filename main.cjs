@@ -307,6 +307,8 @@ app.whenReady().then(()=>{
     notice.once('failed',()=>renderNotices.delete(notice));
     notice.show();
   }});
+  // Videos semilargos (4 minutos, uno al día): mismo motor, flujo propio.
+  require('./backend/semi.cjs').install({root:ROOT,register,dialog,clipboard,shell,window:()=>win,direct,externalBusy:()=>Boolean(activeJob)});
   captureWindow=require('./backend/capture-window.cjs').create({app,BrowserWindow,ipcMain,root:ROOT,append:direct.appendCapture,emit:detail=>{if(win&&!win.isDestroyed())win.webContents.send('direct:progress',detail)}});
   app.on('render-process-gone', (_event, contents) => { if (win && !win.isDestroyed() && contents === win.webContents) direct.releaseCapture(); });
   app.on('before-quit',()=>prioritizeCapture(false));

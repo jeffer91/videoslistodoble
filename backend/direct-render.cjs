@@ -479,7 +479,10 @@ async function renderAudio(ctx, timeline, total, output) {
   const ducking = (backgroundMusic && project.settings.music.ducking) || (transitionMusic && hasNarratedTransition);
   // Los sonidos de los efectos de foto bajan solos cuando hablas (no tapan la narración).
   const photoFx = (ctx.sounds || []).some(x => x.photo);
-  const splits = ['[voice]', ...(ducking ? ['[side]'] : []), ...(photoFx ? ['[side2]'] : [])];
+  // Videos semilargos: una pista original compuesta para este video, del largo exacto (semi-music.cjs).
+  const songFile = project.format === 'semilargo' && project.semi?.music?.enabled !== false && project.semi?.music?.file ? directStore.resolveFile(root, project.id, project.semi.music.file) : null;
+  const song = songFile && fs.existsSync(songFile) ? songFile : null;
+  const splits = ['[voice]', ...(ducking ? ['[side]'] : []), ...(photoFx ? ['[side2]'] : []), ...(song ? ['[side3]'] : [])];
   graph.push(voices.join('') + 'concat=n=' + voices.length + ':v=0:a=1' + (splits.length > 1 ? ',asplit=' + splits.length + splits.join('') : '[voice]'));
   // Música: una pista por sección, desde su transición hasta el final, con fundido cruzado.
   const music = [];
@@ -574,6 +577,13 @@ async function renderAudio(ctx, timeline, total, output) {
     mixInputs.push('[fxbed]');
   }
   if (photoEffects.length) mixInputs.push('[photoducked]');
+  if (song) {
+    // Hueco donde está la voz (1–4 kHz) y bajada automática cuando hablas: acompaña, nunca tapa.
+    const index = add(['-i', song]), level = Math.max(0.01, Math.min(2, Number(project.semi.music.gain) || 0.2)), floor = Math.max(0.001, Math.min(0.5, Number(project.semi.music.threshold) || 0.025));
+    graph.push('[' + index + ':a]aresample=48000,aformat=channel_layouts=stereo,atrim=0:' + total.toFixed(4) + ',asetpts=N/SR/TB,highpass=f=45,equalizer=f=2200:t=q:w=0.7:g=-7,equalizer=f=350:t=q:w=1:g=-3,volume=' + level.toFixed(4) + ',apad=whole_dur=' + total.toFixed(4) + '[song]');
+    graph.push('[song][side3]sidechaincompress=threshold=' + floor.toFixed(5) + ':ratio=2:attack=25:release=420:makeup=1[songbed]');
+    mixInputs.push('[songbed]');
+  }
   graph.push(mixInputs.join('') + (mixInputs.length > 1 ? 'amix=inputs=' + mixInputs.length + ':normalize=0:duration=first' : 'anull') +
     ',atrim=0:' + total.toFixed(4) + ',loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000[mix]');
   const script = path.join(temp, 'audio.txt');
@@ -816,7 +826,7 @@ async function exportProjectOnce(root, id, { quality = 'final', signal = new Abo
     await voicesAhead;
     const audioResult=await renderAudio(ctx,timeline,total,mix);
     send({ stage: 'mux', percent: 95, message: 'Escribiendo el MP4 final' });
-    const stamp = new Date().toISOString().replace(/[:T]/g, '-').slice(0, 16);
+    const stamp = new Date().toISOString().replace(/[:T]/g, '-').slice(0, project.format === 'semilargo' ? 19 : 16);
     const name = safeName(project.title) + (quality === 'draft' ? '-borrador-' : '-') + stamp + '.mp4';
     const relative = preview ? 'Vista previa/' + (only ? 'seccion-' + only + '-' : 'vista-previa-') + Date.now() + '.mp4' : 'Exportaciones/' + name;
     const destination = directStore.resolveFile(root, id, relative);

@@ -42,7 +42,7 @@
     document.body.classList.remove('match-active');
     view().hidden = true;
     // «Videos largos directos» muestra su propia vista; las demás secciones usan la general.
-    if (next !== 'direct-long') document.getElementById('view').hidden = false;
+    if (!['direct-long', 'semi-long'].includes(next)) document.getElementById('view').hidden = false;
   }
 
   // ── Pantallas ────────────────────────────────────────────────────────────

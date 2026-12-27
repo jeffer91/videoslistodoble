@@ -91,6 +91,21 @@ La compilación semanal propone los récords con Short exportado que aún no se 
 
 La línea de tiempo permite reordenar los récords y grabar introducción y cierre. El render recompone el material original en 1920 × 1080 y vuelve a leer los cambios de las escenas. Desde la exportación puedes consultar los capítulos con sus tiempos. También se guardan en un TXT junto al MP4.
 
+## Videos semilargos (uno al día, unos 4 minutos)
+
+Para YouTube horizontal, con lo mínimo por hacer. Menú **Videos semilargos** → escribe el tema → **Empezar**.
+
+1. **Guion**: pega el texto completo, de corrido y sin secciones (unas 600 palabras son 4 minutos). **Copiar instrucciones para la IA** deja listo el encargo para Claude, ChatGPT o Gemini. Si quieres una foto exacta, escribe `[IMAGEN: Messi debut Barcelona 2004]` antes de la frase: no se lee.
+2. **Grabar**: una sola toma con teleprompter. Si te equivocas, repite la frase; con Whisper instalado, la app se queda con la última. También puedes usar **✂ Bueno hasta aquí** y seguir desde ese punto. Las imágenes se empiezan a buscar al salir del guion y se pausan mientras grabas.
+3. **Publicar**: al usar la toma, el video se edita solo (silencios y errores, fotos, zooms, subtítulos, música y MP4). Míralo, elige título y miniatura y pulsa **Programar en YouTube**. Sale a la hora fijada en la portada de la sección (19:30 al empezar), un video por día, o **Ahora mismo**.
+
+- **Cambiar una imagen**: tócala en la tira de abajo → **Otra**, **Pegar**, **Subir** o **Mejor yo**. Después **Actualizar video**: solo se rehace lo que cambió. Las marcadas con `?` conviene mirarlas.
+- **Imágenes**: primero fotos reales cuya fuente nombra a quien mencionas; gráficos propios para cifras y resultados; ilustraciones anime cuando falta una foto; y tú en cámara. Los derechos de las fotos los revisa quien publica.
+- **Música**: la compone la app nota por nota (`backend/semi-music.cjs`), sin grabaciones ni muestras de terceros. Sigue la emoción del guion, cambia en los momentos de la historia, baja cuando hablas y es distinta en cada video. **Otra música** hace una versión nueva; **Baja / Normal / Alta** cambia el volumen.
+- **YouTube**: usa la conexión de Estadísticas → Conexiones. La publicación la hace YouTube a su hora, aunque el equipo esté apagado.
+
+Los videos se guardan en `Directos/` con `format: "semilargo"` y no aparecen en Videos largos directos. Prueba con ventana: `node tests/semi-desktop.cjs`.
+
 ## Videos largos directos
 
 Este apartado sirve para documentales, historias y análisis de varios minutos grabados directamente con la cámara. Es independiente de los Shorts y de las compilaciones. Ábrelo desde **Videos largos directos** en el menú.

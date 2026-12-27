@@ -49,6 +49,7 @@ const Guided = (() => {
     const flow = (action, icon, title, text, cta, cls = '') => '<button ' + (action.startsWith('go:') ? 'data-go="' + action.slice(3) + '"' : 'data-action="' + action + '"') + ' class="home-flow ' + cls + '" aria-label="' + cta + '"><i aria-hidden="true">' + icon + '</i><b>' + title + '</b><small>' + text + '</small><em>' + cta + ' →</em></button>';
     return titlebar('Estudio de videos', '¿Qué quieres crear hoy?') + '<section class="home-flows">' +
       flow('new', '▦', 'Short', 'Gancho, desarrollo y cierre en vertical 1080×1920.', 'Crear un Short') +
+      flow('go:semi-long', '▶', 'Video semilargo', 'Unos 4 minutos para YouTube: pegas el guion, grabas una toma y sale editado.', 'Hacer el video de hoy') +
       flow('go:direct-long', '●', 'Video largo directo', 'Guion por secciones, teleprompter y video horizontal para YouTube.', 'Abrir proyectos', 'rec') +
       flow('go:weeks', '▣', 'Compilación', 'Video semanal o por categoría con Shorts ya exportados.', 'Crear o continuar un video largo') +
       flow('go:partidos', '◎', 'Partido', 'Análisis y directo post-partido con pizarra y estadísticas.', 'Abrir partidos') +

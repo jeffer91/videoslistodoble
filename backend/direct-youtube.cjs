@@ -147,7 +147,7 @@ function createYouTube(root, publishing, { fetcher = fetch, open = () => {}, oau
       }
       const requested = schedule ? 'private' : project.youtube.privacy || 'private';
       const actual = result.status?.privacyStatus || requested;
-      if (actual !== requested) warnings.push('YouTube dejó el video como «' + actual + '». Los proyectos de Google Cloud sin auditoría solo pueden subir videos privados.');
+      if (actual !== requested) warnings.push('YouTube dejó el video como «' + actual + '». Cambia la visibilidad en YouTube Studio y revisa allí si hay algún aviso sobre el video.');
       if (schedule && !result.status?.publishAt) warnings.push('YouTube no aceptó la programación; publícalo desde YouTube Studio.');
       // Primer comentario con la pregunta del video (YouTube no permite fijarlo por la API).
       let comment = null;

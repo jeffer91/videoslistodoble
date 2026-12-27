@@ -77,13 +77,15 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
   // pendientes se conservan en sus colas hasta salir de Grabación.
   let capturePriority = false, captureReady = false, activeCapture = null, reserveEpoch = 0;
   const interactiveJobs = new Set();
+  // Otras secciones con trabajos propios (Videos semilargos): se detienen mientras se graba y siguen después.
+  const guests = new Set();
   function setCaptureActive(value) { activeCapture = value; try { onCapture(Boolean(value)); } catch {} }
   async function reserveCapture() {
     if (activeCapture) throw Error('Ya hay una grabación activa');
     captureReady = false;
     const epoch = ++reserveEpoch;
     capturePriority = true;
-    await stopWarm();
+    await Promise.all([stopWarm(), ...[...guests].map(g => Promise.resolve(g.pause()).catch(() => {}))]);
     const end = Date.now() + 120000;
     while (masters.running || pilot.running || backgroundTranscript || transcriptFlights.size || focusJobs.size || interactiveJobs.size || exportJob || montageJob || packJob || transcribeJob || chapterJob || externalBusy()) {
       if (epoch !== reserveEpoch) throw Error('Preparación de grabación cancelada');
@@ -98,6 +100,7 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
     ++reserveEpoch;
     capturePriority = false; captureReady = false; setCaptureActive(null);
     runMasters(); runPilot(); scheduleTranscripts();
+    for (const g of guests) { try { g.resume(); } catch {} }
     return true;
   }
   const send = detail => { const win = window(); if (win && !win.isDestroyed()) win.webContents.send('direct:progress', detail); };
@@ -606,7 +609,8 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
 
   const waves = new Map();
   const handlers = {
-    'list': () => ({ projects: directStore.listProjects(root), storage: directStore.storageInfo(root), paths: storageDiagnostics() }),
+    // Los videos semilargos comparten el almacén, pero tienen su propia sección.
+    'list': () => ({ projects: directStore.listProjects(root).filter(p => p.format !== 'semilargo'), storage: directStore.storageInfo(root), paths: storageDiagnostics() }),
     'create': data => directStore.createProject(root, data),
     'get': ({ id }) => {
       const project = directStore.read(root, id);
@@ -694,6 +698,7 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
     'take.join': data => directStore.joinTake(root, data, media),
     'take.commit': async data => {
       const result = await directStore.commitTake(root, data, media);
+      if (result.project.format === 'semilargo') return result; // su propio proceso empieza al volver de la grabación
       if (result.project.settings.autopilot.enabled) queuePilot(data.id, result.sectionId);
       else queueMaster(data.id, result.sectionId);
       queueTranscript(data.id,result.sectionId);
@@ -1786,6 +1791,7 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
     try {
       for (const summary of directStore.listProjects(root)) {
         const project = directStore.read(root, summary.id);
+        if (project.format === 'semilargo') continue;
         for (const section of project.sections) if (section.take && !section.take.master) queueMaster(project.id, section.id);
       }
     } catch { /* biblioteca no disponible */ }
@@ -1796,7 +1802,9 @@ function install({ app, root, register, dialog, shell, clipboard, safeStorage, w
     if (!activeCapture || data?.id !== activeCapture.id || data?.takeId !== activeCapture.takeId) throw Error('La toma no corresponde a la grabación activa');
     return directStore.appendTakeAsync(root, data);
   };
-  return { handlers, releaseCapture, appendCapture };
+  const tools = { media, editorAI, creator, library, brain, youtube, publishing, smartFetcher, visualSearch, animation, send, silenceCuts, ensureTranscript, trackedExport,
+    learnFromApproval, guest: g => { guests.add(g); }, capturing: () => capturePriority, exporting: () => Boolean(exportJob), stopWarm };
+  return { handlers, releaseCapture, appendCapture, tools };
 }
 
 /** Archivos servidos en records://direct/… */

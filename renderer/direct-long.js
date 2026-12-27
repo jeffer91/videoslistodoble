@@ -72,12 +72,17 @@
   function shortName(s) { return s.part ? s.part.label + ' ' + name(s) : s.title; }
 
   // ── Activación del apartado ────────────────────────────────────────────────
-  async function activate() {
-    if (S.active) return;
+  async function activate(semi = false) {
+    if (S.active && S.semi === semi) return;
+    if (S.active) deactivate();
+    // «Videos semilargos» comparte esta vista y la grabadora, con sus propias pantallas (semi.js).
+    if (S.semi !== semi) { S.semi = semi; S.page = 'home'; S.project = null; S.sectionId = null; S.progress = null; }
     S.active = true;
     document.body.classList.add('direct-active');
+    document.body.classList.toggle('semi-active', semi);
     document.getElementById('view').hidden = true;
     view().hidden = false;
+    if (semi) return window.Semi.enter();
     if (S.page === 'home') await loadHome();
     render();
   }
@@ -88,7 +93,7 @@
     Recorder.close();
     window.DirectEditor?.stop();
     S.active = false;
-    document.body.classList.remove('direct-active');
+    document.body.classList.remove('direct-active', 'semi-active');
     view().hidden = true;
     document.getElementById('view').hidden = false;
   }
@@ -127,6 +132,7 @@
   function render() {
     if (!S.active || Recorder.busy() || Recorder.reviewing()) return;
     const root = view();
+    if (S.semi) { root.innerHTML = window.Semi.html(); if (S.tab === 'grabacion' && S.project) Recorder.mountStage(); window.Semi.after(); return; }
     if (S.page === 'home') root.innerHTML = homePage();
     else root.innerHTML = projectPage();
     after();
@@ -763,7 +769,7 @@
       (p.youtube.lastUpload ? '<div class="dl-ok"><p>Último envío: <strong>' + esc(p.youtube.lastUpload.title) + '</strong> · ' + esc(p.youtube.lastUpload.privacy) + (p.youtube.lastUpload.processing ? ' · ' + esc(p.youtube.lastUpload.processing) : '') + '</p>' +
         '<div class="dl-row wrap">' + btn('yt-guide', 'Ver en YouTube', 'secondary', 'data-url="' + esc(p.youtube.lastUpload.url) + '"') + btn('yt-guide', 'Abrir en YouTube Studio', 'secondary', 'data-url="' + esc(p.youtube.lastUpload.studio) + '"') + btn('yt-check', 'Comprobar estado', 'secondary') + '</div>' +
         (p.youtube.lastUpload.warnings || []).map(w => '<p class="dl-warn">' + esc(w) + '</p>').join('') + '</div>' : '') +
-      '<p class="dl-note">YouTube exige que los proyectos de Google Cloud sin auditoría publiquen como privado; cambia la visibilidad en YouTube Studio o solicita la auditoría de la API.</p></section>';
+      '<p class="dl-note">Desde noviembre de 2026 YouTube ya no obliga a que los videos subidos por API queden privados. Si alguno queda así, cámbialo en YouTube Studio.</p></section>';
     return '<div class="dl-exp"><nav class="dl-exp-tabs" role="tablist">' + tab('video', 'Video') + tab('youtube', 'YouTube') + tab('redes', 'TikTok y Facebook') + '</nav>' +
       pane('video', '<header><div><h2>' + state[0] + '</h2><p>' + state[1] + '</p></div><div class="dl-row">' + (p.sections.some(s => s.take) ? btn('export', 'Vista previa rápida', 'secondary', 'data-quality="draft"' + off) : '') +
         (ready ? btn('export', finals.length ? 'Exportar otra vez' : 'Exportar MP4 final', 'dl-exp-main', 'data-quality="final"' + off) : state[2]) + '</div></header>' +
@@ -1333,6 +1339,7 @@
       setProject(result.project);
       committing = false;
       S.saving = 'Toma guardada';
+      if (S.semi) { closeReview(); await close(); return window.Semi.recorded(); }
       const approved = S.project.sections.find(x => x.id === result.sectionId);
       const next = nextPending(result.sectionId);
       if (next) S.sectionId = next.id;
@@ -1859,8 +1866,9 @@
   document.addEventListener('click', event => {
     const nav = event.target.closest('#sidebar [data-action]');
     if (nav) {
-      if (nav.dataset.action === 'direct-long') { event.preventDefault(); activate().catch(e => toast(e.message, true)); return; }
-      if (Recorder.busy()) { event.stopImmediatePropagation(); event.preventDefault(); toast('Detén la grabación antes de salir de Videos largos directos', true); return; }
+      const mine = { 'direct-long': false, 'semi-long': true }[nav.dataset.action];
+      if (mine !== undefined && !(S.active && S.semi !== mine && Recorder.busy())) { event.preventDefault(); activate(mine).catch(e => toast(e.message, true)); return; }
+      if (Recorder.busy()) { event.stopImmediatePropagation(); event.preventDefault(); toast('Detén la grabación antes de salir', true); return; }
       deactivate();
       return;
     }
@@ -1992,6 +2000,7 @@
     }
     if (!S.active) return;
     if (detail.kind === 'capture') return Recorder.captureEvent(detail);
+    if (S.semi || String(detail.kind || '').startsWith('semi')) return; // lo atiende semi.js
     if (detail.kind === 'master') {
       const s = S.project?.sections.find(x => x.id === detail.sectionId);
       if (s && detail.state === 'ready' && detail.take && s.take?.id === detail.take.id) { s.take = detail.take; if (S.tab === 'edicion') window.DirectEditor?.takeReady(s); }
@@ -2052,5 +2061,5 @@
     if (rendering) updateRenderClock();
   });
 
-  window.DirectLong = { activate, deactivate, busy: () => Recorder.busy() || S.exportBusy || S.uploadBusy || S.chapterBusy, state: S, call, render, refresh, section, fileUrl, esc, clock, btn, label, name, fullName, niceTitle, toast };
+  window.DirectLong = { recorder: Recorder, setProject, activate, deactivate, busy: () => Recorder.busy() || S.exportBusy || S.uploadBusy || S.chapterBusy, state: S, call, render, refresh, section, fileUrl, esc, clock, btn, label, name, fullName, niceTitle, toast };
 })();

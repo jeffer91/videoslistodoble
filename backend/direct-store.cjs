@@ -264,7 +264,7 @@ function progress(project) {
 }
 
 function summary(project) {
-  return { id: project.id, title: project.title, createdAt: project.createdAt, updatedAt: project.updatedAt, progress: progress(project),
+  return { id: project.id, title: project.title, format: project.format || null, createdAt: project.createdAt, updatedAt: project.updatedAt, progress: progress(project),
     lastExport: (project.exports || []).at(-1) || null, youtube: project.youtube?.lastUpload || null };
 }
 
@@ -912,8 +912,7 @@ async function prepareMasterNow(root, { id, sectionId }, signal, media) {
   const destination = resolveFile(root, id, relative);
   const partial = destination.replace(/\.mp4$/, '.parcial.mp4');
   await media.command(media.toolPath('ffmpeg'), ['-hide_banner', '-loglevel', 'error', '-y', '-i', source,
-    '-vf', 'scale=1080:1080:force_original_aspect_ratio=increase,crop=1080:1080,setsar=1,fps=30', '-c:v', 'libx264', '-preset', 'veryfast',
-    '-crf', '18', '-g', '30', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '192k', '-ar', '48000', '-ac', '2', '-movflags', '+faststart', partial], signal);
+    '-vf', 'scale=1080:1080:force_original_aspect_ratio=increase,crop=1080:1080,setsar=1,fps=30', '-c:v', 'libx264', ...(project.format === 'semilargo' ? ['-preset', 'ultrafast', '-crf', '17'] : ['-preset', 'veryfast', '-crf', '18']), '-g', '30', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '192k', '-ar', '48000', '-ac', '2', '-movflags', '+faststart', partial], signal);
   const info = await media.probe(partial);
   if (!info.hasAudio || info.width !== 1080 || info.height !== 1080 || info.duration < 0.5 || Math.abs(info.duration - s.take.duration) > 0.35) { fs.rmSync(partial, { force: true }); throw Error('No se pudo preparar la toma cuadrada con la duración y audio correctos'); }
   fs.renameSync(partial, destination);

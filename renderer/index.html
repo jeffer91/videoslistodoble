@@ -2,7 +2,7 @@
 <html lang="es"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self' records: data: blob:; img-src 'self' records: data: blob:; media-src 'self' records: data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self' records: wss://0.peerjs.com;">
-<title>11 Récords Studio Desktop</title><link rel="stylesheet" href="./style.css"><link rel="stylesheet" href="./statistics.css"><link rel="stylesheet" href="../grabador/frame.css"><link rel="stylesheet" href="./direct-long.css"><link rel="stylesheet" href="./match.css">
+<title>11 Récords Studio Desktop</title><link rel="stylesheet" href="./style.css"><link rel="stylesheet" href="./statistics.css"><link rel="stylesheet" href="../grabador/frame.css"><link rel="stylesheet" href="./direct-long.css"><link rel="stylesheet" href="./match.css"><link rel="stylesheet" href="./semi.css">
 <style>
 #studio-updatebar{position:sticky;top:0;z-index:15;display:flex;justify-content:flex-end;align-items:center;gap:12px;padding:5px 20px;background:#101c14;border-bottom:1px solid #27402f;min-height:38px}
 #main{scroll-padding-top:52px}
@@ -16,7 +16,7 @@
 #sidebar .nav.active::before,#sidebar .nav:hover::before{color:#e6c16d}
 .nav[data-action="dashboard"]{--ico:'⌂'}.nav[data-action="home"]{--ico:'▦'}.nav[data-action="weeks"]{--ico:'▣'}
 .nav[data-action="direct-long"]{--ico:'●'}#sidebar .nav[data-action="direct-long"]::before{color:#e04452;width:18px;height:auto;background:none;box-shadow:none;text-shadow:0 0 8px #e0445299;font-size:11px}
-.nav[data-action="partidos"]{--ico:'◎'}.nav[data-action="statistics"]{--ico:'↗'}.nav[data-action="autopublish"]{--ico:'⇪'}
+.nav[data-action="semi-long"]{--ico:'▶'}.nav[data-action="partidos"]{--ico:'◎'}.nav[data-action="statistics"]{--ico:'↗'}.nav[data-action="autopublish"]{--ico:'⇪'}
 .nav[data-action="calendar"]{--ico:'◷'}.nav[data-action="ideas"]{--ico:'✦'}.nav[data-action="global-library"]{--ico:'▧'}
 .nav[data-action="publication"]{--ico:'✉'}.nav[data-action="settings"]{--ico:'⚙'}
 .nav[data-action="record-card"],.nav[data-action="project-library"],.nav[data-action="open-current-project"]{--ico:'›'}
@@ -48,6 +48,7 @@
   <button data-action="statistics" class="nav">Canal y estadísticas</button>
   <button data-action="home" class="nav">Mis récords</button>
   <button data-action="weeks" class="nav">Videos largos</button>
+  <button data-action="semi-long" class="nav">Videos semilargos</button>
   <button data-action="direct-long" class="nav">Videos largos directos</button>
   <button data-action="partidos" class="nav">Partidos</button>
   <button data-action="autopublish" class="nav">Publicación automática</button>
@@ -93,6 +94,7 @@
 <script defer src="./direct-review.js"></script>
 <script defer src="./direct-profiles.js"></script>
 <script defer src="./direct-long.js"></script>
+<script defer src="./semi.js"></script>
 <script defer src="./match.js"></script>
 <script defer src="./match-board.js"></script>
 <script defer src="./match-live.js"></script>
