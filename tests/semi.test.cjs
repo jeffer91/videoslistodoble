@@ -67,9 +67,10 @@ async function studio(root, web, more = {}) {
   const win = { isDestroyed: () => false, webContents: { send: (_c, d) => events.push(d) } }, clipboard = { text: '', writeText(t) { this.text = t; }, readText() { return this.text; }, readImage: () => ({ isEmpty: () => true }) };
   const direct = require('../backend/direct-long.cjs').install({ app: {}, root, register: reg, dialog: {}, shell: {}, clipboard, safeStorage: null, window: () => win });
   const uploads = []; direct.tools.youtube.status = () => ({ connected: more.connected !== false, channel: { label: 'Canal' } });
+  const shelf = [{ id: 'PLh', title: 'Historias y curiosidades del fútbol mundial', count: 0 }, { id: 'PLp', title: 'Premier League: noticias, récords e historia', count: 0 }], filed = []; direct.tools.youtube.ownLists = async () => shelf; direct.tools.youtube.addToList = async (v, l) => { if (more.failLists?.()) throw Error('sin cuota'); filed.push(l); return true; }; direct.tools.youtube.createList = async title => { const l = { id: 'PLnew' + shelf.length, title, count: 0 }; shelf.push(l); return l; };
   direct.handlers['youtube.upload'] = async ({ id, file, thumbFile }) => { const p = ds.read(root, id); uploads.push({ file, thumbFile, ...p.youtube }); p.youtube.lastUpload = { id: 'abcdefghijk', url: 'https://www.youtube.com/watch?v=abcdefghijk', studio: '', file, publishAt: p.youtube.publishAt, privacy: p.youtube.privacy, warnings: [] }; ds.write(root, p); return p.youtube.lastUpload; };
   semi.install({ root, register: reg, dialog: more.showOpenDialog ? { showOpenDialog: more.showOpenDialog } : {}, clipboard, shell: {}, window: () => win, direct });
-  return { direct, events, uploads, call: (action, data) => Promise.resolve().then(() => calls['semi:call']({ action, data })), old: (action, data) => calls['direct:call']({ action, data }) };
+  return { direct, events, uploads, filed, clipboard, call: (action, data) => Promise.resolve().then(() => calls['semi:call']({ action, data })), old: (action, data) => calls['direct:call']({ action, data }) };
 }
 const PARTS = 'SECCIÓN 1 · Gancho\n' + TEXT.split('\n')[0] + '\nSECCIÓN 2 · El camino\n' + TEXT.split('\n')[1] + '\nSECCIÓN 3 · La gloria\n' + TEXT.split('\n')[2];
 /** Graba una parte de mentira: voz con pausas y una transcripción que coincide. */
@@ -81,10 +82,11 @@ async function shoot(s, root, id, sectionId) {
   await s.old('take.commit', { id, takeId: draft.id }); await s.old('capture.release');
   const p = ds.read(root, id), x = p.sections.find(z => z.id === sectionId); x.transcript = { takeId: x.take.id, words, edited: false, engine: 'prueba' }; ds.write(root, p); return x.take.id;
 }
+let failing = false;
 test('por partes: grabar → cortar → imágenes → armar → publicar, y repetir solo una', { timeout: 900000 }, async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'semi-')), web = await require('./fake-image-web.cjs').start(); require('../backend/store.cjs').ensureRoot(root);
   try {
-    const s = await studio(root, web), id = (await s.call('create', { title: 'Messi: el niño que no crecía' })).view.id; let v = await s.call('script.save', { id, text: PARTS }); assert.deepEqual(v.parts.map(p => p.title), ['Gancho', 'El camino', 'La gloria']); assert.ok(v.beats.length > 8);
+    const s = await studio(root, web, { failLists: () => failing }), id = (await s.call('create', { title: 'Messi: el niño que no crecía' })).view.id; let v = await s.call('script.save', { id, text: PARTS }); assert.deepEqual(v.parts.map(p => p.title), ['Gancho', 'El camino', 'La gloria']); assert.ok(v.beats.length > 8);
     assert.equal((await s.old('list')).projects.length, 0, 'no aparece en Videos largos directos');
     const wait = async () => { for (;;) { const o = (await s.call('open', { id })).view; if (!o.job && !o.queued) return o; await new Promise(r => setTimeout(r, 300)); } };
     // Grabar: solo se graba.
@@ -115,7 +117,8 @@ test('por partes: grabar → cortar → imágenes → armar → publicar, y repe
     await s.call('cuts.done', { id }); const beat = v.beats.find(b => b.by === 'foto'); for (;;) { if (!(await s.call('open', { id })).view.images.searching) break; await new Promise(r => setTimeout(r, 200)); }
     v = await s.call('image.other', { id, beatId: beat.id }); assert.notEqual(v.beats.find(b => b.id === beat.id).imageId, beat.imageId); await s.call('image.camera', { id, beatId: beat.id }); await s.call('music.set', { id, enabled: false }); await s.call('make', { id }); v = await wait(); assert.equal(v.stage, 'listo', v.error); assert.equal(v.dirty, false); assert.ok(!fs.existsSync(file)); v = await tall(); assert.ok(v.tall.current, v.tall.error); assert.ok(!fs.existsSync(vfile), 'solo queda la última vertical');
     await s.call('card.save', { id, title: 'Mi título', thumb: v.card.thumbs[1] });
-    const r = await s.call('publish', { id, mode: 'programar' }); assert.equal(s.uploads.length, 1); assert.equal(s.uploads[0].title, 'Mi título'); assert.equal(s.uploads[0].thumbFile, v.card.thumbs[1]); assert.equal(s.uploads[0].privacy, 'private'); assert.ok(Date.parse(s.uploads[0].publishAt) > Date.now()); assert.ok(r.view.published.current);
+    const r = await s.call('publish', { id, mode: 'programar' }); assert.equal(s.uploads.length, 1); assert.equal(s.uploads[0].title, 'Mi título'); assert.equal(s.uploads[0].thumbFile, v.card.thumbs[1]); assert.equal(s.uploads[0].privacy, 'private'); assert.ok(Date.parse(s.uploads[0].publishAt) > Date.now()); assert.ok(r.view.published.current); assert.deepEqual(s.filed, ['PLh'], 'se guarda sola en su lista'); assert.ok((await s.call('lists', { id })).lists[0].done);
+    failing = true; await s.call('lists.set', { id, lists: [{ id: 'PLh', title: 'x' }, { id: 'PLp', title: 'Premier League: noticias, récords e historia' }], create: ['Mi serie'] }); let pend = await s.call('lists.add', { id }); assert.match(pend.published.warnings.join(), /Listas pendientes.*sin cuota/); failing = false; pend = await s.call('lists.add', { id }); assert.ok(!pend.published.warnings.some(w => /^Lista/.test(w))); assert.equal(s.filed.length, 3, 'reintentar no repite lo que ya estaba: ' + s.filed);
     await assert.rejects(s.call('publish', { id, mode: 'ahora' }), /ya está en YouTube/);
     // Cambiar el texto de una parte: solo esa pierde su grabación.
     v = await s.call('script.save', { id, text: PARTS.replace('Pero en Catar', 'Y en Catar'), force: true }); assert.deepEqual(v.parts.map(x => x.take?.id || null), [takes[0], again, null]); assert.equal(v.stage, 'grabar');
@@ -125,6 +128,22 @@ test('por partes: grabar → cortar → imágenes → armar → publicar, y repe
     v = (await s.call('open', { id: old.id })).view; assert.ok(v.parts.length >= 4); assert.equal(v.stage, 'grabar'); assert.equal(v.beats.at(-1).id !== undefined, true);
     await s.call('remove', { id }); assert.equal((await s.call('home')).cards.length, 1);
   } finally { web.close(); for (const k of ['RECORDS_IMAGE_FAKE', 'RECORDS_PIPER', 'RECORDS_TEST_ROOT']) delete process.env[k]; fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 }); }
+});
+test('un top de principio a fin: tema, texto para la IA, guion, partes y memoria', { timeout: 60000 }, async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'top-')), web = await require('./fake-image-web.cjs').start(); require('../backend/store.cjs').ensureRoot(root);
+  try {
+    const s = await studio(root, web), d = await s.call('format.detect', { topic: 'Los 10 mejores arqueros' }); assert.deepEqual([d.key, d.count, d.capped], ['top', 5, true]); let v = (await s.call('create', { title: 'Los mejores arqueros', format: 'top', count: 3 })).view, id = v.id; assert.equal(v.format.label, 'Top 3');
+    await s.call('script.prompt', { id, topic: 'Los mejores arqueros' }); assert.match(s.clipboard.text, /FORMATO: TOP 3/); assert.match(s.clipboard.text, /Rankings/);
+    const item = (n, name, x) => 'PUESTO ' + n + ' · ' + name + '\nPANTALLA: ' + x + '\n' + name + ' ganó mucho con su equipo. En 2006 fue campeón. Nadie lo hizo mejor.\n';
+    v = await s.call('script.save', { id, text: 'FORMATO: TOP 3\nENTRADA\nHoy ordenamos a los mejores. ¿Quién es el primero?\n' + item(3, 'Iker Casillas', 'España | 3 Champions') + item(2, 'Gianluigi Buffon', 'Italia') + item(1, 'Lev Yashin', 'Balón de Oro') + 'CIERRE\n¿Cuál elegirías tú? Te leo en los comentarios.' });
+    assert.deepEqual(v.parts.map(p => p.title), ['Entrada', 'Puesto 3 · Iker Casillas', 'Puesto 2 · Gianluigi Buffon', 'Puesto 1 · Lev Yashin', 'Cierre']); assert.ok(v.parts.every(p => !/PANTALLA/.test(p.text))); assert.match(v.text, /PANTALLA: España/, 'en el editor sí se ve y se puede corregir'); assert.equal(v.measure.goal.best, 345);
+    // Pegar el guion de otro formato lo cambia solo; elegirlo a mano manda sobre lo que se deduce.
+    v = await s.call('script.save', { id, text: 'FORMATO: CURIOSIDADES\nENTRADA\nEsto parece mentira.\nDATO 1 · LA COPA ROBADA\nUn perro encontró la copa en 1966.\nDATO 2 · SIN FINAL\nEn 1950 no hubo final.\nDATO 3 · EL MÁS RÁPIDO\nUn gol a los 11 segundos.\nCIERRE\n¿Cuál te gustó?' }); assert.equal(v.format.key, 'curiosidades'); assert.equal(v.parts[1].title, 'Dato 1 · La copa robada');
+    v = await s.call('format.set', { id, format: 'historia' }); assert.equal(v.format.key, 'historia'); v = await s.call('script.save', { id, text: v.text + ' Dímelo.' }); assert.equal(v.format.key, 'historia', 'lo que eliges tú no se cambia solo');
+    assert.equal((await s.call('create', { title: 'Los peores fichajes' })).view.format.label, 'Top 5'); const other = (await s.call('create', { title: 'Los peores goles' })).view.id; await s.call('format.set', { id: other, format: 'top', count: 4 }); assert.equal((await s.call('create', { title: 'Las mejores finales' })).view.format.label, 'Top 4', 'recuerda cuántos puestos usas');
+    assert.equal((await s.call('create', { title: 'Los 10 mejores estadios', format: 'top', count: 5 })).view.title, 'Los 5 mejores estadios', 'el título dice los que hay'); assert.equal((await s.call('create', { title: 'El 11 ideal de Brasil' })).view.title, 'El 11 ideal de Brasil');
+    const l = await s.call('lists', { id: other }); assert.ok(l.known && l.all.length); assert.equal((await s.call('ideas', { seed: 2 })).length, 5); await assert.rejects(s.call('format.set', { id: other, format: 'x' }), /desconocido/);
+  } finally { web.close(); fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 }); }
 });
 test('una toma con saltos pequeños se puede usar en semilargos', { timeout: 60000 }, async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'saltos-')); require('../backend/store.cjs').ensureRoot(root);

@@ -93,15 +93,17 @@ function random(seed) {
   let x = 2166136261; for (const c of String(seed)) x = Math.imul(x ^ c.charCodeAt(0), 16777619) >>> 0;
   return () => { x = (x + 0x6D2B79F5) >>> 0; let t = Math.imul(x ^ (x >>> 15), 1 | x); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 }
-const MINOR = [0, 2, 3, 5, 7, 8, 10];
+const MINOR = [0, 2, 3, 5, 7, 8, 10], MAJOR = [0, 2, 4, 5, 7, 9, 11];
 // Grados de la escala menor: siempre progresiones que funcionan en bandas sonoras.
 const PROGRESSIONS = [[0, 5, 2, 6], [0, 3, 5, 6], [0, 6, 5, 6], [0, 2, 6, 3], [5, 6, 0, 0], [0, 5, 3, 6]];
+const BRIGHT = [[0, 4, 5, 3], [0, 3, 4, 3], [0, 5, 3, 4], [3, 4, 0, 5]];
 const MOTIFS = [[4, 2, 1, 0], [0, 2, 4, 2], [4, 5, 4, 2], [0, 1, 2, 4], [2, 4, 7, 4], [7, 4, 5, 2]];
 const hz = midi => 440 * Math.pow(2, (midi - 69) / 12);
 
-function character(seed) {
+/** `tone`: { major, bpm } según el formato: más ligero en unas curiosidades, más lento en un recuerdo. */
+function character(seed, tone = {}) {
   const r = random('banda|' + seed), pick = list => list[Math.floor(r() * list.length)];
-  return { root: 45 + Math.floor(r() * 8), bpm: 92 + Math.floor(r() * 6) * 3, chords: pick(PROGRESSIONS), motif: pick(MOTIFS), answer: pick(MOTIFS), arp: pick([[0, 1, 2, 1], [0, 2, 1, 2], [2, 1, 0, 1], [0, 1, 2, 3]]) };
+  return { root: 45 + Math.floor(r() * 8), bpm: (92 + Math.floor(r() * 6) * 3) * (tone?.bpm || 1), scale: tone?.major ? MAJOR : MINOR, chords: pick(tone?.major ? BRIGHT : PROGRESSIONS), motif: pick(MOTIFS), answer: pick(MOTIFS), arp: pick([[0, 1, 2, 1], [0, 2, 1, 2], [2, 1, 0, 1], [0, 1, 2, 3]]) };
 }
 
 /** Instrumentos: cada nota se calcula una vez y se reutiliza. */
@@ -155,9 +157,9 @@ function orchestra() {
 }
 
 /** Partitura: lista de notas { at, inst, midi, len, gain, pan, wet }. */
-function score(segments, total, seed) {
-  const c = character(seed), notes = [], beat0 = 60 / c.bpm;
-  const degree = (d, oct = 0) => c.root + 12 * (oct + Math.floor(d / 7)) + MINOR[((d % 7) + 7) % 7];
+function score(segments, total, seed, tone) {
+  const c = character(seed, tone), notes = [], beat0 = 60 / c.bpm;
+  const degree = (d, oct = 0) => c.root + 12 * (oct + Math.floor(d / 7)) + c.scale[((d % 7) + 7) % 7];
   const add = (at, inst, midi, len, gain, pan = 0, wet = 0.2) => { if (at < total - 0.03) notes.push({ at: Math.max(0, at), inst, midi, len: Math.min(len, Math.max(0.1, total - at)), gain, pan, wet }); };
   let bar = 0;
   for (const [index, seg] of segments.entries()) {
@@ -213,9 +215,9 @@ function score(segments, total, seed) {
 }
 
 /** Toca la partitura y la guarda como WAV estéreo de 16 bits. Cede el turno para no congelar la app. */
-async function compose(file, segments, total, { seed = 1, signal } = {}) {
+async function compose(file, segments, total, { seed = 1, signal, tone } = {}) {
   const frames = Math.round(total * RATE), L = new Float32Array(frames), R = new Float32Array(frames), WL = new Float32Array(frames), WR = new Float32Array(frames);
-  const { notes, character: who } = score(segments, total, seed), play = orchestra();
+  const { notes, character: who } = score(segments, total, seed, tone), play = orchestra();
   const breathe = async () => { await new Promise(r => setImmediate(r)); if (signal?.aborted) throw Error('Cancelado.'); };
   let slice = Date.now(); const pause = async () => { if (Date.now() - slice > 22) { await breathe(); slice = Date.now(); } };
   for (const n of notes) {

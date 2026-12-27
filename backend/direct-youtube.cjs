@@ -262,6 +262,31 @@ function createYouTube(root, publishing, { fetcher = fetch, open = () => {}, oau
     return result.filter(x=>x.title);
   }
 
+  /** Todas las listas del canal, también las vacías y las privadas: para guardar en ellas los videos nuevos. */
+  async function ownLists() {
+    const out = []; let cursor = '', pages = 0;
+    do {
+      const response = await call(GOOGLE + '/youtube/v3/playlists?' + new URLSearchParams({ part: 'snippet,status,contentDetails', mine: 'true', maxResults: '50', ...(cursor ? { pageToken: cursor } : {}) }), { headers: {}, signal: AbortSignal.timeout(12000) });
+      if (!response.ok) throw await failure(response, 'No se pudieron leer tus listas'); const page = await response.json();
+      for (const x of page.items || []) if (/^[-\w]{1,100}$/.test(x.id || '') && x.snippet?.title) out.push({ id: x.id, title: String(x.snippet.title).replace(/\s+/g, ' ').trim().slice(0, 150), count: Number(x.contentDetails?.itemCount) || 0, privacy: x.status?.privacyStatus || '' });
+      cursor = page.nextPageToken || '';
+    } while (cursor && ++pages < 10);
+    return out;
+  }
+  /** Guarda un video en una lista. Si ya estaba, no lo repite. */
+  async function addToList(videoId, playlistId) {
+    if (!/^[\w-]{11}$/.test(String(videoId)) || !/^[-\w]{1,100}$/.test(String(playlistId))) throw Error('Lista o video inválido');
+    const seen = await call(GOOGLE + '/youtube/v3/playlistItems?' + new URLSearchParams({ part: 'id', playlistId, videoId }), { headers: {}, signal: AbortSignal.timeout(12000) });
+    if (seen.ok && (await seen.json()).items?.length) return false;
+    const response = await call(GOOGLE + '/youtube/v3/playlistItems?part=snippet', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ snippet: { playlistId, resourceId: { kind: 'youtube#video', videoId } } }), signal: AbortSignal.timeout(20000) });
+    if (!response.ok) throw await failure(response, 'YouTube no agregó el video a la lista'); return true;
+  }
+  async function createList(title, text = '') {
+    const name = String(title || '').replace(/[<>]/g, '').replace(/\s+/g, ' ').trim().slice(0, 150); if (!name) throw Error('Escribe el nombre de la lista');
+    const response = await call(GOOGLE + '/youtube/v3/playlists?part=snippet,status', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ snippet: { title: name, description: String(text).slice(0, 4000), defaultLanguage: 'es' }, status: { privacyStatus: 'public' } }), signal: AbortSignal.timeout(20000) });
+    if (!response.ok) throw await failure(response, 'YouTube no creó la lista'); const made = await response.json(); if (!/^[-\w]{1,100}$/.test(made.id || '')) throw Error('YouTube no confirmó la lista nueva'); return { id: made.id, title: name, count: 0 };
+  }
+
   async function retentionReport(videoId){
     if(!/^[\w-]{11}$/.test(String(videoId)))throw Error('Identificador de YouTube inválido');
     const today=new Date().toISOString().slice(0,10);
@@ -271,7 +296,7 @@ function createYouTube(root, publishing, { fetcher = fetch, open = () => {}, oau
     const data=await response.json(),views=data.rows?.length?Number(data.rows[0][0]):null;
     return {views,curve:await retention(videoId)};
   }
-  return { status, connect, upload, check, retention, retentionReport, playlists, description: (project, entry) => description(project, entry) };
+  return { status, connect, upload, check, retention, retentionReport, playlists, ownLists, addToList, createList, description: (project, entry) => description(project, entry) };
 }
 
 module.exports = { createYouTube, description, CHUNK, SCOPES };

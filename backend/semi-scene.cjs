@@ -9,7 +9,7 @@
 const fs = require('node:fs'), path = require('node:path');
 const Layout = require('../renderer/direct-layout.js');
 const ds = require('./direct-store.cjs'), graphics = require('./direct-graphics.cjs'), captions = require('./direct-captions.cjs'), story = require('./story-cards.cjs');
-const director = require('./semi-director.cjs');
+const director = require('./semi-director.cjs'), formats = require('./semi-formats.cjs'), entrance = require('./semi-entrance.cjs');
 const { kitOf } = require('./anime-scene.cjs');
 const { FPS } = Layout;
 const GOLD = '#f2d79f', DEEP = '#d4b15f', INK = '#0b1610', SOFT = '#b7cfc0';
@@ -20,7 +20,7 @@ const FORMATS = { ancho: { w: 1920, h: 1080 }, vertical: { w: 1080, h: 1920 } };
 // ── Dónde va cada cosa ──
 /** Cajas de una composición. `zone`: dónde puede ir el overlay; `center`: va centrado en ella (si no, abajo). */
 function boxes(comp, orient, ratio, ov) {
-  const big = ov && ['dato', 'pregunta', 'anio'].includes(ov.kind);
+  const big = ov && director.BIG.includes(ov.kind);
   if (orient === 'vertical') {
     const top = { x: 60, y: 230, w: 960, h: 630 }, you = { x: 0, y: 1080, w: 1080, h: 840 };
     if (comp === 'lleno' || comp === 'tu') return { you: { x: 0, y: 0, w: 1080, h: 1920 }, subs: 1400, zone: { x: 60, y: 226, w: 960, h: 190 } };
@@ -45,34 +45,61 @@ const inside = (b, ratio) => { let w = b.w, h = b.w / ratio; if (h > b.h) { h = 
 const text = (x, y, size, value, { fill = '#fff', anchor = 'start', body = false, extra = '' } = {}) => '<text x="' + x + '" y="' + y + '" font-family="' + (body ? BODY : HEAD) + '" font-weight="' + (body ? 700 : 900) + '" font-size="' + size + '" fill="' + fill + '" text-anchor="' + anchor + '"' + extra + '>' + esc(value) + '</text>';
 const cap = s => String(s).charAt(0).toUpperCase() + String(s).slice(1);
 const HALO = ' stroke="#000" stroke-opacity=".6" stroke-width="10" stroke-linejoin="round" paint-order="stroke"';
-const plate = (w, h) => '<rect width="' + w + '" height="' + h + '" rx="14" fill="' + INK + '" fill-opacity=".93"/><rect width="12" height="' + h + '" rx="6" fill="' + DEEP + '"/>';
+const parts = (v, n) => String(v || '').split(/\s*;\s*/).filter(Boolean).slice(0, n);
+const plate = (w, h, T) => '<rect width="' + w + '" height="' + h + '" rx="14" fill="' + INK + '" fill-opacity=".93"/><rect width="12" height="' + h + '" rx="6" fill="' + T.b + '"/>';
 /** Dibujo de un overlay al ancho pedido: { svg, w, h }. */
 const DRAW = {
-  ficha(o, W) {
+  ficha(o, W, H, T) {
     const w = Math.min(W, 900), name = story.fit(o.name, 66, w - 90), facts = [o.team, o.fact].filter(Boolean), h = facts.length ? 190 : 128;
-    let x = 44; const row = facts.map((f, i) => { const width = story.widthOf(f, 36, true) + 40, out = '<rect x="' + x + '" y="114" width="' + width + '" height="54" rx="8" fill="' + (i ? DEEP : '#1f3a2b') + '"/>' + text(x + 20, 153, 36, f, { body: true, fill: i ? INK : '#fff' }); x += width + 14; return x > w ? '' : out; }).join('');
-    const fit = Math.min(w, Math.max(story.widthOf(o.name, name) + 90, Math.min(w, x + 30))); return { w: Math.round(fit), h, svg: plate(Math.round(fit), h) + text(44, facts.length ? 84 : 86, name, o.name) + row };
+    let x = 44; const row = facts.map((f, i) => { const width = story.widthOf(f, 36, true) + 40, out = '<rect x="' + x + '" y="114" width="' + width + '" height="54" rx="8" fill="' + (i ? T.b : '#1f3a2b') + '"/>' + text(x + 20, 153, 36, f, { body: true, fill: i ? INK : '#fff' }); x += width + 14; return x > w ? '' : out; }).join('');
+    const fit = Math.min(w, Math.max(story.widthOf(o.name, name) + 90, Math.min(w, x + 30))); return { w: Math.round(fit), h, svg: plate(Math.round(fit), h, T) + text(44, facts.length ? 84 : 86, name, o.name) + row };
   },
-  marcador(o, W) {
+  marcador(o, W, H, T) {
     const w = Math.min(W, 960), h = o.foot ? 190 : 138, side = (w - 230) / 2, a = story.fit(o.a, 50, side - 50), b = story.fit(o.b, 50, side - 50);
-    return { w, h, svg: '<rect width="' + w + '" height="138" rx="14" fill="' + INK + '" fill-opacity=".95"/><rect x="' + side + '" width="230" height="138" fill="' + GOLD + '"/>' + text(side / 2, 86, a, o.a, { anchor: 'middle' }) + text(w - side / 2, 86, b, o.b, { anchor: 'middle' }) + text(w / 2, 101, 88, o.sa + '-' + o.sb, { anchor: 'middle', fill: INK }) + (o.foot ? '<rect x="' + (w / 2 - 250) + '" y="138" width="500" height="50" fill="' + INK + '" fill-opacity=".8"/>' + text(w / 2, 174, story.fit(o.foot, 32, 470, true), o.foot, { anchor: 'middle', body: true, fill: SOFT }) : '') };
+    return { w, h, svg: '<rect width="' + w + '" height="138" rx="14" fill="' + INK + '" fill-opacity=".95"/><rect x="' + side + '" width="230" height="138" fill="' + T.a + '"/>' + text(side / 2, 86, a, o.a, { anchor: 'middle' }) + text(w - side / 2, 86, b, o.b, { anchor: 'middle' }) + text(w / 2, 101, 88, o.sa + '-' + o.sb, { anchor: 'middle', fill: INK }) + (o.foot ? '<rect x="' + (w / 2 - 250) + '" y="138" width="500" height="50" fill="' + INK + '" fill-opacity=".8"/>' + text(w / 2, 174, story.fit(o.foot, 32, 470, true), o.foot, { anchor: 'middle', body: true, fill: SOFT }) : '') };
   },
-  dato(o, W) {
+  dato(o, W, H, T) {
     const n = story.fit(o.value, 400, W * 0.96), label = story.block(cap(o.label), 110, W * 0.96, 2), top = Math.round(n * 0.82), h = Math.round(top + 26 + label.lines.length * label.size * 1.08 + (o.who ? 66 : 0) + 24);
-    return { w: W, h, svg: text(W / 2, top, n, o.value, { anchor: 'middle', fill: GOLD, extra: HALO }) + label.lines.map((l, i) => text(W / 2, top + 20 + (i + 1) * label.size * 1.05, label.size, l, { anchor: 'middle', extra: HALO })).join('') + (o.who ? text(W / 2, h - 24, 46, o.who, { anchor: 'middle', body: true, fill: '#e4efe8', extra: HALO }) : '') };
+    return { w: W, h, svg: text(W / 2, top, n, o.value, { anchor: 'middle', fill: T.a, extra: HALO }) + label.lines.map((l, i) => text(W / 2, top + 20 + (i + 1) * label.size * 1.05, label.size, l, { anchor: 'middle', extra: HALO })).join('') + (o.who ? text(W / 2, h - 24, 46, o.who, { anchor: 'middle', body: true, fill: '#e4efe8', extra: HALO }) : '') };
   },
-  anio(o, W) { const n = story.fit(o.now, 380, W * 0.9), h = Math.round(n * 1.02); return { w: W, h, svg: text(W / 2, Math.round(n * 0.82), n, o.now, { anchor: 'middle', fill: '#f6e7c6', extra: HALO }) + '<rect x="' + (W / 2 - 110) + '" y="' + (h - 16) + '" width="220" height="9" rx="4" fill="' + DEEP + '"/>' }; },
-  linea(o, W) {
+  anio(o, W, H, T) { const n = story.fit(o.now, 380, W * 0.9), h = Math.round(n * 1.02); return { w: W, h, svg: text(W / 2, Math.round(n * 0.82), n, o.now, { anchor: 'middle', fill: '#f6e7c6', extra: HALO }) + '<rect x="' + (W / 2 - 110) + '" y="' + (h - 16) + '" width="220" height="9" rx="4" fill="' + T.b + '"/>' }; },
+  linea(o, W, H, T) {
     const w = Math.min(W, 960), years = o.years.split(','), step = (w - 160) / Math.max(1, years.length - 1), at = years.indexOf(o.now), x = i => years.length < 2 ? w / 2 : 80 + i * step, h = o.label ? 214 : 164;
-    return { w, h, svg: '<rect width="' + w + '" height="' + h + '" rx="14" fill="' + INK + '" fill-opacity=".93"/><path d="M' + x(0) + ' 62H' + x(years.length - 1) + '" stroke="#3d5a49" stroke-width="8"/><path d="M' + x(0) + ' 62H' + x(at) + '" stroke="' + DEEP + '" stroke-width="8"/>' + years.map((y, i) => '<circle cx="' + x(i) + '" cy="62" r="' + (i === at ? 21 : 11) + '" fill="' + (i <= at ? DEEP : '#3d5a49') + '"/>' + text(x(i), 134, i === at ? 50 : 32, y, { anchor: 'middle', fill: i === at ? '#fff' : SOFT, body: i !== at })).join('') + (o.label ? text(w / 2, 192, story.fit(o.label, 36, w - 80, true), o.label, { anchor: 'middle', body: true, fill: GOLD }) : '') };
+    return { w, h, svg: '<rect width="' + w + '" height="' + h + '" rx="14" fill="' + INK + '" fill-opacity=".93"/><path d="M' + x(0) + ' 62H' + x(years.length - 1) + '" stroke="#3d5a49" stroke-width="8"/><path d="M' + x(0) + ' 62H' + x(at) + '" stroke="' + T.b + '" stroke-width="8"/>' + years.map((y, i) => '<circle cx="' + x(i) + '" cy="62" r="' + (i === at ? 21 : 11) + '" fill="' + (i <= at ? T.b : '#3d5a49') + '"/>' + text(x(i), 134, i === at ? 50 : 32, y, { anchor: 'middle', fill: i === at ? '#fff' : SOFT, body: i !== at })).join('') + (o.label ? text(w / 2, 192, story.fit(o.label, 36, w - 80, true), o.label, { anchor: 'middle', body: true, fill: T.a }) : '') };
   },
-  pregunta(o, W, H) { const b = story.block(o.text, W > 1200 ? 118 : 92, W * 0.97, H < 500 ? 4 : 5), lh = b.size * 1.12, h = Math.round(b.lines.length * lh + 60); return { w: W, h, svg: b.lines.map((l, i) => text(W / 2, Math.round(b.size + i * lh), b.size, l, { anchor: 'middle', extra: HALO })).join('') + '<rect x="' + (W / 2 - 90) + '" y="' + (h - 20) + '" width="180" height="10" rx="5" fill="' + DEEP + '"/>' }; }
+  pregunta(o, W, H, T) { const b = story.block(o.text, W > 1200 ? 118 : 92, W * 0.97, H < 500 ? 4 : 5), lh = b.size * 1.12, h = Math.round(b.lines.length * lh + 60); return { w: W, h, svg: b.lines.map((l, i) => text(W / 2, Math.round(b.size + i * lh), b.size, l, { anchor: 'middle', extra: HALO })).join('') + '<rect x="' + (W / 2 - 90) + '" y="' + (h - 20) + '" width="180" height="10" rx="5" fill="' + T.b + '"/>' }; },
+  // Pantallas de cada formato: tarjeta de datos, ranking, duelo, barras, pasos y cancha.
+  puntos(o, W, H, T) {
+    const w = Math.min(W, 940), rows = parts(o.items, 3), title = o.title ? story.fit(o.title, 58, w - 90) : 0, top = title ? 104 : 26, size = Math.min(...rows.map(r => story.fit(r, 46, w - 120, true))), h = top + rows.length * 74 + 18, fit = Math.round(Math.min(w, Math.max(title ? story.widthOf(o.title, title) + 90 : 0, ...rows.map(r => story.widthOf(r, size, true) + 130))));
+    return { w: fit, h, svg: plate(fit, h, T) + (title ? text(44, 74, title, o.title, { fill: T.a }) : '') + rows.map((r, i) => '<rect x="44" y="' + (top + i * 74 + 16) + '" width="20" height="20" rx="4" fill="' + T.b + '"/>' + text(86, top + i * 74 + 42, size, r, { body: true })).join('') };
+  },
+  lista(o, W, H, T) {
+    const w = Math.min(W, 940), rows = parts(o.items, 5).map(r => /^(\d{1,2})\s*[·.:-]?\s*(.+)$/.exec(r) || [r, '', r]), top = o.title ? 112 : 10, h = top + rows.length * 100;
+    return { w, h, svg: (o.title ? text(w / 2, 78, story.fit(o.title, 76, w * 0.9), o.title, { anchor: 'middle', fill: T.a, extra: HALO }) : '') + rows.map((r, i) => { const y = top + i * 100, first = r[1] === '1'; return '<rect y="' + y + '" width="' + w + '" height="88" rx="14" fill="' + (first ? T.b : INK) + '" fill-opacity=".95"/>' + (first ? '' : '<rect y="' + y + '" width="92" height="88" rx="14" fill="' + T.b + '" fill-opacity=".85"/>') + text(46, y + 63, 54, r[1] || String(i + 1), { anchor: 'middle', fill: INK }) + text(122, y + 60, story.fit(r[2], 46, w - 160), r[2], { fill: first ? INK : '#fff' }); }).join('') };
+  },
+  duelo(o, W, H, T) {
+    const w = Math.min(W, 960), half = w / 2, h = o.va || o.vb ? 470 : 380, side = (x, name, score, value, color, on) => '<rect x="' + x + '" y="92" width="' + (half - 8) + '" height="' + (h - 92) + '" rx="18" fill="' + color + '" fill-opacity="' + (on ? '.96' : '.7') + '"/>' + text(x + half / 2 - 4, 158, story.fit(name, 54, half - 60), name, { anchor: 'middle' }) + text(x + half / 2 - 4, 312, 170, score, { anchor: 'middle' }) + (value ? '<rect x="' + (x + 26) + '" y="348" width="' + (half - 60) + '" height="92" rx="12" fill="#000" fill-opacity=".32"/>' + text(x + half / 2 - 4, 414, story.fit(value, 60, half - 90), value, { anchor: 'middle', fill: on ? '#fff' : '#ffffffb0' }) : '');
+    const a = formats.num(o.va || o.sa), b = formats.num(o.vb || o.sb); return { w, h, svg: (o.label ? text(half, 62, story.fit(o.label, 58, w * 0.94), o.label, { anchor: 'middle', extra: HALO }) : '') + side(0, o.a, o.sa || '0', o.va, '#1d5fc4', a >= b) + side(half + 8, o.b, o.sb || '0', o.vb, '#c42b2b', b >= a) + '<circle cx="' + half + '" cy="250" r="42" fill="' + INK + '"/>' + text(half, 264, 40, '–', { anchor: 'middle' }) };
+  },
+  barras(o, W, H, T) {
+    const w = Math.min(W, 960), rows = parts(o.items, 4).map(formats.pair).filter(Boolean), max = Math.max(...rows.map(r => formats.num(r.value)), 1), top = o.label ? 96 : 10, h = top + rows.length * 128;
+    return { w, h, svg: (o.label ? text(0, 66, story.fit(o.label, 58, w), o.label, { fill: T.a, extra: HALO }) : '') + rows.map((r, i) => { const y = top + i * 128, len = Math.max(26, (w - 200) * formats.num(r.value) / max); return text(0, y + 38, story.fit(r.name, 40, w * 0.8), r.name, { extra: HALO }) + '<rect y="' + (y + 52) + '" width="' + (w - 200) + '" height="56" rx="10" fill="' + INK + '" fill-opacity=".75"/><rect y="' + (y + 52) + '" width="' + Math.round(len) + '" height="56" rx="10" fill="' + (i ? T.b : T.a) + '" fill-opacity="' + (i ? '.75' : '1') + '"/>' + text(w - 180, y + 100, story.fit(r.value, 62, 180), r.value, { fill: i ? '#fff' : T.a, extra: HALO }); }).join('') };
+  },
+  pasos(o, W, H, T) {
+    const w = Math.min(W, 940), rows = parts(o.items, 5), now = Number(o.now) || 0, h = rows.length * 108;
+    return { w, h, svg: '<path d="M46 50V' + (h - 58) + '" stroke="#3a5266" stroke-width="8"/>' + rows.map((r, i) => { const y = i * 108, on = i + 1 === now, past = i + 1 < now; return (on ? '<rect y="' + y + '" width="' + w + '" height="96" rx="48" fill="' + T.b + '"/>' : '<rect x="60" y="' + (y + 8) + '" width="' + (w - 60) + '" height="80" rx="14" fill="' + INK + '" fill-opacity=".85"/>') + '<circle cx="46" cy="' + (y + 48) + '" r="' + (on ? 40 : 34) + '" fill="' + (on ? '#fff' : past ? T.b : '#2a3c4c') + '"/>' + text(46, y + 64, 42, i + 1, { anchor: 'middle', fill: on || past ? INK : '#c3d3e0' }) + text(112, y + 64, story.fit(r, 44, w - 150), r, { fill: on ? INK : '#fff' }); }).join('') };
+  },
+  cancha(o, W, H, T) {
+    const w = Math.min(W, 920), h = Math.round(Math.min(720, H * 1.08)), lines = [o.ataque, o.medio, o.defensa, o.portero].map(x => String(x || '').split(/\s*[,;]\s*/).filter(Boolean).slice(0, 5)), y = [0.13, 0.38, 0.63, 0.86].map(k => Math.round(k * h)), c = 'fill="none" stroke="#fff" stroke-opacity=".42" stroke-width="5"';
+    return { w, h, svg: '<rect width="' + w + '" height="' + h + '" rx="22" fill="#17602f"/>' + [0, 2, 4].map(i => '<rect y="' + (i * h / 6) + '" width="' + w + '" height="' + (h / 6) + '" ' + (i ? '' : 'rx="22" ') + 'fill="#fff" fill-opacity=".045"/>').join('') + '<rect x="18" y="18" width="' + (w - 36) + '" height="' + (h - 36) + '" rx="8" ' + c + '/><path d="M18 ' + h / 2 + 'H' + (w - 18) + '" ' + c + '/><circle cx="' + w / 2 + '" cy="' + h / 2 + '" r="74" ' + c + '/><rect x="' + (w / 2 - 170) + '" y="' + (h - 122) + '" width="340" height="104" ' + c + '/><rect x="' + (w / 2 - 170) + '" y="18" width="340" height="104" ' + c + '/>' +
+      lines.map((names, r) => names.map((n, i) => { const x = Math.round(w * (i + 0.5) / names.length), size = story.fit(n, 34, w / names.length - 26), nw = story.widthOf(n, size) + 26; return '<circle cx="' + x + '" cy="' + (y[r] - 14) + '" r="25" fill="' + T.a + '" stroke="' + INK + '" stroke-width="5"/><rect x="' + (x - nw / 2) + '" y="' + (y[r] + 18) + '" width="' + nw + '" height="44" rx="8" fill="' + INK + '" fill-opacity=".9"/>' + text(x, y[r] + 52, size, n, { anchor: 'middle' }); }).join('')).join('') + (o.dt ? text(w - 34, h - 36, 28, 'DT: ' + o.dt, { anchor: 'end', body: true, extra: HALO }) : '') };
+  }
 };
 const svg = (w, h, body, defs = '') => '<svg xmlns="http://www.w3.org/2000/svg" width="' + w + '" height="' + h + '" viewBox="0 0 ' + w + ' ' + h + '"><defs>' + defs + '</defs>' + body + '</svg>';
 /** PNG del overlay ya colocado dentro de su zona. */
-async function overlay(root, ov, zone, center) {
-  const d = DRAW[ov.kind](ov, zone.w, zone.h), k = Math.min(center ? 1.35 : 1, zone.w / d.w, zone.h / d.h), w = even(d.w * k), h = even(d.h * k), file = await graphics.cached(root, ['semi-ov', 3, center, ov, zone.w, zone.h], () => svg(d.w, d.h, d.svg).replace('width="' + d.w + '" height="' + d.h + '"', 'width="' + w + '" height="' + h + '"'));
-  const middle = center || ['dato', 'pregunta', 'anio'].includes(ov.kind);
+async function overlay(root, ov, zone, center, T = { a: GOLD, b: DEEP }) {
+  const d = DRAW[ov.kind](ov, zone.w, zone.h, T), k = Math.min(center ? 1.35 : 1, zone.w / d.w, zone.h / d.h), w = even(d.w * k), h = even(d.h * k), file = await graphics.cached(root, ['semi-ov', 5, center, ov, zone.w, zone.h, T], () => svg(d.w, d.h, d.svg).replace('width="' + d.w + '" height="' + d.h + '"', 'width="' + w + '" height="' + h + '"'));
+  const middle = center || director.BIG.includes(ov.kind);
   return { file, w, h, x: Math.round(zone.x + (middle ? (zone.w - w) / 2 : 0)), y: Math.round(middle ? zone.y + (zone.h - h) / 2 : zone.y + zone.h - h) };
 }
 
@@ -97,20 +124,28 @@ function drawLight(name, F) {
 }
 /** Una luz lista para meter dentro de otro dibujo, sin que sus degradados choquen. */
 const innerLight = (name, F) => drawLight(name, F).replace(/^<svg[^>]*>/, '').replace(/<\/svg>$/, '').replace(/id="(\w)"/g, 'id="' + name + '$1"').replace(/url\(#(\w)\)/g, 'url(#' + name + '$1)');
+/** Número y nombre de la parte, siempre en la esquina: se sabe por dónde va el video aunque entres a la mitad. */
+function badgeWide(b, T) {
+  const size = b.name ? story.fit(b.name, 34, 330) : 34, w = Math.round(b.name ? Math.min(360, story.widthOf(b.name, size) + 46) : 0);
+  return '<g transform="translate(44,44)">' + (w ? '<rect x="60" width="' + (w + 22) + '" height="70" rx="12" fill="' + INK + '" fill-opacity=".88"/>' : '') + '<rect width="82" height="70" rx="12" fill="' + T.b + '"/>' + text(41, 53, 50, b.n, { anchor: 'middle', fill: INK }) + (w ? text(104, 47, size, b.name) : '') + '</g>';
+}
 /** Marco fijo: filo dorado, marcos de las cajas, marca y pista de la barra. */
-function chrome(root, F, orient, B, { frame, title, bar, done, slot, logo = true, lights = [] }) {
-  return graphics.cached(root, ['semi-marco', 7, F, orient, logo, lights, B.photo?.r ? B.photo : 0, B.you, B.line || 0, frame, title, bar && [done, slot]], () => {
-    const wide = orient === 'ancho', out = lights.map(l => innerLight(l, F)), ring = b => '<rect x="' + (b.x - 3) + '" y="' + (b.y - 3) + '" width="' + (b.w + 6) + '" height="' + (b.h + 6) + '" rx="' + (b.r + 3) + '" fill="none" stroke="' + DEEP + '" stroke-width="6"/>';
+function chrome(root, F, orient, B, { frame, title, bar, done, slot, logo = true, lights = [], T = { a: GOLD, b: DEEP }, badge = null, ticks = 0 }) {
+  return graphics.cached(root, ['semi-marco', 7, F, orient, logo, lights, B.photo?.r ? B.photo : 0, B.you, B.line || 0, frame, title, bar && [done, slot], T, badge, ticks], () => {
+    const wide = orient === 'ancho', out = lights.map(l => innerLight(l, F)), ring = b => '<rect x="' + (b.x - 3) + '" y="' + (b.y - 3) + '" width="' + (b.w + 6) + '" height="' + (b.h + 6) + '" rx="' + (b.r + 3) + '" fill="none" stroke="' + T.b + '" stroke-width="6"/>';
     if (wide) for (const b of [B.photo, B.you]) if (b?.r) out.push(ring(b));
-    if (!wide && B.line) out.push('<rect y="' + (B.line - 3) + '" width="' + F.w + '" height="6" fill="' + DEEP + '"/>');
+    if (!wide && B.line) out.push('<rect y="' + (B.line - 3) + '" width="' + F.w + '" height="6" fill="' + T.b + '"/>');
     if (frame) { const m = 16, c = wide ? 110 : 90; out.push(wide ? '<rect x="' + m + '" y="' + m + '" width="' + (F.w - 2 * m) + '" height="' + (F.h - 2 * m) + '" rx="10" fill="none" stroke="' + DEEP + '" stroke-opacity=".55" stroke-width="3"/>' : '', ...[[m, m, 1, 1], [F.w - m, m, -1, 1], [m, F.h - m, 1, -1], [F.w - m, F.h - m, -1, -1]].map(([x, y, a, b]) => '<path d="M' + x + ' ' + (y + b * c) + 'V' + y + 'H' + (x + a * c) + '" fill="none" stroke="' + DEEP + '" stroke-width="8"/>')); }
     if (wide && logo) out.push('<rect x="' + (F.w - 452) + '" y="40" width="410" height="92" rx="46" fill="#04100a" fill-opacity=".55"/>' + text(F.w - 150, 98, 26, 'ONCE RECORDS', { anchor: 'end', extra: ' letter-spacing="4"' }) + '<circle cx="' + (F.w - 92) + '" cy="86" r="38" fill="#0a1110" stroke="' + DEEP + '" stroke-width="5"/>' + text(F.w - 92, 100, 40, '11', { anchor: 'middle', fill: GOLD }));
     if (wide && title) { const size = story.fit(title, 34, 700), w = Math.round(story.widthOf(title, size) + 64); out.push('<g transform="translate(44,44)"><rect width="' + w + '" height="66" rx="10" fill="' + INK + '" fill-opacity=".88"/><rect width="9" height="66" rx="4" fill="' + DEEP + '"/>' + text(34, 45, size, title) + '</g>'); }
-    if (bar) out.push('<rect y="' + (wide ? F.h - 10 : 0) + '" width="' + F.w + '" height="10" fill="#000" fill-opacity=".45"/><rect y="' + (wide ? F.h - 10 : 0) + '" width="' + Math.round(done) + '" height="10" fill="' + DEEP + '"/>');
+    if (bar) out.push('<rect y="' + (wide ? F.h - 10 : 0) + '" width="' + F.w + '" height="10" fill="#000" fill-opacity=".45"/><rect y="' + (wide ? F.h - 10 : 0) + '" width="' + Math.round(done) + '" height="10" fill="' + T.b + '"/>' + Array.from({ length: ticks }, (_, i) => '<rect x="' + Math.round(F.w * (i + 1) / (ticks + 1) - 3) + '" y="' + (wide ? F.h - 10 : 0) + '" width="6" height="10" fill="#04100a"/>').join(''));
+    if (badge) out.push(wide ? badgeWide(badge, T) : '<rect x="60" y="132" width="' + (badge.n > 9 ? 116 : 92) + '" height="76" rx="16" fill="' + T.b + '"/>' + text(badge.n > 9 ? 118 : 106, 190, 58, badge.n, { anchor: 'middle', fill: INK }));
     return svg(F.w, F.h, out.join(''));
   });
 }
 
+/** Foto que no se puede reconocer: muy desenfocada, oscura y violeta. */
+const blurred = (root, file) => { const stat = fs.statSync(file); return graphics.cached(root, ['semi-oculta', 2, file, stat.size, stat.mtimeMs], async sharp => sharp(await sharp(file).resize(60, 60, { fit: 'inside' }).blur(3.2).png().toBuffer()).resize(1400, 1400, { fit: 'inside', kernel: 'cubic' }).tint('#7d62d8').modulate({ brightness: 0.62 })); };
 /** Tu propio overlay (PNG transparente o animación) para un formato, si lo agregaste. */
 const ownFile = (root, name) => { if (!/^[a-z0-9-]+\.(png|webm|mov|gif)$/.test(String(name || ''))) return null; const f = path.join(root, 'Recursos', 'Semilargos', 'Overlays', name); return fs.existsSync(f) ? f : null; };
 
@@ -121,38 +156,45 @@ async function build(ctx, section, part, { orient = 'ancho', start, length, fram
   const visual = part.imageId ? await render.visualFor(root, project, part) : null;
   const scene = director.clean(part.scene) || { mood: 'historia', comp: visual ? 'foto' : 'tu', move: visual ? 'acercar' : '', force: 1, punch: Number(part.punch) || 1, team: '', bg: 0, word: '' };
   if (!visual && (scene.comp === 'grafico' || director.COMPS[scene.comp]?.photo)) scene.comp = scene.ov ? 'lado' : 'tu';
-  const design = project.semi?.design || {}, ov = scene.ov || null, ratio = visual?.ratio || 1.5, B = boxes(scene.comp, orient, ratio, ov), big = ov && ['dato', 'pregunta', 'anio'].includes(ov.kind);
+  const design = project.semi?.design || {}, ov = scene.ov || null, ratio = visual?.ratio || 1.5, B = boxes(scene.comp, orient, ratio, ov), big = ov && director.BIG.includes(ov.kind);
+  const fx = scene.fx || null, look = fx && formats.FORMATS[fx.f], T = look ? { a: look.colors[0], b: look.colors[1] } : { a: GOLD, b: DEEP }, badge = fx?.role === 'punto' ? { n: fx.n, name: fx.f === 'adivina' ? 'Pista ' + fx.n + ' de ' + fx.of : fx.name } : null;
+  if (badge && orient === 'ancho' && B.photo?.r && B.photo.y < 130) B.photo = { ...B.photo, y: 130, h: B.photo.h - 70 };
+  // «Adivina quién»: hasta la respuesta, las fotos no se reconocen.
+  const hidden = visual && (fx?.hide || fx?.reveal) ? await blurred(root, visual.still) : null, picture = fx?.hide ? hidden : visual?.still;
   const inputs = [], graph = []; let n = 0, last = 'base';
   const add = args => { inputs.push(...args); return inputs.filter(x => x === '-i').length - 1; };
   const still = (file, more = '') => '[' + add(['-i', file]) + ':v]' + (more ? more + ',' : '') + 'loop=loop=-1:size=1:start=0,setpts=N/' + FPS + '/TB';
   const lay = (src, x, y, more = '') => { const a = 'c' + n, b = 'l' + n++; graph.push(src + '[' + a + ']', '[' + last + '][' + a + ']overlay=x=' + x + ':y=' + y + more + '[' + b + ']'); last = b; };
   // Tiempo dentro del momento completo: un corte de silencio en medio no reinicia las animaciones.
-  const ranges = Layout.kept(section.cuts, section.take.duration), at = t => Layout.mapTime(ranges, t), o = Math.max(0, at(start) - at(part.start ?? start)), span = Math.max(length, at(part.end ?? start + length) - at(part.start ?? start)), T = '(t+' + o.toFixed(3) + ')', fresh = o < 0.04;
+  const ranges = Layout.kept(section.cuts, section.take.duration), at = t => Layout.mapTime(ranges, t), o = Math.max(0, at(start) - at(part.start ?? start)), span = Math.max(length, at(part.end ?? start + length) - at(part.start ?? start)), at0 = '(t+' + o.toFixed(3) + ')', fresh = o < 0.04;
   const p0 = Math.min(1, o / span), p1 = Math.min(1, (o + length) / span), whole = Math.max(0.1, Layout.keptDuration(section.cuts, section.take.duration));
 
   // 1. Fondo. Con foto, siempre la misma foto desenfocada: nunca queda la pantalla vacía.
   const covers = B.you && B.you.w >= W && B.you.h >= H;
   if (visual && (orient === 'vertical' || !B.photo?.r)) {
-    const stat = fs.statSync(visual.still), file = await graphics.cached(root, ['semi-fondo', visual.still, stat.size, stat.mtimeMs, W, H], sharp => sharp(visual.still).resize(Math.round(W / 4), Math.round(H / 4), { fit: 'cover' }).blur(11).modulate({ brightness: 0.55, saturation: 1.15 }).resize(W, H));
+    const stat = fs.statSync(picture), file = await graphics.cached(root, ['semi-fondo', picture, stat.size, stat.mtimeMs, W, H], sharp => sharp(picture).resize(Math.round(W / 4), Math.round(H / 4), { fit: 'cover' }).blur(11).modulate({ brightness: 0.55, saturation: 1.15 }).resize(W, H));
     graph.push(still(file, 'format=yuv420p') + '[base]');
   } else if (covers) graph.push('color=c=black:s=' + W + 'x' + H + ':r=' + FPS + ':d=' + (length + 0.5).toFixed(3) + '[base]');
   else graph.push(still(await backdrop(root, scene, F), 'scale=' + even(W * 1.05) + ':' + even(H * 1.05) + ':force_original_aspect_ratio=increase,crop=' + even(W * 1.05) + ':' + even(H * 1.05) + ',format=yuv420p') + ',crop=' + W + ':' + H + ":x='(iw-ow)/2*(1+0.9*sin((t+" + start.toFixed(3) + ")*0.21))':y='(ih-oh)/2*(1+0.9*cos((t+" + start.toFixed(3) + ")*0.17))'[base]");
 
   // 2. La foto, con su movimiento según la emoción.
   if (B.photo && visual) {
-    const b = B.photo = inside(B.photo, ratio), moving = !visual.clip ? await render.animatedClip(ctx, visual, part, span) : null, f = scene.force, entry = 'min(1,' + T + '/0.45)', soft = '(1-pow(1-' + entry + ',3))'; let src;
-    if (moving || visual.clip) {
+    const b = B.photo = inside(B.photo, ratio), moving = !visual.clip && !fx?.hide ? await render.animatedClip(ctx, visual, part, span) : null, f = scene.force, entry = 'min(1,' + at0 + '/0.45)', soft = '(1-pow(1-' + entry + ',3))'; let src;
+    if (moving || visual.clip && !fx?.hide) {
       const file = moving || visual.clip, total = moving ? (await media.probe(moving)).duration : 0, from = moving ? Math.max(0, Math.min(o, total - length - 0.05)) : o % Math.max(0.3, visual.duration || 4), c = visual.crop;
       src = '[' + add([...(moving ? [] : ['-stream_loop', '-1']), '-ss', from.toFixed(3), '-t', (length + 0.5).toFixed(3), '-i', file]) + ':v]fps=' + FPS + (moving ? '' : ',crop=iw*' + c.w.toFixed(4) + ':ih*' + c.h.toFixed(4) + ':iw*' + c.x.toFixed(4) + ':ih*' + c.y.toFixed(4)) + ',scale=' + b.w + ':' + b.h + ':force_original_aspect_ratio=increase,crop=' + b.w + ':' + b.h + ',setsar=1';
     } else if (scene.move) {
       const p = '(' + p0.toFixed(5) + '+' + (p1 - p0).toFixed(5) + '*on/' + frames + ')', s = '(' + o.toFixed(3) + '+on/' + FPS + ')', a = (({ empuje: 0.17, acercar: 0.08, alejar: 0.07, golpe: 0.06, pasear: 0.1 })[scene.move] * f).toFixed(4);
       const z = scene.move === 'alejar' ? '1+' + a + '*(1-' + p + ')' : scene.move === 'golpe' ? '1+0.24*exp(-7*' + s + ')+' + a + '*' + p : scene.move === 'pasear' ? '1+' + a : '1+' + a + '*' + p;
-      src = '[' + add(['-i', visual.still]) + ':v]scale=' + even(b.w * 1.5) + ':' + even(b.h * 1.5) + ":force_original_aspect_ratio=increase,crop=" + even(b.w * 1.5) + ':' + even(b.h * 1.5) + ",setsar=1,zoompan=z='" + z + "':x='" + (scene.move === 'pasear' ? '(iw-iw/zoom)*' + p : 'iw/2-(iw/zoom/2)') + "':y='ih*0.42-(ih/zoom*0.42)':d=" + (frames + 2) + ':s=' + b.w + 'x' + b.h + ':fps=' + FPS;
-    } else src = still(visual.still, 'scale=' + b.w + ':' + b.h + ':force_original_aspect_ratio=increase,crop=' + b.w + ':' + b.h + ',setsar=1');
+      src = '[' + add(['-i', picture]) + ':v]scale=' + even(b.w * 1.5) + ':' + even(b.h * 1.5) + ":force_original_aspect_ratio=increase,crop=" + even(b.w * 1.5) + ':' + even(b.h * 1.5) + ",setsar=1,zoompan=z='" + z + "':x='" + (scene.move === 'pasear' ? '(iw-iw/zoom)*' + p : 'iw/2-(iw/zoom/2)') + "':y='ih*0.42-(ih/zoom*0.42)':d=" + (frames + 2) + ':s=' + b.w + 'x' + b.h + ':fps=' + FPS;
+    } else src = still(picture, 'scale=' + b.w + ':' + b.h + ':force_original_aspect_ratio=increase,crop=' + b.w + ':' + b.h + ',setsar=1');
+    // «¿Qué pasó con…?»: cada etapa empieza en gris y recupera el color.
+    if (look?.enter === 'fundido' && fx.enter && o < 1.2) src += ",hue=s='min(1,0.05+" + '(t+' + o.toFixed(3) + ')' + "/1.3)'";
     if (scene.old) src += ',colorchannelmixer=.42:.72:.17:0:.36:.62:.15:0:.26:.46:.11,eq=contrast=1.06:brightness=-0.02,noise=alls=9:allf=t';
     // Entra ya visible: solo se acomoda.
     const slide = fresh || o < 0.45, dx = B.photo.r && orient === 'ancho' ? (scene.comp === 'derecha' ? 70 : -70) : 0, x = slide && dx ? "'" + b.x + (dx > 0 ? '+' : '') + dx + '*(1-' + soft + ")'" : b.x;
     if (b.r) { const m = n; graph.push(src + ',format=yuva420p[f' + m + ']', still(await graphics.mask(root, b.w, b.h, b.r), 'format=gray') + '[m' + m + ']'); lay('[f' + m + '][m' + m + ']alphamerge', x, b.y); } else lay(src, x, b.y);
+    if (fx?.reveal && fresh) lay(still(hidden, 'scale=' + b.w + ':' + b.h + ':force_original_aspect_ratio=increase,crop=' + b.w + ':' + b.h + ',format=yuva420p') + ',fade=t=out:st=0.25:d=0.9:alpha=1', b.x, b.y, ":enable='lt(t,1.2)'");
   }
   if (big && scene.comp === 'foto' || big && orient === 'vertical' && visual) { const z = orient === 'vertical' && B.you ? B.photo : null; lay(still(await light(root, 'velo', F), z ? 'crop=' + z.w + ':' + z.h + ':0:0,format=yuva420p' : 'format=yuva420p'), z ? z.x : 0, z ? z.y : 0); }
 
@@ -172,19 +214,27 @@ async function build(ctx, section, part, { orient = 'ancho', start, length, fram
   if (grade) { graph.push('[' + last + ']' + grade + '[g' + n + ']'); last = 'g' + n++; }
   // Las luces fijas van dentro del marco: una sola capa por fotograma.
   const lights = [...(scene.mood === 'tension' || scene.old ? ['bordes'] : []), ...(scene.mood === 'epica' ? ['oro'] : []), ...(covers || !B.photo?.r && orient === 'ancho' ? ['pie'] : [])];
-  if (scene.joy) lay(still(await light(root, 'confeti', F), 'format=yuva420p'), "'14*sin(" + T + "*2)'", "'-h+" + H + "*0.35+mod(" + T + '*330,' + H + ")'");
+  if (scene.joy) lay(still(await light(root, 'confeti', F), 'format=yuva420p'), "'14*sin(" + at0 + "*2)'", "'-h+" + H + "*0.35+mod(" + at0 + '*330,' + H + ")'");
   // Golpe de cámara al llegar la gloria.
-  if (scene.move === 'golpe' && o < 0.6 && !scene.ov) { const s = k => "'(iw-ow)/2+" + k + '*exp(-8*' + T + ')*sin(' + (k > 15 ? 47 : 61) + '*' + T + ")'"; graph.push('[' + last + ']scale=' + even(W * 1.03) + ':' + even(H * 1.03) + ',crop=' + W + ':' + H + ':' + s(22) + ':' + s(13).replace('(iw-ow)', '(ih-oh)') + '[g' + n + ']'); last = 'g' + n++; }
+  if (scene.move === 'golpe' && o < 0.6 && !scene.ov) { const s = k => "'(iw-ow)/2+" + k + '*exp(-8*' + at0 + ')*sin(' + (k > 15 ? 47 : 61) + '*' + at0 + ")'"; graph.push('[' + last + ']scale=' + even(W * 1.03) + ':' + even(H * 1.03) + ',crop=' + W + ':' + H + ':' + s(22) + ':' + s(13).replace('(iw-ow)', '(ih-oh)') + '[g' + n + ']'); last = 'g' + n++; }
+
+  // Entrada de la parte: debajo de la marca, fuera de tu cara y de los subtítulos.
+  const write = (doc, name) => { const file = name + '-' + orient + '-' + ctx.counter++ + '.ass'; fs.writeFileSync(path.join(temp, file), doc, 'utf8'); graph.push('[' + last + ']ass=' + file + '[e' + n + ']'); last = 'e' + n++; };
+  if (fx?.enter && !ov) {
+    const wide = orient === 'ancho', open = !B.you || scene.comp === 'pip', box = B.photo && (open || !wide || B.photo.r) ? wide && open ? { x: 200, y: 130, w: 1520, h: 720 } : B.photo.h > 900 ? { x: 40, y: 300, w: 1000, h: Math.min(900, B.subs - 470) } : B.photo : scene.comp === 'lado' ? B.zone : null;
+    const doc = box && entrance.ass(fx, { W, H, box, cover: open ? { x: 0, y: 0, w: W, h: H } : box, o, span, corner: open && badge ? wide ? { x: 85, y: 79 } : { x: 106, y: 170 } : null }); if (doc) write(doc, 'entrada');
+  }
 
   // 5. Marco, marca y barra.
   const total = project.sections.length, order = Math.max(0, project.sections.findIndex(s => s.id === section.id)), slot = W / total, bar = design.bar !== false && total > 0, first = at(part.start ?? start) < 0.05 && order > 0 && !ctas.length;
-  lay(still(await chrome(root, F, orient, B, { frame: design.frame !== false, title: first && design.frame !== false ? section.title : '', bar, done: order * slot, slot, lights, logo: scene.comp !== 'grafico' || ['mapa', 'titular'].includes(visual?.image.source?.graphicKind) }), 'format=yuva420p'), 0, 0);
-  if (bar) lay('color=c=0xd4b15f:s=' + even(slot) + 'x10:r=' + FPS + ':d=' + (length + 0.5).toFixed(3), "'" + (order * slot - even(slot)).toFixed(2) + '+' + slot.toFixed(3) + '*min(1,(t+' + at(start).toFixed(3) + ')/' + whole.toFixed(3) + ")'", orient === 'ancho' ? H - 10 : 0, ':eval=frame:eof_action=repeat');
+  lay(still(await chrome(root, F, orient, B, { frame: design.frame !== false, title: first && !fx && design.frame !== false ? section.title : '', bar, done: order * slot, slot, lights, T, badge, ticks: fx ? total - 1 : 0, logo: scene.comp !== 'grafico' || ['mapa', 'titular'].includes(visual?.image.source?.graphicKind) }), 'format=yuva420p'), 0, 0);
+  if (bar) lay('color=c=0x' + T.b.slice(1) + ':s=' + even(slot) + 'x10:r=' + FPS + ':d=' + (length + 0.5).toFixed(3), "'" + (order * slot - even(slot)).toFixed(2) + '+' + slot.toFixed(3) + '*min(1,(t+' + at(start).toFixed(3) + ')/' + whole.toFixed(3) + ")'", orient === 'ancho' ? H - 10 : 0, ':eval=frame:eof_action=repeat');
   if (orient === 'vertical') lay(still(await graphics.brandMark(root), 'format=yuva420p'), 330, 132);
 
   // 6. El overlay del momento: entra deslizándose y se queda.
-  if (ov) {
-    const d = await overlay(root, ov, B.zone, B.center), pop = big || B.center, ease = 'pow(1-min(1,' + T + '/0.4),3)';
+  if (ov?.kind === 'sello') write(entrance.stamp(ov.text, { W, H, box: B.zone, o, length }), 'sello');
+  else if (ov) {
+    const d = await overlay(root, ov, B.zone, B.center, T), pop = big || B.center, ease = 'pow(1-min(1,' + at0 + '/0.4),3)';
     lay(still(d.file, 'format=yuva420p') + (fresh ? ',fade=t=in:st=0:d=0.2:alpha=1' : ''), pop || !(o < 0.4) ? d.x : "'" + d.x + '-160*' + ease + "'", pop && o < 0.4 ? "'" + d.y + '+50*' + ease + "'" : d.y);
   }
 
@@ -221,6 +271,9 @@ async function build(ctx, section, part, { orient = 'ancho', start, length, fram
 /** Sonidos suaves que acompañan una escena: { name, volume }. */
 function soundsOf(scene) {
   if (!scene) return []; const out = [];
+  const enter = scene.fx?.enter && { golpe: ['impacto', 0.26, 1.4], giro: ['whoosh', 0.24, 0.9], parte: ['whoosh', 0.26, 0.9], cuenta: ['dato', 0.3], paso: ['pop', 0.2], hoja: ['fx-papel', 0.3, 1.2], rotulo: ['whoosh', 0.22, 0.8], ficha: ['pop', 0.22], sello: ['pop', 0.2], silueta: ['dato', 0.26] }[formats.FORMATS[scene.fx.f]?.enter];
+  if (enter) out.push({ name: enter[0], volume: enter[1], ...(enter[2] ? { length: enter[2] } : {}) });
+  if (scene.ov?.kind === 'sello') { out.push({ name: 'impacto', volume: 0.3, length: 1.4 }); return out; }
   if (scene.cut === 'destello') out.push({ name: 'impacto', volume: 0.3, length: 1.6 }); else if (scene.cut === 'barrido') out.push({ name: 'whoosh', volume: 0.22, length: 0.9 });
   if (['dato', 'marcador'].includes(scene.ov?.kind)) out.push({ name: 'dato', volume: 0.32 }); else if (scene.ov) out.push({ name: 'pop', volume: 0.16 });
   return out;
@@ -228,9 +281,9 @@ function soundsOf(scene) {
 
 /** Vista rápida de un momento, antes de armar el video: una imagen o un clip corto. */
 async function preview(ctx, section, part, { orient, output, moving = false }) {
-  const F = FORMATS[orient], frames = Math.max(1, part.frames), b = await build(ctx, section, part, { orient, start: part.srcStart, length: frames / FPS, frames }), at = Math.min(frames / FPS * 0.8, 1.3), size = 'scale=' + (orient === 'ancho' ? '960:540' : '540:960');
+  const F = FORMATS[orient], frames = Math.max(1, part.frames), b = await build(ctx, section, part, { orient, start: part.srcStart, length: frames / FPS, frames }), at = part.scene?.fx?.enter && !part.scene.ov ? Math.min(frames / FPS * 0.4, 0.6) : Math.min(frames / FPS * 0.8, 1.3), size = 'scale=' + (orient === 'ancho' ? '960:540' : '540:960');
   await ctx.media.command(ctx.media.toolPath('ffmpeg'), ['-hide_banner', '-loglevel', 'error', '-y', ...b.inputs, '-filter_complex', b.graph.join(';') + ';[' + b.last + ']' + (moving ? '' : "select='gte(t," + at.toFixed(3) + ")',") + size + ',format=yuv420p[out]', '-map', '[out]', '-an', ...(moving ? ['-frames:v', String(frames), '-r', String(FPS), '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '26', '-movflags', '+faststart'] : ['-frames:v', '1', '-q:v', '4']), output], ctx.signal, null, ctx.temp);
   return output;
 }
 
-module.exports = { FORMATS, DRAW, boxes, inside, build, preview, soundsOf, ownFile, overlay };
+module.exports = { blurred, FORMATS, DRAW, boxes, inside, build, preview, soundsOf, ownFile, overlay };

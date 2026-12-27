@@ -5,20 +5,20 @@
  */
 (function () {
   const D = window.DirectLong, S = D.state, { esc, clock, toast } = D;
-  const X = { home: null, v: null, settings: {}, youtube: { connected: false }, slot: null, step: 'guion', busy: '', saved: '', beat: null, upload: null, when: 'programar', custom: '', connect: false, edit: false, shape: 'youtube', peaks: {}, looks: null, orient: 'ancho', shot: null, draft: null };
+  const X = { home: null, v: null, settings: {}, youtube: { connected: false }, slot: null, step: 'guion', busy: '', saved: '', beat: null, upload: null, when: 'programar', custom: '', connect: false, edit: false, shape: 'youtube', peaks: {}, looks: null, orient: 'ancho', shot: null, draft: null, guess: null, pick: null, count: 0, topic: '', ideas: null, seed: 0, lists: null };
   const view = () => document.getElementById('direct-view'), q = s => view()?.querySelector(s);
   async function call(action, data) { const r = await window.studio.call('semi:call', { action, data: data || {} }); if (!r.ok) throw Error(r.error || 'Error desconocido'); return r.data; }
   const btn = (action, text, cls = '', more = '') => '<button data-sm="' + action + '" class="' + cls + '" ' + more + '>' + text + '</button>';
   const fileUrl = rel => 'records://direct/file/' + encodeURIComponent(X.v.id) + '/' + rel.split('/').map(encodeURIComponent).join('/');
   const thumbUrl = t => 'records://direct/thumb/' + encodeURIComponent(t);
   const dayText = iso => { const d = new Date(iso), diff = Math.round((new Date(d).setHours(0, 0, 0, 0) - new Date().setHours(0, 0, 0, 0)) / 86400000), hour = d.toLocaleTimeString('es-EC', { hour: '2-digit', minute: '2-digit', hour12: false }); return (diff === 0 ? 'hoy' : diff === 1 ? 'mañana' : d.toLocaleDateString('es-EC', { weekday: 'long', day: 'numeric', month: 'long' })) + ' a las ' + hour; };
-  const active = () => S.active && S.semi, editingText = () => /^(TEXTAREA|INPUT)$/.test(document.activeElement?.tagName || '') && view()?.contains(document.activeElement);
+  const active = () => S.active && S.semi, editingText = () => /^(TEXTAREA|INPUT)$/.test(document.activeElement?.tagName || '') && document.activeElement.type !== 'checkbox' && view()?.contains(document.activeElement);
 
   // ── Inicio ──
   async function enter() { if (X.v && S.project) { const o = await call('open', { id: X.v.id }).catch(() => null); if (o) { load(o, X.step); return; } } await goHome(); }
-  async function goHome() { await D.recorder.close(); window.DirectPrompter.unmount(); X.v = null; S.project = null; S.page = 'home'; S.tab = 'guion'; X.home = await call('home'); X.settings = X.home.settings; X.youtube = X.home.youtube; D.render(); }
+  async function goHome() { await D.recorder.close(); window.DirectPrompter.unmount(); X.v = null; X.guess = null; X.pick = null; X.count = 0; X.topic = ''; X.ideas = null; X.lists = null; S.project = null; S.page = 'home'; S.tab = 'guion'; X.home = await call('home'); X.formats = X.home.formats; X.settings = X.home.settings; X.youtube = X.home.youtube; D.render(); }
   function load(o, step) {
-    X.v = o.view; X.settings = o.settings; X.youtube = o.youtube; X.slot = o.slot; X.when = o.settings.mode; X.beat = null; X.edit = false; X.peaks = {}; X.looks = null; X.shot = null; X.draft = null; D.setProject(o.project); S.page = 'project'; S.sectionId = o.project.sections[0]?.id || null; S.pending ||= [];
+    X.v = o.view; X.settings = o.settings; X.youtube = o.youtube; X.slot = o.slot; X.when = o.settings.mode; X.beat = null; X.edit = false; X.peaks = {}; X.looks = null; X.shot = null; X.draft = null; X.lists = null; D.setProject(o.project); S.page = 'project'; S.sectionId = o.project.sections[0]?.id || null; S.pending ||= [];
     go(step && allowed(step) ? step : stepOf(X.v));
   }
   const stepOf = v => ({ guion: 'guion', grabar: 'grabar', cortando: 'cortar', cortar: 'cortar', imagenes: 'imagenes', error: v.failed === 'cortar' ? 'cortar' : 'publicar' }[v.stage] || 'publicar');
@@ -27,12 +27,26 @@
   async function open(id) { const o = await call('open', { id }); S.pending = await D.call('take.pending', { id }).catch(() => []); load(o); }
 
   const STATE = c => c.working ? [c.stage === 'cortando' ? 'Cortando…' : 'Armando el video…', 'work'] : c.published ? c.published.publishAt && Date.parse(c.published.publishAt) > Date.now() ? ['Sale ' + dayText(c.published.publishAt), 'ok'] : ['En YouTube', 'ok'] : { guion: ['Guion', ''], grabar: ['Listo para grabar', ''], cortando: ['Cortando', 'work'], cortar: ['Revisa los cortes', 'gold'], imagenes: ['Revisa las imágenes', 'gold'], editando: ['En edición', 'work'], listo: ['Listo para publicar', 'gold'], error: ['Necesita atención', 'bad'] }[c.stage] || ['', ''];
+  // ── Formato del video: se reconoce por el tema y se cambia con un toque ──
+  const formatOf = key => (X.home?.formats || X.formats || []).find(f => f.key === key) || { key, name: key, hint: '', unit: '' };
+  const chip = (action, key, text, on, more = '') => '<button data-sm="' + action + '" data-key="' + key + '" class="sm-chip' + (on ? ' active' : '') + '" aria-pressed="' + on + '" style="--c:' + (formatOf(key).color || '#d4b15f') + '" ' + more + '>' + esc(text) + '</button>';
+  /** Elección de formato. `now`: { key, count }, `near`: los que más encajan. */
+  function formatHtml(action, now, near, labels = {}, off = '') {
+    const all = X.home?.formats || X.formats || [], f = formatOf(now.key), show = [...new Set([now.key, ...near])], rest = all.filter(x => !show.includes(x.key));
+    return '<div class="sm-chips">' + show.map(k => chip(action, k, k === 'top' ? 'Top ' + (k === now.key ? now.count : formatOf(k).count) : labels[k] && k !== now.key ? labels[k] : formatOf(k).name, k === now.key, off)).join('') + '<select data-format-more="' + action + '" aria-label="Otro formato" ' + off + '><option value="">Otro formato…</option>' + rest.map(x => '<option value="' + x.key + '">' + esc(x.name) + ' · ' + esc(x.hint) + '</option>').join('') + '</select></div>' +
+      (f.unit && !f.fixed ? '<div class="sm-count"><span>' + esc({ Puesto: 'Puestos', Dato: 'Datos', Ronda: 'Rondas', Clave: 'Claves', Paso: 'Pasos', Hecho: 'Hechos', Etapa: 'Etapas', Frase: 'Frases', Pista: 'Pistas' }[f.unit] || f.unit) + '</span><div class="dl-seg">' + [3, 4, 5].map(n => btn(action + '-count', n, n === now.count ? 'active' : '', 'data-count="' + n + '" aria-pressed="' + (n === now.count) + '" ' + off)).join('') + '</div></div>' : '');
+  }
+  const newFormat = () => { const g = X.guess, key = X.pick || g?.key; return key ? { key, count: X.count || (key === g?.key ? g.count : 0) || formatOf(key).count } : null; };
+  function guessHtml() { const g = X.guess, now = newFormat(); if (!g || !now) return ''; return '<p>' + (X.pick ? 'Será este formato:' : g.sure ? 'Esto parece:' : '¿Cuál de estos es?') + ' <small>' + esc(formatOf(now.key).hint) + '</small></p>' + formatHtml('new-format', now, g.options, g.labels) + (g.capped && now.key === g.key ? '<small>Como es un video corto, el máximo es 5.</small>' : ''); }
+  let guessing = 0;
+  async function guess(text) { const n = ++guessing; X.topic = text; if (!text.trim()) { X.guess = null; X.pick = null; X.count = 0; } else { const g = await call('format.detect', { topic: text }); if (n !== guessing) return; X.guess = g; } const box = q('#sm-guess'); if (box) box.innerHTML = guessHtml(); }
+  const ideasHtml = () => X.ideas ? '<div class="sm-ideas">' + X.ideas.map((t, i) => '<button data-sm="idea" data-i="' + i + '"><b>' + esc(t.title) + '</b><small>' + esc(t.label) + (t.list ? ' · para tu lista vacía «' + esc(t.list) + '»' : '') + '</small></button>').join('') + btn('ideas', 'Otras ideas', 'link') + '</div>' : '';
   function homeHtml() {
     const h = X.home; if (!h) return '<div class="dl-shell"><p>Cargando…</p></div>';
-    const cards = h.cards.map(c => { const [text, cls] = STATE(c); return '<article class="sm-card"><button class="sm-card-open" data-sm="open" data-id="' + esc(c.id) + '"><span class="sm-card-pic">' + (c.thumb ? '<img src="' + thumbUrl(c.thumb) + '" alt="" loading="lazy">' : '▶') + '</span><b>' + esc(c.title) + '</b><span class="sm-tag ' + cls + '">' + esc(text) + '</span><small>' + clock(c.duration) + '</small></button>' + btn('remove', '✕', 'sm-x', 'data-id="' + esc(c.id) + '" data-title="' + esc(c.title) + '" title="Eliminar" aria-label="Eliminar ' + esc(c.title) + '"') + '</article>'; }).join('');
+    const cards = h.cards.map(c => { const [text, cls] = STATE(c); return '<article class="sm-card"><button class="sm-card-open" data-sm="open" data-id="' + esc(c.id) + '"><span class="sm-card-pic">' + (c.thumb ? '<img src="' + thumbUrl(c.thumb) + '" alt="" loading="lazy">' : '▶') + '</span><b>' + esc(c.title) + '</b><span class="sm-tag ' + cls + '">' + esc(text) + '</span><small><i class="sm-dot" style="background:' + esc(c.color) + '"></i>' + esc(c.format) + ' · ' + clock(c.duration) + '</small></button>' + btn('remove', '✕', 'sm-x', 'data-id="' + esc(c.id) + '" data-title="' + esc(c.title) + '" title="Eliminar" aria-label="Eliminar ' + esc(c.title) + '"') + '</article>'; }).join('');
     const ready = (ok, yes, no, action) => '<li class="' + (ok ? 'ok' : '') + '">' + (ok ? '✓ ' + yes : '○ ' + no + (action || '')) + '</li>';
-    return '<div class="dl-shell"><header class="dl-hero"><div><span class="dl-kicker">UN VIDEO AL DÍA</span><h1>Videos semilargos</h1><p>Unos 4 minutos, directo a YouTube. Guion, grabar, cortar, imágenes y publicar: un paso a la vez.</p></div></header>' +
-      '<section class="sm-new"><label for="sm-title">¿De qué trata el video de hoy?</label><div class="dl-row"><input id="sm-title" maxlength="120" placeholder="Messi: el niño que no crecía" autocomplete="off">' + btn('create', 'Empezar') + '</div></section>' +
+    return '<div class="dl-shell"><header class="dl-hero"><div><span class="dl-kicker">UN VIDEO AL DÍA</span><h1>Videos semilargos</h1><p>De 3 a 4 minutos, directo a YouTube. Guion, grabar, cortar, imágenes y publicar: un paso a la vez.</p></div></header>' +
+      '<section class="sm-new"><label for="sm-title">¿De qué trata el video de hoy?</label><div class="dl-row"><input id="sm-title" maxlength="120" placeholder="Los mejores arqueros de la historia" autocomplete="off" value="' + esc(X.topic) + '">' + btn('create', 'Empezar') + '</div><div id="sm-guess" class="sm-guess" aria-live="polite">' + guessHtml() + '</div>' + (X.ideas ? ideasHtml() : btn('ideas', 'Dame ideas de temas', 'link')) + '</section>' +
       (cards ? '<div class="sm-cards">' + cards + '</div>' : '') +
       '<section class="dl-panel sm-setup"><h2>Preparado para publicar solo</h2><ul>' + ready(h.youtube.connected, 'YouTube: ' + esc(h.youtube.channel?.label || 'conectado'), 'YouTube sin conectar', btn('connect', 'Conectar', 'secondary')) +
       ready(h.whisper, 'Subtítulos y corte de errores listos', 'Sin Whisper todavía: hace los subtítulos y quita frases repetidas', btn('whisper', 'Instalar', 'secondary')) + ready(h.ai, 'IA conectada: elige mejor fotos, música y títulos', 'Sin IA gratis: funciona igual, con menos puntería', btn('ai', 'Conectar', 'secondary')) + '</ul>' +
@@ -50,16 +64,18 @@
   }
 
   // ── 1 · Guion ──
-  const MEASURE = m => m.state === 'vacio' ? 'Unas 600 palabras son 4 minutos' : m.words + ' palabras · ' + clock(m.seconds) + ' · ' + { corto: 'le faltan unas ' + (m.goal.best - m.words) + ' para llegar a 4 minutos', bien: 'duración perfecta', largo: 'le sobran unas ' + (m.words - m.goal.best) }[m.state];
+  const MEASURE = m => m.state === 'vacio' ? 'Unas ' + m.goal.best + ' palabras son ' + clock(m.goal.seconds) + ' minutos' : m.words + ' palabras · ' + clock(m.seconds) + ' · ' + { corto: 'le faltan unas ' + (m.goal.best - m.words) + ' para llegar a ' + clock(m.goal.seconds), bien: 'duración perfecta', largo: 'le sobran unas ' + (m.words - m.goal.best) }[m.state];
   const imagesText = v => v.images.searching ? 'Buscando imágenes · ' + v.images.ready + ' de ' + v.images.total : v.images.total ? v.images.ready + ' de ' + v.images.total + ' imágenes listas' : '';
   const partsList = v => v.parts.length ? '<b>Se graba en ' + (v.parts.length === 1 ? '1 parte' : v.parts.length + ' partes') + '</b><ol>' + v.parts.map(p => '<li class="' + (p.take ? 'ok' : '') + '"><span>' + esc(p.title) + '</span><small>' + (p.take ? '✓ ' : '') + clock(p.seconds) + '</small></li>').join('') + '</ol>' : '';
+  const formatBox = v => { const f = v.format, off = v.job || v.queued ? 'disabled' : ''; return '<b>Formato</b>' + formatHtml('format', f, f.by === 'auto' && f.options.length > 1 ? f.options : [], {}, off); };
+  const promptText = v => 'Pégalo en Claude, ChatGPT o Gemini. Te devuelve el guion ' + (v.format.unit ? 'de tu ' + (v.format.key === 'top' ? v.format.label : 'video en formato ' + v.format.name) + ', con los datos que salen en pantalla.' : 'en 8 secciones, con llamados a la acción naturales.');
   function scriptHtml() {
     const v = X.v, lock = v.some && !X.edit;
-    return '<section class="sm-script"><div class="sm-paper"><input id="sm-name" aria-label="Título" maxlength="120" value="' + esc(v.title) + '"><textarea id="sm-text" placeholder="Pega aquí tu guion. Si trae secciones, se graba por secciones; si no, la app lo divide sola." ' + (lock ? 'readonly' : '') + '>' + esc(v.text) + '</textarea>' +
+    return '<section class="sm-script"><div class="sm-paper"><input id="sm-name" aria-label="Título" maxlength="120" value="' + esc(v.title) + '"><textarea id="sm-text" placeholder="Pega aquí tu guion. Si trae secciones, puestos o datos, se graba por partes; si no, la app lo divide sola." ' + (lock ? 'readonly' : '') + '>' + esc(v.text) + '</textarea>' +
       '<div class="sm-measure ' + v.measure.state + '" id="sm-measure"><span style="width:' + Math.min(100, Math.round(100 * v.measure.words / v.measure.goal.max)) + '%"></span><small>' + MEASURE(v.measure) + '</small></div></div>' +
-      '<div class="sm-side">' + (X.edit ? '<p>Cambia lo que quieras. Las partes que no toques conservan su grabación.</p>' + btn('edit-save', 'Guardar cambios', 'big') + btn('edit-cancel', 'Cancelar', 'secondary') :
+      '<div class="sm-side"><div class="sm-format" id="sm-format">' + formatBox(v) + '</div>' + (X.edit ? '<p>Cambia lo que quieras. Las partes que no toques conservan su grabación.</p>' + btn('edit-save', 'Guardar cambios', 'big') + btn('edit-cancel', 'Cancelar', 'secondary') :
         lock ? '<p>Ya empezaste a grabar este guion.</p>' + btn('edit', 'Cambiar el guion', 'secondary') :
-        btn('prompt', '1 · Copiar prompt para la IA', v.text ? 'secondary' : 'big') + '<small>Pégalo en Claude, ChatGPT o Gemini. Te devuelve el guion en 8 secciones, con llamados a la acción naturales.</small>' + btn('paste', '2 · Pegar el guion', 'big' + (v.text ? ' secondary' : ''))) +
+        btn('prompt', '1 · Copiar prompt para la IA', v.text ? 'secondary' : 'big') + '<small id="sm-prompt-text">' + esc(promptText(v)) + '</small>' + btn('paste', '2 · Pegar el guion', 'big' + (v.text ? ' secondary' : ''))) +
       (X.edit ? '' : '<hr>' + btn('to-record', v.take ? 'Ir a grabar →' : 'Continuar a grabar →', 'big', v.measure.words < 20 ? 'disabled' : '')) + '<div class="sm-parts-mini" id="sm-parts">' + partsList(v) + '</div><small id="sm-saved">' + esc(X.saved) + '</small></div></section>';
   }
 
@@ -158,9 +174,21 @@
       '<div class="sm-music"><b>Música</b><div class="dl-seg">' + [['baja', 'Baja'], ['normal', 'Normal'], ['alta', 'Alta']].map(([k, t]) => btn('music', t, m.enabled && m.level === k ? 'active' : '', 'data-level="' + k + '"')).join('') + btn('music-off', 'Sin música', m.enabled ? '' : 'active') + '</div>' + btn('remix', 'Otra música', 'secondary', m.enabled ? '' : 'disabled') + (m.enabled ? '<div class="sm-moods" aria-label="Momentos de la música">' + m.plan.map(x => '<i class="' + esc(x.intent) + '" style="flex:' + Math.max(0.5, x.to - x.from) + '" title="' + esc(x.label) + ' · ' + clock(x.from) + '">' + (x.to - x.from > 14 ? esc(x.label) : '') + '</i>').join('') + '</div>' : '') + '</div></div>' +
       '<div class="sm-publish"><label class="dl-field">Título<input id="sm-yt-title" maxlength="100" value="' + esc(c.title) + '"></label>' + (c.titles.length > 1 ? '<div class="sm-titles">' + c.titles.filter(t => t !== c.title).slice(0, 3).map(t => btn('title', esc(t), 'link', 'data-title="' + esc(t) + '"')).join('') + '</div>' : '') +
       '<div class="sm-thumbs">' + c.thumbs.map(t => '<button data-sm="thumb" data-thumb="' + esc(t) + '" class="' + (t === c.thumb ? 'active' : '') + '" aria-label="Elegir esta miniatura" aria-pressed="' + (t === c.thumb) + '"><img src="' + thumbUrl(t) + '" alt=""></button>').join('') + '</div><div class="dl-row"><input id="sm-thumb-text" maxlength="40" aria-label="Texto de la miniatura" placeholder="Texto de la miniatura" value="' + esc(c.thumbText) + '">' + btn('thumbs', 'Rehacer', 'secondary') + btn('thumb-own', 'Subir la mía', 'secondary') + '</div>' +
-      '<details><summary>Descripción y primer comentario</summary><textarea id="sm-desc" rows="6" aria-label="Descripción">' + esc(c.description) + '</textarea><label class="dl-field">Primer comentario<input id="sm-comment" maxlength="500" value="' + esc(c.comment) + '"></label></details>' + send +
+      '<details><summary>Descripción y primer comentario</summary><textarea id="sm-desc" rows="6" aria-label="Descripción">' + esc(c.description) + '</textarea><label class="dl-field">Primer comentario<input id="sm-comment" maxlength="500" value="' + esc(c.comment) + '"></label></details><div class="sm-lists" id="sm-lists">' + listsHtml() + '</div>' + send +
       '<div class="dl-row wrap">' + btn('step', 'Cambiar imágenes y diseño', 'link', 'data-step="imagenes"') + btn('step', 'Cambiar cortes', 'link', 'data-step="cortar"') + btn('step', 'Repetir una parte', 'link', 'data-step="grabar"') + btn('folder', 'Ver el archivo', 'link') + '</div></div></section>';
   }
+  /** Listas de YouTube sugeridas: las marcadas se llenan solas al publicar. */
+  function listsHtml() {
+    const l = X.lists, sent = X.v.published?.current, more = l?.all?.length ? '<select id="sm-list-more" aria-label="Agregar otra lista"><option value="">＋ Otra de mis listas…</option>' + l.all.map(x => '<option value="' + esc(x.id || '') + '">' + esc(x.title) + '</option>').join('') + '</select>' : '';
+    if (!l) return '<b>Listas de reproducción</b><small>Buscando las que le van…</small>';
+    const row = (kind, i, title, note, on, done) => '<label class="' + (done ? 'done' : '') + '"><input type="checkbox" data-list="' + kind + '" data-i="' + i + '"' + (on || done ? ' checked' : '') + (done ? ' disabled' : '') + '><span>' + esc(title) + '<small>' + esc(note) + '</small></span></label>';
+    return '<b>Listas de reproducción</b>' + (l.lists.length || l.fresh.length ? '' : '<small>Ninguna de tus listas encaja con este video. Elige una o crea otra.</small>') + l.lists.map((x, i) => row('own', i, x.title, x.done ? 'guardado en esta lista' : x.why + (x.count === 0 ? ' · está vacía' : ''), x.on, x.done)).join('') + l.fresh.map((x, i) => row('new', i, 'Crear «' + x.title + '»', x.why, x.on, false)).join('') +
+      '<div class="dl-row">' + more + btn('list-new', 'Crear lista', 'secondary') + '</div>' + (X.naming ? '<div class="dl-row"><input id="sm-list-name" maxlength="150" placeholder="Nombre de la lista nueva" aria-label="Nombre de la lista nueva">' + btn('list-name', 'Agregar') + '</div>' : '') +
+      (sent && (l.lists.some(x => x.on && !x.done) || l.fresh.some(x => x.on)) ? btn('lists-add', 'Guardar el video en estas listas') : '') + (l.known || !X.youtube.connected ? '' : '<small>No pude leer tus listas de YouTube. Se intentará otra vez al publicar.</small>');
+  }
+  const paintLists = () => { const box = q('#sm-lists'); if (box) box.innerHTML = listsHtml(); };
+  async function readLists(fresh = false) { const id = X.v.id, l = await call('lists', { id, fresh }).catch(() => ({ lists: [], fresh: [], all: [], known: false })); if (X.v?.id !== id) return; X.lists = l; paintLists(); }
+  async function saveLists() { const l = X.lists; await call('lists.set', { id: X.v.id, lists: l.lists.filter(x => x.on || x.done).map(x => ({ id: x.id, title: x.title })), create: l.fresh.filter(x => x.on).map(x => x.title) }); paintLists(); }
   const tallBar = t => '<div class="sm-tall-wait" id="sm-tall"><b>Haciendo la versión vertical…</b><div class="dl-progress"><span style="width:' + Math.max(2, t.percent) + '%"></span></div><small>Mientras tanto ya puedes publicar en YouTube.</small></div>';
   /** El mismo video, en vertical. */
   function tallHtml(dirty) {
@@ -212,14 +240,14 @@
     fn(); if (main) main.scrollTop = top;
     const now = q('#sm-video'); if (now && at && now.getAttribute('src') === src) { now.currentTime = at; if (playing) now.play().catch(() => {}); }
   }
-  function after() { if (X.step === 'imagenes' && X.v.ready && X.looks === null && !X.v.images.searching && !X.v.job && !X.v.queued && !X.reading) { X.reading = true; readLooks().finally(() => { X.reading = false; }); } const t = q('#sm-text'); if (t && !t.value) t.focus(); if (X.step === 'cortar' && q('.sm-wave')) { drawWaves(); const p = X.v.parts[0], first = q('#sm-cut-video'); first.src = fileUrl(p.take.file); first.addEventListener('loadedmetadata', () => { if (!play) first.currentTime = cutAt(p, 0)?.end || 0.1; }, { once: true }); } }
+  function after() { if (X.step === 'publicar' && X.v.video && X.shape === 'youtube' && X.lists === null && !X.listing) { X.listing = true; readLists().finally(() => { X.listing = false; }); } if (X.step === 'imagenes' && X.v.ready && X.looks === null && !X.v.images.searching && !X.v.job && !X.v.queued && !X.reading) { X.reading = true; readLooks().finally(() => { X.reading = false; }); } const t = q('#sm-text'); if (t && !t.value) t.focus(); if (X.step === 'cortar' && q('.sm-wave')) { drawWaves(); const p = X.v.parts[0], first = q('#sm-cut-video'); first.src = fileUrl(p.take.file); first.addEventListener('loadedmetadata', () => { if (!play) first.currentTime = cutAt(p, 0)?.end || 0.1; }, { once: true }); } }
   function setView(v) { if (v && X.v?.id === v.id) X.v = v; }
   let timer = 0;
   async function saveNow() {
     clearTimeout(timer); timer = 0; const text = q('#sm-text'), name = q('#sm-name'); if (X.edit) return; if (!text || X.v.some) { if (name && name.value.trim() && name.value !== X.v.title) setView(await call('script.save', { id: X.v.id, title: name.value })); return; }
     const value = text.value, v = await call('script.save', { id: X.v.id, title: name.value, text: value }); setView(v); X.saved = 'Guardado'; const list = q('#sm-parts'); if (list) list.innerHTML = partsList(v);
     const m = q('#sm-measure'); if (m) { m.className = 'sm-measure ' + v.measure.state; m.querySelector('span').style.width = Math.min(100, Math.round(100 * v.measure.words / v.measure.goal.max)) + '%'; m.querySelector('small').textContent = MEASURE(v.measure); }
-    const next = q('[data-sm="to-record"]'); if (next) next.disabled = v.measure.words < 20; const s = q('#sm-saved'); if (s) s.textContent = X.saved;
+    const fb = q('#sm-format'); if (fb) fb.innerHTML = formatBox(v); const pt = q('#sm-prompt-text'); if (pt) pt.textContent = promptText(v); const next = q('[data-sm="to-record"]'); if (next) next.disabled = v.measure.words < 20; const s = q('#sm-saved'); if (s) s.textContent = X.saved;
   }
   const saveCard = patch => call('card.save', { id: X.v.id, ...patch }).then(setView);
   /** Todas las partes grabadas: ahora se corta. */
@@ -229,7 +257,16 @@
 
   async function onClick(b) {
     const a = b.dataset.sm, v = X.v;
-    if (a === 'create') { const t = q('#sm-title'); if (!t.value.trim()) { t.focus(); throw Error('Escribe de qué trata el video'); } return open((await call('create', { title: t.value })).view.id); }
+    if (a === 'create') { const t = q('#sm-title'); if (!t.value.trim()) { t.focus(); throw Error('Escribe de qué trata el video'); } const f = X.pick || X.count ? newFormat() : null; return open((await call('create', { title: t.value, ...(f ? { format: f.key, count: f.count } : {}) })).view.id); }
+    if (a === 'new-format') { X.pick = b.dataset.key; X.count = 0; q('#sm-guess').innerHTML = guessHtml(); return; }
+    if (a === 'new-format-count') { X.pick ||= X.guess.key; X.count = Number(b.dataset.count); q('#sm-guess').innerHTML = guessHtml(); return; }
+    if (a === 'ideas') { X.topic = q('#sm-title').value; X.ideas = await call('ideas', { seed: ++X.seed + new Date().getDate() * 31 }); D.render(); return; }
+    if (a === 'idea') { const i = X.ideas[b.dataset.i]; X.pick = null; X.count = 0; q('#sm-title').value = i.title; await guess(i.title); q('#sm-title').focus(); return; }
+    if (a === 'format') return setFormat({ format: b.dataset.key });
+    if (a === 'format-count') return setFormat({ format: v.format.key, count: Number(b.dataset.count) });
+    if (a === 'list-new') { X.naming = !X.naming; paintLists(); q('#sm-list-name')?.focus(); return; }
+    if (a === 'list-name') { const name = q('#sm-list-name').value.trim(); if (!name) return; X.naming = false; if (!X.lists.fresh.some(x => x.title === name)) X.lists.fresh.push({ title: name, why: 'nueva', on: true }); return saveLists(); }
+    if (a === 'lists-add') { b.disabled = true; b.textContent = 'Guardando…'; await saveLists(); setView(await call('lists.add', { id: v.id })); X.lists = null; paint(); const bad = X.v.published?.warnings?.find(w => w.startsWith('Lista')); return toast(bad || 'Video guardado en tus listas', Boolean(bad)); }
     if (a === 'open') return open(b.dataset.id);
     if (a === 'remove') { if (!confirm('¿Eliminar «' + b.dataset.title + '» con su grabación? No se puede deshacer. Lo que ya esté en YouTube no cambia.')) return; await call('remove', { id: b.dataset.id }); return goHome(); }
     if (a === 'home') { if (D.recorder.busy()) throw Error('Termina la grabación antes de salir'); if (X.step === 'guion') await saveNow(); return goHome(); }
@@ -238,8 +275,8 @@
     if (a === 'whisper') { b.disabled = true; b.textContent = 'Instalando…'; toast('Descargando Whisper. Es una sola vez y tarda unos minutos.'); await D.call('whisper.install', { model: 'small' }); X.home = await call('home'); if (!X.v) D.render(); return toast('Whisper instalado: ya tienes subtítulos'); }
     if (a === 'ai') { document.querySelector('#sidebar .nav[data-action="settings"]')?.click(); return; }
     if (a === 'step') { const to = b.dataset.step; if (D.recorder.busy()) throw Error('Termina la grabación primero'); if (X.step === 'guion') await saveNow(); if (to === X.step) return; if (X.step === 'grabar') await leaveRecord(); if (!allowed(to)) return D.render(); if (to === 'grabar') return toRecord(); go(to); if (to === 'imagenes' && X.v.images.ready < X.v.images.total && !X.v.job) call('images.start', { id: v.id }).then(x => { setView(x); if (X.step === 'imagenes') paint(); }).catch(() => {}); return; }
-    if (a === 'paste') { const t = q('#sm-text'), text = await call('script.paste'); if (!text.trim()) throw Error('No hay texto copiado'); if (t.value.trim() && !confirm('¿Reemplazar el guion actual por el texto copiado?')) return; t.value = text; await saveNow(); t.value = X.v.text; return; }
-    if (a === 'prompt') { await call('script.prompt', { topic: q('#sm-name').value }); return toast('Prompt copiado. Pégalo en tu IA y trae el guion.'); }
+    if (a === 'paste') { const t = q('#sm-text'), text = await call('script.paste'); if (!text.trim()) throw Error('No hay texto copiado'); if (t.value.trim() && !confirm('¿Reemplazar el guion actual por el texto copiado?')) return; t.value = text; await saveNow(); D.render(); return; }
+    if (a === 'prompt') { await call('script.prompt', { id: v.id, topic: q('#sm-name').value }); return toast('Prompt de «' + v.format.label + '» copiado. Pégalo en tu IA y trae el guion.'); }
     if (a === 'to-record') { await saveNow(); return toRecord(); }
     if (a === 'edit') { X.edit = true; return D.render(); }
     if (a === 'edit-cancel') { X.edit = false; return D.render(); }
@@ -286,6 +323,7 @@
     if (a === 'tall-title') { await navigator.clipboard.writeText(v.card.title); return toast('Título copiado'); }
     if (a === 'folder') return D.call('open.export', { id: v.id, file: v.video.file });
   }
+  async function setFormat(data) { if (X.step === 'guion') await saveNow(); setView(await call('format.set', { id: X.v.id, ...data })); X.lists = null; X.looks = null; D.render(); }
   /** En Grabar solo se graba: nada de buscar, cortar ni armar hasta que salgas de aquí. */
   async function toRecord(partId) { setView(await call('record', { id: X.v.id })); S.project = await D.call('get', { id: X.v.id }); S.sectionId = partId || X.v.parts.find(p => !p.take)?.id || X.v.parts[0].id; S.pending = await D.call('take.pending', { id: X.v.id }).catch(() => []); go('grabar'); }
   /** Al salir de Grabar con una parte repetida, se corta esa parte antes de seguir. */
@@ -294,14 +332,19 @@
     await Promise.all([q('#sm-yt-title') && saveCard({ title: q('#sm-yt-title').value, description: q('#sm-desc').value, comment: q('#sm-comment').value })]);
     const now = X.when === 'ahora'; if (now && !confirm('El video saldrá en público en tu canal. ¿Publicarlo ahora?')) return;
     X.upload = { percent: 0, message: 'Empezando la subida' }; paint();
-    try { const r = await call('publish', { id: X.v.id, mode: X.when, when: now ? null : X.custom || X.slot }); X.upload = null; X.custom = ''; setView(r.view); paint(); toast(now ? 'Publicado en YouTube' : 'Programado en YouTube'); } catch (e) { X.upload = null; paint(); throw e; }
+    try { const r = await call('publish', { id: X.v.id, mode: X.when, when: now ? null : X.custom || X.slot }); X.upload = null; X.custom = ''; X.lists = null; setView(r.view); paint(); toast(now ? 'Publicado en YouTube' : 'Programado en YouTube'); } catch (e) { X.upload = null; paint(); throw e; }
   }
 
   document.addEventListener('click', e => { if (!active()) return; const b = e.target.closest('[data-sm]'); if (!b || !view().contains(b) || b.disabled) return; onClick(b).catch(error => toast(error.message, true)); });
   document.addEventListener('keydown', e => { if (active() && e.key === 'Enter' && e.target.id === 'sm-title') { e.preventDefault(); q('[data-sm="create"]').click(); } });
+  let typing = 0;
+  document.addEventListener('input', e => { if (!active() || e.target.id !== 'sm-title') return; clearTimeout(typing); typing = setTimeout(() => guess(e.target.value).catch(() => {}), 140); });
   document.addEventListener('input', e => { if (!active() || X.edit || !['sm-text', 'sm-name'].includes(e.target.id)) return; X.saved = 'Guardando…'; const s = q('#sm-saved'); if (s) s.textContent = X.saved; clearTimeout(timer); timer = setTimeout(() => saveNow().catch(error => toast(error.message, true)), 700); });
   document.addEventListener('change', e => {
     if (!active()) return; const t = e.target, run = p => p.catch(error => toast(error.message, true));
+    if (t.dataset.formatMore) { if (!t.value) return; if (t.dataset.formatMore === 'format') return run(setFormat({ format: t.value })); X.pick = t.value; X.count = 0; q('#sm-guess').innerHTML = guessHtml(); return; }
+    if (t.dataset.list) { X.lists[t.dataset.list === 'own' ? 'lists' : 'fresh'][t.dataset.i].on = t.checked; return run(saveLists()); }
+    if (t.id === 'sm-list-more') { const l = X.lists.all.find(x => x.id === t.value); if (l) { X.lists.all = X.lists.all.filter(x => x !== l); X.lists.lists.push({ ...l, why: 'la elegiste tú', on: true }); return run(saveLists()); } return; }
     if (t.id === 'sm-ov-add') { if (t.value) { X.draft = { kind: t.value }; paint(); q('.sm-fields input')?.focus(); } return; }
     if (t.id === 'sm-intro' || t.id === 'sm-ending') return run(call('settings.save', { [t.id.slice(3)]: t.value }).then(s => { X.settings = X.home.settings = s; toast('Guardado. Saldrá en tus próximos videos.'); }));
     if (t.id === 'sm-hour' || t.id === 'sm-voice') return run(call('settings.save', { [t.id === 'sm-hour' ? 'hour' : 'voice']: t.value }).then(s => { X.settings = X.home.settings = s; toast('Guardado'); }));

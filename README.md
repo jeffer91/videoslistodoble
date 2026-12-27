@@ -91,7 +91,7 @@ La compilación semanal propone los récords con Short exportado que aún no se 
 
 La línea de tiempo permite reordenar los récords y grabar introducción y cierre. El render recompone el material original en 1920 × 1080 y vuelve a leer los cambios de las escenas. Desde la exportación puedes consultar los capítulos con sus tiempos. También se guardan en un TXT junto al MP4.
 
-## Videos semilargos (uno al día, unos 4 minutos)
+## Videos semilargos (uno al día, de 3 a 4 minutos)
 
 Para YouTube horizontal, un paso a la vez. Menú **Videos semilargos** → escribe el tema → **Empezar**.
 
@@ -100,6 +100,27 @@ Para YouTube horizontal, un paso a la vez. Menú **Videos semilargos** → escri
 3. **Cortar.** Quita silencios, ruidos y frases repetidas y te enseña la onda. Toca un tramo rojo para recuperarlo o arrastra para quitar otro.
 4. **Imágenes.** Busca una para cada momento y decide cómo se ve según lo que cuentas: gancho, tensión, emoción o gloria. Toca un momento para verlo tal como saldrá (en YouTube o TikTok) y cambia con un toque la foto, la composición o el overlay: ficha del jugador, marcador, dato gigante, línea de tiempo, año o pregunta. Los overlays salen solos de los datos del guion. Arriba eliges el estilo (Épico, Emotivo o Rápido), el marco, la barra de avance y **tu propio overlay** (PNG transparente, WEBM, MOV o GIF). Después pulsa «Armar el video».
 5. **Publicar.** Música original que sigue la historia, título, miniatura y hora de salida. Las partes van de corrido: en el video no se notan. Salen **dos videos**: el acostado (1920 × 1080) y, solo unos segundos o minutos después, el vertical para TikTok (1080 × 1920), con los mismos tiempos, cortes, imágenes y audio. Solo cambia dónde va cada cosa: foto arriba, subtítulos en su franja y tú abajo. El de YouTube lleva la **intro** (después de la primera parte, el gancho) y el **ending** que elijas en la portada de la sección; el vertical va directo, sin ellos.
+
+### Formatos
+
+Al escribir el tema, la app reconoce qué video es y trae listo su prompt, sus partes, sus pantallas, su color, su entrada animada, su música y sus listas de YouTube. Se cambia con un toque. Como son videos cortos, el máximo es **5** puestos, datos, rondas, etc.
+
+| Formato | Tema de ejemplo | En pantalla |
+|---|---|---|
+| Top | Los mejores arqueros | Número que golpea y ranking final |
+| Curiosidades | 5 cosas que no sabías de… | Tarjeta que gira |
+| Historia | Messi: el niño que no crecía | Mapa, línea de tiempo y emociones |
+| Comparación | Messi vs Cristiano | Pantalla partida y marcador de rondas |
+| Récord | El récord de 91 goles | Cifra que cuenta y barras |
+| Explicación | Cómo funciona la Champions | Pasos |
+| Un día como hoy | Un día como hoy: 22 de junio | Hoja de calendario |
+| Noticia | Fichaje de… | Rótulo de noticia |
+| El 11 ideal | El 11 ideal de Brasil | Cancha que se llena |
+| ¿Qué pasó con…? | Qué pasó con Adriano | De gris a color |
+| Mito o verdad | Mito o verdad: … | Sello |
+| Adivina quién | Adivina quién: … | Fotos ocultas hasta la respuesta |
+
+El guion empieza con `FORMATO: TOP 5` y cada parte lleva su título (`PUESTO 5 · Iker Casillas`) y una línea que **no se lee**: `PANTALLA: España | 3 Champions`. De ahí salen los datos que aparecen escritos: si algo está mal, corrígelo ahí. En **Publicar** la app marca las listas que le van al video, lo guarda en ellas al subirlo y propone crear una nueva cuando ya hay tres videos que irían juntos. El catálogo completo está en `backend/semi-formats.cjs`.
 
 Puedes volver a cualquier paso: repetir una parte o cambiar su texto conserva las demás con sus cortes e imágenes. Si quieres una foto exacta, escribe `[IMAGEN: Messi debut Barcelona 2004]` antes de la frase: no se lee.
 
