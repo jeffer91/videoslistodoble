@@ -28,12 +28,14 @@ const animeScene = require('./anime-scene.cjs');
 const story = require('./story-cards.cjs');
 const store = require('./store.cjs');
 const music = require('./semi-music.cjs');
+const director = require('./semi-director.cjs');
+const scene = require('./semi-scene.cjs');
 
 const WPS = 2.55;                       // palabras por segundo al leer con energía
 const GOAL = { min: 480, best: 600, max: 720 }; // palabras: 3:10 · 4:00 · 4:40
 // Cuántos LU queda la música por debajo de tu voz (y baja unos 6 más mientras hablas).
 const LEVELS = { baja: 15, normal: 10, alta: 6 };
-const DEFAULTS = { hour: '19:30', mode: 'programar', level: 'normal', voice: 'natural' };
+const DEFAULTS = { hour: '19:30', mode: 'programar', level: 'normal', voice: 'natural', style: 'epico', frame: true, bar: true, own: {} };
 const sha = s => createHash('sha1').update(String(s)).digest('hex');
 const now = () => new Date().toISOString();
 const short = (s, n) => String(s ?? '').replace(/\s+/g, ' ').trim().slice(0, n);
@@ -111,7 +113,7 @@ function beatsOf(input) {
     const said = clean.slice(tokens[a].index, tokens[b - 1].index + tokens[b - 1].length).replace(/\s+/g, ' ').trim();
     const mark = marks.find(m => m.type === 'imagen' && m.word >= a && m.word < b && m.value), camMark = marks.some(m => m.type === 'camara' && m.word >= a && m.word < b);
     const last = b >= tokens.length, prevCam = out.at(-1)?.kind === 'camera';
-    const camera = !mark && !(prevCam && !last) && (camMark || last || n === 0 || OPINION.test(said) || cams >= 3);
+    const camera = !mark && !director.tripOf(said) && !(prevCam && !last) && (camMark || last || n === 0 || OPINION.test(said) || cams >= 3);
     cams = camera ? 0 : cams + 1;
     const again = seen.get(said) || 0; seen.set(said, again + 1);
     out.push({ id: sha(said + '|' + again + '|' + (mark?.value || '')).slice(0, 16), part, a: a - base, b: b - base, text: said, query: mark?.value || '', kind: camera ? 'camera' : 'image', order: n + 1 });
@@ -151,13 +153,9 @@ function timeline(section, beats) {
   }
   return { list: out, ranges, total };
 }
-const PUNCH = [1.12, 1, 1.22, 1.06], EFFECTS = ['aparecer', 'deslizar', 'brillo'];
-function layoutsFor(section, beats) {
+function layoutsFor(section, beats, scenes = []) {
   const { list, ranges } = timeline(section, beats), cuts = list.map(x => visual.toSource(ranges, x.from));
-  // Una imagen que ya tenía su composición la conserva: al cambiar otra, el exportador reutiliza este tramo.
-  const kept = new Map((section.layouts || []).filter(l => l.imageId && l.composed).map(l => [l.imageId, l]));
-  return list.map((x, i) => ({ start: i ? cuts[i] : 0, end: i + 1 < list.length ? cuts[i + 1] : section.take.duration, layout: x.imageId ? 'H1' : 'A', imageId: x.imageId, source: 'auto',
-    punch: x.imageId ? 1 : PUNCH[(x.beat.order + (x.extra ? Math.round(x.from) + 1 : 0)) % PUNCH.length], effect: x.imageId ? EFFECTS[x.beat.order % EFFECTS.length] : 'aparecer', ...(x.imageId && kept.has(x.imageId) ? (({ layout, side, corner, composed }) => ({ layout, side, corner, composed }))(kept.get(x.imageId)) : {}), reason: 'Semilargo' })).filter(l => l.end - l.start >= 0.5);
+  return list.map((x, i) => ({ start: i ? cuts[i] : 0, end: i + 1 < list.length ? cuts[i + 1] : section.take.duration, layout: x.imageId ? 'H1' : 'A', imageId: x.imageId, source: 'auto', effect: 'aparecer', reason: 'Semilargo', ...(scenes[i] ? { scene: scenes[i], punch: scenes[i].punch } : {}) })).filter(l => l.end - l.start >= 0.5);
 }
 
 /** Los golpes de una parte. */
@@ -165,7 +163,7 @@ const beatsIn = (p, i) => (p.semi?.beats || []).filter(b => (b.part || 0) === i)
 /** El video entero, con cada parte después de la anterior. */
 function whole(p) {
   const out = []; let offset = 0;
-  p.sections.forEach((s, i) => { if (!s.take) return; const t = timeline(s, beatsIn(p, i)); for (const x of t.list) out.push({ ...x, from: x.from + offset, to: x.to + offset }); offset += t.total; });
+  p.sections.forEach((s, i) => { if (!s.take) return; const t = timeline(s, beatsIn(p, i)); for (const x of t.list) out.push({ ...x, part: i, from: x.from + offset, to: x.to + offset }); offset += t.total; });
   return { list: out, total: offset };
 }
 
@@ -232,6 +230,30 @@ function install({ root, register, dialog, clipboard, shell, window, direct, ext
   const lines = p => p.sections.flatMap((s, i) => sentencesOf(s.text).map(x => ({ ...x, part: i })));
   const say = (id, more) => emit({ kind: 'semi', id, ...more });
 
+  // ── Dirección visual ──
+  /** Momentos de la historia con su emoción, en el tiempo del video (y de la pista, con lo que suene aparte). */
+  function momentsOf(p, pieces = null) {
+    let total = 0; const starts = new Map();
+    if (pieces) for (const x of pieces) { if (x.kind === 'section') starts.set(x.section.id, total); if (x.kind !== 'clip' || !x.clip.hasAudio) total += x.duration; }
+    else for (const s of p.sections) { starts.set(s.id, total); total += Layout.keptDuration(s.cuts, s.take.duration); }
+    const spans = p.sections.map(s => { const from = starts.get(s.id), length = Layout.keptDuration(s.cuts, s.take.duration), ranges = Layout.kept(s.cuts, s.take.duration), times = auto.wordTimes(s); return i => from + (i <= 0 ? 0 : i >= times.length ? length : Layout.mapTime(ranges, times[i])); });
+    return { total, plan: music.plan(lines(p).map(x => ({ text: x.text, from: spans[x.part](x.a), to: spans[x.part](x.b) })), total, p.semi.ai?.hints) };
+  }
+  /** Frase completa a la que pertenece cada golpe. */
+  function phrases(p) { const all = lines(p); return p.semi.beats.map(b => all.filter(s => s.part === (b.part || 0) && s.a < b.b && s.b > b.a).sort((x, y) => (Math.min(y.b, b.b) - Math.max(y.a, b.a)) - (Math.min(x.b, b.b) - Math.max(x.a, b.a)))[0]?.text || b.text); }
+  /** Overlays posibles y elegidos de cada golpe. */
+  function overlaysFor(p) { const beats = p.semi.beats, u = full(p), offers = director.overlaysOf(beats, phrases(p), b => VS.anchors(p, u, b)), art = new Set(p.images.filter(i => i.source?.assetType === 'LOCAL').map(i => i.id)); offers.forEach((o, i) => { if (art.has(beats[i].imageId)) offers[i] = {}; }); const picked = director.pickOverlays(beats, offers); return { offers, picked, map: new Map(beats.map((b, i) => [b.id, picked[i]])) }; }
+  /** Composición de todo el video. No escribe nada: sirve igual para la vista previa y para armarlo. */
+  function arrange(p) {
+    const heard = p.sections.some(s => s.transcript?.takeId === s.take.id && s.transcript.words?.length), intro = clipsLib.reference(brand('intro')), ending = clipsLib.reference(brand('ending')), conf = settings();
+    const values = { transitions: { enabled: false, narrator: false }, cta: { enabled: true, reminders: false, endscreen: !ending, endscreenDuration: 10 }, clips: { intro, ending, introAudio: true }, music: { transitionEnabled: false }, voice: { profile: conf.voice, enhance: true },
+      subtitles: { enabled: heard, burn: heard, style: 'impacto', size: 56, position: 'bottom', highlight: true }, silence: { mode: p.semi.cutMode || 'fuerte' } };
+    const items = whole(p).list, clubs = p.sections.map(s => director.teamOfText(s.text)), ov = overlaysFor(p);
+    const scenes = director.direct(items, { moments: momentsOf(p).plan, images: new Map(p.images.map(i => [i.id, i])), style: p.semi.style || conf.style, overlays: ov.map, teamOf: i => clubs[i] });
+    let k = 0; const layouts = p.sections.map((s, i) => { const beats = beatsIn(p, i), n = timeline(s, beats).list.length, mine = scenes.slice(k, k += n); return { id: s.id, imageIds: beats.map(b => b.imageId).filter(Boolean), layouts: layoutsFor(s, beats, mine) }; });
+    return { values, layouts, items, scenes, overlays: ov, design: { frame: conf.frame !== false, bar: conf.bar !== false, own: conf.own || {} } };
+  }
+
   // Trabajos en curso: uno de imágenes y uno de edición a la vez.
   let looking = null, making = null, held = null;
   const queue = [], queued = id => queue.some(q => q.id === id && q.phase !== 'vertical'), working = id => making?.id === id && making.phase !== 'vertical' || queued(id);
@@ -277,7 +299,7 @@ function install({ root, register, dialog, clipboard, shell, window, direct, ext
     edit(id, x => {
       const byId = new Map(x.sections.map(s => [s.id, s])); x.sections = ids.map((k, i) => Object.assign(byId.get(k), { title: want[i].title, text: want[i].text, number: i + 1 }));
       const old = new Map((x.semi.beats || []).map(b => [b.id, b]));
-      x.semi.beats = beatsOf(want.map(w => w.text)).map(b => { const o = old.get(b.id); return o && o.kind !== 'camera' && b.kind === 'image' ? { ...b, imageId: o.imageId, state: o.state, options: o.options, doubt: o.doubt } : b; });
+      x.semi.beats = beatsOf(want.map(w => w.text)).map(b => { const o = old.get(b.id); return o && o.kind !== 'camera' && b.kind === 'image' ? { ...b, imageId: o.imageId, state: o.state, options: o.options, doubt: o.doubt, ...(o.look ? { look: o.look } : {}) } : o?.look ? { ...b, look: o.look } : b; });
       x.semi.script = clean; x.semi.ai = null;
       if (x.semi.stage !== 'guion' && !recorded(x)) x.semi.stage = 'grabar'; if (x.semi.video) x.semi.dirty = true;
     });
@@ -361,10 +383,10 @@ function install({ root, register, dialog, clipboard, shell, window, direct, ext
     const briefs = await Promise.race([VS.brief(editorAI.available() ? editorAI : null, p, s, todo, null, signal), new Promise(r => setTimeout(() => r(null), 35000).unref?.())]) || await VS.brief(null, p, s, todo);
     if (signal.aborted) return;
     let graphics = all.filter(b => p.images.find(i => i.id === b.imageId)?.source?.assetType === 'LOCAL').map(b => b.order);
-    const work = [...todo], holes = [];
+    const work = [...todo], holes = [], said = phrases(p);
     const solve = async beat => {
       // Una cifra o un resultado se entiende mejor dibujado. Pocos y separados: mandan las fotos reales.
-      const spec = !only && !beat.query ? (() => { try { return VS.localSpec(beat, p, s); } catch { return null; } })() : null;
+      const spec = !only && !beat.query ? (() => { try { return director.graphicOf(beat, said[beat.order - 1] || beat.text, VS.graphicSpec(p, s, beat)); } catch { return null; } })() : null;
       if (spec && graphics.length < 7 && graphics.every(o => Math.abs(o - beat.order) >= 5)) {
         graphics.push(beat.order);
         try { const g = await tools.visualSearch.drawGraphic(p, spec); await place(id, beat.id, g.buffer, { provider: 'Once Records', assetType: 'LOCAL', graphicKind: spec.kind, story: g.story, title: story.LABEL[spec.kind] || 'Gráfico', license: 'Gráfico original de la aplicación', attribution: '' }); return true; } catch { graphics = graphics.filter(o => o !== beat.order); }
@@ -419,11 +441,9 @@ function install({ root, register, dialog, clipboard, shell, window, direct, ext
   // ── Edición automática ──
   function step(id, n, percent, message) { if (making?.id === id) Object.assign(making, { step: n, percent, message }); say(id, { type: 'job', phase: making?.id === id ? making.phase : 'armar', step: n, percent, message }); }
   async function song(id, signal) {
-    const p = read(id), m = p.semi.music || {}; let total = 0; const starts = new Map();
+    const p = read(id), m = p.semi.music || {};
     // La pista también acompaña lo que no trae sonido propio (una intro muda o la pantalla final).
-    for (const x of require('./direct-render.cjs').plan(p).pieces) { if (x.kind === 'section') starts.set(x.section.id, total); if (x.kind !== 'clip' || !x.clip.hasAudio) total += x.duration; }
-    const spans = p.sections.map(s => { const from = starts.get(s.id), length = Layout.keptDuration(s.cuts, s.take.duration), ranges = Layout.kept(s.cuts, s.take.duration), times = auto.wordTimes(s); return i => from + (i <= 0 ? 0 : i >= times.length ? length : Layout.mapTime(ranges, times[i])); });
-    const plan = music.plan(lines(p).map(x => ({ text: x.text, from: spans[x.part](x.a), to: spans[x.part](x.b) })), total, p.semi.ai?.hints), seed = m.seed || id, key = sha(JSON.stringify([2, plan, seed, total.toFixed(2)])).slice(0, 16), relative = 'Audio/musica-' + key + '.wav', file = ds.resolveFile(root, id, relative);
+    const { plan, total } = momentsOf(p, require('./direct-render.cjs').plan(p).pieces), seed = m.seed || id, key = sha(JSON.stringify([2, plan, seed, total.toFixed(2)])).slice(0, 16), relative = 'Audio/musica-' + key + '.wav', file = ds.resolveFile(root, id, relative);
     if (!fs.existsSync(file)) { fs.mkdirSync(path.dirname(file), { recursive: true }); await music.compose(file, plan, total, { seed, signal }); }
     if (m.file && m.file !== relative) try { fs.rmSync(ds.resolveFile(root, id, m.file), { force: true }); } catch {}
     // Se mide tu voz real: con un micrófono bajo la música también baja, y nunca te tapa.
@@ -491,10 +511,8 @@ function install({ root, register, dialog, clipboard, shell, window, direct, ext
     const search = startImages(id); let slow;
     if (search) { await Promise.race([search, new Promise(r => { slow = setTimeout(r, 150000); })]); clearTimeout(slow); if (looking?.id === id) { looking.controller.abort(); await looking.promise.catch(() => {}); } }
     stop(); p = read(id);
-    const heard = p.sections.some(s => s.transcript?.takeId === s.take.id && s.transcript.words?.length);
-    ds.saveSettings(root, { id, settings: { transitions: { enabled: false, narrator: false }, cta: { enabled: true, reminders: false, endscreen: !brand('ending'), endscreenDuration: 10 }, clips: { intro: clipsLib.reference(brand('intro')), ending: clipsLib.reference(brand('ending')), introAudio: true }, music: { transitionEnabled: false }, voice: { profile: settings().voice, enhance: true },
-      subtitles: { enabled: heard, burn: heard, style: 'impacto', size: 56, position: 'bottom', highlight: true }, silence: { mode: p.semi.cutMode || 'fuerte' } } });
-    p.sections.forEach((s, i) => { const beats = beatsIn(p, i); ds.updateSection(root, { id, sectionId: s.id, patch: { imageIds: beats.map(b => b.imageId).filter(Boolean), layouts: layoutsFor(s, beats) } }); });
+    const plan = arrange(p); ds.saveSettings(root, { id, settings: plan.values }); edit(id, x => { x.semi.design = plan.design; });
+    for (const { id: sectionId, ...patch } of plan.layouts) ds.updateSection(root, { id, sectionId, patch });
     step(id, 2, 24, 'Componiendo la música'); if (read(id).semi.music?.enabled !== false) await song(id, signal); stop();
     for (const s of p.sections) ds.approveSection(root, { id, sectionId: s.id });
     const cards = fresh || !read(id).semi.card?.thumbs?.length ? card(id, signal).catch(() => null) : null;
@@ -541,7 +559,57 @@ function install({ root, register, dialog, clipboard, shell, window, direct, ext
   const changed = id => { const p = edit(id, x => { if (x.semi.video) x.semi.dirty = true; }); return view(p); };
   const free = () => { if (tools.capturing()) throw Error('Termina primero la grabación'); };
   const unlocked = id => { free(); if (working(id)) throw Error('Espera a que termine de armarse el video'); drop(id); };
+  /** Proyecto en memoria tal como saldría, para ver un momento sin armar el video. */
+  function staged(id) {
+    const p = read(id); if (!allCut(p)) throw Error('Primero termina los cortes');
+    const plan = arrange(p); for (const [k, v] of Object.entries(plan.values)) p.settings[k] = { ...p.settings[k], ...v };
+    p.semi.design = plan.design; for (const x of plan.layouts) p.sections.find(s => s.id === x.id).layouts = x.layouts.map((l, i) => ({ id: 'v' + i, ...l }));
+    return { p, plan };
+  }
+  const saveSettings = s => { store.atomic(settingsFile, s); for (const p of list()) if (p.semi.video && !p.youtube?.lastUpload && !working(p.id)) edit(p.id, x => { x.semi.dirty = true; }); };
+  let showing = null;
   const actions = {
+    /** Cómo se verá cada momento: composición, emoción, overlay y lo que se puede elegir. */
+    looks: ({ id }) => {
+      const { p, plan } = staged(id), out = {};
+      p.semi.beats.forEach((b, i) => { const k = plan.items.findIndex(x => x.beat.id === b.id), s = plan.scenes[k]; if (!s) return; const img = p.images.find(x => x.id === plan.items[k].imageId), art = img?.source?.assetType === 'LOCAL';
+        out[b.id] = { comp: s.comp, mood: s.mood, ov: s.ov || null, manual: Boolean(b.look), comps: art ? [] : Object.entries(director.COMPS).filter(([, c]) => c.photo === Boolean(img)).map(([key, c]) => ({ key, name: c.name })), overlays: art ? [] : Object.keys(plan.overlays.offers[i]).filter(x => director.OVERLAYS[x]).map(key => ({ key, name: director.OVERLAYS[key], data: director.overlay({ kind: key, ...plan.overlays.offers[i][key] }) })).filter(x => x.data) }; });
+      return { looks: out, style: p.semi.style || settings().style, styles: Object.entries(director.STYLES).map(([key, s]) => ({ key, name: s.name })), names: director.OVERLAYS, fields: director.FIELDS, design: { ...plan.design, own: { ancho: plan.design.own.anchoName || '', vertical: plan.design.own.verticalName || '' } } };
+    },
+    /** Cambia la composición o el overlay de un momento. `null` vuelve a lo automático. */
+    'look.set': ({ id, beatId, comp, ov }) => {
+      unlocked(id); need(id, beatId); if (comp && !director.COMPS[comp]) throw Error('Composición desconocida');
+      let made; if (ov) { made = director.overlay(ov); if (!made) throw Error('Completa los datos del overlay'); }
+      edit(id, x => { const b = x.semi.beats.find(z => z.id === beatId), look = { ...b.look }; if (comp !== undefined) { if (comp) look.comp = comp; else delete look.comp; } if (ov !== undefined) { if (ov === 'auto') delete look.ov; else look.ov = made || null; } if (Object.keys(look).length) b.look = look; else delete b.look; });
+      return changed(id);
+    },
+    'style.set': ({ id, style }) => { unlocked(id); if (!director.STYLES[style]) throw Error('Estilo desconocido'); edit(id, x => { x.semi.style = style; }); return changed(id); },
+    /** Marco, barra y tu propio overlay: valen para todos los videos. */
+    'design.set': values => { const s = settings(); for (const k of ['frame', 'bar']) if (typeof values[k] === 'boolean') s[k] = values[k]; if (['ancho', 'vertical'].includes(values.removeOwn)) { const o = values.removeOwn; s.own = { ...s.own }; delete s.own[o]; delete s.own[o + 'Name']; delete s.own[o + 'Seconds']; } saveSettings(s); return true; },
+    'design.own': async ({ orient }) => {
+      if (!['ancho', 'vertical'].includes(orient)) throw Error('Formato desconocido');
+      const r = await dialog.showOpenDialog(window(), { title: orient === 'ancho' ? 'Tu overlay para YouTube (1920 × 1080)' : 'Tu overlay para TikTok (1080 × 1920)', properties: ['openFile'], filters: [{ name: 'PNG transparente o animación', extensions: ['png', 'webm', 'mov', 'gif'] }] });
+      if (r.canceled || !r.filePaths[0]) return false; const file = r.filePaths[0], ext = path.extname(file).toLowerCase(), still = ext === '.png';
+      if (!['.png', '.webm', '.mov', '.gif'].includes(ext)) throw Error('Usa un PNG transparente, o una animación WEBM, MOV o GIF'); if (fs.statSync(file).size > 300 * 1024 * 1024) throw Error('El archivo es demasiado grande (máximo 300 MB)');
+      // Debe tener transparencia de verdad: un fondo opaco taparía el video entero.
+      const test = path.join(media.temporary(root), 'alfa.png');
+      if (!still) await media.command(media.toolPath('ffmpeg'), ['-hide_banner', '-loglevel', 'error', '-y', ...(ext === '.webm' ? ['-c:v', 'libvpx-vp9'] : []), '-i', file, '-frames:v', '1', '-pix_fmt', 'rgba', test]);
+      const clear = await require('sharp')(still ? file : test).ensureAlpha().extractChannel(3).resize(200, 200, { fit: 'fill' }).raw().toBuffer(); fs.rmSync(path.dirname(test), { recursive: true, force: true });
+      if (clear.filter(v => v < 40).length < clear.length * 0.3) throw Error('Ese archivo no tiene fondo transparente: taparía el video');
+      const seconds = still ? 0 : (await media.probe(file)).duration || 5, name = orient + '-' + sha(file + fs.statSync(file).mtimeMs).slice(0, 12) + ext, to = path.join(dir, 'Overlays'); fs.mkdirSync(to, { recursive: true }); fs.copyFileSync(file, path.join(to, name));
+      const s = settings(); s.own = { ...s.own, [orient]: name, [orient + 'Name']: short(path.basename(file), 60), [orient + 'Seconds']: seconds }; saveSettings(s); return true;
+    },
+    /** Imagen o clip corto de un momento, tal como saldrá. */
+    preview: async ({ id, beatId, orient = 'ancho', moving = false }) => {
+      free(); need(id, beatId); if (!scene.FORMATS[orient]) throw Error('Formato desconocido'); const { p, plan } = staged(id), item = plan.items.find(x => x.beat.id === beatId); if (!item) throw Error('Es muy corto: se ve junto con el momento de al lado');
+      const s = p.sections[item.part], ranges = Layout.kept(s.cuts, s.take.duration), at = visual.toSource(ranges, item.from - plan.items.find(x => x.part === item.part).from), all = Layout.pieces(Layout.fill(s.layouts, s.take.duration), ranges), index = all.reduce((best, x) => Math.abs(x.start - at) < Math.abs(best.start - at) ? x : best).index, part = all.filter(x => x.index === index).sort((a, b) => b.frames - a.frames)[0];
+      const name = 'Vista previa/semi-' + sha(JSON.stringify([5, part, orient, moving, plan.design, s.cuts, s.transcript?.words?.length, p.images.find(i => i.id === part.imageId)?.file, s.title])).slice(0, 18) + (moving ? '.mp4' : '.jpg'), output = ds.resolveFile(root, id, name); if (fs.existsSync(output)) return { file: name };
+      showing?.abort(); const controller = showing = new AbortController(), temp = media.temporary(root), partial = output.replace(/(\.\w+)$/, '.parcial$1'); fs.mkdirSync(path.dirname(output), { recursive: true });
+      try { await scene.preview({ root, project: p, media, signal: controller.signal, temp, counter: 0, subtitles: x => p.settings.subtitles.burn && x.transcript?.takeId === x.take.id ? x.transcript.words : null }, s, part, { orient, output: partial, moving }); fs.renameSync(partial, output); }
+      catch (error) { fs.rmSync(partial, { force: true }); if (controller.signal.aborted) return { file: null }; throw error; } finally { fs.rmSync(temp, { recursive: true, force: true }); if (showing === controller) showing = null; }
+      const old = fs.readdirSync(path.dirname(output)).filter(f => /^semi-/.test(f)).map(f => path.join(path.dirname(output), f)).sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs).slice(80); for (const f of old) fs.rmSync(f, { force: true });
+      return { file: name };
+    },
     home: () => {
       const cards = list().map(p => { const v = view(p); return { id: p.id, title: p.title, stage: v.stage, working: Boolean(v.job || v.queued), updatedAt: p.updatedAt, duration: v.video?.duration || v.kept || v.measure.seconds, thumb: v.card.thumb, published: v.published, dirty: v.dirty }; });
       // El primer comentario de los programados se publica cuando el video ya es público.

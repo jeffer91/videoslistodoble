@@ -287,6 +287,10 @@ async function animatedClip({ root, media, signal }, visual, segment, span) {
 
 async function renderSegment(ctx, section, segment, index, output, outStart = null, ctas = [], fun = []) {
   const { root, project, media, signal, quality, temp } = ctx;
+  if (project.format === 'semilargo') {
+    const b = await require('./semi-scene.cjs').build(ctx, section, segment, { start: segment.srcStart, length: segment.frames / FPS, frames: segment.frames, ctas, outStart: outStart || 0 });
+    return engineLib.encode(ctx, [...b.inputs, '-filter_complex', b.graph.join(';') + finish(b.last, quality), '-map', '[out]', ...videoArgs(quality, segment.frames)], output, segment.frames, quality === 'draft' ? [960, 540] : [1920, 1080], (frame, cached) => ctx.segmentProgress?.(frame, segment.frames, cached), () => ctx.segmentRetry?.());
+  }
   const visual = Layout.usesImage(segment.layout) ? await visualFor(root, project, segment) : null;
   const image = visual?.still || null;
   const hasImage = Boolean(image);
@@ -769,6 +773,7 @@ async function exportProjectOnce(root, id, { quality = 'final', signal = new Abo
         const long = ['fx-lapiz', 'fx-colores', 'fx-proyector'].includes(name);
         ctx.sounds.push({ name, at, length: long ? Math.max(0.5, Math.min(audio.SOUNDS[name].seconds, shown * 0.85)) : Math.min(audio.SOUNDS[name].seconds, Math.max(0.5, shown)), volume: (long ? 0.2 : 0.28) * (project.settings.photoFx?.volume ?? 1), photo: true });
       }
+      if (project.format === 'semilargo') for (const l of section.layouts || []) for (const s of require('./semi-scene.cjs').soundsOf(l.scene)) ctx.sounds.push({ ...s, at: sectionStart / FPS + Layout.mapTime(ranges, l.start), length: Math.min(s.length || audio.SOUNDS[s.name].seconds, audio.SOUNDS[s.name].seconds), photo: true });
       // Los efectos anteriores conservan su posición de origen; no suenan sobre un meme independiente.
       for(const s of ctx.sounds.slice(soundStart)){
         const base=s.at-sectionStart/FPS, length=s.length||audio.SOUNDS[s.name]?.seconds||.5;

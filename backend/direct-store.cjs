@@ -380,7 +380,7 @@ function normalizeLayouts(list, duration) {
     crop: cleanCrop(item.crop), intensity: pick(item.intensity, INTENSITIES, 'normal'), ...(store.safeId(item.autoId) ? { autoId: item.autoId } : {}),
     ...(HEX(item.duo1) ? { duo1: HEX(item.duo1) } : {}), ...(HEX(item.duo2) ? { duo2: HEX(item.duo2) } : {}), ...(item.mute === true ? { mute: true } : {}), ...(item.rhythm === true ? { rhythm: true } : {}),
     ...(EMOTIONS.includes(item.emotion) ? { emotion: item.emotion } : {}), ...(/^[0-9]{1,1500}$/.test(String(item.voice || '')) ? { voice: String(item.voice) } : {}),
-    ...(item.composed === true || item.composed === 'aprox' ? { composed: item.composed } : {})
+    ...(item.composed === true || item.composed === 'aprox' ? { composed: item.composed } : {}), ...(item.scene ? { scene: require('./semi-director.cjs').clean(item.scene) } : {})
   })).filter(item => item.end - item.start >= FRAME * 15).sort((a, b) => a.start - b.start);
   for (let i = 1; i < items.length; i++) if (items[i].start < items[i - 1].end) items[i].start = items[i - 1].end;
   return items.filter(item => item.end - item.start >= FRAME * 15);
@@ -752,7 +752,7 @@ function discardTake(root, { id, takeId }) {
 }
 
 function removeTakeFiles(root, id, take) {
-  for (const rel of [take.original, take.master]) {
+  for (const rel of [take.original, take.master, take.wide]) {
     if (!rel) continue;
     try { fs.rmSync(resolveFile(root, id, rel), { force: true }); } catch { /* ya no existe */ }
   }
@@ -913,8 +913,10 @@ async function prepareMasterNow(root, { id, sectionId }, signal, media) {
   const relative = 'Tomas/' + sectionId + '/' + takeId + '.mp4';
   const destination = resolveFile(root, id, relative);
   const partial = destination.replace(/\.mp4$/, '.parcial.mp4');
+  // Semilargos: además del cuadro, la toma completa a lo ancho para los momentos a pantalla completa.
+  const wide = project.format === 'semilargo' && s.take.width >= 1280 && s.take.width / Math.max(1, s.take.height) > 1.6 ? relative.replace(/\.mp4$/, '.ancho.mp4') : null;
   await media.command(media.toolPath('ffmpeg'), ['-hide_banner', '-loglevel', 'error', '-y', '-i', source,
-    '-vf', 'scale=1080:1080:force_original_aspect_ratio=increase,crop=1080:1080,setsar=1,fps=30', '-c:v', 'libx264', ...(project.format === 'semilargo' ? ['-preset', 'ultrafast', '-crf', '17'] : ['-preset', 'veryfast', '-crf', '18']), '-g', '30', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '192k', '-ar', '48000', '-ac', '2', '-movflags', '+faststart', partial], signal);
+    '-vf', 'scale=1080:1080:force_original_aspect_ratio=increase,crop=1080:1080,setsar=1,fps=30', '-c:v', 'libx264', ...(project.format === 'semilargo' ? ['-preset', 'ultrafast', '-crf', '17'] : ['-preset', 'veryfast', '-crf', '18']), '-g', '30', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '192k', '-ar', '48000', '-ac', '2', '-movflags', '+faststart', partial, ...(wide ? ['-map', '0:v:0', '-an', '-vf', 'scale=1920:1080:force_original_aspect_ratio=increase,crop=1920:1080,setsar=1,fps=30', '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '18', '-g', '30', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', resolveFile(root, id, wide)] : [])], signal);
   const info = await media.probe(partial);
   if (!info.hasAudio || info.width !== 1080 || info.height !== 1080 || info.duration < 0.5 || Math.abs(info.duration - s.take.duration) > 0.35) { fs.rmSync(partial, { force: true }); throw Error('No se pudo preparar la toma cuadrada con la duración y audio correctos'); }
   fs.renameSync(partial, destination);
@@ -926,7 +928,7 @@ async function prepareMasterNow(root, { id, sectionId }, signal, media) {
   const montageDrafts=(project.memeMontage?.drafts||[]).filter(d=>d.sectionId===s.id&&d.takeId===s.take.id);
   const montage=montageDrafts.length?require('./meme-montage.cjs'):null;
   const oldSignature=montage?.signature(s),oldDuration=s.take.duration;
-  s.take.master = relative;
+  s.take.master = relative; if (wide) s.take.wide = wide;
   s.take.duration = frame(info.duration);
   if(montage&&Math.abs(s.take.duration-oldDuration)<=2/30+1e-6){
     const nextSignature=montage.signature(s),ranges=Layout.kept(s.cuts,s.take.duration);

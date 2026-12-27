@@ -258,6 +258,11 @@ async function reframe(ctx, piece, output) {
 async function renderChunk(ctx, section, chunk, output, { ctas = [], fun = [] } = {}) {
   const { root, project, media, signal, format, temp, quality } = ctx;
   const F = FORMATS[format], W = F.w, H = F.h;
+  if (F.steady) {
+    const b = await require('./semi-scene.cjs').build(ctx, section, chunk.part, { orient: 'vertical', start: chunk.srcStart, length: chunk.frames / FPS, frames: chunk.frames, ctas, outStart: chunk.at || 0 });
+    b.graph.push('[' + b.last + ']setsar=1,format=yuv420p[out]');
+    return engineLib.encode(ctx, [...b.inputs, '-filter_complex', b.graph.join(';'), '-map', '[out]', ...video(quality, chunk.frames)], output, chunk.frames, [W, H], ctx.frameProgress);
+  }
   const spec = CATALOG[format][chunk.comp].build(W, H);
   const length = chunk.frames / FPS;
   const inputs = [], graph = [];

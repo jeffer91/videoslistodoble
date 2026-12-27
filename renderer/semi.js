@@ -5,7 +5,7 @@
  */
 (function () {
   const D = window.DirectLong, S = D.state, { esc, clock, toast } = D;
-  const X = { home: null, v: null, settings: {}, youtube: { connected: false }, slot: null, step: 'guion', busy: '', saved: '', beat: null, upload: null, when: 'programar', custom: '', connect: false, edit: false, shape: 'youtube', peaks: {} };
+  const X = { home: null, v: null, settings: {}, youtube: { connected: false }, slot: null, step: 'guion', busy: '', saved: '', beat: null, upload: null, when: 'programar', custom: '', connect: false, edit: false, shape: 'youtube', peaks: {}, looks: null, orient: 'ancho', shot: null, draft: null };
   const view = () => document.getElementById('direct-view'), q = s => view()?.querySelector(s);
   async function call(action, data) { const r = await window.studio.call('semi:call', { action, data: data || {} }); if (!r.ok) throw Error(r.error || 'Error desconocido'); return r.data; }
   const btn = (action, text, cls = '', more = '') => '<button data-sm="' + action + '" class="' + cls + '" ' + more + '>' + text + '</button>';
@@ -18,12 +18,12 @@
   async function enter() { if (X.v && S.project) { const o = await call('open', { id: X.v.id }).catch(() => null); if (o) { load(o, X.step); return; } } await goHome(); }
   async function goHome() { await D.recorder.close(); window.DirectPrompter.unmount(); X.v = null; S.project = null; S.page = 'home'; S.tab = 'guion'; X.home = await call('home'); X.settings = X.home.settings; X.youtube = X.home.youtube; D.render(); }
   function load(o, step) {
-    X.v = o.view; X.settings = o.settings; X.youtube = o.youtube; X.slot = o.slot; X.when = o.settings.mode; X.beat = null; X.edit = false; X.peaks = {}; D.setProject(o.project); S.page = 'project'; S.sectionId = o.project.sections[0]?.id || null; S.pending ||= [];
+    X.v = o.view; X.settings = o.settings; X.youtube = o.youtube; X.slot = o.slot; X.when = o.settings.mode; X.beat = null; X.edit = false; X.peaks = {}; X.looks = null; X.shot = null; X.draft = null; D.setProject(o.project); S.page = 'project'; S.sectionId = o.project.sections[0]?.id || null; S.pending ||= [];
     go(step && allowed(step) ? step : stepOf(X.v));
   }
   const stepOf = v => ({ guion: 'guion', grabar: 'grabar', cortando: 'cortar', cortar: 'cortar', imagenes: 'imagenes', error: v.failed === 'cortar' ? 'cortar' : 'publicar' }[v.stage] || 'publicar');
   const allowed = step => { const v = X.v; return step === 'guion' || (step === 'grabar' ? v.measure.words > 0 : step === 'cortar' ? v.take : step === 'imagenes' ? v.ready : v.ready && Boolean(v.video || v.job || v.queued || ['editando', 'listo', 'error'].includes(v.stage))); };
-  function go(step) { stopPlay(); X.step = step; S.tab = step === 'grabar' ? 'grabacion' : 'semi'; D.render(); }
+  function go(step) { stopPlay(); X.step = step; X.looks = null; X.shot = null; X.draft = null; S.tab = step === 'grabar' ? 'grabacion' : 'semi'; D.render(); }
   async function open(id) { const o = await call('open', { id }); S.pending = await D.call('take.pending', { id }).catch(() => []); load(o); }
 
   const STATE = c => c.working ? [c.stage === 'cortando' ? 'Cortando…' : 'Armando el video…', 'work'] : c.published ? c.published.publishAt && Date.parse(c.published.publishAt) > Date.now() ? ['Sale ' + dayText(c.published.publishAt), 'ok'] : ['En YouTube', 'ok'] : { guion: ['Guion', ''], grabar: ['Listo para grabar', ''], cortando: ['Cortando', 'work'], cortar: ['Revisa los cortes', 'gold'], imagenes: ['Revisa las imágenes', 'gold'], editando: ['En edición', 'work'], listo: ['Listo para publicar', 'gold'], error: ['Necesita atención', 'bad'] }[c.stage] || ['', ''];
@@ -132,7 +132,7 @@
   function imagesHtml() {
     const v = X.v, i = v.images, busy = v.job || v.queued, open = i.total - i.ready;
     return '<section class="sm-images"><header><div><h2>' + (i.searching ? 'Buscando las imágenes…' : i.ready + ' imágenes listas') + '</h2><div class="dl-progress"><span id="sm-images-bar" style="width:' + (i.total ? Math.round(100 * i.ready / i.total) : 0) + '%"></span></div><small id="sm-images">' + esc(i.searching ? imagesText(v) : open > 0 ? 'En ' + open + (open === 1 ? ' momento' : ' momentos') + ' sales tú en cámara.' : 'Toca una para cambiarla.') + '</small></div>' +
-      (busy ? '<p>El video se está armando.</p>' : v.video && !v.dirty ? btn('step', 'Ir a publicar →', 'big', 'data-step="publicar"') : btn('make', v.video ? 'Actualizar video →' : 'Armar el video →', 'big gold')) + '</header></section>' + strip();
+      (busy ? '<p>El video se está armando.</p>' : v.video && !v.dirty ? btn('step', 'Ir a publicar →', 'big', 'data-step="publicar"') : btn('make', v.video ? 'Actualizar video →' : 'Armar el video →', 'big gold')) + '</header>' + (i.searching ? '' : designHtml(busy)) + '</section>' + strip();
   }
 
   // ── 5 · Publicar ──
@@ -159,7 +159,7 @@
       '<div class="sm-publish"><label class="dl-field">Título<input id="sm-yt-title" maxlength="100" value="' + esc(c.title) + '"></label>' + (c.titles.length > 1 ? '<div class="sm-titles">' + c.titles.filter(t => t !== c.title).slice(0, 3).map(t => btn('title', esc(t), 'link', 'data-title="' + esc(t) + '"')).join('') + '</div>' : '') +
       '<div class="sm-thumbs">' + c.thumbs.map(t => '<button data-sm="thumb" data-thumb="' + esc(t) + '" class="' + (t === c.thumb ? 'active' : '') + '" aria-label="Elegir esta miniatura" aria-pressed="' + (t === c.thumb) + '"><img src="' + thumbUrl(t) + '" alt=""></button>').join('') + '</div><div class="dl-row"><input id="sm-thumb-text" maxlength="40" aria-label="Texto de la miniatura" placeholder="Texto de la miniatura" value="' + esc(c.thumbText) + '">' + btn('thumbs', 'Rehacer', 'secondary') + btn('thumb-own', 'Subir la mía', 'secondary') + '</div>' +
       '<details><summary>Descripción y primer comentario</summary><textarea id="sm-desc" rows="6" aria-label="Descripción">' + esc(c.description) + '</textarea><label class="dl-field">Primer comentario<input id="sm-comment" maxlength="500" value="' + esc(c.comment) + '"></label></details>' + send +
-      '<div class="dl-row wrap">' + btn('step', 'Cambiar imágenes', 'link', 'data-step="imagenes"') + btn('step', 'Cambiar cortes', 'link', 'data-step="cortar"') + btn('step', 'Repetir una parte', 'link', 'data-step="grabar"') + btn('folder', 'Ver el archivo', 'link') + '</div></div></section>';
+      '<div class="dl-row wrap">' + btn('step', 'Cambiar imágenes y diseño', 'link', 'data-step="imagenes"') + btn('step', 'Cambiar cortes', 'link', 'data-step="cortar"') + btn('step', 'Repetir una parte', 'link', 'data-step="grabar"') + btn('folder', 'Ver el archivo', 'link') + '</div></div></section>';
   }
   const tallBar = t => '<div class="sm-tall-wait" id="sm-tall"><b>Haciendo la versión vertical…</b><div class="dl-progress"><span style="width:' + Math.max(2, t.percent) + '%"></span></div><small>Mientras tanto ya puedes publicar en YouTube.</small></div>';
   /** El mismo video, en vertical. */
@@ -171,10 +171,38 @@
   }
   const local = iso => { const d = new Date(iso || Date.now()); return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16); };
   /** Las imágenes en orden: se toca una para cambiarla. */
+  const MOOD = { gancho: 'Gancho', tension: 'Tensión', historia: 'Historia', drama: 'Emoción', epica: 'Gloria', cierre: 'Cierre' };
+  /** Dibujos mínimos de cada composición, para elegir de un vistazo. */
+  const COMP = { lleno: '<rect class="y" width="64" height="36"/>', tu: '<rect class="y" x="18" y="4" width="28" height="28" rx="3"/>', lado: '<rect class="y" x="36" y="5" width="24" height="26" rx="3"/><path class="o" d="M5 12h24M5 19h18"/>', foto: '<rect class="f" width="64" height="36"/>', pip: '<rect class="f" width="64" height="36"/><circle class="y" cx="9" cy="24" r="6"/>', izquierda: '<rect class="f" x="3" y="5" width="37" height="24" rx="2"/><rect class="y" x="43" y="8" width="18" height="18" rx="3"/>', derecha: '<rect class="f" x="24" y="5" width="37" height="24" rx="2"/><rect class="y" x="3" y="8" width="18" height="18" rx="3"/>' };
   function strip() {
-    const v = X.v, busy = Boolean(v.job || v.queued), open = v.beats.find(b => b.id === X.beat);
-    return '<section class="sm-strip" id="sm-strip">' + (v.beats.some(b => b.doubt) ? '<small>Las marcadas con ? conviene mirarlas.</small>' : '') + '<div class="sm-beats">' + v.beats.map(b => '<button data-sm="beat" data-id="' + b.id + '" class="' + [b.imageId ? '' : 'cam', b.doubt ? 'doubt' : '', b.id === X.beat ? 'active' : ''].join(' ').trim() + '" title="' + esc(b.text) + '" aria-label="' + esc((b.imageId ? 'Imagen' : 'Tú en cámara') + ': ' + b.text) + '">' + (b.file ? '<img src="' + fileUrl(b.file) + '" alt="" loading="lazy">' : '<span>' + (b.kind === 'image' && !b.state ? '…' : 'Tú') + '</span>') + (b.at !== null ? '<small>' + clock(b.at) + '</small>' : '') + '</button>').join('') + '</div>' +
-      (open ? '<div class="sm-beat" id="sm-beat"><div class="sm-beat-pic">' + (open.file ? '<img src="' + fileUrl(open.file) + '" alt="' + esc(open.title) + '">' : '<span>Tú en cámara</span>') + '</div><div><p>«' + esc(open.text) + '»</p>' + (open.file ? '<small>' + esc((open.by || '') + (open.title ? ' · ' + open.title : '')) + '</small>' : '') + '<div class="dl-row wrap">' + btn('img-other', X.busy === open.id ? 'Buscando…' : open.file ? 'Otra' : 'Buscar imagen', '', busy || X.busy ? 'disabled' : '') + btn('img-paste', 'Pegar', 'secondary', busy || X.busy ? 'disabled' : '') + btn('img-file', 'Subir', 'secondary', busy || X.busy ? 'disabled' : '') + (open.file ? btn('img-camera', 'Mejor yo', 'secondary', busy || X.busy ? 'disabled' : '') : '') + (open.doubt ? btn('img-ok', '✓ Está bien', 'secondary') : '') + '</div></div></div>' : '') + '</section>';
+    const v = X.v, busy = Boolean(v.job || v.queued), open = v.beats.find(b => b.id === X.beat), L = X.looks?.looks || {};
+    return '<section class="sm-strip" id="sm-strip">' + (v.beats.some(b => b.doubt) ? '<small>Las marcadas con ? conviene mirarlas.</small>' : '') + (open ? beatHtml(open, busy) : '') + '<div class="sm-beats">' + v.beats.map(b => { const l = L[b.id]; return '<button data-sm="beat" data-id="' + b.id + '" class="' + [b.imageId ? '' : 'cam', b.doubt ? 'doubt' : '', b.id === X.beat ? 'active' : ''].join(' ').trim() + '" title="' + esc(b.text) + '" aria-label="' + esc((b.imageId ? 'Imagen' : 'Tú en cámara') + ': ' + b.text) + '">' + (b.file ? '<img src="' + fileUrl(b.file) + '" alt="" loading="lazy">' : '<span>' + (b.kind === 'image' && !b.state ? '…' : 'Tú') + '</span>') + (b.at !== null ? '<small>' + clock(b.at) + '</small>' : '') + (l?.ov ? '<em>' + esc(X.looks.names[l.ov.kind]) + '</em>' : '') + '</button>'; }).join('') + '</div></section>';
+  }
+  function beatHtml(open, busy) {
+    const l = X.looks?.looks[open.id], off = busy || X.busy ? 'disabled' : '', tall = X.orient === 'vertical', ov = l?.ov, F = ov ? X.looks.fields[ov.kind] : null;
+    return '<div class="sm-beat ' + (tall ? 'tall' : '') + '" id="sm-beat"><div><div class="sm-shot" id="sm-shot">' + shotHtml() + '</div><div class="dl-row"><div class="dl-seg">' + btn('orient', 'YouTube', tall ? '' : 'active', 'data-orient="ancho"') + btn('orient', 'TikTok', tall ? 'active' : '', 'data-orient="vertical"') + '</div>' + btn('shot-play', '▶ En movimiento', 'secondary', off) + '</div></div>' +
+      '<div class="sm-beat-side"><p>«' + esc(open.text) + '»</p>' + (l ? '<small>' + esc(MOOD[l.mood] || '') + (open.file ? ' · ' + esc((open.by || '') + (open.title ? ': ' + open.title : '')) : '') + '</small>' : '') +
+      (l?.comps.length ? '<div class="sm-pick-row" role="group" aria-label="Composición">' + l.comps.map(c => '<button data-sm="comp" data-comp="' + c.key + '" class="' + (c.key === l.comp ? 'active' : '') + '" aria-pressed="' + (c.key === l.comp) + '" title="' + esc(c.name) + '" ' + off + '><svg viewBox="0 0 64 36" aria-hidden="true">' + COMP[c.key] + '</svg><span>' + esc(c.name) + '</span></button>').join('') + '</div>' : '') +
+      (l && l.overlays !== undefined && l.comps.length ? '<div class="sm-ov"><b>Overlay</b><div class="dl-seg">' + btn('ov', 'Ninguno', ov ? '' : 'active', 'data-kind="" ' + off) + l.overlays.map(o => btn('ov', esc(o.name), ov?.kind === o.key ? 'active' : '', 'data-kind="' + o.key + '" ' + off)).join('') + (ov && !l.overlays.some(o => o.key === ov.kind) ? btn('ov', esc(X.looks.names[ov.kind]), 'active', 'data-kind="' + ov.kind + '" ' + off) : '') + '</div>' +
+        '<select id="sm-ov-add" aria-label="Agregar otro overlay" ' + off + '><option value="">＋ Otro…</option>' + Object.entries(X.looks.names).filter(([k]) => ov?.kind !== k && !l.overlays.some(o => o.key === k)).map(([k, n]) => '<option value="' + k + '">' + esc(n) + '</option>').join('') + '</select></div>' + (X.draft ? fieldsHtml(X.draft, X.looks.fields[X.draft.kind], off) : F ? fieldsHtml(ov, F, off) : '') : '') +
+      '<div class="dl-row wrap">' + btn('img-other', X.busy === open.id ? 'Buscando…' : open.file ? 'Otra foto' : 'Buscar foto', '', off) + btn('img-paste', 'Pegar', 'secondary', off) + btn('img-file', 'Subir', 'secondary', off) + (open.file ? btn('img-camera', 'Solo yo', 'secondary', off) : '') + (open.doubt ? btn('img-ok', 'Está bien', 'secondary') : '') + (l?.manual ? btn('look-auto', 'Volver a automático', 'link', off) : '') + '</div></div></div>';
+  }
+  const fieldsHtml = (o, F, off) => '<div class="sm-fields" data-kind="' + o.kind + '" data-years="' + esc(o.years || '') + '">' + Object.entries(F).map(([k, [name, max]]) => '<label>' + esc(name) + '<input data-field="' + k + '" maxlength="' + max + '" value="' + esc(o[k] || '') + '" ' + off + '></label>').join('') + btn('ov-save', 'Aplicar', 'secondary', off) + '</div>';
+  const shotHtml = () => { const s = X.shot; return !s || s.beat !== X.beat || s.orient !== X.orient ? '<span>Dibujando…</span>' : s.error ? '<span>' + esc(s.error) + '</span>' : /\.mp4$/.test(s.file) ? '<video src="' + fileUrl(s.file) + '" autoplay loop muted playsinline></video>' : '<img src="' + fileUrl(s.file) + '" alt="Así se verá este momento">'; };
+  /** Dibuja el momento elegido tal como saldrá en el video. */
+  async function shoot(moving = false) {
+    const beat = X.beat, orient = X.orient, box = () => q('#sm-shot'); if (!beat || !X.v.ready || X.v.job || X.v.queued) return; if (moving && box()) box().classList.add('busy');
+    let s; try { const r = await call('preview', { id: X.v.id, beatId: beat, orient, moving }); if (!r.file) return; s = { beat, orient, file: r.file }; } catch (e) { s = { beat, orient, error: e.message }; }
+    if (X.beat !== beat || X.orient !== orient) return; X.shot = s; if (box()) { box().classList.remove('busy'); box().innerHTML = shotHtml(); }
+  }
+  /** Cómo quedó cada momento; se pide al entrar y después de cada cambio. */
+  async function readLooks() { if (!X.v?.ready) return; const id = X.v.id; try { const l = await call('looks', { id }); if (X.v?.id === id) X.looks = l; } catch { X.looks = undefined; } if (X.step === 'imagenes') { paint(); shoot(); } }
+  async function look(action, data) { X.busy = X.beat || 'todo'; X.draft = null; paint(); try { setView(await call(action, { id: X.v.id, beatId: X.beat, ...data })); } finally { X.busy = ''; await readLooks(); } }
+  function designHtml(busy) {
+    const l = X.looks; if (!l) return ''; const off = busy || X.busy ? 'disabled' : '', own = l.design.own;
+    return '<div class="sm-design"><div class="dl-field">Estilo del video<div class="dl-seg">' + l.styles.map(s => btn('style', s.name, s.key === l.style ? 'active' : '', 'data-style="' + s.key + '" ' + off)).join('') + '</div></div>' +
+      '<div class="dl-field">Siempre en pantalla<div class="dl-seg">' + btn('design', 'Marco', l.design.frame ? 'active' : '', 'data-key="frame" aria-pressed="' + l.design.frame + '" ' + off) + btn('design', 'Barra de avance', l.design.bar ? 'active' : '', 'data-key="bar" aria-pressed="' + l.design.bar + '" ' + off) + '</div></div>' +
+      '<div class="dl-field">Tu propio overlay<div class="dl-seg">' + [['ancho', 'YouTube'], ['vertical', 'TikTok']].map(([k, t]) => own[k] ? btn('own-off', t + ' ✕', 'active', 'data-orient="' + k + '" title="Quitar ' + esc(own[k]) + '" ' + off) : btn('own', '＋ ' + t, '', 'data-orient="' + k + '" ' + off)).join('') + '</div></div></div>';
   }
 
   // ── Actualizar sin molestar ──
@@ -184,7 +212,7 @@
     fn(); if (main) main.scrollTop = top;
     const now = q('#sm-video'); if (now && at && now.getAttribute('src') === src) { now.currentTime = at; if (playing) now.play().catch(() => {}); }
   }
-  function after() { const t = q('#sm-text'); if (t && !t.value) t.focus(); if (X.step === 'cortar' && q('.sm-wave')) { drawWaves(); const p = X.v.parts[0], first = q('#sm-cut-video'); first.src = fileUrl(p.take.file); first.addEventListener('loadedmetadata', () => { if (!play) first.currentTime = cutAt(p, 0)?.end || 0.1; }, { once: true }); } }
+  function after() { if (X.step === 'imagenes' && X.v.ready && X.looks === null && !X.v.images.searching && !X.v.job && !X.v.queued && !X.reading) { X.reading = true; readLooks().finally(() => { X.reading = false; }); } const t = q('#sm-text'); if (t && !t.value) t.focus(); if (X.step === 'cortar' && q('.sm-wave')) { drawWaves(); const p = X.v.parts[0], first = q('#sm-cut-video'); first.src = fileUrl(p.take.file); first.addEventListener('loadedmetadata', () => { if (!play) first.currentTime = cutAt(p, 0)?.end || 0.1; }, { once: true }); } }
   function setView(v) { if (v && X.v?.id === v.id) X.v = v; }
   let timer = 0;
   async function saveNow() {
@@ -197,7 +225,7 @@
   /** Todas las partes grabadas: ahora se corta. */
   async function recorded() { setView(await call('recorded', { id: X.v.id })); S.pending = []; go('cortar'); toast('Todo grabado. Ahora quito silencios y errores.'); }
   const refresh = async () => setView((await call('open', { id: X.v.id })).view);
-  async function change(id, action, data) { X.busy = id; paint(); try { const v = await call(action, { id: X.v.id, beatId: id, ...data }); if (v) setView(v); } finally { X.busy = ''; paint(); } }
+  async function change(id, action, data) { X.busy = id; paint(); try { const v = await call(action, { id: X.v.id, beatId: id, ...data }); if (v) setView(v); } finally { X.busy = ''; paint(); if (X.step === 'imagenes') readLooks(); } }
 
   async function onClick(b) {
     const a = b.dataset.sm, v = X.v;
@@ -229,7 +257,17 @@
     if (a === 'take-drop') { await D.call('take.discard', { id: v.id, takeId: b.dataset.id }); S.pending = S.pending.filter(t => t.id !== b.dataset.id); b.closest('.dl-recover-item')?.remove(); return; }
     if (a === 'stop') { setView(await call('stop', { id: v.id })); return paint(); }
     if (a === 'retry') { setView(await call('retry', { id: v.id })); return paint(); }
-    if (a === 'beat') { X.beat = X.beat === b.dataset.id ? null : b.dataset.id; paint(); q('#sm-beat')?.scrollIntoView({ block: 'nearest' }); return; }
+    if (a === 'beat') { X.beat = X.beat === b.dataset.id ? null : b.dataset.id; X.draft = null; X.shot = null; paint(); q('#sm-beat')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); shoot(); return; }
+    if (a === 'orient') { X.orient = b.dataset.orient; X.shot = null; paint(); shoot(); return; }
+    if (a === 'shot-play') return shoot(true);
+    if (a === 'comp') return look('look.set', { comp: b.dataset.comp });
+    if (a === 'ov') { const o = X.looks.looks[X.beat].overlays.find(x => x.key === b.dataset.kind); if (b.dataset.kind && !o) return; return look('look.set', { ov: o ? o.data : null }); }
+    if (a === 'ov-save') { const box = b.closest('.sm-fields'), data = { kind: box.dataset.kind, years: box.dataset.years }; box.querySelectorAll('[data-field]').forEach(i => { data[i.dataset.field] = i.value.trim(); }); if (data.kind === 'linea' && !data.years) data.years = data.now; return look('look.set', { ov: data }); }
+    if (a === 'look-auto') return look('look.set', { comp: null, ov: 'auto' });
+    if (a === 'style') return look('style.set', { style: b.dataset.style });
+    if (a === 'design') { await call('design.set', { [b.dataset.key]: !X.looks.design[b.dataset.key] }); await refresh(); return readLooks(); }
+    if (a === 'own') { if (await call('design.own', { orient: b.dataset.orient })) { await refresh(); await readLooks(); toast('Listo: tu overlay saldrá en todos tus videos.'); } return; }
+    if (a === 'own-off') { await call('design.set', { removeOwn: b.dataset.orient }); await refresh(); return readLooks(); }
     if (a === 'img-other') return change(X.beat, 'image.other'); if (a === 'img-paste') return change(X.beat, 'image.paste'); if (a === 'img-file') return change(X.beat, 'image.file'); if (a === 'img-camera') return change(X.beat, 'image.camera'); if (a === 'img-ok') return change(X.beat, 'image.ok');
     if (a === 'music') { setView(await call('music.set', { id: v.id, level: b.dataset.level, enabled: true })); return paint(); }
     if (a === 'music-off') { setView(await call('music.set', { id: v.id, enabled: false })); return paint(); }
@@ -264,6 +302,7 @@
   document.addEventListener('input', e => { if (!active() || X.edit || !['sm-text', 'sm-name'].includes(e.target.id)) return; X.saved = 'Guardando…'; const s = q('#sm-saved'); if (s) s.textContent = X.saved; clearTimeout(timer); timer = setTimeout(() => saveNow().catch(error => toast(error.message, true)), 700); });
   document.addEventListener('change', e => {
     if (!active()) return; const t = e.target, run = p => p.catch(error => toast(error.message, true));
+    if (t.id === 'sm-ov-add') { if (t.value) { X.draft = { kind: t.value }; paint(); q('.sm-fields input')?.focus(); } return; }
     if (t.id === 'sm-intro' || t.id === 'sm-ending') return run(call('settings.save', { [t.id.slice(3)]: t.value }).then(s => { X.settings = X.home.settings = s; toast('Guardado. Saldrá en tus próximos videos.'); }));
     if (t.id === 'sm-hour' || t.id === 'sm-voice') return run(call('settings.save', { [t.id === 'sm-hour' ? 'hour' : 'voice']: t.value }).then(s => { X.settings = X.home.settings = s; toast('Guardado'); }));
     if (t.id === 'sm-yt-title') return run(saveCard({ title: t.value })); if (t.id === 'sm-desc') return run(saveCard({ description: t.value })); if (t.id === 'sm-comment') return run(saveCard({ comment: t.value }));
@@ -278,7 +317,7 @@
     if (d.type === 'notice') return toast(d.message, true);
     if (d.type === 'job') { const had = Boolean(X.v.job); X.v.job = { phase: d.phase, step: d.step, percent: d.percent, message: d.message }; const box = q('#sm-job'); if (X.step === (d.phase === 'cortar' ? 'cortar' : 'publicar') && (!had || !box)) paint(); else if (box) box.outerHTML = jobHtml(); return; }
     if (d.type === 'tall') { const had = X.v.tall?.working; X.v.tall = d.tall; const box = q('#sm-tall'); if (box) box.outerHTML = tallBar(d.tall); else if (!had && X.step === 'publicar' && X.shape === 'vertical') paint(); return; }
-    if (d.type === 'images') { X.v.images = d.images; X.v.beats = d.beats; if (X.step === 'imagenes' && !X.busy) paint(); return; }
+    if (d.type === 'images') { X.v.images = d.images; X.v.beats = d.beats; if (!d.images.searching) X.looks = null; if (X.step === 'imagenes' && !X.busy && !editingText()) paint(); return; }
     if (d.type === 'view') { setView(d.view); if (['cortar', 'imagenes', 'publicar'].includes(X.step) && !editingText()) paint(); if (d.done) toast(d.done === 'cortar' ? 'Cortes listos. Revísalos y continúa.' : d.done === 'vertical' ? 'La versión vertical está lista' : 'Tu video está listo'); }
   });
   // Arrastrar sobre la onda: un corte nuevo. Un toque sin arrastrar: ver desde ahí.

@@ -355,4 +355,4 @@ function editorialCard(root,data,photos=[]){
  });
 }
 
-module.exports = { parseEditorial, editorialCard, cropped, blurFill, reactionCard, memeFrame, brandMark, ctaCard, endscreen, background, imageBackground, photoBackground, mask, foreground, titleCard, sweep, statCard, backgroundSvg, PAN_W, PAN_H, cacheDir };
+module.exports = { cached, parseEditorial, editorialCard, cropped, blurFill, reactionCard, memeFrame, brandMark, ctaCard, endscreen, background, imageBackground, photoBackground, mask, foreground, titleCard, sweep, statCard, backgroundSvg, PAN_W, PAN_H, cacheDir };

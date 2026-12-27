@@ -223,6 +223,7 @@ function create({root,directStore:ds,ai,brain,fetcher,ensureTranscript,statImage
   return club?.id&&[club.name,...(club.aliases||[])].some(n=>fold(n)===fold(name)||fold(n).includes(fold(name)))?context.entityImage(root,club.id,['P154'],{fetcher:boundedFetch,width:600}):null;
  }
  async function drawGraphic(p,spec){
+  if(['mapa','titular'].includes(spec.kind))return {buffer:await story.render(spec.kind,spec.data,{}),story:story.remember(root,spec.kind,spec.data,{})};
   const d=spec.data,art={},face=n=>story.uri(portrait(p,n),{cover:true}),logo=async n=>story.uri(await quick(emblem(n)),{w:600,h:600});
   if(spec.kind==='versus')[art.imgA,art.imgB]=d.people?await Promise.all([face(d.a),face(d.b)]):await Promise.all([logo(d.a),logo(d.b)]);
   else if(spec.kind==='marcador')[art.imgA,art.imgB]=await Promise.all([logo(d.a),logo(d.b)]);

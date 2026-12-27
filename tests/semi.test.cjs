@@ -68,7 +68,7 @@ async function studio(root, web, more = {}) {
   const direct = require('../backend/direct-long.cjs').install({ app: {}, root, register: reg, dialog: {}, shell: {}, clipboard, safeStorage: null, window: () => win });
   const uploads = []; direct.tools.youtube.status = () => ({ connected: more.connected !== false, channel: { label: 'Canal' } });
   direct.handlers['youtube.upload'] = async ({ id, file, thumbFile }) => { const p = ds.read(root, id); uploads.push({ file, thumbFile, ...p.youtube }); p.youtube.lastUpload = { id: 'abcdefghijk', url: 'https://www.youtube.com/watch?v=abcdefghijk', studio: '', file, publishAt: p.youtube.publishAt, privacy: p.youtube.privacy, warnings: [] }; ds.write(root, p); return p.youtube.lastUpload; };
-  semi.install({ root, register: reg, dialog: {}, clipboard, shell: {}, window: () => win, direct });
+  semi.install({ root, register: reg, dialog: more.showOpenDialog ? { showOpenDialog: more.showOpenDialog } : {}, clipboard, shell: {}, window: () => win, direct });
   return { direct, events, uploads, call: (action, data) => Promise.resolve().then(() => calls['semi:call']({ action, data })), old: (action, data) => calls['direct:call']({ action, data }) };
 }
 const PARTS = 'SECCIÓN 1 · Gancho\n' + TEXT.split('\n')[0] + '\nSECCIÓN 2 · El camino\n' + TEXT.split('\n')[1] + '\nSECCIÓN 3 · La gloria\n' + TEXT.split('\n')[2];
@@ -135,4 +135,36 @@ test('una toma con saltos pequeños se puede usar en semilargos', { timeout: 600
       const info = await ds.inspectTake(root, { id: p.id, takeId: t.id }); assert.equal(info.quality.ok, false); assert.equal(info.approvable, Boolean(format)); if (format) assert.ok((await ds.commitTake(root, { id: p.id, takeId: t.id })).take);
     }
   } finally { fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 }); }
+});
+const D = require('../backend/semi-director.cjs'), scene = require('../backend/semi-scene.cjs');
+test('dirección: overlays solo con datos del guion, uno por momento y sin pegarse', () => {
+  const texts = ['Con once años, a Lionel Messi le dijeron que nunca sería futbolista.', 'En el año 2000 viajó de Rosario a Barcelona con su padre.', 'En 2004 debutó con el Barcelona.', 'El Barcelona venció 5-0 al Real Madrid en 2010.', 'En 2012 Messi marcó 91 goles.', '¿Cómo terminó levantando la Copa del Mundo?', 'Suscríbete para la próxima historia.'], beats = texts.map((text, i) => ({ id: 'b' + i, text, order: i + 1 }));
+  const VS = require('../backend/direct-visual-search.cjs'), p = { title: 'Messi' }, s = { title: 'Messi', text: texts.join(' ') }, offers = D.overlaysOf(beats, texts, b => VS.anchors(p, s, b)), picked = D.pickOverlays(beats, offers);
+  assert.deepEqual([offers[0].ficha.name, offers[0].ficha.fact], ['Lionel Messi', '11 años']); assert.deepEqual([offers[3].marcador.a, offers[3].marcador.sa, offers[3].marcador.sb, offers[3].marcador.b], ['Barcelona', '5', '0', 'Real Madrid']); assert.equal(offers[4].dato.value, '91'); assert.equal(offers[2].linea.now, '2004'); assert.match(offers[5].pregunta.text, /^¿Cómo/); assert.deepEqual(offers[6], {}, 'nada compite con el llamado a la acción');
+  assert.ok(offers.every(o => !o.ficha || o.ficha.name !== 'Rosario'), 'una ciudad no es un jugador'); assert.equal(picked[0].kind, 'ficha'); assert.equal(picked[1], null); assert.equal(picked[3].kind, 'marcador');
+  beats[3].look = { ov: null }; assert.equal(D.pickOverlays(beats, offers)[3], null, 'lo que quitas a mano no vuelve');
+  assert.equal(D.overlay({ kind: 'marcador', a: 'Barcelona' }), null, 'sin todos los datos no hay marcador'); assert.equal(D.overlay({ kind: 'ficha', name: '<b>Pelé</b>' }).name, 'bPelé/b');
+});
+test('dirección: mapa solo si alguien viaja, titular solo si hay cita de prensa', () => {
+  const t = x => D.tripOf(x)?.data; assert.deepEqual([t('Viajó de Rosario a Barcelona').from.name, t('Viajó de Rosario a Barcelona').to.name], ['Rosario', 'Barcelona']); assert.equal(t('Llegó al Chelsea desde Buenos Aires').from.name, 'Buenos Aires');
+  for (const x of ['El Barcelona goleó en Madrid', 'Ganó en Brasil. Y entonces llegó Catar 2022', 'Fichó por el Real Madrid']) assert.equal(D.tripOf(x), null, x); assert.equal(D.headlineOf('La portada de Marca tituló: «El niño que no crecía»').data.paper, 'Marca'); assert.equal(D.headlineOf('Messi dijo: «Vengo a ganar títulos»'), null);
+  assert.equal(D.teamOfText('El Barcelona lo fichó. Argentina esperaba. El Barcelona ganó.'), 'Barcelona');
+});
+test('escenas: cambian con la emoción y nada tapa tu cara, los subtítulos ni la marca', () => {
+  const beat = (i, text) => ({ id: 'b' + i, text, order: i + 1 }), items = [0, 1, 2, 3].map(i => ({ beat: beat(i, 'Fue campeón del mundo.'), imageId: i % 2 ? 'x' : null, from: i * 4, to: i * 4 + 4, part: i >> 1 })), images = new Map([['x', { id: 'x', width: 1500, height: 1000, source: {} }]]);
+  const run = (intent, style) => D.direct(items, { images, style, moments: [{ from: 0, to: 16, intent }] }), epic = run('epica'), sad = run('drama'); assert.equal(epic[0].comp, 'lleno'); assert.ok(epic.some(s => s.joy) && sad.every(s => !s.joy)); assert.equal(epic[2].cut, 'destello'); assert.equal(sad[2].cut, 'negro'); assert.ok(run('gancho', 'rapido')[2].punch > run('gancho', 'emotivo')[2].punch); for (const s of [...epic, ...sad]) assert.deepEqual(JSON.parse(JSON.stringify(D.clean(s))), JSON.parse(JSON.stringify(D.clean(D.clean(s)))));
+  const hit = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+  for (const orient of ['ancho', 'vertical']) for (const comp of [...Object.keys(D.COMPS), 'grafico']) for (const ratio of [0.7, 1.5, 1.78]) for (const kind of [null, ...Object.keys(D.OVERLAYS)]) {
+    if (kind && (comp === 'grafico' || comp === 'tu' || comp === 'lleno' && ['dato', 'pregunta', 'anio', 'linea'].includes(kind))) continue; const b = scene.boxes(comp, orient, ratio, kind && { kind }), F = scene.FORMATS[orient], label = [orient, comp, ratio, kind].join(' '), logo = orient === 'ancho' ? { x: 1468, y: 40, w: 410, h: 92 } : { x: 330, y: 132, w: 420, h: 76 }, subs = { x: 300, y: b.subs - 130, w: F.w - 600, h: 130 };
+    if (b.photo?.r || b.you?.r) for (const q of [b.photo, b.you]) if (q?.r) assert.ok(!hit(q, logo), label + ': marca libre');
+    if (kind && b.you && !(b.you.w >= F.w && b.you.h >= F.h)) assert.ok(!hit(b.zone, b.you), label + ': tu cara libre'); if (kind) assert.ok(b.zone.y + b.zone.h <= subs.y + 20, label + ': subtítulos libres');
+  }
+});
+test('tu overlay: exige transparencia de verdad', { timeout: 60000 }, async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'overlay-')), web = await require('./fake-image-web.cjs').start(); require('../backend/store.cjs').ensureRoot(root);
+  try {
+    const sharp = require('sharp'), clear = path.join(root, 'marco.png'), solid = path.join(root, 'solido.png'); await sharp(Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="1920" height="1080"><rect y="1000" width="1920" height="80" fill="red"/></svg>')).png().toFile(clear); await sharp({ create: { width: 640, height: 360, channels: 3, background: 'red' } }).png().toFile(solid);
+    let file = solid; const s = await studio(root, web, { showOpenDialog: async () => ({ canceled: false, filePaths: [file] }) }); await assert.rejects(s.call('design.own', { orient: 'ancho' }), /transparente/); file = clear; assert.equal(await s.call('design.own', { orient: 'ancho' }), true);
+    const own = (await s.call('home')).settings.own; assert.ok(scene.ownFile(root, own.ancho)); assert.equal(scene.ownFile(root, '../x.png'), null); await s.call('design.set', { removeOwn: 'ancho' }); assert.equal((await s.call('home')).settings.own.ancho, undefined);
+  } finally { web.close(); fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 }); }
 });

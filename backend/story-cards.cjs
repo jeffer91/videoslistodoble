@@ -10,7 +10,7 @@ const W = 1920, H = 1080;
 const GOLD = '#f2d79f', GOLD_DEEP = '#d4b15f', GREEN = '#31c870', SOFT = '#a9cdb9', PANEL = '#12291f';
 const HEAD = "'Arial Black','Segoe UI Black','Archivo Black','Inter',sans-serif", BODY = "'Segoe UI','Inter','Arial',sans-serif";
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' }[c]));
-const LABEL = { dato: 'Número grande', datos: 'Cifras', trofeos: 'Trofeos', marcador: 'Marcador', versus: 'Cara a cara', trayectoria: 'Trayectoria', cita: 'Cita', fecha: 'Fecha' };
+const LABEL = { dato: 'Número grande', datos: 'Cifras', trofeos: 'Trofeos', marcador: 'Marcador', versus: 'Cara a cara', trayectoria: 'Trayectoria', cita: 'Cita', fecha: 'Fecha', mapa: 'Mapa del viaje', titular: 'Titular' };
 
 // ── Qué gráfico pide la frase ────────────────────────────────────────────────
 const VAGUE = /\b(?:no|sin|casi|menos de|mas de|o mas|o menos|al menos|por lo menos|hasta|aproximadamente|cerca de|entre|podria|quizas?|si llega|si marca|supera|supero|unos|unas|falt\w+|necesit\w+|recibi\w+|encaj\w+|le marcaron|les marcaron|sum\w+|entre los dos|cada|otros|otras|solo le|\d+ de (?:los |las |sus )?\d+|de (?:los|las|sus) \d+|si (?:gana|marca|llega|anota|logra)|quiere|busca|sueña|suena)\b/;
@@ -94,7 +94,28 @@ const show = (t, delay, inner, dx = 0, dy = 40) => { if (t == null) return inner
 const count = (t, value, delay = .1) => { const raw = String(value), n = Number(raw.replace(/[.\s]/g, '')), p = t == null ? 1 : ease((t - delay) / 1); if (p >= 1 || !Number.isInteger(n)) return raw; const x = String(Math.round(n * p)); return /\d\.\d{3}/.test(raw) ? x.replace(/\B(?=(\d{3})+$)/g, '.') : x; };
 const cap = s => String(s).charAt(0).toUpperCase() + String(s).slice(1);
 const emblem = (uri, name, cx, cy, size) => uri ? pic(uri, cx - size / 2, cy - size / 2, size, size) : '<circle cx="' + cx + '" cy="' + cy + '" r="' + size / 2 + '" fill="' + PANEL + '" stroke="' + GOLD_DEEP + '" stroke-width="5"/>' + say(cx, cy + size * .12, size * .32, String(name).replace(/^(Club|FC|CD|Real|Deportivo)\s+/i, '').slice(0, 3).toUpperCase(), { fill: GOLD, anchor: 'middle' });
+// ── Mapa: países de Natural Earth, encuadrados en el viaje ──
+let atlas = null;
+/** Países con la caja que ocupan, para dibujar solo los que se ven. */
+function countries() {
+  if (atlas) return atlas;
+  const { paises } = JSON.parse(require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'assets', 'mapa-mundo.json'), 'utf8'));
+  return atlas = paises.map(({ d }) => { let x = 0, y = 0; const b = [1e9, 1e9, -1e9, -1e9]; for (const m of d.matchAll(/([MLml])(-?[\d.]+)[ ,](-?[\d.]+)/g)) { if (m[1] === m[1].toUpperCase()) { x = +m[2]; y = +m[3]; } else { x += +m[2]; y += +m[3]; } b[0] = Math.min(b[0], x); b[1] = Math.min(b[1], y); b[2] = Math.max(b[2], x); b[3] = Math.max(b[3], y); } return { d, b }; });
+}
 const DRAW = {
+  mapa(d, a) {
+    const at = p => ({ x: (p.lon + 180) / 360 * 2000, y: (90 - p.lat) / 180 * 1000 }), A = at(d.from), B = at(d.to), dx = Math.abs(A.x - B.x), dy = Math.abs(A.y - B.y), w = Math.min(1900, Math.max(170, dx * 1.75, dy * 1.9 * W / H)), h = w * H / W, x0 = Math.max(0, Math.min(2000 - w, (A.x + B.x) / 2 - w / 2)), y0 = Math.max(-40, Math.min(1000 - h, (A.y + B.y) / 2 - h * .5)), k = W / w;
+    const P = p => ({ x: (p.x - x0) * k, y: (p.y - y0) * k }), p = P(A), q = P(B), mid = { x: (p.x + q.x) / 2, y: Math.min(p.y, q.y) - Math.hypot(p.x - q.x, p.y - q.y) * .22 }, u = a.t == null ? 1 : ease((a.t - .25) / 1.1);
+    const curve = t => ({ x: (1 - t) ** 2 * p.x + 2 * t * (1 - t) * mid.x + t * t * q.x, y: (1 - t) ** 2 * p.y + 2 * t * (1 - t) * mid.y + t * t * q.y }), line = Array.from({ length: 41 }, (_, i) => curve(i / 40 * u)).map((c, i) => (i ? 'L' : 'M') + c.x.toFixed(1) + ' ' + c.y.toFixed(1)).join(''), tip = curve(u);
+    const near = c => c.b[2] > x0 && c.b[0] < x0 + w && c.b[3] > y0 && c.b[1] < y0 + h, label = (c, o, name, fill) => { const size = fit(name, 66, 560), wide = widthOf(name, size) + 56, up = c.y > o.y ? 1 : -1, lx = Math.max(40, Math.min(W - wide - 40, c.x - wide / 2)), ly = Math.max(150, Math.min(H - 300, c.y + (up > 0 ? 44 : -138))); return '<rect x="' + lx + '" y="' + ly + '" width="' + wide + '" height="94" rx="12" fill="#07120c" fill-opacity=".9"/>' + say(lx + 28, ly + 68, size, name, { fill }); };
+    return '<svg xmlns="http://www.w3.org/2000/svg" width="' + W + '" height="' + H + '" viewBox="0 0 ' + W + ' ' + H + '"><rect width="' + W + '" height="' + H + '" fill="#081a24"/><g transform="scale(' + k.toFixed(4) + ') translate(' + (-x0).toFixed(2) + ',' + (-y0).toFixed(2) + ')" fill="#1f4a36" stroke="#3a7758" stroke-width="' + (1.6 / k).toFixed(3) + '">' + countries().filter(near).map(c => '<path d="' + c.d + '"/>').join('') + '</g>' +
+      '<path d="' + line + '" fill="none" stroke="#000" stroke-opacity=".35" stroke-width="20" stroke-linecap="round"/><path d="' + line + '" fill="none" stroke="' + GOLD + '" stroke-width="11" stroke-linecap="round"/>' + '<circle cx="' + p.x + '" cy="' + p.y + '" r="20" fill="#fff" stroke="' + GOLD_DEEP + '" stroke-width="9"/><circle cx="' + tip.x + '" cy="' + tip.y + '" r="' + (u >= 1 ? 26 : 18) + '" fill="' + GOLD + '" stroke="#07120c" stroke-width="7"/>' + label(p, q, d.from.name, '#fff') + show(a.t, .95, label(q, p, d.to.name, GOLD), 0, 20) + '</svg>';
+  },
+  titular(d, a) {
+    const b = block(d.quote, 132, 1180, 4), lh = b.size * 1.08, serif = 'Georgia,"Times New Roman",serif'.replace(/"/g, "'"), h = 300 + b.lines.length * lh + 150, y = (H - h) / 2 - 20, p = a.t == null ? 1 : ease(a.t / .5), ink = (x, yy, s, t, more = '') => '<text x="' + x + '" y="' + yy + '" font-family="' + serif + '" font-weight="700" font-size="' + s + '" fill="#17130c" ' + more + '>' + esc(t) + '</text>';
+    return '<svg xmlns="http://www.w3.org/2000/svg" width="' + W + '" height="' + H + '"><defs><linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#17382a"/><stop offset="1" stop-color="#060f0a"/></linearGradient></defs><rect width="' + W + '" height="' + H + '" fill="url(#bg)"/><g transform="translate(960,' + (y + h / 2) + ') rotate(' + (-2.2 * p - 9 * (1 - p)).toFixed(2) + ') scale(' + (1 + .5 * (1 - p)).toFixed(3) + ') translate(-960,' + -(y + h / 2) + ')" opacity="' + Math.min(1, p * 2).toFixed(2) + '"><rect x="310" y="' + (y + 16) + '" width="1330" height="' + h + '" fill="#000" fill-opacity=".45"/><rect x="295" y="' + y + '" width="1330" height="' + h + '" fill="#f3ecd9"/>' +
+      ink(960, y + 104, 74, d.paper ? d.paper.toUpperCase() : 'EN LA PRENSA', 'text-anchor="middle" letter-spacing="6"') + '<path d="M345 ' + (y + 134) + 'H1575M345 ' + (y + 144) + 'H1575" stroke="#17130c" stroke-width="4"/>' + (d.year ? ink(1575, y + 188, 34, d.year, 'text-anchor="end"') : '') + b.lines.map((l, i) => ink(960, y + 220 + (i + .85) * lh, b.size, l, 'text-anchor="middle"')).join('') + [0, 1, 2].map(i => '<rect x="' + (345 + i * 420) + '" y="' + (y + h - 96) + '" width="390" height="9" fill="#17130c" fill-opacity=".25"/><rect x="' + (345 + i * 420) + '" y="' + (y + h - 70) + '" width="' + (390 - i * 60) + '" height="9" fill="#17130c" fill-opacity=".25"/>').join('') + '</g></svg>';
+  },
   dato(d, a) {
     const wide = a.photo ? 900 : 1640, size = fit(d.value, 460, wide), label = block(cap(d.label), 120, wide, 2);
     return frame(say(104, 620, size, count(a.t, d.value), { fill: GOLD }) + show(a.t, .35, label.lines.map((l, i) => say(112, 770 + i * label.size * 1.05, label.size, l)).join('')) + (d.who ? show(a.t, .6, say(112, 960, fit(d.who, 52, wide, true), d.who, { fill: SOFT, body: true })) : ''), a);
@@ -165,6 +186,8 @@ async function clip(root, id, duration, media, signal) {
     try {
       for (let i = 0; i <= last; i++) {
         if (signal?.aborted) throw Error('Animación cancelada');
+        // Mapa y titular se dibujan a 15 por segundo: es un movimiento lento y tarda la mitad.
+        if (['mapa', 'titular'].includes(kind) && i % 2 && i !== last) { fs.copyFileSync(path.join(tmp, String(i - 1).padStart(3, '0') + '.png'), path.join(tmp, String(i).padStart(3, '0') + '.png')); continue; }
         await sharp(Buffer.from(svg(kind, data, i === last ? art : { ...art, t: i / 30 }))).png({ compressionLevel: 1 }).toFile(path.join(tmp, String(i).padStart(3, '0') + '.png'));
       }
       const target = path.join(tmp, 'clip.mp4');
