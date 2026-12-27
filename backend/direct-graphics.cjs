@@ -250,6 +250,11 @@ const BELL = '<path d="M0 -26c-11 0-19 9-19 20v13l-7 9h52l-7-9V-6c0-11-8-20-19-2
 const THUMB = '<path d="M-22 -2h10v28h-10zM-8 -2l12-24c6 0 9 4 8 10l-3 12h17c6 0 9 5 8 10l-5 18c-1 5-5 7-9 7h-28z" fill="currentColor"/>';
 const BUBBLE = '<path d="M-26 -20h52a8 8 0 0 1 8 8v26a8 8 0 0 1-8 8h-30l-16 13v-13h-6a8 8 0 0 1-8-8v-26a8 8 0 0 1 8-8z" fill="currentColor"/>';
 
+/** La marca del canal sola y centrada, para el video vertical. */
+function brandMark(root) {
+  return cached(root, ['marca-vertical'], () => '<svg xmlns="http://www.w3.org/2000/svg" width="420" height="76">' + badge(38, 38, 32) + '<text x="86" y="49" font-family="' + FONT + '" font-size="29" letter-spacing="4" fill="#ffffff" stroke="#000" stroke-opacity=".45" stroke-width="4" paint-order="stroke">ONCE RECORDS</text></svg>');
+}
+
 /** Tarjeta animable de llamado a la acción (estado normal o «pulsado»). */
 function ctaCard(root, { type, pressed = false, text = '' }) {
   return cached(root, ['cta', type, pressed, text], () => {
@@ -350,4 +355,4 @@ function editorialCard(root,data,photos=[]){
  });
 }
 
-module.exports = { parseEditorial, editorialCard, cropped, blurFill, reactionCard, memeFrame, ctaCard, endscreen, background, imageBackground, photoBackground, mask, foreground, titleCard, sweep, statCard, backgroundSvg, PAN_W, PAN_H, cacheDir };
+module.exports = { parseEditorial, editorialCard, cropped, blurFill, reactionCard, memeFrame, brandMark, ctaCard, endscreen, background, imageBackground, photoBackground, mask, foreground, titleCard, sweep, statCard, backgroundSvg, PAN_W, PAN_H, cacheDir };

@@ -48,6 +48,8 @@ Pero en Catar marcó dos goles en la final y Argentina fue campeón del mundo. �
     const file = ds.resolveFile(root, v.id, v.video.file), info = await media.probe(file); assert.deepEqual([info.width, info.height, info.hasAudio], [1920, 1080, true]);
     assert.ok(v.images.ready >= 4, 'imágenes: ' + v.images.ready); assert.equal(v.card.thumbs.length, 3); assert.ok(v.music.plan.length >= 3); assert.equal(v.music.plan[0].intent, 'gancho');
     if (shots) fs.copyFileSync(file, path.join(shots, 'semilargo.mp4'));
+    // La vertical se hace sola después, sin bloquear Publicar.
+    await sm('shape').filter({ hasText: 'TikTok' }).click(); await shot('s8b-vertical-haciendo'); await page.waitForFunction(() => window.Semi.state.v.tall.current, null, { timeout: 300000 }); await page.locator('[data-sm="tall-folder"]').waitFor(); await page.waitForTimeout(800); await shot('s8c-vertical'); const tall = await media.probe(ds.resolveFile(root, v.id, (await view()).tall.file)); assert.deepEqual([tall.width, tall.height], [1080, 1920]); assert.ok(Math.abs(tall.duration - info.duration + 10) < .3, 'sin la pantalla final'); await sm('shape').filter({ hasText: 'YouTube' }).click();
     // Cambiar una imagen y actualizar.
     await sm('step').filter({ hasText: 'Cambiar imágenes' }).click(); const b = v.beats.find(x => x.imageId && x.at !== null && x.by === 'foto'); await page.locator('.sm-beats [data-id="' + b.id + '"]').click(); await page.locator('#sm-beat').waitFor(); await shot('s9-imagen');
     await sm('img-other').click(); await page.waitForFunction(([id, old]) => { const z = window.Semi.state.v.beats.find(x => x.id === id); return z.imageId && z.imageId !== old && !window.Semi.state.busy; }, [b.id, b.imageId], { timeout: 60000 });

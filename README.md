@@ -99,7 +99,7 @@ Para YouTube horizontal, un paso a la vez. Menú **Videos semilargos** → escri
 2. **Grabar.** Parte por parte; si te equivocas, repites solo esa. Mientras estás aquí la app no hace nada más, y un salto pequeño de imagen ya no detiene la toma: se avisa al revisarla.
 3. **Cortar.** Quita silencios, ruidos y frases repetidas y te enseña la onda. Toca un tramo rojo para recuperarlo o arrastra para quitar otro.
 4. **Imágenes.** Busca una para cada momento. Toca la que quieras cambiar y pulsa «Armar el video».
-5. **Publicar.** Música original que sigue la historia, título, miniatura y hora de salida. Las partes van de corrido: en el video no se notan.
+5. **Publicar.** Música original que sigue la historia, título, miniatura y hora de salida. Las partes van de corrido: en el video no se notan. Salen **dos videos**: el acostado (1920 × 1080) y, solo unos segundos o minutos después, el vertical para TikTok (1080 × 1920), con los mismos tiempos, cortes, imágenes y audio. Solo cambia dónde va cada cosa: foto arriba, subtítulos en su franja y tú abajo. El de YouTube lleva la **intro** (después de la primera parte, el gancho) y el **ending** que elijas en la portada de la sección; el vertical va directo, sin ellos.
 
 Puedes volver a cualquier paso: repetir una parte o cambiar su texto conserva las demás con sus cortes e imágenes. Si quieres una foto exacta, escribe `[IMAGEN: Messi debut Barcelona 2004]` antes de la frase: no se lee.
 

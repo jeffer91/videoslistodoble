@@ -76,7 +76,9 @@ function plan(project, library = null, only = null) {
   }
   // Primero habla el presentador; la intro de marca aparece una sola vez tras el gancho.
   if (pieces.length && clips.intro) {
-    const lastIntro=pieces.findLastIndex(p=>p.kind==='section'&&p.section.intro);
+    let lastIntro=pieces.findLastIndex(p=>p.kind==='section'&&p.section.intro);
+    // Semilargos: la primera parte es el gancho.
+    if(project.format==='semilargo'&&lastIntro<0&&pieces.filter(p=>p.kind==='section').length>1)lastIntro=0;
     pieces.splice(lastIntro+1,0,{kind:'clip',role:'intro',clip:clips.intro,section:pieces[Math.max(0,lastIntro)].section,duration:clips.intro.duration});
   }
   return { pieces, missing };
@@ -273,6 +275,16 @@ async function backgroundFor(root, project, segment) {
   return own && fs.existsSync(own) ? graphics.imageBackground(root, own) : graphics.background(root, style);
 }
 
+/** Versión en movimiento de una imagen (gráfico animado, tarjeta de historia o animación guardada), si la tiene. */
+async function animatedClip({ root, media, signal }, visual, segment, span) {
+  const image = visual.still, quiet = error => { if (signal?.aborted) throw error; return null; };
+  const editorial = visual.image.source?.editorial || (visual.image.source?.graphic?.startsWith('editorial:') ? graphics.parseEditorial(visual.image.source.graphic.slice(10)) : null);
+  const editorialClip = editorial && editorial.kind !== 'tactica' ? await require('./direct-editorial-motion.cjs').clip(root, image, editorial, span, media, signal).catch(quiet) : null;
+  const whole = visual.crop.x === 0 && visual.crop.y === 0 && visual.crop.w === 1 && visual.crop.h === 1;
+  const storyClip = visual.image.source?.story && whole ? await require('./story-cards.cjs').clip(root, visual.image.source.story, span, media, signal).catch(quiet) : null;
+  return editorialClip || storyClip || (visual.clip ? null : motion.cached(root, image, segment.effect, span, motion.optionsOf(segment)));
+}
+
 async function renderSegment(ctx, section, segment, index, output, outStart = null, ctas = [], fun = []) {
   const { root, project, media, signal, quality, temp } = ctx;
   const visual = Layout.usesImage(segment.layout) ? await visualFor(root, project, segment) : null;
@@ -302,11 +314,7 @@ async function renderSegment(ctx, section, segment, index, output, outStart = nu
     // Ninguna imagen queda quieta: clip animado (lápiz, pintura, profundidad…) o movimiento de cámara.
     const span = Math.max(0.1, (segment.end ?? start + length) - (segment.start ?? start));
     const p0 = Math.min(1, Math.max(0, (start - (segment.start ?? start)) / span)), p1 = Math.min(1, p0 + length / span);
-    const editorial=visual.image.source?.editorial|| (visual.image.source?.graphic?.startsWith('editorial:')?graphics.parseEditorial(visual.image.source.graphic.slice(10)):null);
-    const editorialClip=editorial&&editorial.kind!=='tactica' ? await require('./direct-editorial-motion.cjs').clip(root,image,editorial,span,media,signal).catch(error=>{if(signal?.aborted)throw error;return null;}) : null;
-    const whole = visual.crop.x === 0 && visual.crop.y === 0 && visual.crop.w === 1 && visual.crop.h === 1;
-    const storyClip = visual.image.source?.story && whole ? await require('./story-cards.cjs').clip(root, visual.image.source.story, span, media, signal).catch(error => { if (signal?.aborted) throw error; return null; }) : null;
-    const clip = editorialClip || storyClip || (visual.clip ? null : motion.cached(root, image, segment.effect, span, motion.optionsOf(segment)));
+    const clip = await animatedClip(ctx, visual, segment, span);
     let source, gentle = null;
     if (visual.clip) {
       // Clip de video: siempre sin sonido (solo se toma su imagen) y sin deformar.
@@ -411,6 +419,17 @@ async function prepareVoices(ctx, sections) {
 }
 
 /** Construye la pista de audio completa. */
+/** Tramos de la pista de un semilargo: calla mientras suena la intro o el ending y sigue donde iba. */
+function songSpans(items) {
+  const out = []; let at = 0;
+  for (const x of items) {
+    const quiet = x.kind === 'clip' && Boolean(x.clip.hasAudio), last = out.at(-1);
+    if (last && last.quiet === quiet) last.length += x.duration; else out.push({ quiet, from: at, length: x.duration });
+    if (!quiet) at += x.duration;
+  }
+  return out;
+}
+
 async function renderAudio(ctx, timeline, total, output) {
   const { root, project, media, signal, temp } = ctx;
   const inputs = [], graph = [];
@@ -580,7 +599,13 @@ async function renderAudio(ctx, timeline, total, output) {
   if (song) {
     // Hueco donde está la voz (1–4 kHz) y bajada automática cuando hablas: acompaña, nunca tapa.
     const index = add(['-i', song]), level = Math.max(0.01, Math.min(2, Number(project.semi.music.gain) || 0.2)), floor = Math.max(0.001, Math.min(0.5, Number(project.semi.music.threshold) || 0.025));
-    graph.push('[' + index + ':a]aresample=48000,aformat=channel_layouts=stereo,atrim=0:' + total.toFixed(4) + ',asetpts=N/SR/TB,highpass=f=45,equalizer=f=2200:t=q:w=0.7:g=-7,equalizer=f=350:t=q:w=1:g=-3,volume=' + level.toFixed(4) + ',apad=whole_dur=' + total.toFixed(4) + '[song]');
+    const spans = songSpans(timeline), loud = spans.filter(x => !x.quiet), sec = n => n.toFixed(4); let track = '[' + index + ':a]aresample=48000,aformat=channel_layouts=stereo';
+    if (spans.length > 1) {
+      graph.push(track + ',asplit=' + loud.length + loud.map((_, i) => '[sg' + i + ']').join('')); let k = 0;
+      spans.forEach((x, i) => graph.push((x.quiet ? 'anullsrc=r=48000:cl=stereo,atrim=0:' + sec(x.length) : '[sg' + k++ + ']atrim=start=' + sec(x.from) + ':duration=' + sec(x.length) + ',asetpts=N/SR/TB,apad=whole_dur=' + sec(x.length) + (x.from ? ',afade=t=in:d=0.15' : '') + (i < spans.length - 1 ? ',afade=t=out:st=' + sec(Math.max(0, x.length - 0.15)) + ':d=0.15' : '')) + ',asetpts=N/SR/TB[sp' + i + ']'));
+      track = spans.map((_, i) => '[sp' + i + ']').join('') + 'concat=n=' + spans.length + ':v=0:a=1';
+    }
+    graph.push(track + ',atrim=0:' + total.toFixed(4) + ',asetpts=N/SR/TB,highpass=f=45,equalizer=f=2200:t=q:w=0.7:g=-7,equalizer=f=350:t=q:w=1:g=-3,volume=' + level.toFixed(4) + ',apad=whole_dur=' + total.toFixed(4) + '[song]');
     graph.push('[song][side3]sidechaincompress=threshold=' + floor.toFixed(5) + ':ratio=2:attack=25:release=420:makeup=1[songbed]');
     mixInputs.push('[songbed]');
   }
@@ -965,4 +990,4 @@ async function warmSection(root,id,sectionId,{signal,mode='auto',send=()=>{}}={}
     return {status:'completed',cached:engine.hits,rendered:engine.misses};
   }finally{fs.rmSync(temp,{recursive:true,force:true});}
 }
-module.exports = { warmSection, cameraMove, gentleLayer, GENTLE, ZOOMS, endscreenPhoto, visualFor, backgroundFor, groupKey, exportProject, plan, chapterList, transitionImage, transitionBackground, renderTransition, renderSegment, renderEndscreen, renderAudio, QUALITY, safeName };
+module.exports = { songSpans, animatedClip, warmSection, cameraMove, gentleLayer, GENTLE, ZOOMS, endscreenPhoto, visualFor, backgroundFor, groupKey, exportProject, plan, chapterList, transitionImage, transitionBackground, renderTransition, renderSegment, renderEndscreen, renderAudio, QUALITY, safeName };

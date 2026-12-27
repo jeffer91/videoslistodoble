@@ -35,7 +35,11 @@ const FORMATS = {
   tiktok: { id: 'tiktok', name: 'TikTok', label: 'TikTok · vertical 9:16', w: 1080, h: 1920, safe: { top: 150, bottom: 420, left: 50, right: 160 },
     subs: { marginV: 560, marginH: 90, scale: 1.15 }, meme: { w: 640, h: 480, x: '(W-w)/2', y: 170 }, cta: { scale: 0.78, x: 50, y: 1310 } },
   facebook: { id: 'facebook', name: 'Facebook', label: 'Facebook · cuadrado 1:1', w: 1080, h: 1080, safe: { top: 40, bottom: 70, left: 40, right: 40 },
-    subs: { marginV: 60, marginH: 70, scale: 0.92 }, meme: { w: 440, h: 330, x: 'W-w-40', y: 40 }, cta: { scale: 0.62, x: 40, y: 40 } }
+    subs: { marginV: 60, marginH: 70, scale: 0.92 }, meme: { w: 440, h: 330, x: 'W-w-40', y: 40 }, cta: { scale: 0.62, x: 40, y: 40 } },
+  // Semilargos: el mismo video de YouTube, con los mismos tiempos. Solo cambia dónde va cada cosa, y solo
+  // cuando cambia allí (`steady`): la marca arriba, la foto entera, los subtítulos en su franja y tú abajo.
+  vertical: { id: 'vertical', name: 'Vertical', label: 'Vertical 9:16', w: 1080, h: 1920, steady: true, brand: { x: 330, y: 132 }, safe: { top: 130, bottom: 420, left: 50, right: 160 },
+    subs: { marginV: 560, marginH: 90, scale: 1.15 }, meme: { w: 640, h: 480, x: '(W-w)/2', y: 170 }, cta: { scale: 0.86, x: 338, y: 232, move: true } }
 };
 
 /**
@@ -72,6 +76,20 @@ const CATALOG = {
     F11: { name: 'Foto con marco + tú en círculo', kind: 'mixta', suits: ['cuadrada', 'horizontal', 'vertical'], build: (W, H) => ({ bg: 'stadium', photo: { x: 70, y: 60, w: W - 140, h: 700, fit: 'contain', frame: true }, presenter: { x: W / 2 - 150, y: H - 330, w: 300, h: 300, shape: 'circle' } }) }
   }
 };
+
+// `subs`: altura a la que termina la franja de los subtítulos. Nunca caen sobre tu cara ni sobre la foto.
+CATALOG.vertical = {
+  V1: { name: 'Tú a pantalla completa', kind: 'yo', build: (W, H) => ({ subs: 1400, presenter: { x: 0, y: 0, w: W, h: H, punch: true } }) },
+  V2: { name: 'Foto arriba, tú abajo', kind: 'mixta', suits: ['horizontal', 'cuadrada'], build: (W, H) => ({ bg: 'photo', subs: 1050, photo: { x: 0, y: 226, w: W, h: 640, fit: 'contain' }, presenter: { x: 0, y: 1080, w: W, h: H - 1080 } }) },
+  V3: { name: 'Foto con marco, tú en tarjeta', kind: 'mixta', suits: ['horizontal', 'cuadrada'], build: W => ({ bg: 'stadium', subs: 1050, photo: { x: 60, y: 236, w: W - 120, h: 610, fit: 'contain', frame: true }, presenter: { x: 140, y: 1080, w: 800, h: 800, shape: 'round' } }) },
+  V4: { name: 'Foto vertical grande, tú abajo', kind: 'mixta', suits: ['vertical'], build: (W, H) => ({ bg: 'photo', subs: 1220, photo: { x: 40, y: 220, w: W - 80, h: 820, fit: 'contain', shape: 'round' }, presenter: { x: 0, y: 1240, w: W, h: H - 1240 } }) },
+  V5: { name: 'Solo la foto', kind: 'foto', suits: ['horizontal', 'cuadrada', 'vertical'], build: W => ({ bg: 'photo', subs: 1440, photo: { x: 30, y: 230, w: W - 60, h: 1020, fit: 'contain', shape: 'round' } }) }
+};
+/** Vertical: la composición sale de la que ya tiene el video de YouTube en ese momento. */
+function mirror({ hasPhoto, solo, family }, history) {
+  if (!hasPhoto) return 'V1'; if (solo) return 'V5'; if (family === 'vertical') return 'V4';
+  return history.filter(x => x === 'V2' || x === 'V3').at(-1) === 'V2' ? 'V3' : 'V2';
+}
 
 /** Número estable a partir de un texto (misma clave → misma elección). */
 function seedOf(text) {
@@ -113,6 +131,7 @@ function photoFits(spec, ratio, w, h, focus = null, loose = false, crop = null) 
 function choose(format, { hasPhoto, solo, family, ratio = null, focus = null, crop = null }, history, key, override = null) {
   const cat = CATALOG[format];
   if (override && cat[override] && (hasPhoto || cat[override].kind === 'yo')) return override;
+  if (FORMATS[format].steady) return mirror({ hasPhoto, solo, family }, history);
   const { w, h } = FORMATS[format];
   let pool = Object.entries(cat).filter(([, c]) => {
     if (!hasPhoto) return c.kind === 'yo';
@@ -146,7 +165,7 @@ function choose(format, { hasPhoto, solo, family, ratio = null, focus = null, cr
  * Mismos tramos y fotogramas que el MP4 de YouTube: la suma de fotogramas es idéntica.
  */
 function slots(project, section, format, history = [], overrides = {}) {
-  const duration = section.take.duration;
+  const duration = section.take.duration, every = FORMATS[format].steady ? Infinity : SLOT;
   const ranges = Layout.kept(section.cuts, duration);
   const parts = Layout.pieces(Layout.fill(section.layouts, duration), ranges);
   const chunks = [];
@@ -156,8 +175,8 @@ function slots(project, section, format, history = [], overrides = {}) {
     let f = 0;
     while (f < part.frames) {
       const t = out + f / FPS;
-      const slot = Math.max(0, Math.floor((t - blockOut + 1e-6) / SLOT));
-      const boundary = blockOut + (slot + 1) * SLOT;
+      const slot = Math.max(0, Math.floor((t - blockOut + 1e-6) / every));
+      const boundary = blockOut + (slot + 1) * every;
       const n = Math.min(part.frames - f, Math.max(1, Math.round((boundary - t) * FPS)));
       chunks.push({ part, srcStart: part.srcStart + f / FPS, frames: n, outStart: t, key: section.id + '#' + part.index + '#' + slot, offset: f });
       f += n;
@@ -246,10 +265,10 @@ async function renderChunk(ctx, section, chunk, output, { ctas = [], fun = [] } 
   const still = (file, before = '') => '[' + add(['-i', file]) + ':v]' + (before ? before + ',' : '') + 'loop=loop=-1:size=1:start=0,setpts=N/' + FPS + '/TB';
   const visual = chunk.imageId ? await render.visualFor(root, project, chunk.part) : null;
   const master = directStore.resolveFile(root, project.id, section.take.master);
-  const presenterSource = (w, h, zoom, dim) => {
+  const presenterSource = (w, h, zoom, dim, punch = 1) => {
     const take = add(['-ss', chunk.srcStart.toFixed(3), '-t', (length + 0.5).toFixed(3), '-i', master]);
     // Recorte a la proporción de la caja, con la cara algo arriba del centro.
-    const fill = 'scale=' + w + ':' + h + ':force_original_aspect_ratio=increase,crop=' + w + ':' + h + ':(iw-ow)/2:(ih-oh)*0.3';
+    const fill = (punch > 1.001 ? 'crop=iw/' + punch.toFixed(3) + ':ih/' + punch.toFixed(3) + ':(iw-ow)/2:(ih-oh)*0.3,' : '') + 'scale=' + w + ':' + h + ':force_original_aspect_ratio=increase,crop=' + w + ':' + h + ':(iw-ow)/2:(ih-oh)*0.3';
     const z = zoom ? ',zoompan=z=\'1+0.10*on/' + chunk.frames + '\':x=\'iw/2-(iw/zoom/2)\':y=\'ih*0.3-(ih/zoom*0.3)\':d=1:s=' + w + 'x' + h + ':fps=' + FPS : '';
     return '[' + take + ':v]fps=' + FPS + ',' + fill + z + (dim ? ',eq=brightness=-0.12:saturation=0.85' : '') + ',setsar=1';
   };
@@ -272,7 +291,12 @@ async function renderChunk(ctx, section, chunk, output, { ctas = [], fun = [] } 
     const span = Math.max(0.1, (chunk.part.end ?? chunk.srcStart + length) - (chunk.part.start ?? chunk.srcStart));
     const p0 = Math.min(1, Math.max(0, (chunk.srcStart - (chunk.part.start ?? chunk.srcStart)) / span)), p1 = Math.min(1, p0 + length / span);
     let src, gentle = null;
-    if (visual.clip) {
+    // En vertical las imágenes se mueven igual que en el video de YouTube.
+    const moving = F.steady && !visual.clip ? await render.animatedClip(ctx, visual, chunk.part, span) : null;
+    if (moving) {
+      const from = Math.max(0, Math.min(p0 * span, (await media.probe(moving)).duration - length - 0.05));
+      src = '[' + add(['-ss', from.toFixed(3), '-t', (length + 0.5).toFixed(3), '-i', moving]) + ':v]fps=' + FPS + ',scale=' + box.w + ':' + box.h + ':force_original_aspect_ratio=increase,crop=' + box.w + ':' + box.h + ',setsar=1';
+    } else if (visual.clip) {
       const c = visual.crop, into = (p0 * span) % Math.max(0.3, visual.duration || 4);
       src = '[' + add(['-stream_loop', '-1', '-ss', into.toFixed(3), '-t', (length + 0.5).toFixed(3), '-i', visual.clip]) + ':v]fps=' + FPS +
         ',crop=iw*' + c.w.toFixed(4) + ':ih*' + c.h.toFixed(4) + ':iw*' + c.x.toFixed(4) + ':ih*' + c.y.toFixed(4) + ',scale=' + box.w + ':' + box.h + ':force_original_aspect_ratio=increase,crop=' + box.w + ':' + box.h + ',setsar=1';
@@ -303,7 +327,7 @@ async function renderChunk(ctx, section, chunk, output, { ctas = [], fun = [] } 
     const p = spec.presenter;
     if (!p) return;
     const w = even(p.w), h = even(p.h);
-    const src = presenterSource(w, h, p.zoom, p.dim);
+    const src = presenterSource(w, h, p.zoom, p.dim, p.punch ? 1 + (Math.min(1.5, Math.max(1, Number(chunk.part.punch) || 1)) - 1) * 0.5 : 1);
     if (p.shape === 'round' || p.shape === 'circle') {
       graph.push(src + ',format=yuva420p[pv' + n + ']', still(await graphics.mask(root, w, h, p.shape === 'circle' ? Math.floor(w / 2) : R), 'format=gray,scale=' + w + ':' + h) + '[pm' + n + ']', '[pv' + n + '][pm' + n + ']alphamerge[pr' + n + ']');
       graph.push('[' + last + '][pr' + n + ']overlay=' + Math.round(p.x) + ':' + Math.round(p.y) + ':eof_action=repeat[l' + n + ']');
@@ -319,13 +343,23 @@ async function renderChunk(ctx, section, chunk, output, { ctas = [], fun = [] } 
   if (subs) {
     const name = 'sub-' + format + '-' + ctx.counter++ + '.ass';
     const st = project.settings.subtitles;
-    fs.writeFileSync(path.join(temp, name), captions.ass(subs, { ...st, position: 'bottom', size: Math.round((st.size || 58) * F.subs.scale), marginV: F.subs.marginV, marginH: F.subs.marginH }, W, H,
+    fs.writeFileSync(path.join(temp, name), captions.ass(subs, { ...st, position: 'bottom', size: Math.round((st.size || 58) * F.subs.scale), marginV: spec.subs ? H - spec.subs : F.subs.marginV, marginH: F.subs.marginH }, W, H,
       { from: chunk.srcStart, to: chunk.srcStart + length }), 'utf8');
     graph.push('[' + last + ']ass=' + name + '[subs]');
     last = 'subs';
   }
+  if (F.brand) { graph.push(still(await graphics.brandMark(root), 'format=yuva420p') + '[marca]', '[' + last + '][marca]overlay=' + F.brand.x + ':' + F.brand.y + '[conmarca]'); last = 'conmarca'; }
   // Llamados a la acción, más pequeños y en su zona segura.
-  for (const [i, cta] of ctas.entries()) {
+  for (const [i, cta] of F.cta.move ? ctas.entries() : []) {
+    // Igual que en YouTube: entra deslizándose, se «pulsa» a los 2,2 s y sale.
+    const a = cta.localStart, b = cta.localEnd, x = '\'' + F.cta.x + '-' + W + '*(max(0,1-(t-(' + a.toFixed(3) + '))/0.35)+max(0,(t-(' + (b - 0.35).toFixed(3) + '))/0.35))\'';
+    for (const pressed of cta.type === 'comentar' ? [false] : [false, true]) {
+      const tag = i + (pressed ? 'p' : 'n'), card = await graphics.ctaCard(root, pressed ? { type: cta.type, pressed } : { type: cta.type, text: cta.text });
+      graph.push(still(card, 'scale=iw*' + F.cta.scale + ':-1') + ',format=rgba[cta' + tag + ']', '[' + last + '][cta' + tag + ']overlay=x=' + x + ':y=' + F.cta.y + ':eval=frame:enable=\'between(t,' + (a + (pressed ? 2.2 : 0)).toFixed(3) + ',' + b.toFixed(3) + ')\'[ctal' + tag + ']');
+      last = 'ctal' + tag;
+    }
+  }
+  for (const [i, cta] of F.cta.move ? [] : ctas.entries()) {
     const card = await graphics.ctaCard(root, { type: cta.type, text: cta.text });
     const a = Math.max(0, cta.localStart), b = cta.localEnd;
     graph.push(still(card, 'scale=iw*' + F.cta.scale + ':-1') + ',format=rgba,fade=t=in:st=' + a.toFixed(3) + ':d=0.25:alpha=1,fade=t=out:st=' + Math.max(0, b - 0.3).toFixed(3) + ':d=0.3:alpha=1[cta' + i + ']',
@@ -391,7 +425,9 @@ async function exportFormatsOnce(root, id, { formats = ['tiktok', 'facebook'], q
   directStore.ensureSpace(root, 1.5 * 1024 * 1024 * 1024);
   const { entry, file: source } = src;
   const results = [];
-  const perFormatFrames = entry.pieces.reduce((n, p) => n + Math.max(1, Math.round(p.duration * FPS)), 0);
+  // El vertical de los semilargos va directo al contenido: sin intro, sin ending y sin pantalla final.
+  const direct = formats.every(f => FORMATS[f]?.steady), body = direct ? entry.pieces.filter(p => p.kind === 'section') : entry.pieces, duration = direct ? body.reduce((n, p) => n + p.duration, 0) : entry.duration;
+  const perFormatFrames = body.reduce((n, p) => n + Math.max(1, Math.round(p.duration * FPS)), 0);
   const allFrames = perFormatFrames * formats.length;
   engine.scheduler=engineLib.createScheduler(engine);
   for (const [fi, format] of formats.entries()) {
@@ -414,7 +450,7 @@ async function exportFormatsOnce(root, id, { formats = ['tiktok', 'facebook'], q
         const workPercent = Math.min(94, 94 * renderedFrames / Math.max(1, allFrames));
         send({ stage: 'formats', format, percent: Math.round(workPercent), workPercent, renderedFrames, totalFrames: allFrames, progressKey: key, monitored: true, message: label, ...engineLib.monitor(root,engine),cacheHit:cached,cpuPercent:cpuLoad });
       };
-      for (const [pi, piece] of entry.pieces.entries()) {
+      for (const [pi, piece] of body.entries()) {
         if (piece.kind !== 'section') {
           const label = F.name + ' · ' + ({ transition: 'cartela', clip: 'intro/ending', endscreen: 'pantalla final' }[piece.kind] || piece.kind);
           const maximum = Math.max(1, Math.round(piece.duration * FPS)), key = format + ':' + pi;
@@ -456,14 +492,17 @@ async function exportFormatsOnce(root, id, { formats = ['tiktok', 'facebook'], q
       const list = path.join(temp, 'lista.txt');
       fs.writeFileSync(list, files.map(f => "file '" + f.replace(/\\/g, '/').replace(/'/g, "'\\''") + "'").join('\n'), 'utf8');
       const silent = path.join(temp, 'video.mp4');
-      await engineLib.finalStage(media,['-f','concat','-safe','0','-i',list,'-c','copy',silent],signal,entry.duration,()=>{});
+      await engineLib.finalStage(media,['-f','concat','-safe','0','-i',list,'-c','copy',silent],signal,duration,()=>{});
       const relative = entry.file.replace(/\.mp4$/i, '') + '-' + format + '.mp4';
       const destination = directStore.resolveFile(root, id, relative);
       const partial = destination.replace(/\.mp4$/, '.parcial.mp4');
       // El audio es el del MP4 de YouTube, sin tocar: voz, música, efectos y memes idénticos.
-      await engineLib.finalStage(media,['-i',silent,'-i',source,'-map','0:v:0','-map','1:a:0','-c','copy','-t',entry.duration.toFixed(4),'-movflags','+faststart',partial],signal,entry.duration,()=>{});
+      const cut = body.length < entry.pieces.length, runs = [];
+      if (cut) for (const p of body) { const last = runs.at(-1); if (last && Math.abs(last.end - p.start) < 0.001) last.end = p.start + p.duration; else runs.push({ start: p.start, end: p.start + p.duration }); }
+      const trim = runs.map((r, i) => '[1:a]atrim=start=' + r.start.toFixed(5) + ':end=' + r.end.toFixed(5) + ',asetpts=N/SR/TB,afade=t=in:d=0.01,afade=t=out:st=' + (r.end - r.start - 0.01).toFixed(4) + ':d=0.01[r' + i + ']').join(';') + ';' + runs.map((_, i) => '[r' + i + ']').join('') + 'concat=n=' + runs.length + ':v=0:a=1[aud]';
+      await engineLib.finalStage(media,['-i',silent,'-i',source,...(cut ? ['-filter_complex',trim,'-map','0:v:0','-map','[aud]','-c:v','copy','-c:a','aac','-b:a','192k'] : ['-map','0:v:0','-map','1:a:0','-c','copy']),'-t',duration.toFixed(4),'-movflags','+faststart',partial],signal,duration,()=>{});
       const info = await media.probe(partial);
-      if (info.width !== F.w || info.height !== F.h || !info.hasAudio || Math.abs(info.duration - entry.duration) > 0.6) {
+      if (info.width !== F.w || info.height !== F.h || !info.hasAudio || Math.abs(info.duration - duration) > 0.6) {
         throw Error('La verificación del MP4 de ' + F.name + ' falló (' + info.width + '×' + info.height + ', ' + info.duration.toFixed(1) + ' s)');
       }
       fs.renameSync(partial, destination);

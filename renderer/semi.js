@@ -5,7 +5,7 @@
  */
 (function () {
   const D = window.DirectLong, S = D.state, { esc, clock, toast } = D;
-  const X = { home: null, v: null, settings: {}, youtube: { connected: false }, slot: null, step: 'guion', busy: '', saved: '', beat: null, upload: null, when: 'programar', custom: '', connect: false, edit: false, peaks: {} };
+  const X = { home: null, v: null, settings: {}, youtube: { connected: false }, slot: null, step: 'guion', busy: '', saved: '', beat: null, upload: null, when: 'programar', custom: '', connect: false, edit: false, shape: 'youtube', peaks: {} };
   const view = () => document.getElementById('direct-view'), q = s => view()?.querySelector(s);
   async function call(action, data) { const r = await window.studio.call('semi:call', { action, data: data || {} }); if (!r.ok) throw Error(r.error || 'Error desconocido'); return r.data; }
   const btn = (action, text, cls = '', more = '') => '<button data-sm="' + action + '" class="' + cls + '" ' + more + '>' + text + '</button>';
@@ -36,7 +36,7 @@
       (cards ? '<div class="sm-cards">' + cards + '</div>' : '') +
       '<section class="dl-panel sm-setup"><h2>Preparado para publicar solo</h2><ul>' + ready(h.youtube.connected, 'YouTube: ' + esc(h.youtube.channel?.label || 'conectado'), 'YouTube sin conectar', btn('connect', 'Conectar', 'secondary')) +
       ready(h.whisper, 'Subtítulos y corte de errores listos', 'Sin Whisper todavía: hace los subtítulos y quita frases repetidas', btn('whisper', 'Instalar', 'secondary')) + ready(h.ai, 'IA conectada: elige mejor fotos, música y títulos', 'Sin IA gratis: funciona igual, con menos puntería', btn('ai', 'Conectar', 'secondary')) + '</ul>' +
-      (X.connect ? connectHtml() : '') +
+      (X.connect ? connectHtml() : '') + '<div class="dl-row wrap">' + [['intro', 'Intro'], ['ending', 'Ending']].map(([k, t]) => { const c = h.clips[k]; return '<label class="dl-field inline">' + t + ' de YouTube' + (c.list.length ? '<select id="sm-' + k + '">' + c.list.map(x => '<option value="' + x.id + '"' + (x.id === c.id ? ' selected' : '') + '>' + esc(x.name) + ' · ' + clock(x.duration) + '</option>').join('') + '</select>' : '') + '</label>' + btn('clip-add', c.list.length ? '＋' : 'Agregar ' + k, c.list.length ? 'secondary' : '', 'data-role="' + k + '" aria-label="Agregar ' + k + '"'); }).join('') + '</div>' +
       '<div class="dl-row wrap"><label class="dl-field inline">Hora de publicación<input type="time" id="sm-hour" value="' + esc(h.settings.hour) + '"></label><label class="dl-field inline">Tu voz<select id="sm-voice">' + [['natural', 'Natural y limpia'], ['locutor', 'Locutor de radio'], ['podcast', 'Podcast'], ['original', 'Sin cambios']].map(([k, t]) => '<option value="' + k + '"' + (h.settings.voice === k ? ' selected' : '') + '>' + t + '</option>').join('') + '</select></label></div></section></div>';
   }
   const connectHtml = () => '<div class="sm-connect"><p>Pega los datos de tu cliente de Google (OAuth de escritorio). Es el mismo de Estadísticas → Conexiones y se guarda cifrado en tu equipo.</p><input id="sm-client" placeholder="ID de cliente · termina en .apps.googleusercontent.com" autocomplete="off"><input id="sm-secret" type="password" placeholder="Secreto de cliente" autocomplete="off">' + btn('connect-go', 'Conectar con Google') + '</div>';
@@ -145,19 +145,29 @@
     const v = X.v; if (v.job || v.queued) return jobHtml();
     if (v.stage === 'error') return failHtml('armar');
     if (!v.video) return '<section class="sm-error"><h2>Todavía no hay video</h2>' + btn('make', 'Armar el video', 'big') + '</section>';
+    const tabs = '<div class="dl-seg sm-shapes">' + [['youtube', 'YouTube · acostado'], ['vertical', 'TikTok · vertical']].map(([k, t]) => btn('shape', t, X.shape === k ? 'active' : '', 'data-shape="' + k + '"')).join('') + '</div>', dirty = v.dirty ? '<div class="sm-dirty"><span>Tienes cambios sin aplicar.</span>' + btn('make', 'Actualizar los dos') + '</div>' : '';
+    if (X.shape === 'vertical') return tabs + tallHtml(dirty);
     const c = v.card, p = v.published, sent = p?.current, m = v.music;
     const send = sent ? '<div class="sm-done"><b>✓ ' + (p.publishAt && Date.parse(p.publishAt) > Date.now() ? 'Programado: sale ' + dayText(p.publishAt) : p.privacy === 'public' || p.publishAt ? 'Publicado en YouTube' : 'Subido a YouTube como «' + esc(p.privacy) + '»') + '</b>' + (p.warnings || []).map(w => '<small>' + esc(w) + '</small>').join('') + '<div class="dl-row wrap">' + btn('yt', 'Ver en YouTube', '', 'data-url="' + esc(p.url) + '"') + btn('yt', 'Abrir en YouTube Studio', 'secondary', 'data-url="' + esc(p.studio) + '"') + '</div></div>'
       : !X.youtube.connected ? '<div class="sm-send"><b>Falta conectar tu canal</b>' + connectHtml() + '</div>'
       : '<div class="sm-send"><div class="dl-seg">' + btn('when', 'A su hora', X.when !== 'ahora' ? 'active' : '', 'data-when="programar"') + btn('when', 'Ahora mismo', X.when === 'ahora' ? 'active' : '', 'data-when="ahora"') + '</div>' +
         (X.when === 'ahora' ? '<small>Se verá en público en cuanto YouTube termine de procesarlo.</small>' : '<label class="dl-field inline">Sale ' + esc(dayText(X.custom || X.slot)) + '<input type="datetime-local" id="sm-when" value="' + local(X.custom || X.slot) + '"></label>') +
         (X.upload ? '<div class="dl-progress"><span style="width:' + X.upload.percent + '%"></span></div><small>' + esc(X.upload.message) + '</small>' : btn('publish', X.when === 'ahora' ? 'Publicar en YouTube ahora' : 'Programar en YouTube', 'big gold', v.dirty ? 'disabled title="Actualiza el video primero"' : '')) + '</div>';
-    return '<section class="sm-final"><div class="sm-left"><video id="sm-video" controls preload="metadata" src="' + fileUrl(v.video.file) + '"></video><div class="sm-facts"><span>' + clock(v.video.duration) + '</span><span>' + v.images.ready + ' imágenes</span>' + (v.cut > 1 ? '<span>quité ' + clock(v.cut) + ' de pausas y errores</span>' : '') + (v.subtitles ? '<span>con subtítulos</span>' : '') + '</div>' +
-      (v.dirty ? '<div class="sm-dirty"><span>Tienes cambios sin aplicar.</span>' + btn('make', 'Actualizar video') + '</div>' : '') +
+    return tabs + '<section class="sm-final"><div class="sm-left"><video id="sm-video" controls preload="metadata" src="' + fileUrl(v.video.file) + '"></video><div class="sm-facts"><span>' + clock(v.video.duration) + '</span><span>' + v.images.ready + ' imágenes</span>' + (v.cut > 1 ? '<span>quité ' + clock(v.cut) + ' de pausas y errores</span>' : '') + (v.subtitles ? '<span>con subtítulos</span>' : '') + (v.video.intro ? '<span>con intro</span>' : '') + (v.video.ending ? '<span>con ending</span>' : '') + (v.video.intro && v.video.ending ? '' : '<span class="sm-miss">' + (v.video.intro ? 'Falta tu ending' : v.video.ending ? 'Falta tu intro' : 'Faltan tu intro y tu ending') + ': se agregan en «Mis videos»</span>') + '</div>' +
+      dirty +
       '<div class="sm-music"><b>Música</b><div class="dl-seg">' + [['baja', 'Baja'], ['normal', 'Normal'], ['alta', 'Alta']].map(([k, t]) => btn('music', t, m.enabled && m.level === k ? 'active' : '', 'data-level="' + k + '"')).join('') + btn('music-off', 'Sin música', m.enabled ? '' : 'active') + '</div>' + btn('remix', 'Otra música', 'secondary', m.enabled ? '' : 'disabled') + (m.enabled ? '<div class="sm-moods" aria-label="Momentos de la música">' + m.plan.map(x => '<i class="' + esc(x.intent) + '" style="flex:' + Math.max(0.5, x.to - x.from) + '" title="' + esc(x.label) + ' · ' + clock(x.from) + '">' + (x.to - x.from > 14 ? esc(x.label) : '') + '</i>').join('') + '</div>' : '') + '</div></div>' +
       '<div class="sm-publish"><label class="dl-field">Título<input id="sm-yt-title" maxlength="100" value="' + esc(c.title) + '"></label>' + (c.titles.length > 1 ? '<div class="sm-titles">' + c.titles.filter(t => t !== c.title).slice(0, 3).map(t => btn('title', esc(t), 'link', 'data-title="' + esc(t) + '"')).join('') + '</div>' : '') +
       '<div class="sm-thumbs">' + c.thumbs.map(t => '<button data-sm="thumb" data-thumb="' + esc(t) + '" class="' + (t === c.thumb ? 'active' : '') + '" aria-label="Elegir esta miniatura" aria-pressed="' + (t === c.thumb) + '"><img src="' + thumbUrl(t) + '" alt=""></button>').join('') + '</div><div class="dl-row"><input id="sm-thumb-text" maxlength="40" aria-label="Texto de la miniatura" placeholder="Texto de la miniatura" value="' + esc(c.thumbText) + '">' + btn('thumbs', 'Rehacer', 'secondary') + btn('thumb-own', 'Subir la mía', 'secondary') + '</div>' +
       '<details><summary>Descripción y primer comentario</summary><textarea id="sm-desc" rows="6" aria-label="Descripción">' + esc(c.description) + '</textarea><label class="dl-field">Primer comentario<input id="sm-comment" maxlength="500" value="' + esc(c.comment) + '"></label></details>' + send +
       '<div class="dl-row wrap">' + btn('step', 'Cambiar imágenes', 'link', 'data-step="imagenes"') + btn('step', 'Cambiar cortes', 'link', 'data-step="cortar"') + btn('step', 'Repetir una parte', 'link', 'data-step="grabar"') + btn('folder', 'Ver el archivo', 'link') + '</div></div></section>';
+  }
+  const tallBar = t => '<div class="sm-tall-wait" id="sm-tall"><b>Haciendo la versión vertical…</b><div class="dl-progress"><span style="width:' + Math.max(2, t.percent) + '%"></span></div><small>Mientras tanto ya puedes publicar en YouTube.</small></div>';
+  /** El mismo video, en vertical. */
+  function tallHtml(dirty) {
+    const v = X.v, t = v.tall;
+    return '<section class="sm-tall"><div class="sm-phone">' + (t.file ? '<video id="sm-video" controls preload="metadata" src="' + fileUrl(t.file) + '"></video>' : '<span>9:16</span>') + '</div><div class="sm-tall-side"><h2>Video para TikTok</h2><p>El mismo contenido, con los mismos tiempos y sin intro ni ending. Solo cambia dónde va cada cosa.</p>' +
+      (t.working ? tallBar(t) : v.dirty ? dirty : t.current ? '<div class="dl-row wrap">' + btn('tall-folder', 'Ver el archivo', 'big') + btn('tall-title', 'Copiar título', 'secondary') + '</div><small>' + clock(t.duration) + ' · 1080 × 1920 · listo para subir</small>'
+        : (t.error ? '<p class="sm-tall-error">No se terminó: ' + esc(t.error) + '</p>' : '') + btn('tall', 'Hacer la versión vertical', 'big')) + '</div></section>';
   }
   const local = iso => { const d = new Date(iso || Date.now()); return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16); };
   /** Las imágenes en orden: se toca una para cambiarla. */
@@ -231,6 +241,11 @@
     if (a === 'when') { X.when = b.dataset.when; return paint(); }
     if (a === 'publish') return publish();
     if (a === 'yt') return D.call('youtube.open', { url: b.dataset.url });
+    if (a === 'clip-add') { const role = b.dataset.role, r = await D.call('clips.add', { kind: role }); if (!r) return; const last = r.items.filter(c => c.kind === role).at(-1); if (r.added && last) await call('settings.save', { [role]: last.id }); X.home = await call('home'); D.render(); return toast(r.errors?.length ? r.errors[0] : r.added ? 'Guardado. Saldrá en todos tus videos de YouTube.' : 'Ese video ya estaba en tu biblioteca', Boolean(r.errors?.length)); }
+    if (a === 'shape') { X.shape = b.dataset.shape; return paint(); }
+    if (a === 'tall') { setView(await call('vertical', { id: v.id })); return paint(); }
+    if (a === 'tall-folder') return D.call('open.export', { id: v.id, file: v.tall.file });
+    if (a === 'tall-title') { await navigator.clipboard.writeText(v.card.title); return toast('Título copiado'); }
     if (a === 'folder') return D.call('open.export', { id: v.id, file: v.video.file });
   }
   /** En Grabar solo se graba: nada de buscar, cortar ni armar hasta que salgas de aquí. */
@@ -249,6 +264,7 @@
   document.addEventListener('input', e => { if (!active() || X.edit || !['sm-text', 'sm-name'].includes(e.target.id)) return; X.saved = 'Guardando…'; const s = q('#sm-saved'); if (s) s.textContent = X.saved; clearTimeout(timer); timer = setTimeout(() => saveNow().catch(error => toast(error.message, true)), 700); });
   document.addEventListener('change', e => {
     if (!active()) return; const t = e.target, run = p => p.catch(error => toast(error.message, true));
+    if (t.id === 'sm-intro' || t.id === 'sm-ending') return run(call('settings.save', { [t.id.slice(3)]: t.value }).then(s => { X.settings = X.home.settings = s; toast('Guardado. Saldrá en tus próximos videos.'); }));
     if (t.id === 'sm-hour' || t.id === 'sm-voice') return run(call('settings.save', { [t.id === 'sm-hour' ? 'hour' : 'voice']: t.value }).then(s => { X.settings = X.home.settings = s; toast('Guardado'); }));
     if (t.id === 'sm-yt-title') return run(saveCard({ title: t.value })); if (t.id === 'sm-desc') return run(saveCard({ description: t.value })); if (t.id === 'sm-comment') return run(saveCard({ comment: t.value }));
     if (t.id === 'sm-when' && t.value) { X.custom = new Date(t.value).toISOString(); return paint(); }
@@ -261,8 +277,9 @@
     if (d.id !== X.v.id) return;
     if (d.type === 'notice') return toast(d.message, true);
     if (d.type === 'job') { const had = Boolean(X.v.job); X.v.job = { phase: d.phase, step: d.step, percent: d.percent, message: d.message }; const box = q('#sm-job'); if (X.step === (d.phase === 'cortar' ? 'cortar' : 'publicar') && (!had || !box)) paint(); else if (box) box.outerHTML = jobHtml(); return; }
+    if (d.type === 'tall') { const had = X.v.tall?.working; X.v.tall = d.tall; const box = q('#sm-tall'); if (box) box.outerHTML = tallBar(d.tall); else if (!had && X.step === 'publicar' && X.shape === 'vertical') paint(); return; }
     if (d.type === 'images') { X.v.images = d.images; X.v.beats = d.beats; if (X.step === 'imagenes' && !X.busy) paint(); return; }
-    if (d.type === 'view') { setView(d.view); if (['cortar', 'imagenes', 'publicar'].includes(X.step) && !editingText()) paint(); if (d.done) toast(d.done === 'cortar' ? 'Cortes listos. Revísalos y continúa.' : 'Tu video está listo'); }
+    if (d.type === 'view') { setView(d.view); if (['cortar', 'imagenes', 'publicar'].includes(X.step) && !editingText()) paint(); if (d.done) toast(d.done === 'cortar' ? 'Cortes listos. Revísalos y continúa.' : d.done === 'vertical' ? 'La versión vertical está lista' : 'Tu video está listo'); }
   });
   // Arrastrar sobre la onda: un corte nuevo. Un toque sin arrastrar: ver desde ahí.
   let drag = null;

@@ -222,6 +222,9 @@ function install({ root, register, dialog, clipboard, shell, window, direct, ext
   const settings = () => { try { return { ...DEFAULTS, ...store.readJSON(settingsFile) }; } catch { return { ...DEFAULTS }; } };
   const read = id => { const p = ds.read(root, id); if (p.format !== 'semilargo') throw Error('Este video no es un semilargo'); return p; };
   const edit = (id, fn) => { const p = read(id); fn(p); return ds.write(root, p); };
+  /** La intro y el ending del canal: los que elegiste en la portada o, si no, los últimos de tu biblioteca. */
+  const clipsLib = require('./direct-clips.cjs'), shelf = role => clipsLib.list(root).filter(c => c.kind === role && !c.disabled);
+  const brand = role => { const all = shelf(role); return all.find(c => c.id === settings()[role]) || all.at(-1) || null; };
   const recorded = p => p.sections.length > 0 && p.sections.every(s => s.take);
   const isCut = (p, s) => Boolean(s.take && p.semi.cut?.[s.id] === s.take.id), allCut = p => recorded(p) && p.sections.every(s => isCut(p, s));
   /** El guion completo como si fuera una sola parte: para buscar fotos y pedir ideas con todo el contexto. */
@@ -231,23 +234,28 @@ function install({ root, register, dialog, clipboard, shell, window, direct, ext
 
   // Trabajos en curso: uno de imágenes y uno de edición a la vez.
   let looking = null, making = null, held = null;
-  const queue = [], queued = id => queue.some(q => q.id === id), working = id => making?.id === id || queued(id);
+  const queue = [], queued = id => queue.some(q => q.id === id && q.phase !== 'vertical'), working = id => making?.id === id && making.phase !== 'vertical' || queued(id);
 
   /** Lo que la pantalla necesita saber de un video. */
+  /** La versión vertical: el archivo, si corresponde al video actual y cómo va si se está haciendo. */
+  function tallOf(p) {
+    const t = p.formats?.vertical?.last, on = making?.id === p.id && making.phase === 'vertical' ? making : null;
+    return { file: t?.file || null, duration: t?.duration || 0, current: Boolean(t && t.from === p.semi?.video?.file), working: Boolean(on || queue.some(q => q.id === p.id && q.phase === 'vertical')), percent: on?.percent || 0, error: p.semi?.tall?.error || '' };
+  }
   function view(p) {
     const m = p.semi || {}, images = new Map(p.images.map(i => [i.id, i])), done = recorded(p), cut = allCut(p), first = new Map();
     if (cut) for (const x of whole(p).list) if (!first.has(x.beat.id)) first.set(x.beat.id, { from: x.from, to: x.to });
     const beats = (m.beats || []).map(b => { const i = images.get(b.imageId); return { id: b.id, text: b.text, kind: b.kind, imageId: b.imageId || null, file: i?.file || null, by: i ? i.source?.assetType === 'IA' ? 'ilustración' : i.source?.assetType === 'LOCAL' ? 'gráfico' : i.source?.provider === 'propia' ? 'tuya' : 'foto' : null,
       doubt: Boolean(b.doubt && i), title: short(i?.source?.title || i?.name || '', 120), at: first.get(b.id)?.from ?? null, state: b.state || null }; });
     const wanted = beats.filter(b => b.kind === 'image');
-    const job = making?.id === p.id ? { phase: making.phase, step: making.step, percent: making.percent, message: making.message } : null;
+    const job = making?.id === p.id && making.phase !== 'vertical' ? { phase: making.phase, step: making.step, percent: making.percent, message: making.message } : null;
     const parts = p.sections.map((s, i) => { const n = count(s.text), words = s.transcript?.takeId === s.take?.id ? s.transcript?.words || [] : [];
       return { id: s.id, number: i + 1, title: s.title, text: Layout.stripMarks(s.text), words: n, seconds: Math.round(n / WPS), ready: isCut(p, s), take: s.take ? { id: s.take.id, duration: s.take.duration, file: s.take.master || s.take.original } : null, kept: s.take ? Layout.keptDuration(s.cuts, s.take.duration) : 0,
         cuts: s.take ? s.cuts.filter(c => !c.deleted).map(c => ({ ...c, said: words.filter(w => (w.start + w.end) / 2 > c.start && (w.start + w.end) / 2 < c.end).map(w => w.text).join(' ').slice(0, 160) })) : [] }; });
     const words = parts.reduce((n, x) => n + x.words, 0), length = parts.reduce((n, x) => n + (x.take?.duration || 0), 0), kept = parts.reduce((n, x) => n + x.kept, 0);
     return { id: p.id, title: p.title, text: m.script ?? full(p).text, parts, stage: m.stage || 'guion', failed: m.failed || null, error: m.error || '', measure: { ...measure(''), words, seconds: Math.round(words / WPS), state: !words ? 'vacio' : words < GOAL.min ? 'corto' : words > GOAL.max ? 'largo' : 'bien' },
       take: done, some: parts.some(x => x.take), ready: cut, length, kept, cutMode: m.cutMode || 'fuerte',
-      beats, images: { ready: wanted.filter(b => b.imageId).length, total: wanted.length, searching: looking?.id === p.id }, job, queued: queued(p.id), queuedPhase: queue.find(q => q.id === p.id)?.phase || null,
+      beats, images: { ready: wanted.filter(b => b.imageId).length, total: wanted.length, searching: looking?.id === p.id }, job, queued: queued(p.id), queuedPhase: queue.find(q => q.id === p.id && q.phase !== 'vertical')?.phase || null, tall: tallOf(p),
       video: m.video || null, dirty: Boolean(m.dirty), cut: Math.max(0, length - kept), subtitles: Boolean(p.settings.subtitles.burn),
       music: { enabled: m.music?.enabled !== false, level: m.music?.level_name || settings().level, plan: (m.music?.plan || []).map(x => ({ ...x, label: music.LABELS[x.intent] })) },
       card: { titles: m.card?.titles || [], title: p.youtube?.title || p.title, description: p.youtube?.description || '', tags: p.youtube?.tags || [], comment: p.youtube?.comment || '', thumbs: m.card?.thumbs || [], thumb: m.card?.thumb || null, thumbText: m.card?.text || '' },
@@ -411,8 +419,10 @@ function install({ root, register, dialog, clipboard, shell, window, direct, ext
   // ── Edición automática ──
   function step(id, n, percent, message) { if (making?.id === id) Object.assign(making, { step: n, percent, message }); say(id, { type: 'job', phase: making?.id === id ? making.phase : 'armar', step: n, percent, message }); }
   async function song(id, signal) {
-    const p = read(id), m = p.semi.music || {}; let total = 0;
-    const spans = p.sections.map(s => { const from = total, length = Layout.keptDuration(s.cuts, s.take.duration), ranges = Layout.kept(s.cuts, s.take.duration), times = auto.wordTimes(s); total += length; return i => from + (i <= 0 ? 0 : i >= times.length ? length : Layout.mapTime(ranges, times[i])); });
+    const p = read(id), m = p.semi.music || {}; let total = 0; const starts = new Map();
+    // La pista también acompaña lo que no trae sonido propio (una intro muda o la pantalla final).
+    for (const x of require('./direct-render.cjs').plan(p).pieces) { if (x.kind === 'section') starts.set(x.section.id, total); if (x.kind !== 'clip' || !x.clip.hasAudio) total += x.duration; }
+    const spans = p.sections.map(s => { const from = starts.get(s.id), length = Layout.keptDuration(s.cuts, s.take.duration), ranges = Layout.kept(s.cuts, s.take.duration), times = auto.wordTimes(s); return i => from + (i <= 0 ? 0 : i >= times.length ? length : Layout.mapTime(ranges, times[i])); });
     const plan = music.plan(lines(p).map(x => ({ text: x.text, from: spans[x.part](x.a), to: spans[x.part](x.b) })), total, p.semi.ai?.hints), seed = m.seed || id, key = sha(JSON.stringify([2, plan, seed, total.toFixed(2)])).slice(0, 16), relative = 'Audio/musica-' + key + '.wav', file = ds.resolveFile(root, id, relative);
     if (!fs.existsSync(file)) { fs.mkdirSync(path.dirname(file), { recursive: true }); await music.compose(file, plan, total, { seed, signal }); }
     if (m.file && m.file !== relative) try { fs.rmSync(ds.resolveFile(root, id, m.file), { force: true }); } catch {}
@@ -464,7 +474,14 @@ function install({ root, register, dialog, clipboard, shell, window, direct, ext
     }
   }
   /** Del último cambio al MP4 listo para subir. */
+  /** El mismo video en vertical: mismos tiempos y mismo audio; solo cambia dónde va cada cosa. */
+  async function tall(id, job) {
+    const signal = job.controller.signal, old = read(id).formats?.vertical?.last?.file;
+    const [r] = await tools.trackedExport(id, 'semi-export', 'Semilargo · vertical', (stopSignal, report) => require('./direct-formats.cjs').exportFormats(root, id, { formats: ['vertical'], signal: AbortSignal.any([stopSignal, signal]), send: d => { report(d); const percent = Math.max(1, Math.round(d.workPercent ?? d.percent ?? 0)); if (percent !== job.percent) { job.percent = percent; say(id, { type: 'tall', tall: tallOf(read(id)) }); } } }, media));
+    edit(id, x => { x.semi.tall = {}; }); if (old && old !== r.file) try { fs.rmSync(ds.resolveFile(root, id, old), { force: true }); } catch {}
+  }
   async function make(id, job) {
+    if (job.phase === 'vertical') return tall(id, job);
     const signal = job.controller.signal, stop = () => { if (signal.aborted) throw Error('Cancelado'); };
     let p = read(id); const fresh = !p.semi.video;
     edit(id, x => { x.semi.stage = job.phase === 'cortar' ? 'cortando' : 'editando'; x.semi.error = ''; x.semi.failed = null; });
@@ -475,7 +492,7 @@ function install({ root, register, dialog, clipboard, shell, window, direct, ext
     if (search) { await Promise.race([search, new Promise(r => { slow = setTimeout(r, 150000); })]); clearTimeout(slow); if (looking?.id === id) { looking.controller.abort(); await looking.promise.catch(() => {}); } }
     stop(); p = read(id);
     const heard = p.sections.some(s => s.transcript?.takeId === s.take.id && s.transcript.words?.length);
-    ds.saveSettings(root, { id, settings: { transitions: { enabled: false, narrator: false }, cta: { enabled: true, reminders: false, endscreen: false }, music: { transitionEnabled: false }, voice: { profile: settings().voice, enhance: true },
+    ds.saveSettings(root, { id, settings: { transitions: { enabled: false, narrator: false }, cta: { enabled: true, reminders: false, endscreen: !brand('ending'), endscreenDuration: 10 }, clips: { intro: clipsLib.reference(brand('intro')), ending: clipsLib.reference(brand('ending')), introAudio: true }, music: { transitionEnabled: false }, voice: { profile: settings().voice, enhance: true },
       subtitles: { enabled: heard, burn: heard, style: 'impacto', size: 56, position: 'bottom', highlight: true }, silence: { mode: p.semi.cutMode || 'fuerte' } } });
     p.sections.forEach((s, i) => { const beats = beatsIn(p, i); ds.updateSection(root, { id, sectionId: s.id, patch: { imageIds: beats.map(b => b.imageId).filter(Boolean), layouts: layoutsFor(s, beats) } }); });
     step(id, 2, 24, 'Componiendo la música'); if (read(id).semi.music?.enabled !== false) await song(id, signal); stop();
@@ -485,12 +502,15 @@ function install({ root, register, dialog, clipboard, shell, window, direct, ext
     const old = read(id).semi.video?.file;
     const entry = await tools.trackedExport(id, 'semi-export', 'Semilargo · YouTube 1080p', (stopSignal, report) => require('./direct-render.cjs').exportProject(root, id, { quality: 'final', signal: AbortSignal.any([stopSignal, signal]), animation: null, send: d => { report(d); step(id, 3, 30 + Math.round((d.workPercent ?? d.percent ?? 0) * 0.69), d.stage === 'video' ? 'Armando el video' : 'Uniendo imagen, voz y música'); } }, media));
     await cards;
-    edit(id, x => { x.semi.video = { file: entry.file, duration: entry.duration, size: entry.size, at: now() }; x.semi.stage = 'listo'; x.semi.dirty = false;
+    edit(id, x => { x.semi.video = { file: entry.file, duration: entry.duration, size: entry.size, at: now(), intro: Boolean(x.settings.clips?.intro), ending: Boolean(x.settings.clips?.ending) }; x.semi.stage = 'listo'; x.semi.dirty = false; x.semi.tall = { wanted: true };
       // Solo se guarda la última versión (y la que esté publicada).
       if (old && old !== entry.file && x.youtube?.lastUpload?.file !== old) { x.exports = x.exports.filter(e => e.file !== old); for (const f of [old, old.replace(/\.mp4$/, '.capitulos.txt'), old.replace(/\.mp4$/, '.srt')]) try { fs.rmSync(ds.resolveFile(root, id, f), { force: true }); } catch {} } });
   }
+  /** Cualquier cambio deja vieja la versión vertical que se estuviera haciendo. */
+  function drop(id) { const i = queue.findIndex(q => q.id === id && q.phase === 'vertical'); if (i >= 0) queue.splice(i, 1); if (making?.id === id && making.phase === 'vertical') { making.dropped = true; making.controller.abort(); } }
   function produce(id, phase = 'armar') {
-    if (!working(id)) queue.push({ id, phase });
+    if (phase === 'vertical') { if (!tallOf(read(id)).working || making?.dropped) queue.push({ id, phase }); }
+    else { drop(id); if (!working(id)) queue.push({ id, phase }); }
     next(); return view(read(id));
   }
   function next() {
@@ -498,8 +518,10 @@ function install({ root, register, dialog, clipboard, shell, window, direct, ext
     if (tools.capturing()) { held = { ...held, make: true }; return; }
     if (tools.exporting() || externalBusy()) { setTimeout(next, 3000).unref?.(); return; }
     const { id, phase } = queue.shift(), job = { id, phase, controller: new AbortController(), step: 1, percent: 1, message: 'Empezando' }; making = job; let done = false;
-    job.promise = make(id, job).then(() => { done = true; }).catch(error => {
+    job.promise = make(id, job).then(() => { done = true; if (phase === 'armar') queue.push({ id, phase: 'vertical' }); }).catch(error => {
+      if (job.dropped) return;
       if (job.paused) { queue.unshift({ id, phase }); return; }
+      if (phase === 'vertical') { try { edit(id, x => { x.semi.tall = { error: short(error.message || error, 300) }; }); } catch {} return; }
       try { edit(id, x => { x.semi.stage = 'error'; x.semi.failed = phase; x.semi.error = job.controller.signal.aborted ? 'Lo detuviste. Pulsa «Continuar» cuando quieras.' : short(error.message || error, 400); }); } catch {}
     }).finally(() => { if (making === job) making = null; try { say(id, { type: 'view', view: view(read(id)), done: done && phase }); } catch {} next(); });
   }
@@ -518,14 +540,15 @@ function install({ root, register, dialog, clipboard, shell, window, direct, ext
   const need = (id, beatId) => { const p = read(id), b = p.semi.beats.find(x => x.id === beatId); if (!b) throw Error('Esa imagen ya no está en el video'); return { p, b }; };
   const changed = id => { const p = edit(id, x => { if (x.semi.video) x.semi.dirty = true; }); return view(p); };
   const free = () => { if (tools.capturing()) throw Error('Termina primero la grabación'); };
-  const unlocked = id => { free(); if (working(id)) throw Error('Espera a que termine de armarse el video'); };
+  const unlocked = id => { free(); if (working(id)) throw Error('Espera a que termine de armarse el video'); drop(id); };
   const actions = {
     home: () => {
       const cards = list().map(p => { const v = view(p); return { id: p.id, title: p.title, stage: v.stage, working: Boolean(v.job || v.queued), updatedAt: p.updatedAt, duration: v.video?.duration || v.kept || v.measure.seconds, thumb: v.card.thumb, published: v.published, dirty: v.dirty }; });
       // El primer comentario de los programados se publica cuando el video ya es público.
       for (const p of list()) { const u = p.youtube?.lastUpload; if (u?.pendingComment && (!u.publishAt || Date.parse(u.publishAt) < Date.now())) base['youtube.check']({ id: p.id }).catch(() => {}); }
       const ai = editorAI.status();
-      return { cards, settings: settings(), youtube: tools.youtube.status(), whisper: require('./direct-intel.cjs').whisperConfig(root).ready, ai: Boolean(ai.gemini.connected || ai.groq.connected || ai.ollama.model), anime: Boolean(ai.cloudflare.connected) };
+      const pickOf = role => ({ list: shelf(role).map(c => ({ id: c.id, name: c.name, duration: c.duration })), id: brand(role)?.id || null });
+      return { cards, clips: { intro: pickOf('intro'), ending: pickOf('ending') }, settings: settings(), youtube: tools.youtube.status(), whisper: require('./direct-intel.cjs').whisperConfig(root).ready, ai: Boolean(ai.gemini.connected || ai.groq.connected || ai.ollama.model), anime: Boolean(ai.cloudflare.connected) };
     },
     create: ({ title }) => {
       const p = ds.createProject(root, { title: short(title, 120) || 'Video del ' + new Date().toLocaleDateString('es-EC', { day: 'numeric', month: 'long' }) });
@@ -535,7 +558,7 @@ function install({ root, register, dialog, clipboard, shell, window, direct, ext
     open: ({ id }) => {
       upgrade(id); const p = read(id), { stage } = p.semi;
       // La app se cerró a mitad del trabajo, o justo después de repetir una parte: se retoma solo.
-      if (!working(id) && recorded(p)) { if (stage === 'editando') produce(id); else if (stage === 'cortando' || ['cortar', 'imagenes', 'listo'].includes(stage) && !allCut(p)) produce(id, 'cortar'); }
+      if (!working(id) && recorded(p)) { if (stage === 'editando') produce(id); else if (stage === 'cortando' || ['cortar', 'imagenes', 'listo'].includes(stage) && !allCut(p)) produce(id, 'cortar'); else if (stage === 'listo' && p.semi.video && !p.semi.dirty && p.semi.tall?.wanted && !tallOf(p).working) produce(id, 'vertical'); }
       return open(id);
     },
     'script.save': saveScript,
@@ -556,6 +579,7 @@ function install({ root, register, dialog, clipboard, shell, window, direct, ext
       startImages(id); return view(read(id));
     },
     make: ({ id }) => { unlocked(id); if (!allCut(read(id))) throw Error('Primero termina los cortes'); return produce(id); },
+    vertical: ({ id }) => { free(); const p = read(id); if (working(id)) throw Error('Espera a que termine de armarse el video'); if (!p.semi.video || p.semi.dirty) throw Error('Actualiza primero el video'); return produce(id, 'vertical'); },
     retry: ({ id }) => produce(id, read(id).semi.failed || 'armar'),
     stop: async ({ id }) => { const i = queue.findIndex(q => q.id === id); if (i >= 0) queue.splice(i, 1); if (making?.id === id) { making.controller.abort(); await making.promise; } return view(read(id)); },
     /** «Otra»: la siguiente candidata ya encontrada; si no quedan, se busca de nuevo. */
@@ -595,7 +619,7 @@ function install({ root, register, dialog, clipboard, shell, window, direct, ext
       return view(edit(id, x => { const c = x.semi.card ||= {}; c.thumbs = [name, ...(c.thumbs || []).filter(t => t !== name)].slice(0, 4); c.thumb = name; }));
     },
     publish: async ({ id, mode, when, again = false }) => {
-      unlocked(id); const p = read(id), v = view(p);
+      free(); if (working(id)) throw Error('Espera a que termine de armarse el video'); const p = read(id), v = view(p);
       if (v.stage !== 'listo' || !v.video) throw Error('El video todavía no está listo'); if (v.dirty) throw Error('Hay cambios sin aplicar. Pulsa «Actualizar video» primero.');
       if (!tools.youtube.status().connected) throw Error('Conecta tu canal de YouTube primero');
       if (v.published?.current && !again) throw Error('Este video ya está en YouTube');
@@ -604,8 +628,9 @@ function install({ root, register, dialog, clipboard, shell, window, direct, ext
       const result = await base['youtube.upload']({ id, file: v.video.file, thumbFile: v.card.thumb });
       return { view: view(read(id)), result };
     },
-    'settings.save': values => { const s = settings(); if (/^([01]\d|2[0-3]):[0-5]\d$/.test(values.hour || '')) s.hour = values.hour; if (['programar', 'ahora'].includes(values.mode)) s.mode = values.mode; if (['natural', 'locutor', 'podcast', 'original'].includes(values.voice)) s.voice = values.voice; store.atomic(settingsFile, s); return s; },
-    remove: async ({ id }) => { unlocked(id); if (looking?.id === id) { looking.controller.abort(); await looking.promise; } const p = read(id); ds.deleteProject(root, { id, confirm: p.title }); return true; }
+    'settings.save': values => { const s = settings();
+      for (const role of ['intro', 'ending']) if (values[role] && shelf(role).some(c => c.id === values[role])) { s[role] = values[role]; for (const p of list()) if (p.semi.video && !p.youtube?.lastUpload && !working(p.id)) edit(p.id, x => { x.semi.dirty = true; }); } if (/^([01]\d|2[0-3]):[0-5]\d$/.test(values.hour || '')) s.hour = values.hour; if (['programar', 'ahora'].includes(values.mode)) s.mode = values.mode; if (['natural', 'locutor', 'podcast', 'original'].includes(values.voice)) s.voice = values.voice; store.atomic(settingsFile, s); return s; },
+    remove: async ({ id }) => { unlocked(id); if (making?.id === id) await making.promise; if (looking?.id === id) { looking.controller.abort(); await looking.promise; } const p = read(id); ds.deleteProject(root, { id, confirm: p.title }); return true; }
   };
   function edit2(id, fn) { const p = ds.read(root, id); fn(p); return ds.write(root, p); }
   fs.mkdirSync(dir, { recursive: true });
