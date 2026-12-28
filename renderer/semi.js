@@ -80,22 +80,35 @@
   }
 
   // ── 2 · Grabar (mismos controles que usa la grabadora) ──
+  // Lo que elijas (letra, velocidad, ancho) se recuerda en este equipo.
+  const CUE = { size: [28, 84, 4], pace: [90, 220, 10], guide: [25, 60, 5] }, WIDE = { normal: 19, amplio: 27, enorme: 36 };
+  const cue = () => { if (!X.cue) { let old = {}; try { old = JSON.parse(localStorage.getItem('sm-cue')) || {}; } catch {} const n = (k, d) => Math.min(CUE[k][1], Math.max(CUE[k][0], Number(old[k]) || d)); X.cue = { size: n('size', 46), pace: n('pace', 150), guide: n('guide', 40), wide: WIDE[old.wide] ? old.wide : 'amplio' }; } return X.cue; };
+  const cueStyle = c => '--s:' + c.size + 'px;--w:' + WIDE[c.wide];
+  function setCue(change) {
+    const c = Object.assign(cue(), change); try { localStorage.setItem('sm-cue', JSON.stringify(c)); } catch {}
+    q('#dl-cue')?.setAttribute('style', cueStyle(c)); window.DirectPrompter.tune({ size: c.size, pace: c.pace, guide: c.guide });
+    const pace = q('#sm-pace'); if (pace) pace.textContent = c.pace; const size = q('#sm-size'); if (size) size.textContent = c.size; view()?.querySelectorAll('[data-wide]').forEach(b => { b.classList.toggle('active', b.dataset.wide === c.wide); b.setAttribute('aria-pressed', b.dataset.wide === c.wide); });
+  }
   function recordHtml() {
-    const P = window.DirectPrompter, st = P.state(), dl = (a, t, c = '', m = '') => '<button data-dl="' + a + '" class="' + c + '" ' + m + '>' + t + '</button>', v = X.v, now = v.parts.find(p => p.id === S.sectionId) || v.parts[0], left = v.parts.filter(p => !p.take).length, ids = new Set(v.parts.map(p => p.id)), pending = (S.pending || []).filter(t => t.sectionId === S.sectionId || !ids.has(t.sectionId));
+    const c = cue(), P = window.DirectPrompter, st = P.state(), dl = (a, t, c = '', m = '') => '<button data-dl="' + a + '" class="' + c + '" ' + m + '>' + t + '</button>', v = X.v, now = v.parts.find(p => p.id === S.sectionId) || v.parts[0], left = v.parts.filter(p => !p.take).length, ids = new Set(v.parts.map(p => p.id)), pending = (S.pending || []).filter(t => t.sectionId === S.sectionId || !ids.has(t.sectionId));
+    const step = (k, d, t, label) => btn('cue', t, 'secondary', 'data-k="' + k + '" data-d="' + d + '" aria-label="' + label + '"'), after = left - (now.take ? 0 : 1), next = [...v.parts.slice(now.number), ...v.parts.slice(0, now.number - 1)].find(p => !p.take);
     return '<nav class="sm-parts" aria-label="Partes del guion">' + v.parts.map(p => '<button data-sm="part" data-id="' + p.id + '" class="' + (p.id === now.id ? 'active ' : '') + (p.take ? 'done' : '') + '"' + (p.id === now.id ? ' aria-current="true"' : '') + ' title="' + esc(p.text.slice(0, 160)) + '"><i>' + (p.take ? '✓' : p.number) + '</i>' + esc(p.title) + '</button>').join('') + '</nav>' +
-      '<section class="sm-record"><div class="dl-stage" id="dl-stage"><video id="dl-camera" autoplay muted playsinline></video><video id="dl-review" controls playsinline hidden></video><div class="dl-prompter-host" id="dl-prompter-host"></div>' +
+      '<section class="sm-record"><div class="sm-read" id="dl-cue" style="' + cueStyle(c) + '"><div class="dl-prompter-host" id="dl-prompter-host"></div><div class="sm-mute" id="dl-mute" role="alert" hidden><b>No se oye tu voz</b> Revisa que el micrófono esté conectado y encendido.</div></div>' +
+      '<div class="sm-desk"><div class="dl-stage" id="dl-stage"><video id="dl-camera" autoplay muted playsinline></video><video id="dl-review" controls playsinline hidden></video>' +
       '<div class="dl-rec-badge" id="dl-rec-badge" hidden><b id="dl-rec-state">● REC</b> <span id="dl-clock">0:00</span></div><div class="dl-stage-empty" id="dl-stage-empty">' + dl('camera-on', 'Activar cámara y micrófono', 'big') + '</div></div>' +
       '<div class="sm-rec"><div class="sm-now"><small>Parte ' + now.number + ' de ' + v.parts.length + ' · ' + clock(now.seconds) + '</small><b>' + esc(now.title) + '</b>' + (now.take ? '<span>✓ Ya está grabada (' + clock(now.take.duration) + '). Si grabas otra vez, la nueva la reemplaza.</span>' : '') + '</div>' + (left ? '' : btn('to-cut', 'Todo grabado · Continuar a cortar →', 'big gold')) +
-      '<div class="dl-row wrap" id="dl-live">' + dl('rec-start', '● Grabar', 'dl-rec big', 'disabled') + dl('rec-text', 'Pausar texto', 'secondary', 'disabled') + dl('rec-pause', 'Pausar grabación', 'secondary', 'disabled') + dl('rec-stop', '■ Terminé', 'danger', 'disabled') + '<span class="dl-mic"><meter id="dl-meter" min="0" max="60" low="25" high="55" optimum="45"></meter><small id="dl-meter-text">Micrófono</small></span></div>' +
+      '<div class="dl-row wrap" id="dl-live">' + dl('rec-start', '● Grabar', 'dl-rec big', 'disabled') + dl('rec-text', 'Pausar texto', 'secondary', 'disabled') + dl('rec-pause', 'Pausar grabación', 'secondary', 'disabled') + dl('rec-stop', '■ Terminé', 'danger', 'disabled') + '</div><div class="sm-mic"><span>Micrófono</span><meter id="dl-meter" min="0" max="60" low="14" high="56" optimum="40"></meter><small id="dl-meter-text"></small></div>' +
+      '<div class="sm-tune"><span>Letra ' + step('size', -1, 'A−', 'Letra más pequeña') + '<b id="sm-size">' + c.size + '</b>' + step('size', 1, 'A+', 'Letra más grande') + '</span><span>Velocidad ' + step('pace', -1, '−', 'Más lento') + '<b id="sm-pace">' + c.pace + '</b>' + step('pace', 1, '+', 'Más rápido') + '</span>' +
+      '<span>Ancho ' + [['normal', 'Normal'], ['amplio', 'Amplio'], ['enorme', 'Muy amplio']].map(([k, t]) => btn('cue-wide', t, 'secondary' + (c.wide === k ? ' active' : ''), 'data-wide="' + k + '" aria-pressed="' + (c.wide === k) + '"')).join('') + '</span></div>' +
       '<div class="dl-row wrap dl-pretest" id="dl-pretest" role="status" hidden></div>' +
       '<div class="sm-review" id="dl-reviewbar" hidden><strong id="dl-review-info"></strong><div class="dl-row wrap">' + dl('rec-keep', left - (now.take ? 0 : 1) > 0 ? '✓ Usar y seguir' : '✓ Usar y pasar a cortar', 'big') + dl('rec-mark', '✂ Bueno hasta aquí', 'secondary', 'title="Pausa en el último momento bueno y graba solo lo que sigue"') + dl('rec-retry', 'Repetir esta parte', 'secondary') + '</div></div>' +
       '<div class="dl-splice" id="dl-splicebar" hidden><span id="dl-splice-info"></span><div class="dl-row wrap">' + dl('rec-splice-start', '● Grabar desde aquí', 'dl-rec') + dl('rec-splice-cancel', 'Cancelar', 'secondary') + '</div></div>' +
       '<p class="dl-note" id="dl-review-quality" role="status" hidden></p><small id="dl-write"></small> <small id="dl-quality" role="status"></small>' +
-      '<p class="sm-tip"><b>¿Te equivocaste?</b> ' + 'Respira y repite la frase, o pulsa «Terminé» y repite esta parte. Las demás no se tocan.' + '</p>' +
       (pending.length ? '<div class="dl-recover"><h3>Tomas que quedaron a medias</h3>' + pending.map(t => '<div class="dl-recover-item"><small>' + new Date(t.at).toLocaleString('es-EC') + (ids.has(t.sectionId) ? '' : ' · de una versión anterior del guion') + '</small><video controls preload="none" src="records://direct/take/' + encodeURIComponent(X.v.id) + '/' + encodeURIComponent(t.id) + '"></video><div class="dl-row">' + (ids.has(t.sectionId) ? btn('take-use', 'Usar esta', '', 'data-id="' + esc(t.id) + '"') : '') + btn('take-drop', 'Descartar', 'secondary', 'data-id="' + esc(t.id) + '"') + '</div></div>').join('') + '</div>' : '') +
-      '<details class="sm-options"><summary>Teleprompter, cámara y micrófono</summary><label class="dl-field">Velocidad<input type="range" id="dl-speed" min="0.5" max="12" step="0.5" value="' + st.speed + '"></label><label class="dl-field">Tamaño de letra<input type="range" id="dl-size" min="24" max="110" step="2" value="' + st.size + '"></label><label class="dl-field">Altura de lectura<input type="range" id="dl-guide" min="35" max="65" value="' + P.guide() + '"></label>' +
+      '<details class="sm-options"><summary>Más ajustes: cámara, micrófono y texto</summary><label class="dl-field">Altura de lectura<input type="range" id="sm-guide" min="25" max="60" step="5" value="' + c.guide + '"></label>' +
       '<div class="dl-seg">' + dl('prompter-mode', 'Avanza solo', st.mode === 'auto' ? 'active' : '', 'data-mode="auto"') + dl('prompter-mode', 'Sigue mi voz', st.mode === 'voice' ? 'active' : '', 'data-mode="voice"') + '</div><div class="dl-row wrap">' + dl('prompter-toggle', '▶ Probar texto', 'secondary') + dl('prompter-reset', 'Volver al inicio', 'secondary') + '</div>' +
-      '<label class="dl-field">Cámara<select id="dl-cam"></select></label><label class="dl-field">Micrófono<select id="dl-mic"></select></label></details></div></section>';
+      '<label class="dl-field">Cámara<select id="dl-cam"></select></label><label class="dl-field">Micrófono<select id="dl-mic"></select></label></details></div>' +
+      '<div class="sm-next"><small>' + (next && next.id !== now.id ? 'Sigue' : 'Es la última parte') + '</small>' + (next && next.id !== now.id ? '<b>' + esc(next.title) + '</b><span>' + (after === 1 ? 'Falta 1 parte más' : 'Faltan ' + after + ' partes más') + '</span>' : '') + '<p><b>¿Te equivocaste?</b> Respira y repite la frase, o pulsa «Terminé» y repite solo esta parte.</p></div></div></section>';
   }
 
   // ── 3 · Cortar ──
@@ -291,6 +304,8 @@
     if (a === 'edit-cancel') { X.edit = false; return D.render(); }
     if (a === 'edit-save') { const text = q('#sm-text').value, name = q('#sm-name').value; setView(await call('script.save', { id: v.id, title: name, text, force: true })); X.edit = false; D.render(); const left = X.v.parts.filter(p => !p.take).length; return toast(left ? 'Guardado. ' + (left === 1 ? 'Falta grabar 1 parte.' : 'Faltan ' + left + ' partes por grabar.') : 'Guardado'); }
     if (a === 'part') { if (D.recorder.busy()) throw Error('Termina la grabación primero'); if (D.recorder.reviewing()) throw Error('Decide primero qué hacer con la toma que acabas de grabar'); S.sectionId = b.dataset.id; return D.render(); }
+    if (a === 'cue') { const k = b.dataset.k, [min, max, by] = CUE[k]; return setCue({ [k]: Math.min(max, Math.max(min, cue()[k] + by * b.dataset.d)) }); }
+    if (a === 'cue-wide') return setCue({ wide: b.dataset.wide });
     if (a === 'part-again') return toRecord(b.dataset.id);
     if (a === 'to-cut') { if (D.recorder.busy()) throw Error('Termina la grabación primero'); await D.recorder.close(); if (X.v.ready) return go('cortar'); return recorded(); }
     if (a === 'cut-play') { if (play) return stopPlay(); return playPart(v.parts[0].id, { all: true }); }
@@ -349,6 +364,7 @@
   document.addEventListener('click', e => { if (!active()) return; const b = e.target.closest('[data-sm]'); if (!b || !view().contains(b) || b.disabled) return; onClick(b).catch(error => toast(error.message, true)); });
   document.addEventListener('keydown', e => { if (active() && e.key === 'Enter' && e.target.id === 'sm-title') { e.preventDefault(); q('[data-sm="create"]').click(); } });
   let typing = 0;
+  document.addEventListener('input', e => { if (active() && e.target.id === 'sm-guide') setCue({ guide: Number(e.target.value) }); });
   document.addEventListener('input', e => { if (!active() || e.target.id !== 'sm-title') return; clearTimeout(typing); typing = setTimeout(() => guess(e.target.value).catch(() => {}), 140); });
   document.addEventListener('input', e => { if (!active() || X.edit || !['sm-text', 'sm-name'].includes(e.target.id)) return; X.saved = 'Guardando…'; const s = q('#sm-saved'); if (s) s.textContent = X.saved; clearTimeout(timer); timer = setTimeout(() => saveNow().catch(error => toast(error.message, true)), 700); });
   document.addEventListener('change', e => {
@@ -384,5 +400,5 @@
     if (Math.abs(to - from) * r.width < 6 || b - a < 0.15) { box.querySelector('.sm-pick').hidden = true; return playPart(p.id, { from: a }); }
     saveCuts(p, [...p.cuts, { start: a, end: b, enabled: true, auto: false, reason: 'Corte tuyo' }]).catch(error => toast(error.message, true));
   });
-  window.Semi = { enter, html, after, recorded, refresh, call, state: X };
+  window.Semi = { cue, enter, html, after, recorded, refresh, call, state: X };
 })();

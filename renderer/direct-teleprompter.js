@@ -14,7 +14,7 @@
   const L = window.DirectLayout;
   const state = {
     root: null, text: '', tokens: [], mode: 'auto', running: false, speed: 3, size: 46, opacity: 0.62,
-    scroll: 0, cursor: 0, frame: 0, last: 0,
+    scroll: 0, cursor: 0, frame: 0, last: 0, own: null, lines: [], line: -1, at: null, perWord: 0, width: 0,
     voice: { ctx: null, analyser: null, processor: null, buffer: [], rate: 48000, noise: 0.008, speaking: false, silentFor: 0, wps: 2.4, pending: false, lastSend: 0, whisper: null, heard: '' }
   };
 
@@ -38,9 +38,11 @@
     return html || '<span class="muted">Esta sección no tiene texto narrable.</span>';
   }
 
-  function mount(container, text) {
+  /** `own` (Videos semilargos): { size, pace, guide }. Pantalla ancha, ritmo en palabras por minuto y renglón resaltado. */
+  function mount(container, text, own = null) {
     unmount();
     state.root = container;
+    state.own = own;
     // Las marcas del guion ([IMAGEN: …], [DATO: …]…) no se leen en voz alta.
     state.text = L.stripMarks(String(text || ''));
     state.tokens = L.tokens(state.text);
@@ -52,12 +54,13 @@
       seek(Number(word.dataset.i));
       state.onPick?.(state.cursor);
     };
-    container.innerHTML = '<div class="dl-prompter" style="--dl-size:' + state.size + 'px;--dl-opacity:' + state.opacity + '">' +
+    container.innerHTML = '<div class="dl-prompter' + (own ? ' own' : '') + (own && state.mode === 'voice' ? ' voice' : '') + '" style="--dl-size:' + size() + 'px;--dl-opacity:' + state.opacity + '">' +
       '<div class="dl-prompter-mask"><div class="dl-prompter-text">' + markup() + '</div></div><div class="dl-prompter-guide"></div>' +
       '<div class="dl-prompter-status" aria-live="polite"></div></div>';
-    paint();
+    state.at = null;
+    if (own) relayout(); else paint();
     if (typeof ResizeObserver !== 'undefined') {
-      observer = new ResizeObserver(() => paint());
+      observer = new ResizeObserver(() => { if (state.own && container.clientWidth !== state.width) relayout(); else paint(); });
       observer.observe(container);
     }
   }
@@ -82,12 +85,49 @@
     try { localStorage.setItem('dl-guide', String(guide)); } catch {}
     paint();
   }
+  const size = () => state.own?.size || state.size, line = () => state.own?.guide || guide;
+  /** Cambia letra, ritmo o ancho sin perder el renglón que se está leyendo. */
+  function tune(change = {}) {
+    if (!state.own) return;
+    Object.assign(state.own, change);
+    el('.dl-prompter')?.style.setProperty('--dl-size', state.own.size + 'px');
+    relayout();
+  }
+  function relayout() {
+    const text = el('.dl-prompter-text');
+    if (!text || !state.root.clientWidth) return; // oculto mientras se revisa la toma
+    state.width = state.root.clientWidth;
+    state.lines = [];
+    state.line = -1;
+    for (const w of text.querySelectorAll('.dl-w')) {
+      const last = state.lines.at(-1);
+      if (last && Math.abs(last.top - w.offsetTop) < 4) last.words.push(w);
+      else state.lines.push({ top: w.offsetTop, y: center(w), words: [w] });
+    }
+    state.perWord = (limit(text) + size() * 1.32) / Math.max(1, state.tokens.length);
+    const word = text.querySelector('.dl-w[data-i="' + (state.mode === 'voice' ? Math.min(state.cursor, state.tokens.length - 1) : state.at?.i ?? 0) + '"]');
+    if (word) state.scroll = center(word) - first(text) + (state.mode === 'voice' ? 0 : (state.at?.off || 0) * size());
+    if (state.at) state.at.scroll = state.scroll;
+    paint();
+  }
+  /** Lo leído se apaga y el renglón actual se resalta. Solo toca la pantalla cuando cambia de renglón. */
+  function markLine(text) {
+    const y = state.scroll + first(text);
+    let best = 0;
+    state.lines.forEach((l, i) => { if (Math.abs(l.y - y) < Math.abs(state.lines[best].y - y)) best = i; });
+    const now = state.lines[best];
+    if (!now) return;
+    if (!state.at || state.at.scroll !== state.scroll) state.at = { i: Number(now.words[0].dataset.i), off: (y - now.y) / size(), scroll: state.scroll };
+    if (state.mode === 'voice' || state.line === best) return;
+    state.line = best;
+    state.lines.forEach((l, i) => l.words.forEach(w => { w.classList.toggle('read', i < best); w.classList.toggle('line', i === best); }));
+  }
   const center = w => w ? w.offsetTop + w.offsetHeight / 2 : 0;
   const first = text => center(text.querySelector('.dl-w'));
   const limit = text => Math.max(0, center(text.querySelector('.dl-w[data-i="' + (state.tokens.length - 1) + '"]')) - first(text));
   function paint() {
     const text = el('.dl-prompter-text');
-    if (!text) return;
+    if (!text || state.own && !state.root.clientWidth) return;
     if (state.mode === 'voice') {
       const target = text.querySelector('.dl-w[data-i="' + Math.min(state.cursor, state.tokens.length - 1) + '"]');
       if (target) state.scroll += ((center(target) - first(text)) - state.scroll) * 0.18;
@@ -99,8 +139,9 @@
     const max = limit(text);
     state.scroll = Math.max(0, Math.min(max, state.scroll));
     const mask = text.parentElement;
-    const y = mask.clientHeight * guide / 100;
-    el('.dl-prompter-guide').style.top = guide + '%';
+    const y = mask.clientHeight * line() / 100;
+    if (state.own) markLine(text);
+    el('.dl-prompter-guide').style.top = line() + '%';
     if (state.picking) {
       text.style.marginTop = Math.max(0, y - first(text) - 10) + 'px';
       text.style.marginBottom = (mask.clientHeight - y) + 'px';
@@ -120,7 +161,7 @@
   function loop(now) {
     const dt = state.last ? Math.min(0.1, (now - state.last) / 1000) : 0;
     state.last = now;
-    if (state.mode === 'auto' && state.running) state.scroll += dt * state.speed * state.size * 0.42;
+    if (state.mode === 'auto' && state.running) state.scroll += dt * (state.own ? state.own.pace / 60 * state.perWord : state.speed * state.size * 0.42);
     if (state.mode === 'voice' && state.running) voiceStep(dt);
     paint();
     state.frame = requestAnimationFrame(loop);
@@ -145,7 +186,7 @@
 
   function jump(lines) {
     if (state.mode === 'voice') state.cursor = Math.max(0, Math.min(state.tokens.length, state.cursor + lines * 6));
-    else state.scroll += lines * state.size * 1.35;
+    else state.scroll += lines * size() * (state.own ? 1.32 : 1.35);
     paint();
   }
 
@@ -160,7 +201,7 @@
     const text = el('.dl-prompter-text');
     const target = text?.querySelector('.dl-w[data-i="' + Math.min(state.cursor, state.tokens.length - 1) + '"]');
     clearResume();
-    if (target) { state.scroll = center(target) - first(text); target.classList.add('resume'); }
+    if (target) { state.scroll = center(target) - first(text); target.classList.add('resume'); if (state.own) state.at = { i: Number(target.dataset.i), off: 0, scroll: state.scroll }; }
     paint();
     return state.cursor;
   }
@@ -331,5 +372,5 @@
     return best;
   }
 
-  window.DirectPrompter = { capturePriority: active => { capturePriority = Boolean(active); }, setGuide, guide: () => guide, readingIndex, mount, unmount, start, stop, toggle, jump, reset, seek, locate, pickable, atEnd, setSize, setSpeed, setOpacity, setMode, state: () => ({ mode: state.mode, running: state.running, speed: state.speed, size: state.size, opacity: state.opacity, cursor: state.cursor, words: state.tokens.length }), wav };
+  window.DirectPrompter = { tune, capturePriority: active => { capturePriority = Boolean(active); }, setGuide, guide: () => guide, readingIndex, mount, unmount, start, stop, toggle, jump, reset, seek, locate, pickable, atEnd, setSize, setSpeed, setOpacity, setMode, state: () => ({ mode: state.mode, running: state.running, speed: state.speed, size: size(), opacity: state.opacity, cursor: state.cursor, words: state.tokens.length }), wav };
 })();

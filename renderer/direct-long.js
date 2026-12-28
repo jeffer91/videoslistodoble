@@ -838,8 +838,18 @@
     let splice = null;
     const PREROLL = 3;
 
-    let pausedAt = 0, resumeText = false;
+    let pausedAt = 0, resumedAt = 0, resumeText = false;
+    /** Semilargos: mientras grabas solo quedan el texto, tu cámara y los controles. */
+    function focusMode() {
+      const on = Boolean(S.active && S.semi && !inspecting && q('#dl-cue') && (countdown || prerolling || starting || recorder && recorder.state !== 'inactive'));
+      if (document.body.classList.contains('semi-rec') === on) return;
+      document.body.classList.toggle('semi-rec', on);
+      if (on) document.getElementById('main')?.scrollTo(0, 0);
+      DirectPrompter.tune();
+    }
+    const over = () => S.semi && q('#dl-cue') || q('#dl-stage'); // la cuenta atrás se ve donde estás mirando
     function controls() {
+      focusMode();
       const active = recorder && recorder.state !== 'inactive' && !inspecting;
       const paused = recorder?.state === 'paused';
       if (!q('#dl-live')) return;
@@ -876,7 +886,7 @@
         started += performance.now() - pausedAt;
         if (session) session.lastChunk = Date.now();
         pausedAt = 0;
-        lastVoice = performance.now();
+        lastVoice = resumedAt = performance.now();
         if (resumeText) DirectPrompter.start();
         status('Grabando · ' + clock((performance.now() - started) / 1000));
       }
@@ -936,7 +946,7 @@
 
     function mountStage() {
       const s = section();
-      DirectPrompter.mount(q('#dl-prompter-host'), s?.text || '');
+      DirectPrompter.mount(q('#dl-prompter-host'), s?.text || '', S.semi ? window.Semi.cue() : null);
       if (splice && splice.sectionId !== s?.id) splice = null;
       if (stream) attach();
       applySplice();
@@ -1097,6 +1107,18 @@
       levels();
     }
 
+    let heardAt = 0, loud = [];
+    /** Semilargos: dice con palabras cómo se oye y avisa en grande si grabas sin sonido. */
+    function hearing(db) {
+      const now = performance.now(), max = Math.max(...(loud = [...loud, db].slice(-20))), on = recorder?.state === 'recording' && !inspecting;
+      if (db > -48) heardAt = now;
+      const since = now - Math.max(heardAt, started, resumedAt), mute = q('#dl-mute');
+      // Al empezar basta con 3 s sin oírte; después se respeta una pausa larga.
+      const silent = on && since > (heardAt > Math.max(started, resumedAt) ? 8000 : 3000);
+      if (mute && mute.hidden === silent) mute.hidden = !silent;
+      return max > -5 ? 'Muy fuerte' : max > -38 ? 'Se oye bien' : max > -48 ? 'Se oye bajo' : heardAt ? 'En silencio' : 'Di algo para probar';
+    }
+
     function levels() {
       clearTimeout(meter);
       if (audioCtx) audioCtx.close().catch(() => {});
@@ -1105,6 +1127,7 @@
       analyser.fftSize = 1024;
       audioCtx.createMediaStreamSource(stream).connect(analyser);
       const data = new Float32Array(analyser.fftSize);
+      heardAt = 0; loud = [];
       const tick = () => {
         const m = q('#dl-meter');
         if (!m) return;
@@ -1113,7 +1136,7 @@
         const db = Math.max(-60, Math.round(20 * Math.log10(Math.max(0.001, rms))));
         m.value = db + 60;
         if (db > -40) lastVoice = performance.now();
-        q('#dl-meter-text').textContent = db <= -60 ? 'Sin señal' : db + ' dBFS';
+        q('#dl-meter-text').textContent = S.semi ? hearing(db) : db <= -60 ? 'Sin señal' : db + ' dBFS';
         meter = setTimeout(tick, 100);
       };
       tick();
@@ -1285,7 +1308,7 @@
       if (!live()) { toast('Activa la cámara y el micrófono antes de grabar', true); return; }
       if (!cleared()) { pretest(true).catch(e => toast(e.message, true)); return; }
       if (splice) return startSplice(); // «Bueno hasta aquí» ya tiene su preroll.
-      const stage = q('#dl-stage');
+      const stage = over();
       if (!stage) return;
       q('#dl-rest')?.remove();
       q('#dl-countdown')?.remove();
@@ -1302,20 +1325,22 @@
         q('#dl-countdown')?.remove();
         start().catch(e => toast(e.message, true));
       }, 1000);
+      focusMode();
     }
 
     function cancelCount() {
       clearInterval(countdown); countdown = 0;
       q('#dl-countdown')?.remove();
+      focusMode();
       for (const el of document.querySelectorAll('[data-dl="rec-start"]')) el.disabled = !live() || !cleared();
     }
 
     /** Tras aprobar: pantalla de descanso, sin cuenta atrás, hasta que pulses «Grabar». */
     function rest(approved, next) {
-      const stage = q('#dl-stage');
+      const stage = over();
       if (!stage || !stream) return;
       stage.insertAdjacentHTML('beforeend', '<div class="dl-rest" id="dl-rest"><span>✓ ' + esc(approved) + (S.semi ? ' guardada</span>' : ' aprobada</span>') +
-        (next && S.semi ? '<strong>Sigue: ' + esc(shortName(next)) + '</strong>' + btn('rec-rest-start', '● Grabar', 'dl-rec') : next ? '<strong>Lista para grabar: ' + esc(shortName(next)) + '</strong><small>Grabación prioritaria: procesamiento en espera. No se grabará nada hasta que pulses «Grabar».</small>' + btn('rec-rest-start', '● Grabar', 'dl-rec')
+        (S.semi ? '' : next ? '<strong>Lista para grabar: ' + esc(shortName(next)) + '</strong><small>Grabación prioritaria: procesamiento en espera. No se grabará nada hasta que pulses «Grabar».</small>' + btn('rec-rest-start', '● Grabar', 'dl-rec')
           : '<strong>¡Todo grabado!</strong><small>Revisa y edita cada parte; el video se une al pulsar «Exportar».</small>') + '</div>');
     }
 
@@ -1375,6 +1400,7 @@
       clearInterval(watcher);
       clearInterval(countdown); countdown = 0;
       clearInterval(promptTimer);
+      document.body.classList.remove('semi-rec');
       release();
       DirectPrompter.unmount();
       // Una toma sin confirmar no se borra: queda en «Tomas recuperables».

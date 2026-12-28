@@ -92,6 +92,9 @@ test('por partes: grabar → cortar → imágenes → armar → publicar, y repe
     // Grabar: solo se graba.
     v = await s.call('record', { id }); assert.equal(v.stage, 'grabar'); for (const p of v.parts.slice(0, 2)) await shoot(s, root, id, p.id);
     v = await wait(); assert.equal(v.take, false); assert.equal(v.stage, 'grabar'); assert.deepEqual([v.images.ready, v.images.searching], [0, false], 'no se busca nada mientras grabas'); await assert.rejects(s.call('recorded', { id }), /Faltan partes/); await assert.rejects(s.call('make', { id }), /cortes/);
+    // Un guion pegado antes con las fuentes de la IA se limpia al abrirlo, sin perder lo ya grabado.
+    const dirty = ds.read(root, id), kept = dirty.sections.map(x => x.take?.id || null), clean = dirty.sections.map(x => x.text); for (const x of dirty.sections) { const t = x.text; x.text += ' tribuna.com+2'; dirty.semi.script = dirty.semi.script.replace(t, () => x.text); } ds.write(root, dirty);
+    v = (await s.call('open', { id })).view; assert.ok(!/tribuna/.test(v.text)); assert.deepEqual(ds.read(root, id).sections.map(x => x.text), clean); assert.deepEqual(v.parts.map(p => p.take?.id || null), kept); assert.equal(v.stage, 'grabar');
     await assert.rejects(s.call('script.save', { id, text: 'Otro guion distinto.' }), /Ya grabaste/);
     await shoot(s, root, id, v.parts[2].id);
     // Cortar: solo corta, y te espera.
@@ -186,4 +189,12 @@ test('tu overlay: exige transparencia de verdad', { timeout: 60000 }, async () =
     let file = solid; const s = await studio(root, web, { showOpenDialog: async () => ({ canceled: false, filePaths: [file] }) }); await assert.rejects(s.call('design.own', { orient: 'ancho' }), /transparente/); file = clear; assert.equal(await s.call('design.own', { orient: 'ancho' }), true);
     const own = (await s.call('home')).settings.own; assert.ok(scene.ownFile(root, own.ancho)); assert.equal(scene.ownFile(root, '../x.png'), null); await s.call('design.set', { removeOwn: 'ancho' }); assert.equal((await s.call('home')).settings.own.ancho, undefined);
   } finally { web.close(); fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 }); }
+});
+test('quita las fuentes que pega la IA y no toca lo que sí se lee', () => {
+  const n = semi.noSources, same = ['Marcó al 90+2 y ganó.', '¡Gol! Minuto 90+2 y locura.', 'Lo contó marca.com ese día.', 'Jugó con la Sub-20. Argentina ganó 3-1.', '[IMAGEN: Messi 2004 https://x.com/a.jpg] Debutó.', '¿Quién gana? Él.\n\nOtra línea.', 'Costó 45.5 millones (30 al inicio).', 'El campo mide 7000 m² en total.', 'Dijo: «Me voy.» Y se fue.'];
+  for (const t of same) assert.equal(n(t), t);
+  for (const [a, b] of [['Jugó allí. [IMAGEN: Messi] Ganó. as.com+1', 'Jugó allí. [IMAGEN: Messi] Ganó.'], ['Lo superaron en la votación. tribuna.com+2', 'Lo superaron en la votación.'], ['Lo superaron.\ntribuna.com+2\nSigue.', 'Lo superaron.\n\nSigue.'], ['Ganó en 2022 [1]. Luego otra [2, 3].', 'Ganó en 2022. Luego otra.'], ['Fue campeón ([marca.com](https://marca.com/x?a=1)).', 'Fue campeón.'], ['Es [Emiliano Martínez](https://es.wikipedia.org/wiki/E) el quinto.', 'Es Emiliano Martínez el quinto.'],
+    ['Fue el mejor.【4†source】', 'Fue el mejor.'], ['Fue el mejor. Diario AS+2', 'Fue el mejor.'], ['Fue el mejor. Wikipedia+1 Luego cayó.', 'Fue el mejor. Luego cayó.'], ['Ganó todo. marca.com as.com', 'Ganó todo.'], ['Ganó todo (fifa.com, uefa.com).', 'Ganó todo.'], ['Ganó todo.¹² Fin.', 'Ganó todo. Fin.'], ['Ganó. https://a.com/b Sigue.', 'Ganó. Sigue.'], ['Ganó. :contentReference[oaicite:0]{index=0}', 'Ganó.'], ['Fuente: Marca\nHola.', '\nHola.']]) { assert.equal(n(a), b); assert.equal(n(n(a)), n(a)); }
+  assert.equal(semi.cleanScript('SECCIÓN 1 · A\nPANTALLA: Campeón | 2006 [1]\nHola a todos. tribuna.com+2\ntribuna.com+2'), 'SECCIÓN 1 · A\n\nPANTALLA: Campeón | 2006\nHola a todos.');
+  assert.match(semi.scriptPrompt('Messi'), /sin fuentes, enlaces/); assert.match(require('../backend/semi-formats.cjs').prompt.toString(), /CLEAN/);
 });

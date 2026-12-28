@@ -28,12 +28,15 @@ Pero en Catar marcó dos goles en la final y Argentina fue campeón del mundo. �
     await app.evaluate(({ clipboard }, x) => clipboard.writeText(x), SCRIPT); await sm('paste').click(); await page.waitForFunction(() => window.Semi.state.v.measure.words > 40);
     let w = await view(); assert.deepEqual(w.parts.map(p => p.title), ['INICIO', 'EL CAMINO']); assert.equal(await page.locator('#sm-parts li').count(), 2); await shot('s2-guion');
     const record = async (seconds, name) => {
-      await page.locator('[data-dl="rec-start"]:not([disabled]), [data-dl="rec-rest-start"]').first().click(); await page.locator('#dl-rec-badge').waitFor({ state: 'visible' }); await page.waitForTimeout(4000);
+      await page.locator('[data-dl="rec-start"]:not([disabled])').first().click(); await page.locator('#dl-rec-badge').waitFor({ state: 'visible' }); await page.waitForTimeout(4000);
       // Un salto de imagen ya no corta la grabación.
       await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find(x => x.getTitle() === 'Grabadora' || x.webContents.getURL().includes('capture.html')).webContents.executeJavaScript("(() => { const w = window.captureDebug.session().watch, old = w.push; let once = true; w.push = b => { const r = old(b); if (once) { once = false; return [...r, { kind: 'fps', at: 3, fps: 22 }]; } return r; }; })()"));
       await page.waitForTimeout((seconds - 4) * 1000); assert.equal(await page.locator('#dl-rec-badge').isVisible(), true, 'sigue grabando'); if (name) await shot(name);
       assert.equal((await view()).images.ready, 0, 'mientras grabas no se busca nada');
-      await page.locator('[data-dl="rec-stop"]').click(); await page.locator('#dl-reviewbar').waitFor({ state: 'visible', timeout: 60000 });
+      // Al grabar solo queda el texto (ancho, sin tapar la cámara) y los controles; cambiar la letra no pierde el renglón.
+      const cue = () => page.evaluate(() => { const b = s => document.querySelector(s).getBoundingClientRect(), t = b('#dl-cue'), c = b('#dl-stage'); return { only: document.body.classList.contains('semi-rec') && !document.querySelector('#sidebar').offsetParent, wide: t.width, clear: c.top >= t.bottom, inside: c.bottom <= innerHeight, i: DirectPrompter.readingIndex(), size: DirectPrompter.state().size }; });
+      const was = await cue(); assert.equal(was.only && was.clear && was.inside, true, JSON.stringify(was)); assert.ok(was.wide > 900); await page.locator('[data-dl="rec-text"]').click(); const at = (await cue()).i; await sm('cue').nth(1).click(); const big = await cue(); assert.ok(big.size > was.size && Math.abs(big.i - at) < 8, JSON.stringify([at, big])); await sm('cue').nth(0).click();
+      await page.locator('[data-dl="rec-stop"]').click(); await page.locator('#dl-reviewbar').waitFor({ state: 'visible', timeout: 60000 }); assert.equal(await page.evaluate(() => document.body.classList.contains('semi-rec') || document.querySelector('#dl-cue').offsetHeight > 0), false, 'al revisar vuelve el menú y se ve la toma');
     };
     await sm('to-record').click(); await page.locator('#dl-camera').waitFor({ state: 'attached' });
     await page.getByRole('button', { name: 'Activar cámara y micrófono' }).click(); await page.locator('#dl-pretest [data-dl="rec-test"]').waitFor({ timeout: 90000 }); if (await page.locator('[data-dl="rec-force"]').count()) await page.locator('[data-dl="rec-force"]').click(); await shot('s3-grabar');

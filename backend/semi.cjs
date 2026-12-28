@@ -49,10 +49,20 @@ function headingOf(line) {
   const m = HEAD.exec(line) || PART.exec(line) || HASH.exec(line); if (!m || /^parte/i.test(line.trim()) && /[.!?…]\s*$/.test(line)) return null;
   return { title: String(m[1] || '').replace(/[*_#]/g, '').replace(/\([^)]*(?:seg|min|palabras|\ds)[^)]*\)/gi, '').replace(/\s+/g, ' ').trim().replace(/[.:]+$/, '').slice(0, 80) };
 }
+const SITE = '(?:[A-Za-z0-9-]+\\.)+(?:com|es|org|net|info|tv|io|co|ar|mx|ec|cl|pe|uk|it|fr|de|pt|br|eu|news)(?:/\\S*)?', rx = (s, f = 'g') => new RegExp(s, f), AFTER = '(?<=^|[.!?…»”")])[ \\t]*';
+const CITED = [/[\uE000-\uF8FF]*cite[\uE000-\uF8FF]*(?:turn\d+[a-z]+\d+[\uE000-\uF8FF]*)+/g, /[\uE000-\uF8FF]/g, /:contentReference\[[^\]\n]*\](?:\{[^}\n]*\})?/g, /【[^】\n]*】/g, /^[ \t]*\**\(?fuentes?\**[ \t]*:.*$/gim,
+  /\(?\b(?:https?:\/\/|www\.)[^\s)]+\)?/g, rx('\\(?\\b' + SITE + ' ?\\+\\d{1,3}\\b\\)?'), rx('\\([ \\t]*' + SITE + '(?:[ \\t]*[,;y][ \\t]*' + SITE + ')*[ \\t]*\\)'), /\[\^?\d{1,3}(?:[ \t]*[,–-][ \t]*\d{1,3})*\]/g, /(?<=[\p{L}.,;:!?»”")])(?<!\b[ckm]?m)[¹²³⁰⁴-⁹]+/gu,
+  rx(AFTER + "\\p{Lu}[\\p{L}'’&-]*(?:[ \\t][\\p{L}'’&-]+){0,3}\\+\\d{1,2}(?=\\s|$)", 'gmu'), rx(AFTER + '(?:' + SITE + '[ \\t,;]*)+(?=\\s|$)', 'gm')];
+/** Quita las fuentes que la IA pega al copiar («tribuna.com+2», «[1]», enlaces): no se leen. Tus marcas [IMAGEN: …] no se tocan. */
+function noSources(text) {
+  const clean = t => { let out = t.replace(/(\()?\[([^\]\n]*)\]\((?:https?:\/\/|www\.)[^)\s]*(?:\s+"[^"\n]*")?\)(\))?/g, (m, open, label, close, at, all) => open && close || /\+\d|^\^?\d+$/.test(label) || rx('^' + SITE + '$').test(label) || /(?:^|[.!?…»”")])[ \t]*$/.test(all.slice(0, at)) && /^[ \t]*(?:\n|\[|\(|$)/.test(all.slice(at + m.length)) ? '' : (open || '') + label + (close || ''));
+    for (const re of CITED) out = out.replace(re, ''); return out === t ? t : out.replace(/\([ \t,;]*\)/g, '').replace(/[ \t]+([.,;:](?=\s|$))/g, '$1').replace(/[ \t]{2,}/g, ' ').replace(/[ \t]+(?=\n)/g, ''); };
+  const all = String(text || ''), done = all.split(/(\[\s*(?:imagen|dato|pregunta|cta|c[aá]mara)\b[^\]\n]*\])/i).map((t, i) => i % 2 ? t : clean(t)).join(''); return done === all ? all : done.trimEnd();
+}
 /** Quita lo que no se lee (separadores, viñetas, marcas de otros formatos). Los títulos de las secciones se quedan: dividen la grabación. */
 function cleanScript(text) {
   let n = 0;
-  return String(text || '').replace(/\r/g, '').split('\n').map(line => {
+  return noSources(String(text || '').replace(/\r/g, '')).split('\n').map(line => {
     if (/^\s*[━─=_*-]{3,}\s*$/.test(line) || formats.FORMAT.test(line)) return '';
     const act = stages.sceneOf(line); if (act !== null) return act ? 'ESCENA: ' + act : '';
     const shown = formats.screenOf(line); if (shown) return shown.length ? 'PANTALLA: ' + shown.join(' | ') : '';
@@ -217,7 +227,7 @@ function scriptPrompt(topic) {
     'REGLAS:',
     '- Frases cortas, de menos de 18 palabras. Habla de «tú». Nada de relleno ni de repetir ideas.',
     '- Nombra siempre al jugador, al club y el año: así las fotos salen correctas.',
-    '- Datos reales y comprobados. Si no estás seguro de una cifra, no la pongas.',
+    '- Datos reales y comprobados. Si no estás seguro de una cifra, no la pongas.', formats.CLEAN,
     '- Opcional: [IMAGEN: qué foto exacta quieres] justo antes de una frase, solo si necesitas una foto muy concreta. Esas marcas no se leen.',
     '- Responde solo con el guion, empezando por «SECCIÓN 1».'].join('\n');
 }
@@ -324,7 +334,7 @@ function install({ root, register, dialog, clipboard, shell, window, direct, ext
   function applyScript(id, clean, { force = false, fresh = false } = {}) {
     let p = read(id); const want = partsOf(clean), key = fmt(p), roles = formats.rolesOf(key, want), used = new Set(), ids = [];
     const pick = (i, ok) => { if (ids[i]) return; const o = [p.sections[i], ...p.sections].find(x => x && !used.has(x.id) && ok(x, want[i])); if (o) { used.add(o.id); ids[i] = o.id; } };
-    want.forEach((_, i) => pick(i, (o, w) => o.text === w.text)); if (!fresh) want.forEach((_, i) => pick(i, o => !o.take));
+    want.forEach((_, i) => pick(i, (o, w) => o.text === w.text || noSources(o.text).trim() === w.text)); if (!fresh) want.forEach((_, i) => pick(i, o => !o.take));
     want.forEach((w, i) => { w.title = roles[i].cont ? w.title : formats.titleOf(key, roles[i], w.title).slice(0, 90); });
     const lost = p.sections.filter(s => !used.has(s.id)); if (lost.some(s => s.take) && !force) throw Error('Ya grabaste este guion. Para cambiarlo, pulsa «Cambiar el guion».');
     for (const s of lost) ds.removeSection(root, { id, sectionId: s.id, confirm: true });
@@ -351,6 +361,8 @@ function install({ root, register, dialog, clipboard, shell, window, direct, ext
     const p = read(id), m = p.semi, only = p.sections[0];
     if (m.takeId && !m.cut) edit(id, x => { x.semi.cut = x.sections[0]?.take?.id === x.semi.takeId ? { [x.sections[0].id]: x.semi.takeId } : {}; delete x.semi.takeId; });
     if (m.script === undefined && only) { if (p.sections.length === 1 && !only.take && !working(id)) applyScript(id, only.text, { fresh: partsOf(only.text).length > 1 }); else edit(id, x => { x.semi.script = full(x).text; }); }
+    // Guiones pegados antes de que la app quitara las fuentes: se limpian si aún falta grabar. Lo grabado se conserva.
+    const q = read(id), clean = noSources(q.semi.script || ''); if (q.semi.script && clean !== q.semi.script && !recorded(q) && !working(id)) try { applyScript(id, clean); } catch { /* cambiaría el reparto de lo ya grabado: se deja igual */ }
   }
 
   // ── Ideas de la IA: momentos de la música, títulos y texto de miniatura ──
@@ -802,4 +814,4 @@ function install({ root, register, dialog, clipboard, shell, window, direct, ext
   return { actions, produce, view };
 }
 
-module.exports = { balance, install, cleanScript, partsOf, measure, whole, beatsOf, sentencesOf, timeline, layoutsFor, nextSlot, scriptPrompt, GOAL, LEVELS };
+module.exports = { balance, install, cleanScript, noSources, partsOf, measure, whole, beatsOf, sentencesOf, timeline, layoutsFor, nextSlot, scriptPrompt, GOAL, LEVELS };

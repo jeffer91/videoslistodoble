@@ -189,7 +189,7 @@ function prompt(key, topic, count, next = {}) {
     (R.closeName ? 'RESPUESTA:' : 'CIERRE:'), '- ' + R.close, ...(next.video ? ['- La última frase invita, sin sonar a anuncio, a ver este otro video del canal: «' + short(next.video, 100) + '».'] : next.list ? ['- La última frase despierta curiosidad por otro video de la serie «' + short(next.list, 80) + '».'] : []), '',
     'LLAMADOS A LA ACCIÓN (naturales, de una sola frase):', '- Suscribirse: en ' + U + ' ' + mid + ', justo después de un momento fuerte y conectado con él. Usa la palabra «suscríbete».', '- Like: en ' + U + ' ' + late + ', pegado a la emoción del momento. Usa la palabra «like».', '- Comentarios: en el ' + (R.closeName ? 'final' : 'cierre') + ', con la pregunta. Usa la palabra «comentarios».', '- Prohibido: «no olvides», «dale a la campanita» y «si te gustó el video».', '',
     'REGLAS:', ...R.more.map(x => '- ' + x), '- Frases cortas, de menos de 18 palabras. Habla de «tú». No repitas ideas ni la misma forma de empezar en todas las secciones.', ...(key === 'adivina' ? [] : ['- Nombra siempre al jugador, al club y el año: así las fotos salen correctas.']),
-    '- Datos reales y comprobados. Si no estás seguro de una cifra, no la pongas.', ...(key === 'adivina' ? [] : ['- Opcional: [IMAGEN: qué foto exacta quieres] justo antes de una frase, solo si necesitas una foto muy concreta. Esas marcas no se leen.']), '- Responde solo con el guion, empezando por «FORMATO:».'].join('\n');
+    '- Datos reales y comprobados. Si no estás seguro de una cifra, no la pongas.', CLEAN, ...(key === 'adivina' ? [] : ['- Opcional: [IMAGEN: qué foto exacta quieres] justo antes de una frase, solo si necesitas una foto muy concreta. Esas marcas no se leen.']), '- Responde solo con el guion, empezando por «FORMATO:».'].join('\n');
 }
 
 // ── Listas de YouTube ──────────────────────────────────────────────────────
@@ -259,4 +259,5 @@ function ideas({ done = [], lists = [], seed = 0, n = 5, date = '' } = {}) {
   const out = []; for (const i of all) if (out.length < n && !out.some(o => o.format === i.format)) out.push(i); return out.map(({ rank, ...i }) => i);
 }
 
-module.exports = { amount, renumber, FORMATS: F, KEYS, MAX, UNITS, is, countOf, detect, label, headOf, screenOf, SCREEN, FORMAT, declared, rolesOf, titleOf, goalOf, num: number, duel, pair, screensOf, prompt, suggest, ruleOf, fit, LISTS, FRESH, listText, ideas, fold };
+const CLEAN = '- Entrega el texto limpio: sin fuentes, enlaces, nombres de páginas web ni números como [1]. Se lee en voz alta tal cual.';
+module.exports = { CLEAN, amount, renumber, FORMATS: F, KEYS, MAX, UNITS, is, countOf, detect, label, headOf, screenOf, SCREEN, FORMAT, declared, rolesOf, titleOf, goalOf, num: number, duel, pair, screensOf, prompt, suggest, ruleOf, fit, LISTS, FRESH, listText, ideas, fold };
