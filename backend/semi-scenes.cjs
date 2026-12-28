@@ -187,7 +187,7 @@ async function clip({ root, project, media, signal }, a, orient, T, face, resolv
   if (!a.hide) for (const n of names) { if (clubOf(n)) continue; const p = photoOf(project, n); if (p) try { faces[n] = await uri(resolve(p.file), 260, { fit: 'cover', position: 'attention' }); } catch {} }
   for (const n of names) { const f = crestFile(root, n); if (fs.existsSync(f)) try { crests[fold(n)] = await uri(f, 220, { fit: 'contain', background: '#0000' }); } catch {} }
   const tone = S[a.kind].tone || 'sala', base = contextOf(a, orient, T, faces, crests), key = sha(JSON.stringify([VERSION, a.kind, a.who, a.items, a.end, a.span, a.cues, a.endAt, orient, T, Object.entries(faces).map(([k, v]) => k + sha(v)), Object.entries(crests).map(([k, v]) => k + sha(v))])), out = path.join(folder(root), key + '.mp4');
-  if (fs.existsSync(out)) return out; if (pending.has(out)) return pending.get(out);
+  if (fs.existsSync(out)) return out; if (pending.has(out)) return pending.get(out).catch(error => { if (signal?.aborted || !/Cancelado/.test(error.message)) throw error; return clip({ root, project, media, signal }, a, orient, T, face, resolve); });
   const job = (async () => {
     const sharp = sharpOf(), tmp = fs.mkdtempSync(path.join(folder(root), 'tmp-')), frames = Math.ceil((a.span + 0.4) * FPS), part = path.join(tmp, 'clip.mp4'), back = path.join(tmp, 'fondo.png');
     try {

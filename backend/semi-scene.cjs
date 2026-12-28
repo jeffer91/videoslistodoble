@@ -259,7 +259,7 @@ async function build(ctx, section, part, { orient = 'ancho', start, length, fram
   if (ov?.kind === 'sello') write(entrance.stamp(ov.text, { W, H, box: B.zone, o, length }), 'sello');
   else if (ov && marcos.DATA[ov.kind]) {
     // Los datos se dibujan en movimiento: el anillo se llena, las barras crecen, la cifra sube.
-    const d = await marcos.data(root, ov, B.zone, T, { media, signal: ctx.signal, photo: face?.still || null, moving: o < marcos.ENTER / FPS });
+    const d = await marcos.data(root, ov, B.zone, T, { media, photo: face?.still || null, moving: o < marcos.ENTER / FPS });
     if (d.clip && o < marcos.ENTER / FPS - 0.04) lay('[' + add([...(o ? ['-ss', o.toFixed(3)] : []), '-i', d.clip]) + ':v]fps=' + FPS + ',format=yuva420p' + (fresh ? ',fade=t=in:st=0:d=0.12:alpha=1' : ''), d.x, d.y, ':eof_action=repeat'); else lay(still(d.still, 'format=yuva420p'), d.x, d.y);
   } else if (ov) {
     const d = await overlay(root, ov, B.zone, B.center, T), pop = big || B.center, ease = 'pow(1-min(1,' + at0 + '/0.4),3)';

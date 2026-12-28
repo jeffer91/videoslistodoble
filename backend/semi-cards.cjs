@@ -91,7 +91,7 @@ const pending = new Map();
 /** Clip de la cartela (sin sonido), guardado en Recursos/Semilargos/Cartelas. */
 async function clip({ root, media, signal }, card, orient) {
   const dir = path.join(root, 'Recursos', 'Semilargos', 'Cartelas'), { sectionId, narration, say, mute, ...look } = card, key = crypto.createHash('sha1').update(JSON.stringify([VERSION, orient, look])).digest('hex').slice(0, 20), out = path.join(dir, key + '.mp4'); fs.mkdirSync(dir, { recursive: true });
-  if (fs.existsSync(out)) return out; if (pending.has(out)) return pending.get(out);
+  if (fs.existsSync(out)) return out; if (pending.has(out)) return pending.get(out).catch(error => { if (signal?.aborted || !/Cancelado/.test(error.message)) throw error; return clip({ root, media, signal }, card, orient); });
   const c = orient === 'vertical' ? { ...card, soft: false } : card; // sin intro delante, la primera también entra con fuerza
   const job = (async () => {
     const sharp = require('sharp'), tmp = fs.mkdtempSync(path.join(dir, 'tmp-')), [W, H] = SIZE[orient], T = themeOf(card.format), frames = Math.round(card.duration * FPS), ground = path.join(tmp, 'fondo.png'), part = path.join(tmp, 'c.mp4'), art = await logo();
