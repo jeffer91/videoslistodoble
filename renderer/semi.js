@@ -23,7 +23,7 @@
   }
   const stepOf = v => ({ guion: 'guion', grabar: 'grabar', cortando: 'cortar', cortar: 'cortar', imagenes: 'imagenes', error: v.failed === 'cortar' ? 'cortar' : 'publicar' }[v.stage] || 'publicar');
   const allowed = step => { const v = X.v; return step === 'guion' || (step === 'grabar' ? v.measure.words > 0 : step === 'cortar' ? v.take : step === 'imagenes' ? v.ready : v.ready && Boolean(v.video || v.job || v.queued || ['editando', 'listo', 'error'].includes(v.stage))); };
-  function go(step) { stopPlay(); X.step = step; X.looks = null; X.shot = null; X.draft = null; X.act = null; S.tab = step === 'grabar' ? 'grabacion' : 'semi'; D.render(); }
+  function go(step) { stopPlay(); if (step === 'cortar') Object.assign(C, { sel: null, pick: null, undo: [], heads: {} }); X.step = step; X.looks = null; X.shot = null; X.draft = null; X.act = null; S.tab = step === 'grabar' ? 'grabacion' : 'semi'; D.render(); }
   async function open(id) { const o = await call('open', { id }); S.pending = await D.call('take.pending', { id }).catch(() => []); load(o); }
 
   const STATE = c => c.working ? [c.stage === 'cortando' ? 'Cortando…' : 'Armando el video…', 'work'] : c.published ? c.published.publishAt && Date.parse(c.published.publishAt) > Date.now() ? ['Sale ' + dayText(c.published.publishAt), 'ok'] : ['En YouTube', 'ok'] : { guion: ['Guion', ''], grabar: ['Listo para grabar', ''], cortando: ['Cortando', 'work'], cortar: ['Revisa los cortes', 'gold'], imagenes: ['Revisa las imágenes', 'gold'], editando: ['En edición', 'work'], listo: ['Listo para publicar', 'gold'], error: ['Necesita atención', 'bad'] }[c.stage] || ['', ''];
@@ -112,24 +112,24 @@
   }
 
   // ── 3 · Cortar ──
-  const KIND = { pausa: 'Pausa', respiracion: 'Respiración', muletilla: 'Muletilla', click: 'Ruido', repeticion: 'Frase repetida', inicio: 'Antes de empezar', final: 'Después de terminar' };
-  const kindOf = c => KIND[c.kind] || (c.auto ? 'Silencio' : 'Corte tuyo'), secs = n => n.toFixed(1).replace('.', ',') + ' s';
   const failHtml = phase => '<section class="sm-error"><h2>' + (phase === 'cortar' ? 'Los cortes no se terminaron' : 'El video no se terminó') + '</h2><p>' + esc(X.v.error) + '</p><div class="dl-row">' + btn('retry', 'Continuar', 'big') + '</div></section>';
   function cutHtml() {
     const v = X.v; if (v.job?.phase === 'cortar' || v.queuedPhase === 'cortar' || v.stage === 'cortando') return jobHtml();
     if (v.stage === 'error' && v.failed === 'cortar') return failHtml('cortar');
     if (!v.ready) return '<section class="sm-error"><h2>Falta cortar lo que grabaste</h2>' + btn('to-cut', 'Cortar ahora', 'big') + '</section>';
-    const busy = v.job || v.queued ? 'disabled' : '';
-    return '<section class="sm-cut"><div class="sm-cut-side"><video id="sm-cut-video" preload="auto" playsinline></video><div class="dl-row wrap">' + btn('cut-play', '▶ Ver todo sin errores', 'big') + '</div><p class="sm-cut-total"><b>' + clock(v.length) + ' → ' + clock(v.kept) + '</b> Quité ' + clock(v.cut) + ' de silencios y errores.</p>' +
-      '<div class="dl-field">Cuánto cortar<div class="dl-seg">' + [['suave', 'Poco'], ['normal', 'Normal'], ['fuerte', 'Mucho']].map(([k, t]) => btn('cut-mode', t, v.cutMode === k ? 'active' : '', 'data-mode="' + k + '" ' + busy)).join('') + '</div></div>' +
-      btn('cuts-done', 'Continuar a las imágenes →', 'big gold', busy) + '<small>Lo rojo no sale en el video. Toca un tramo rojo para recuperarlo, o arrastra sobre la onda para quitar otro.</small></div>' +
+    C.part = v.parts.some(p => p.id === C.part) ? C.part : v.parts[0].id;
+    return '<section class="sm-cut"><div class="sm-cut-side"><video id="sm-cut-video" preload="auto" playsinline></video>' +
+      '<div class="sm-cut-main">' + btn('cut-play', '▶ Play', 'big') + btn('cut-do', 'Cortar', 'big secondary') + btn('cut-undo', '↶ Deshacer', 'big secondary') + '</div>' +
+      '<p class="sm-cut-say" id="sm-cut-say" role="status"></p>' + btn('cuts-done', 'Continuar a las imágenes →', 'big gold') + '</div>' +
       '<div class="sm-cut-list">' + v.parts.map(cutPart).join('') + '</div></section>';
   }
-  function cutPart(p) {
-    const at = t => (100 * t / p.take.duration).toFixed(3) + '%', notes = p.cuts.filter(c => ['repeticion', 'muletilla'].includes(c.kind) || c.suggested && !c.enabled || !c.auto), off = p.cuts.filter(c => !c.enabled && !notes.includes(c));
-    return '<article class="sm-part" data-part="' + p.id + '"><header>' + btn('part-play', '▶', 'secondary', 'data-id="' + p.id + '" aria-label="Ver ' + esc(p.title) + '"') + '<b>' + p.number + ' · ' + esc(p.title) + '</b><small>' + clock(p.take.duration) + ' → ' + clock(p.kept) + '</small>' + btn('part-again', 'Repetir', 'link', 'data-id="' + p.id + '"') + '</header>' +
-      '<div class="sm-wave" data-id="' + p.id + '"><canvas></canvas>' + p.cuts.map(c => '<button data-sm="cut" data-part="' + p.id + '" data-id="' + c.id + '" class="' + (c.enabled ? 'on' : 'off') + '" aria-pressed="' + c.enabled + '" style="left:' + at(c.start) + ';width:' + at(c.end - c.start) + '" title="' + esc(kindOf(c) + ' · ' + secs(c.end - c.start) + (c.said ? ' · «' + c.said + '»' : '') + (c.enabled ? ' · toca para recuperar' : ' · toca para quitar')) + '" aria-label="' + esc(kindOf(c) + ' en ' + clock(c.start)) + '"></button>').join('') + '<i class="sm-head"></i><i class="sm-pick" hidden></i></div>' +
-      (notes.length || off.length ? '<ul>' + [...notes, ...off].map(c => '<li><span>' + (c.enabled ? '' : '¿Quitar? ') + kindOf(c) + (c.said ? ': «' + esc(c.said) + '»' : ' de ' + secs(c.end - c.start)) + '</span>' + btn('cut', c.enabled ? 'Recuperar' : 'Quitar', 'link', 'data-part="' + p.id + '" data-id="' + c.id + '"') + '</li>').join('') + '</ul>' : '') + '</article>';
+  const partOf = id => X.v?.parts.find(p => p.id === id), partBox = id => q('.sm-part[data-part="' + id + '"]');
+  const cutPart = p => '<article class="sm-part' + (p.id === C.part ? ' active' : '') + '" data-part="' + p.id + '"><header><b>' + p.number + ' · ' + esc(p.title) + '</b><span class="sm-tools">' + btn('cut-find', 'Buscar de nuevo', '', 'title="Borra los cortes de esta pista y la analiza desde cero"') + btn('cut-less', 'Cortar menos', '') + btn('cut-more', 'Cortar más', '') + btn('part-again', 'Volver a grabar', '', 'data-id="' + p.id + '"') + '</span></header>' +
+    '<div class="sm-wave" data-id="' + p.id + '" role="group" aria-label="Onda de ' + esc(p.title) + '"><canvas></canvas><div class="sm-marks">' + marksHtml(p) + '</div><i class="sm-head"></i></div></article>';
+  /** Rojo: no sale en el video. Amarillo: quizá sobra, decides tú. Azul: lo que acabas de seleccionar. */
+  function marksHtml(p) {
+    const at = t => (100 * t / p.take.duration).toFixed(3) + '%', box = (a, b, cls, id = '', ends = false) => '<div class="' + cls + '"' + (id ? ' data-cut="' + id + '"' : '') + ' style="left:' + at(a) + ';width:' + at(b - a) + '">' + (ends ? '<i data-end="start"></i><i data-end="end"></i>' : '') + '</div>', mine = p.id === C.part;
+    return p.cuts.filter(c => c.enabled || c.suggested).map(c => box(c.start, c.end, (c.enabled ? 'cut' : 'maybe') + (mine && C.pick === c.id ? ' on' : ''), c.id, mine && C.pick === c.id)).join('') + (mine && C.sel ? box(Math.min(C.sel.a, C.sel.b), Math.max(C.sel.a, C.sel.b), 'sel', '', true) : '');
   }
   /** Dibuja la voz de cada parte. */
   async function drawWaves() {
@@ -140,22 +140,77 @@
       for (let x = 0; x < w; x += bar) { const a = Math.floor(x / w * peaks.length), b = Math.max(a + 1, Math.floor((x + bar) / w * peaks.length)); let m = 0; for (let i = a; i < b; i++) m = Math.max(m, peaks[i] || 0); const y = Math.max(2, m * h * 0.92); g.fillRect(x, (h - y) / 2, bar - 1, y); }
     }
   }
-  /** Reproduce saltándose lo cortado; al terminar una parte sigue con la siguiente. */
+  // Estado de Cortar: pista elegida, tramo seleccionado (sel) o corte tocado (pick), y lo que se puede deshacer.
+  const C = { part: null, sel: null, pick: null, undo: [], heads: {}, busy: false };
+  const picked = () => partOf(C.part)?.cuts.find(c => c.id === C.pick) || null, span = () => { const c = picked(); return c ? { a: c.start, b: c.end } : C.sel ? { a: Math.min(C.sel.a, C.sel.b), b: Math.max(C.sel.a, C.sel.b) } : null; };
+  function paintPart(id) { const p = partOf(id), box = partBox(id); if (!p || !box) return; box.classList.toggle('active', id === C.part); box.querySelector('.sm-marks').innerHTML = marksHtml(p); const head = box.querySelector('.sm-head'); head.style.left = 100 * (C.heads[id] || 0) / p.take.duration + '%'; }
+  function paintSide() {
+    const c = picked(), go = q('[data-sm="cut-do"]'), un = q('[data-sm="cut-undo"]'), pl = q('[data-sm="cut-play"]'), text = q('#sm-cut-say'); if (!go) return;
+    go.textContent = c?.enabled ? 'Quitar corte' : 'Cortar'; go.disabled = !c && !C.sel; un.disabled = !C.undo.length; pl.textContent = play ? '⏸ Pausa' : '▶ Play';
+    const left = clock(X.v.parts.reduce((n, p) => n + keptOf(p), 0)), say = C.busy ? 'Buscando…' : c?.enabled ? 'Suprimir quita este corte: el tramo vuelve al video.' : c ? 'Quizá lo dijiste dos veces. Suprimir lo corta.' : C.sel ? 'Suprimir corta este tramo.' : 'Quedan ' + left + '. Arrastra sobre la onda para cortar.'; if (text.textContent !== say) text.textContent = say;
+    const p = partOf(C.part), box = partBox(C.part); if (box) for (const [k, off] of [['find', C.busy], ['less', C.busy || p.level <= 0], ['more', C.busy || p.level >= X.v.levels - 1]]) box.querySelector('[data-sm="cut-' + k + '"]').disabled = off;
+  }
+  const keptOf = p => window.DirectLayout.keptDuration(p.cuts, p.take.duration);
+  const paintCut = () => { paintPart(C.part); paintSide(); };
+  /** Elegir una pista: se resalta y el video muestra esa parte. */
+  function choose(id, { keep = false } = {}) {
+    const old = C.part; if (!keep) { C.sel = null; C.pick = null; } C.part = id; if (old !== id) paintPart(old); paintCut();
+    if (old !== id) partBox(id)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  }
+  function show(t) { const p = partOf(C.part), video = q('#sm-cut-video'); if (!p || !video) return; C.heads[p.id] = t; const src = fileUrl(p.take.file); if (video.getAttribute('src') !== src) video.src = src; if (video.readyState >= 1) video.currentTime = t; else video.addEventListener('loadedmetadata', () => { if (!play && video.getAttribute('src') === src) video.currentTime = C.heads[p.id] || 0; }, { once: true }); paintPart(p.id); }
+  /** Reproduce saltándose lo rojo; al terminar una pista sigue sola con la siguiente. Con un tramo elegido, suena solo ese tramo. */
   let play = null, frame = 0;
-  function stopPlay() { cancelAnimationFrame(frame); play = null; q('#sm-cut-video')?.pause(); view()?.querySelectorAll('.sm-part.playing').forEach(x => x.classList.remove('playing')); const b = q('[data-sm="cut-play"]'); if (b) b.textContent = '▶ Ver todo sin errores'; }
+  function stopPlay() { cancelAnimationFrame(frame); if (!play) return; play = null; q('#sm-cut-video')?.pause(); paintSide(); }
   const cutAt = (p, t) => p.cuts.find(c => c.enabled && t >= c.start - 0.02 && t < c.end - 0.02);
-  function playPart(id, { from = 0, all = false } = {}) {
-    stopPlay(); const video = q('#sm-cut-video'), p = X.v.parts.find(x => x.id === id); if (!video || !p) return;
-    const src = fileUrl(p.take.file), mine = play = { id, all }, begin = () => { if (play !== mine) return; let t = from, c; while ((c = cutAt(p, t))) t = c.end; video.currentTime = t; video.play().catch(() => {}); tick(); };
-    q('[data-part="' + id + '"].sm-part')?.classList.add('playing'); const b = q('[data-sm="cut-play"]'); if (b) b.textContent = '⏸ Parar';
-    if (video.getAttribute('src') !== src) { video.src = src; video.addEventListener('loadedmetadata', begin, { once: true }); } else begin();
+  function playFrom(from, only = null) {
+    stopPlay(); const video = q('#sm-cut-video'), id = C.part, p = partOf(id); if (!video || !p) return;
+    const src = fileUrl(p.take.file), mine = play = { id, only }, skip = t => { let c; while (!only && (c = cutAt(partOf(id), t))) t = c.end; return t; };
+    const end = () => { const next = !only && X.v.parts[X.v.parts.findIndex(x => x.id === id) + 1]; C.heads[id] = only ? only.a : 0; stopPlay(); paintPart(id); if (next) { choose(next.id); playFrom(0); } };
+    const begin = () => { if (play !== mine) return; const t = skip(from); if (t >= p.take.duration - 0.08) return end(); video.currentTime = t; video.play().catch(() => {}); tick(); };
+    if (video.getAttribute('src') !== src) { video.src = src; video.addEventListener('loadedmetadata', begin, { once: true }); } else if (video.readyState >= 1) begin(); else video.addEventListener('loadedmetadata', begin, { once: true });
+    paintSide();
     function tick() {
-      if (play !== mine || !video.isConnected) return; const now = X.v.parts.find(x => x.id === id), t = video.currentTime, c = cutAt(now, t), end = () => { const next = mine.all && X.v.parts[X.v.parts.findIndex(x => x.id === id) + 1]; if (next) playPart(next.id, { all: true }); else stopPlay(); };
-      const head = q('.sm-wave[data-id="' + id + '"] .sm-head'); if (head) head.style.left = 100 * t / now.take.duration + '%';
-      if (video.ended || c && c.end >= now.take.duration - 0.1) return end(); if (c && !video.seeking) video.currentTime = c.end; frame = requestAnimationFrame(tick);
+      if (play !== mine || !video.isConnected) return; const now = partOf(id); if (!now) return stopPlay();
+      if (!video.seeking) {
+        const t = video.currentTime, go = skip(t); C.heads[id] = t; const head = partBox(id)?.querySelector('.sm-head'); if (head) head.style.left = 100 * t / now.take.duration + '%';
+        if (video.ended || (only ? t >= only.b : go >= now.take.duration - 0.08)) return end(); if (go > t) video.currentTime = go;
+      }
+      frame = requestAnimationFrame(tick);
     }
   }
-  async function saveCuts(p, cuts) { const was = play; setView(await call('cuts.save', { id: X.v.id, sectionId: p.id, cuts })); if (was) stopPlay(); paint(); }
+  function togglePlay() { if (play) return stopPlay(); const s = span(); if (s) return playFrom(s.a, s); playFrom(C.heads[C.part] || 0); }
+  // Los cambios se ven al instante y se guardan por detrás, en orden.
+  let saving = Promise.resolve(), waiting = 0;
+  function setCuts(id, cuts, { undo = true, level } = {}) {
+    const p = partOf(id); if (undo) { C.undo.push({ id, cuts: p.cuts, level: p.level }); if (C.undo.length > 100) C.undo.shift(); }
+    p.cuts = [...cuts].sort((a, b) => a.start - b.start); if (level !== undefined) p.level = level; X.v.dirty = X.v.dirty || Boolean(X.v.video); const video = X.v.id, list = p.cuts; waiting++;
+    saving = saving.then(() => call('cuts.save', { id: video, sectionId: id, cuts: list, level: p.level })).then(v => { waiting--; freshView(v); }, e => { waiting--; toast(e.message, true); });
+    paintPart(id); paintSide();
+  }
+  /** Datos nuevos de la app sin pisar lo que acabas de cambiar aquí. */
+  function freshView(v) { if (!v || X.v?.id !== v.id) return; const mine = new Map(X.v.parts.map(p => [p.id, p])); X.v = waiting ? { ...v, parts: v.parts.map(p => mine.has(p.id) && mine.get(p.id).take?.id === p.take?.id ? { ...p, cuts: mine.get(p.id).cuts, level: mine.get(p.id).level } : p) } : v; }
+  /** Un tramo rojo nuevo o movido: si toca a otros, queda uno solo. Lo amarillo que quede debajo ya no hace falta. */
+  function mergeCut(cuts, x) {
+    let { start, end } = x; const rest = []; let list = cuts.filter(c => c.id !== x.id), grew = true;
+    while (grew) { grew = false; for (const c of list) if (c.enabled && c.end > start - 0.03 && c.start < end + 0.03 && (c.start < start || c.end > end)) { start = Math.min(start, c.start); end = Math.max(end, c.end); grew = true; } }
+    for (const c of list) if (!(c.end > start - 0.03 && c.start < end + 0.03 && (c.enabled || c.start >= start - 0.1 && c.end <= end + 0.1))) rest.push(c);
+    return [...rest, { id: x.id || crypto.randomUUID(), start, end, enabled: true, auto: false, reason: 'Corte tuyo' }];
+  }
+  /** Suprimir: corta lo seleccionado o lo amarillo; sobre un rojo, quita ese corte. */
+  function act() {
+    const p = partOf(C.part), c = picked(), s = span(); if (!p || !s || C.busy) return;
+    const cuts = c?.enabled ? p.cuts.filter(x => x.id !== c.id) : s.b - s.a < 0.1 ? null : mergeCut(p.cuts, { id: c?.id, start: s.a, end: s.b }), was = play; if (!cuts) return;
+    C.sel = null; C.pick = null; if (!was || was.only) { stopPlay(); C.heads[p.id] = c?.enabled ? Math.max(0, s.a - 1) : Math.max(0, s.a - 1.5); show(C.heads[p.id]); } setCuts(p.id, cuts);
+  }
+  function undoCut() { const u = C.undo.pop(); if (!u || !partOf(u.id)) return paintSide(); C.sel = null; C.pick = null; if (C.part !== u.id) { stopPlay(); choose(u.id); show(C.heads[u.id] || 0); } setCuts(u.id, u.cuts, { undo: false, level: u.level }); }
+  /** «Buscar de nuevo» y «Cortar menos / más», solo en la pista elegida. */
+  async function findCuts(id, { fresh = false, by = 0 } = {}) {
+    if (C.busy) return; if (C.part !== id) { stopPlay(); choose(id); show(C.heads[id] || 0); } const p = partOf(id), before = { id, cuts: p.cuts, level: p.level }; stopPlay(); C.busy = true; C.sel = null; C.pick = null; partBox(id)?.classList.add('busy'); paintCut();
+    try {
+      await saving; const r = await call('cuts.find', { id: X.v.id, sectionId: id, level: p.level + by, fresh }); C.undo.push(before); freshView(r.view);
+      const n = r.silences, m = r.doubts; toast((n ? n + (n === 1 ? ' silencio cortado' : ' silencios cortados') : 'No hay silencios que cortar') + (fresh && m ? ' · ' + m + (m === 1 ? ' duda' : ' dudas') + ' en amarillo' : fresh && !r.heard ? ' · para buscar frases repetidas hace falta Whisper' : ''));
+    } finally { C.busy = false; partBox(id)?.classList.remove('busy'); paintCut(); }
+  }
 
   // ── 4 · Imágenes ──
   function imagesHtml() {
@@ -165,7 +220,7 @@
   }
 
   // ── 5 · Publicar ──
-  const PHASES = { cortar: { title: 'Cortando lo que sobra', steps: ['Preparar la grabación', 'Escuchar lo que dijiste', 'Quitar silencios y errores'] }, armar: { title: 'Armando tu video', steps: ['Completar las imágenes', 'Componer la música', 'Unir todo'] } };
+  const PHASES = { cortar: { title: 'Cortando lo que sobra', steps: ['Quitar los silencios'] }, armar: { title: 'Armando tu video', steps: ['Completar las imágenes', 'Componer la música', 'Unir todo'] } };
   function jobHtml() {
     const v = X.v, j = v.job || { step: 0, percent: 0, message: 'En fila' }, P = PHASES[j.phase || v.queuedPhase || (X.step === 'cortar' ? 'cortar' : 'armar')];
     return '<section class="sm-job" id="sm-job"><div class="sm-ring" style="--p:' + Math.round(j.percent) + '"><b>' + Math.round(j.percent) + '%</b></div><div><h2>' + P.title + '</h2><ol>' + P.steps.map((t, i) => '<li class="' + (i + 1 < j.step ? 'done' : i + 1 === j.step ? 'now' : '') + '">' + t + '</li>').join('') + '</ol><p>' + esc(j.message) + '. Puedes dejarlo trabajando.</p>' + btn('stop', 'Detener', 'secondary') + '</div></section>';
@@ -182,7 +237,7 @@
       : '<div class="sm-send"><div class="dl-seg">' + btn('when', 'A su hora', X.when !== 'ahora' ? 'active' : '', 'data-when="programar"') + btn('when', 'Ahora mismo', X.when === 'ahora' ? 'active' : '', 'data-when="ahora"') + '</div>' +
         (X.when === 'ahora' ? '<small>Se verá en público en cuanto YouTube termine de procesarlo.</small>' : '<label class="dl-field inline">Sale ' + esc(dayText(X.custom || X.slot)) + '<input type="datetime-local" id="sm-when" value="' + local(X.custom || X.slot) + '"></label>') +
         (X.upload ? '<div class="dl-progress"><span style="width:' + X.upload.percent + '%"></span></div><small>' + esc(X.upload.message) + '</small>' : btn('publish', X.when === 'ahora' ? 'Publicar en YouTube ahora' : 'Programar en YouTube', 'big gold', v.dirty ? 'disabled title="Actualiza el video primero"' : '')) + '</div>';
-    return tabs + '<section class="sm-final"><div class="sm-left"><video id="sm-video" controls preload="metadata" src="' + fileUrl(v.video.file) + '"></video><div class="sm-facts"><span>' + clock(v.video.duration) + '</span><span>' + v.images.ready + ' imágenes</span>' + (v.cut > 1 ? '<span>quité ' + clock(v.cut) + ' de pausas y errores</span>' : '') + (v.subtitles ? '<span>con subtítulos</span>' : '') + (v.video.intro ? '<span>con intro</span>' : '') + (v.video.ending ? '<span>con ending</span>' : '') + (v.video.intro && v.video.ending ? '' : '<span class="sm-miss">' + (v.video.intro ? 'Falta tu ending' : v.video.ending ? 'Falta tu intro' : 'Faltan tu intro y tu ending') + ': se agregan en «Mis videos»</span>') + '</div>' +
+    return tabs + '<section class="sm-final"><div class="sm-left"><video id="sm-video" controls preload="metadata" src="' + fileUrl(v.video.file) + '"></video><div class="sm-facts"><span>' + clock(v.video.duration) + '</span><span>' + v.images.ready + ' imágenes</span>' + (v.cut > 1 ? '<span>quité ' + clock(v.cut) + ' de silencios y cortes</span>' : '') + (v.subtitles ? '<span>con subtítulos</span>' : '') + (v.video.intro ? '<span>con intro</span>' : '') + (v.video.ending ? '<span>con ending</span>' : '') + (v.video.intro && v.video.ending ? '' : '<span class="sm-miss">' + (v.video.intro ? 'Falta tu ending' : v.video.ending ? 'Falta tu intro' : 'Faltan tu intro y tu ending') + ': se agregan en «Mis videos»</span>') + '</div>' +
       dirty +
       '<div class="sm-music"><b>Música</b><div class="dl-seg">' + [['baja', 'Baja'], ['normal', 'Normal'], ['alta', 'Alta']].map(([k, t]) => btn('music', t, m.enabled && m.level === k ? 'active' : '', 'data-level="' + k + '"')).join('') + btn('music-off', 'Sin música', m.enabled ? '' : 'active') + '</div>' + btn('remix', 'Otra música', 'secondary', m.enabled ? '' : 'disabled') + (m.enabled ? '<div class="sm-moods" aria-label="Momentos de la música">' + m.plan.map(x => '<i class="' + esc(x.intent) + '" style="flex:' + Math.max(0.5, x.to - x.from) + '" title="' + esc(x.label) + ' · ' + clock(x.from) + '">' + (x.to - x.from > 14 ? esc(x.label) : '') + '</i>').join('') + '</div>' : '') + '</div></div>' +
       '<div class="sm-publish"><label class="dl-field">Título<input id="sm-yt-title" maxlength="100" value="' + esc(c.title) + '"></label>' + (c.titles.length > 1 ? '<div class="sm-titles">' + c.titles.filter(t => t !== c.title).slice(0, 3).map(t => btn('title', esc(t), 'link', 'data-title="' + esc(t) + '"')).join('') + '</div>' : '') +
@@ -262,7 +317,7 @@
     fn(); if (main) main.scrollTop = top;
     const now = q('#sm-video'); if (now && at && now.getAttribute('src') === src) { now.currentTime = at; if (playing) now.play().catch(() => {}); }
   }
-  function after() { if (X.step === 'publicar' && X.v.video && X.shape === 'youtube' && X.lists === null && !X.listing) { X.listing = true; readLists().finally(() => { X.listing = false; }); } if (X.step === 'imagenes' && X.v.ready && X.looks === null && !X.v.images.searching && !X.v.job && !X.v.queued && !X.reading) { X.reading = true; readLooks().finally(() => { X.reading = false; }); } const t = q('#sm-text'); if (t && !t.value) t.focus(); if (X.step === 'cortar' && q('.sm-wave')) { drawWaves(); const p = X.v.parts[0], first = q('#sm-cut-video'); first.src = fileUrl(p.take.file); first.addEventListener('loadedmetadata', () => { if (!play) first.currentTime = cutAt(p, 0)?.end || 0.1; }, { once: true }); } }
+  function after() { if (X.step === 'publicar' && X.v.video && X.shape === 'youtube' && X.lists === null && !X.listing) { X.listing = true; readLists().finally(() => { X.listing = false; }); } if (X.step === 'imagenes' && X.v.ready && X.looks === null && !X.v.images.searching && !X.v.job && !X.v.queued && !X.reading) { X.reading = true; readLooks().finally(() => { X.reading = false; }); } const t = q('#sm-text'); if (t && !t.value) t.focus(); if (cutting()) { drawWaves(); show(C.heads[C.part] || 0); paintCut(); } }
   function setView(v) { if (v && X.v?.id === v.id) X.v = v; }
   let timer = 0;
   async function saveNow() {
@@ -273,7 +328,7 @@
   }
   const saveCard = patch => call('card.save', { id: X.v.id, ...patch }).then(setView);
   /** Todas las partes grabadas: ahora se corta. */
-  async function recorded() { setView(await call('recorded', { id: X.v.id })); S.pending = []; go('cortar'); toast('Todo grabado. Ahora quito silencios y errores.'); }
+  async function recorded() { setView(await call('recorded', { id: X.v.id })); S.pending = []; go('cortar'); toast('Todo grabado. Ahora quito los silencios.'); }
   const refresh = async () => setView((await call('open', { id: X.v.id })).view);
   async function change(id, action, data) { X.busy = id; paint(); try { const v = await call(action, { id: X.v.id, beatId: id, ...data }); if (v) setView(v); } finally { X.busy = ''; paint(); if (X.step === 'imagenes') readLooks(); } }
 
@@ -291,12 +346,12 @@
     if (a === 'lists-add') { b.disabled = true; b.textContent = 'Guardando…'; await saveLists(); setView(await call('lists.add', { id: v.id })); X.lists = null; paint(); const bad = X.v.published?.warnings?.find(w => w.startsWith('Lista')); return toast(bad || 'Video guardado en tus listas', Boolean(bad)); }
     if (a === 'open') return open(b.dataset.id);
     if (a === 'remove') { if (!confirm('¿Eliminar «' + b.dataset.title + '» con su grabación? No se puede deshacer. Lo que ya esté en YouTube no cambia.')) return; await call('remove', { id: b.dataset.id }); return goHome(); }
-    if (a === 'home') { if (D.recorder.busy()) throw Error('Termina la grabación antes de salir'); if (X.step === 'guion') await saveNow(); return goHome(); }
+    if (a === 'home') { if (D.recorder.busy()) throw Error('Termina la grabación antes de salir'); if (X.step === 'guion') await saveNow(); stopPlay(); await saving; return goHome(); }
     if (a === 'connect') { X.connect = !X.connect; return D.render(); }
     if (a === 'connect-go') { toast('Autoriza tu canal en la ventana de Google…'); X.youtube = await D.call('youtube.connect', { clientId: q('#sm-client').value, clientSecret: q('#sm-secret').value }); if (X.home) X.home.youtube = X.youtube; X.connect = false; D.render(); return toast('Canal conectado'); }
     if (a === 'whisper') { b.disabled = true; b.textContent = 'Instalando…'; toast('Descargando Whisper. Es una sola vez y tarda unos minutos.'); await D.call('whisper.install', { model: 'small' }); X.home = await call('home'); if (!X.v) D.render(); return toast('Whisper instalado: ya tienes subtítulos'); }
     if (a === 'ai') { document.querySelector('#sidebar .nav[data-action="settings"]')?.click(); return; }
-    if (a === 'step') { const to = b.dataset.step; if (D.recorder.busy()) throw Error('Termina la grabación primero'); if (X.step === 'guion') await saveNow(); if (to === X.step) return; if (X.step === 'grabar') await leaveRecord(); if (!allowed(to)) return D.render(); if (to === 'grabar') return toRecord(); go(to); if (to === 'imagenes' && X.v.images.ready < X.v.images.total && !X.v.job) call('images.start', { id: v.id }).then(x => { setView(x); if (X.step === 'imagenes') paint(); }).catch(() => {}); return; }
+    if (a === 'step') { const to = b.dataset.step; if (D.recorder.busy()) throw Error('Termina la grabación primero'); if (X.step === 'guion') await saveNow(); if (to === X.step) return; stopPlay(); await saving; if (X.step === 'grabar') await leaveRecord(); if (!allowed(to)) return D.render(); if (to === 'grabar') return toRecord(); go(to); if (to === 'imagenes' && X.v.images.ready < X.v.images.total && !X.v.job) call('images.start', { id: v.id }).then(x => { setView(x); if (X.step === 'imagenes') paint(); }).catch(() => {}); return; }
     if (a === 'paste') { const t = q('#sm-text'), text = await call('script.paste'); if (!text.trim()) throw Error('No hay texto copiado'); if (t.value.trim() && !confirm('¿Reemplazar el guion actual por el texto copiado?')) return; t.value = text; await saveNow(); D.render(); return; }
     if (a === 'prompt') { await call('script.prompt', { id: v.id, topic: q('#sm-name').value }); return toast('Prompt de «' + v.format.label + '» copiado. Pégalo en tu IA y trae el guion.'); }
     if (a === 'to-record') { await saveNow(); return toRecord(); }
@@ -308,11 +363,11 @@
     if (a === 'cue-wide') return setCue({ wide: b.dataset.wide });
     if (a === 'part-again') return toRecord(b.dataset.id);
     if (a === 'to-cut') { if (D.recorder.busy()) throw Error('Termina la grabación primero'); await D.recorder.close(); if (X.v.ready) return go('cortar'); return recorded(); }
-    if (a === 'cut-play') { if (play) return stopPlay(); return playPart(v.parts[0].id, { all: true }); }
-    if (a === 'part-play') { if (play?.id === b.dataset.id) return stopPlay(); return playPart(b.dataset.id); }
-    if (a === 'cut') { const p = v.parts.find(x => x.id === b.dataset.part); return saveCuts(p, p.cuts.map(c => c.id === b.dataset.id ? { ...c, enabled: !c.enabled, suggested: false } : c)); }
-    if (a === 'cut-mode') { if (b.dataset.mode === v.cutMode) return; stopPlay(); setView(await call('cuts.mode', { id: v.id, mode: b.dataset.mode })); return paint(); }
-    if (a === 'cuts-done') { setView(await call('cuts.done', { id: v.id })); return go('imagenes'); }
+    if (a === 'cut-play') return togglePlay();
+    if (a === 'cut-do') return act();
+    if (a === 'cut-undo') return undoCut();
+    if (a === 'cut-find' || a === 'cut-less' || a === 'cut-more') return findCuts(b.closest('.sm-part').dataset.part, a === 'cut-find' ? { fresh: true } : { by: a === 'cut-less' ? -1 : 1 });
+    if (a === 'cuts-done') { stopPlay(); await saving; setView(await call('cuts.done', { id: v.id })); return go('imagenes'); }
     if (a === 'make') { setView(await call('make', { id: v.id })); return go('publicar'); }
     if (a === 'take-use') { await D.recorder.close(); const r = await D.call('take.inspect', { id: v.id, takeId: b.dataset.id }); if (!r.ok) throw Error('Esa toma no se puede usar'); D.setProject((await D.call('take.commit', { id: v.id, takeId: b.dataset.id })).project); S.pending = S.pending.filter(t => t.id !== b.dataset.id); await refresh(); if (X.v.take) return recorded(); S.sectionId = X.v.parts.find(p => !p.take).id; return D.render(); }
     if (a === 'take-drop') { await D.call('take.discard', { id: v.id, takeId: b.dataset.id }); S.pending = S.pending.filter(t => t.id !== b.dataset.id); b.closest('.dl-recover-item')?.remove(); return; }
@@ -389,16 +444,36 @@
     if (d.type === 'job') { const had = Boolean(X.v.job); X.v.job = { phase: d.phase, step: d.step, percent: d.percent, message: d.message }; const box = q('#sm-job'); if (X.step === (d.phase === 'cortar' ? 'cortar' : 'publicar') && (!had || !box)) paint(); else if (box) box.outerHTML = jobHtml(); return; }
     if (d.type === 'tall') { const had = X.v.tall?.working; X.v.tall = d.tall; const box = q('#sm-tall'); if (box) box.outerHTML = tallBar(d.tall); else if (!had && X.step === 'publicar' && X.shape === 'vertical') paint(); return; }
     if (d.type === 'images') { X.v.images = d.images; X.v.beats = d.beats; if (!d.images.searching) X.looks = null; if (X.step === 'imagenes' && !X.busy && !editingText()) paint(); return; }
-    if (d.type === 'view') { setView(d.view); if (['cortar', 'imagenes', 'publicar'].includes(X.step) && !editingText()) paint(); if (d.done) toast(d.done === 'cortar' ? 'Cortes listos. Revísalos y continúa.' : d.done === 'vertical' ? 'La versión vertical está lista' : 'Tu video está listo'); }
+    if (d.type === 'view') { if (d.heard) X.looks = null; if (X.step === 'cortar' && !d.done && q('.sm-cut') && d.view.ready && !d.view.job && !d.view.queued) return freshView(d.view); setView(d.view); if (['cortar', 'imagenes', 'publicar'].includes(X.step) && !editingText()) paint(); if (d.done) toast(d.done === 'cortar' ? 'Cortes listos. Revísalos y continúa.' : d.done === 'vertical' ? 'La versión vertical está lista' : 'Tu video está listo'); }
   });
-  // Arrastrar sobre la onda: un corte nuevo. Un toque sin arrastrar: ver desde ahí.
-  let drag = null;
-  document.addEventListener('pointerdown', e => { if (!active() || X.step !== 'cortar' || e.target.closest('button')) return; const box = e.target.closest('.sm-wave'); if (!box || X.v.job || X.v.queued) return; const r = box.getBoundingClientRect(), x = (e.clientX - r.left) / r.width; drag = { box, r, from: x, to: x }; e.preventDefault(); });
-  document.addEventListener('pointermove', e => { if (!drag) return; drag.to = Math.max(0, Math.min(1, (e.clientX - drag.r.left) / drag.r.width)); const el = drag.box.querySelector('.sm-pick'); el.hidden = false; el.style.left = 100 * Math.min(drag.from, drag.to) + '%'; el.style.width = 100 * Math.abs(drag.to - drag.from) + '%'; });
+  // La onda: arrastrar selecciona de A a B, tocar un rojo o un amarillo lo elige, tocar lo verde suena desde ahí.
+  let drag = null; const cutting = () => active() && X.step === 'cortar' && q('.sm-cut');
+  document.addEventListener('pointerdown', e => {
+    if (!cutting() || e.button || C.busy || e.target.closest('button')) return; const art = e.target.closest('.sm-part'); if (!art) return; const id = art.dataset.part, box = e.target.closest('.sm-wave'), p = partOf(id);
+    if (id !== C.part) { stopPlay(); choose(id); show(C.heads[id] || 0); } if (!box) return;
+    e.preventDefault(); document.activeElement?.blur?.(); const r = box.getBoundingClientRect(), at = x => Math.max(0, Math.min(1, (x - r.left) / r.width)) * p.take.duration, near = document.elementsFromPoint(e.clientX, e.clientY).find(x => x.dataset?.end && box.contains(x)), s = span();
+    // Los tramos muy finos también se pueden tocar: vale con acercarse.
+    const t = at(e.clientX), reach = 5 * p.take.duration / r.width, hit = p.cuts.filter(c => (c.enabled || c.suggested) && t >= c.start - reach && t <= c.end + reach).sort((a, b) => Math.abs((a.start + a.end) / 2 - t) - Math.abs((b.start + b.end) / 2 - t))[0];
+    drag = { at, x: e.clientX, from: near && s ? near.dataset.end === 'start' ? s.b : s.a : t, edge: Boolean(near && s), cut: near && C.pick, hit: hit?.id || null, moved: false };
+  });
+  document.addEventListener('pointermove', e => {
+    if (!drag || !drag.moved && Math.abs(e.clientX - drag.x) < 4) return; if (!cutting()) { drag = null; return; } drag.moved = true; if (play?.only) stopPlay(); C.pick = null; C.sel = { a: drag.from, b: drag.at(e.clientX) }; paintCut();
+  });
   document.addEventListener('pointerup', () => {
-    if (!drag) return; const { box, r, from, to } = drag; drag = null; const p = X.v.parts.find(x => x.id === box.dataset.id), a = Math.min(from, to) * p.take.duration, b = Math.max(from, to) * p.take.duration;
-    if (Math.abs(to - from) * r.width < 6 || b - a < 0.15) { box.querySelector('.sm-pick').hidden = true; return playPart(p.id, { from: a }); }
-    saveCuts(p, [...p.cuts, { start: a, end: b, enabled: true, auto: false, reason: 'Corte tuyo' }]).catch(error => toast(error.message, true));
+    if (!drag) return; const d = drag; drag = null; if (!cutting()) return; const p = partOf(C.part);
+    if (d.moved) {
+      const s = span(); if (d.cut) { const c = p.cuts.find(x => x.id === d.cut); C.sel = null; if (!c || s.b - s.a < 0.1) return paintCut(); const list = c.enabled ? mergeCut(p.cuts, { id: c.id, start: s.a, end: s.b }) : p.cuts.map(x => x === c ? { ...x, start: s.a, end: s.b } : x); C.pick = c.id; return setCuts(p.id, list); }
+      if (s.b - s.a < 0.1) C.sel = null; else if (!play) show(s.a); return paintCut();
+    }
+    if (d.edge) return; const t = d.from; C.sel = null; C.pick = d.hit; if (d.hit) { stopPlay(); show(picked().start); return paintCut(); } paintCut(); playFrom(t);
   });
-  window.Semi = { cue, enter, html, after, recorded, refresh, call, state: X };
+  document.addEventListener('pointercancel', () => { drag = null; });
+  document.addEventListener('keydown', e => {
+    if (!cutting() || /^(input|textarea|select)$/i.test(e.target.tagName) || document.querySelector('dialog[open],.modalback')) return; const k = e.key, stop = () => e.preventDefault();
+    if ((e.ctrlKey || e.metaKey) && k.toLowerCase() === 'z') { stop(); return undoCut(); } if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.code === 'Space') { stop(); if (!e.repeat) togglePlay(); } else if (k === 'Delete' || k === 'Backspace') { stop(); act(); } else if (k === 'Escape') { C.sel = null; C.pick = null; paintCut(); }
+    else if (k === 'ArrowDown' || k === 'ArrowUp') { stop(); const list = X.v.parts, to = list[list.findIndex(p => p.id === C.part) + (k === 'ArrowDown' ? 1 : -1)]; if (to) { const on = play; stopPlay(); choose(to.id); if (on) playFrom(0); else show(C.heads[to.id] || 0); } }
+    else if (k === 'ArrowLeft' || k === 'ArrowRight') { stop(); const p = partOf(C.part), t = Math.max(0, Math.min(p.take.duration - 0.1, (C.heads[p.id] || 0) + (k === 'ArrowLeft' ? -2 : 2))); if (play) playFrom(t); else show(t); }
+  });
+  window.Semi = { cutting: C, cue, enter, html, after, recorded, refresh, call, state: X };
 })();

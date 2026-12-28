@@ -30,6 +30,7 @@ const store = require('./store.cjs');
 const music = require('./semi-music.cjs');
 const director = require('./semi-director.cjs');
 const scene = require('./semi-scene.cjs');
+const cutter = require('./semi-cuts.cjs');
 const formats = require('./semi-formats.cjs'), stages = require('./semi-scenes.cjs');
 
 const WPS = 2.55;                       // palabras por segundo al leer con energía
@@ -283,7 +284,7 @@ function install({ root, register, dialog, clipboard, shell, window, direct, ext
   function arrange(p) {
     const heard = p.sections.some(s => s.transcript?.takeId === s.take.id && s.transcript.words?.length), intro = clipsLib.reference(brand('intro')), ending = clipsLib.reference(brand('ending')), conf = settings();
     const values = { transitions: { enabled: false, narrator: false }, cta: { enabled: true, reminders: false, endscreen: !ending, endscreenDuration: 10 }, clips: { intro, ending, introAudio: true }, music: { transitionEnabled: false }, voice: { profile: conf.voice, enhance: true },
-      subtitles: { enabled: heard, burn: heard, style: 'impacto', size: 56, position: 'bottom', highlight: true }, silence: { mode: p.semi.cutMode || 'fuerte' } };
+      subtitles: { enabled: heard, burn: heard, style: 'impacto', size: 56, position: 'bottom', highlight: true }, silence: { mode: 'normal' } };
     const items = whole(p).list, clubs = p.sections.map((s, i) => director.teamOfText(rolesIn(p)[i]?.role && rolesIn(p)[i].role !== 'punto' ? '' : s.text)), ov = overlaysFor(p);
     const starts = []; let total = 0; for (const s of p.sections) { starts.push(total); total += Layout.keptDuration(s.cuts, s.take.duration); } const heardWords = new Map();
     const said = i => { if (!heardWords.has(i)) { const s = p.sections[i], ranges = Layout.kept(s.cuts, s.take.duration), times = auto.wordTimes(s); heardWords.set(i, Layout.tokens(s.text).map((t, k) => ({ w: formats.fold(t.word), t: starts[i] + Layout.mapTime(ranges, times[k] ?? 0) }))); } return heardWords.get(i); };
@@ -313,12 +314,12 @@ function install({ root, register, dialog, clipboard, shell, window, direct, ext
     const wanted = beats.filter(b => b.kind === 'image');
     const job = making?.id === p.id && making.phase !== 'vertical' ? { phase: making.phase, step: making.step, percent: making.percent, message: making.message } : null;
     const parts = p.sections.map((s, i) => { const n = count(s.text), words = s.transcript?.takeId === s.take?.id ? s.transcript?.words || [] : [];
-      return { id: s.id, number: i + 1, title: s.title, text: Layout.stripMarks(s.text), words: n, seconds: Math.round(n / WPS), ready: isCut(p, s), take: s.take ? { id: s.take.id, duration: s.take.duration, file: s.take.master || s.take.original } : null, kept: s.take ? Layout.keptDuration(s.cuts, s.take.duration) : 0,
+      return { id: s.id, number: i + 1, title: s.title, text: Layout.stripMarks(s.text), words: n, seconds: Math.round(n / WPS), ready: isCut(p, s), level: cutter.levelOf(m.cutLevel?.[s.id]), take: s.take ? { id: s.take.id, duration: s.take.duration, file: s.take.master || s.take.original } : null, kept: s.take ? Layout.keptDuration(s.cuts, s.take.duration) : 0,
         cuts: s.take ? s.cuts.filter(c => !c.deleted).map(c => ({ ...c, said: words.filter(w => (w.start + w.end) / 2 > c.start && (w.start + w.end) / 2 < c.end).map(w => w.text).join(' ').slice(0, 160) })) : [] }; });
     const words = parts.reduce((n, x) => n + x.words, 0), length = parts.reduce((n, x) => n + (x.take?.duration || 0), 0), kept = parts.reduce((n, x) => n + x.kept, 0);
     return { id: p.id, title: p.title, text: m.script ?? full(p).text, parts, stage: m.stage || 'guion', failed: m.failed || null, error: m.error || '', measure: { words, seconds: Math.round(words / WPS), state: stateOf(words, goalFor(p)), goal: { ...goalFor(p), seconds: Math.round(goalFor(p).best / WPS) } },
       format: { key: fmt(p), name: kind(p).name, label: formats.label(fmt(p), m.count), count: formats.countOf(fmt(p), m.count), unit: kind(p).unit || '', fixed: Boolean(kind(p).fixed), color: kind(p).colors[1], by: m.formatBy || 'auto', options: m.formatOptions || [] },
-      take: done, some: parts.some(x => x.take), ready: cut, length, kept, cutMode: m.cutMode || 'fuerte',
+      take: done, some: parts.some(x => x.take), ready: cut, length, kept, levels: cutter.LEVELS.length,
       beats, images: { ready: wanted.filter(b => b.imageId).length, total: wanted.length, searching: looking?.id === p.id }, job, queued: queued(p.id), queuedPhase: queue.find(q => q.id === p.id && q.phase !== 'vertical')?.phase || null, tall: tallOf(p),
       video: m.video || null, dirty: Boolean(m.dirty), cut: Math.max(0, length - kept), subtitles: Boolean(p.settings.subtitles.burn),
       music: { enabled: m.music?.enabled !== false, level: m.music?.level_name || settings().level, plan: (m.music?.plan || []).map(x => ({ ...x, label: music.LABELS[x.intent] })) },
@@ -531,22 +532,49 @@ function install({ root, register, dialog, clipboard, shell, window, direct, ext
     say(id, { type: 'view', view: view(read(id)) });
   }
 
-  /** Cortar: prepara cada parte recién grabada y quita silencios y errores. Las que ya estaban no se tocan. */
+  /** Silencios de una parte, medidos en su onda. */
+  async function measured(id, s, signal) {
+    await ds.prepareMaster(root, { id, sectionId: s.id }, signal, media); const now = read(id).sections.find(x => x.id === s.id);
+    return { take: now.take, db: await media.levels(ds.resolveFile(root, id, now.take.master || now.take.original), { seconds: now.take.duration + 1, perSecond: 100 }) };
+  }
+  /** Cortar: prepara cada parte recién grabada y quita solo los silencios. Las que ya estaban, y tus cortes, no se tocan. */
   async function trim(id, job) {
     const signal = job.controller.signal, stop = () => { if (signal.aborted) throw Error('Cancelado'); };
-    let p = read(id); if (!recorded(p)) throw Error('Faltan partes por grabar');
-    const todo = p.sections.filter(s => !isCut(p, s)), mode = p.semi.cutMode || 'fuerte', say2 = (n, i, k, text) => step(id, n, Math.round(3 + 95 * (i + k) / todo.length), text + (todo.length > 1 ? ' · ' + (i + 1) + ' de ' + todo.length : ''));
+    const p = read(id); if (!recorded(p)) throw Error('Faltan partes por grabar');
+    const todo = p.sections.filter(s => !isCut(p, s));
     for (const [i, s] of todo.entries()) {
-      say2(1, i, 0, 'Preparando la grabación');
-      const hear = tools.ensureTranscript(id, s, { threads: Math.max(2, os.cpus().length - 2) }).catch(() => null);
-      await ds.prepareMaster(root, { id, sectionId: s.id }, signal, media); stop();
-      say2(2, i, 0.4, 'Escuchando lo que dijiste'); await hear; stop();
-      say2(3, i, 0.75, 'Quitando silencios y errores'); await tools.silenceCuts(id, s.id, mode); stop();
-      const now = read(id).sections.find(x => x.id === s.id);
-      // Si el corte se llevó casi todo (micrófono muy bajo), es mejor dejar tu toma entera.
-      if (Layout.keptDuration(now.cuts, now.take.duration) < Math.min(now.take.duration * 0.4, now.take.duration - 1)) ds.updateSection(root, { id, sectionId: s.id, patch: { cuts: [] } });
-      edit(id, x => { x.semi.cut = { ...x.semi.cut, [s.id]: now.take.id }; });
+      step(id, 1, Math.round(3 + 95 * i / todo.length), 'Buscando silencios' + (todo.length > 1 ? ' · ' + (i + 1) + ' de ' + todo.length : ''));
+      const { take, db } = await measured(id, s, signal); stop();
+      const now = read(id).sections.find(x => x.id === s.id); if (now.take?.id !== take.id) throw Error('La toma cambió');
+      ds.updateSection(root, { id, sectionId: s.id, patch: { cuts: [...cutter.silences(db, 100, take.duration, p.semi.cutLevel?.[s.id]), ...now.cuts.filter(c => !c.auto && c.enabled)] } });
+      edit(id, x => { x.sections.find(z => z.id === s.id).cutProposal = null; x.semi.cut = { ...x.semi.cut, [s.id]: take.id }; });
     }
+    edit(id, x => { x.semi.cutVersion = 2; });
+  }
+  /** «Buscar de nuevo» (una parte, desde cero y con las dudas en amarillo) o «Cortar menos / más» (solo cambia los silencios). */
+  async function findCuts({ id, sectionId, level, fresh = false }) {
+    unlocked(id); const s = read(id).sections.find(x => x.id === sectionId); if (!s?.take) throw Error('Esta parte no está grabada');
+    const { take, db } = await measured(id, s, new AbortController().signal), words = fresh ? await tools.ensureTranscript(id, s, { threads: threads() }).catch(() => null) : null;
+    unlocked(id); const now = read(id).sections.find(x => x.id === sectionId); if (now?.take?.id !== take.id) throw Error('La toma cambió');
+    const n = cutter.levelOf(level ?? read(id).semi.cutLevel?.[sectionId]), red = cutter.silences(db, 100, take.duration, n), mine = fresh ? [] : now.cuts.filter(c => !c.auto && c.enabled), yellow = fresh ? cutter.doubts(now.text, words, db, 100) : now.cuts.filter(c => c.suggested && !c.enabled);
+    ds.updateSection(root, { id, sectionId, patch: { cuts: cutter.join([...red, ...mine], yellow) } }); edit(id, x => { x.semi.cutLevel = { ...x.semi.cutLevel, [sectionId]: n }; });
+    return { view: changed(id), silences: red.length, doubts: yellow.length, heard: Boolean(words?.length) };
+  }
+  const threads = () => Math.max(2, Math.floor(os.cpus().length / 2));
+  /** Pasa tu voz a texto por detrás (subtítulos, imágenes a tiempo y dudas). Cortar no lo espera; armar el video sí. */
+  let hearing = null;
+  function listen(id) {
+    if (hearing?.id === id && !hearing.controller.signal.aborted) return hearing.promise;
+    const job = hearing = { id, controller: new AbortController() }, { signal } = job.controller;
+    job.promise = (async () => {
+      let news = false;
+      for (const { id: part } of read(id).sections) {
+        const s = read(id).sections.find(x => x.id === part); if (signal.aborted || !s?.take) break; if (s.transcript?.takeId === s.take.id && s.transcript.words?.length) continue;
+        news = Boolean(await tools.ensureTranscript(id, s, { signal, threads: threads() }).catch(() => null)) || news;
+      }
+      return news && !signal.aborted;
+    })().catch(() => false).then(news => { if (hearing === job) hearing = null; if (news) try { say(id, { type: 'view', view: view(read(id)), heard: true }); } catch {} });
+    return job.promise;
   }
   /** Del último cambio al MP4 listo para subir. */
   /** El mismo video en vertical: mismos tiempos y mismo audio; solo cambia dónde va cada cosa. */
@@ -560,8 +588,9 @@ function install({ root, register, dialog, clipboard, shell, window, direct, ext
     const signal = job.controller.signal, stop = () => { if (signal.aborted) throw Error('Cancelado'); };
     let p = read(id); const fresh = !p.semi.video;
     edit(id, x => { x.semi.stage = job.phase === 'cortar' ? 'cortando' : 'editando'; x.semi.error = ''; x.semi.failed = null; });
-    if (!allCut(p)) await trim(id, job);
-    if (job.phase === 'cortar') { edit(id, x => { x.semi.stage = 'cortar'; if (x.semi.video) x.semi.dirty = true; }); return; }
+    if (!allCut(p)) await trim(id, job); stop();
+    if (job.phase === 'cortar') { edit(id, x => { x.semi.stage = 'cortar'; if (x.semi.video) x.semi.dirty = true; }); listen(id); return; }
+    step(id, 1, 2, 'Escuchando lo que dijiste'); await listen(id); stop();
     step(id, 1, 4, 'Completando las imágenes');
     const search = startImages(id); let slow;
     if (search) { await Promise.race([search, new Promise(r => { slow = setTimeout(r, 150000); })]); clearTimeout(slow); if (looking?.id === id) { looking.controller.abort(); await looking.promise.catch(() => {}); } }
@@ -602,11 +631,12 @@ function install({ root, register, dialog, clipboard, shell, window, direct, ext
   tools.guest({
     async pause() {
       held = { ...held };
+      if (hearing) { held.hear = hearing.id; hearing.controller.abort(); }
       if (looking) { held.images = looking.id; looking.controller.abort(); }
       if (making) { held.make = true; making.paused = true; making.controller.abort(); }
-      await Promise.race([Promise.all([looking?.promise, making?.promise]), new Promise(r => setTimeout(r, 25000).unref?.())]);
+      await Promise.race([Promise.all([looking?.promise, making?.promise, hearing?.promise]), new Promise(r => setTimeout(r, 25000).unref?.())]);
     },
-    resume() { const h = held; held = null; if (h?.images) startImages(h.images); if (h?.make || queue.length) next(); }
+    resume() { const h = held; held = null; if (h?.hear) try { if (allCut(read(h.hear))) listen(h.hear); } catch {} if (h?.images) startImages(h.images); if (h?.make || queue.length) next(); }
   });
 
   // ── Acciones ──
@@ -731,9 +761,12 @@ function install({ root, register, dialog, clipboard, shell, window, direct, ext
       return open(p.id);
     },
     open: ({ id }) => {
-      upgrade(id); const p = read(id), { stage } = p.semi;
+      upgrade(id);
+      // Cortes hechos comparando con el guion (quitaban voz): si aún no hay video, se buscan otra vez solo los silencios.
+      { const q = read(id); if (q.semi.cutVersion !== 2 && ['cortar', 'imagenes'].includes(q.semi.stage) && !q.semi.video && Object.keys(q.semi.cut || {}).length && !working(id)) edit(id, x => { x.semi.cut = {}; x.semi.stage = 'cortar'; delete x.semi.cutMode; for (const s of x.sections) s.cuts = s.cuts.filter(c => !c.auto && c.enabled); }); }
+      const p = read(id), { stage } = p.semi;
       // La app se cerró a mitad del trabajo, o justo después de repetir una parte: se retoma solo.
-      if (!working(id) && recorded(p)) { if (stage === 'editando') produce(id); else if (stage === 'cortando' || ['cortar', 'imagenes', 'listo'].includes(stage) && !allCut(p)) produce(id, 'cortar'); else if (stage === 'listo' && p.semi.video && !p.semi.dirty && p.semi.tall?.wanted && !tallOf(p).working) produce(id, 'vertical'); }
+      if (!working(id) && recorded(p)) { if (stage === 'editando') produce(id); else if (stage === 'cortando' || ['cortar', 'imagenes', 'listo'].includes(stage) && !allCut(p)) produce(id, 'cortar'); else if (stage === 'listo' && p.semi.video && !p.semi.dirty && p.semi.tall?.wanted && !tallOf(p).working) produce(id, 'vertical'); else if (stage === 'cortar' && !tools.capturing()) listen(id); }
       return open(id);
     },
     'script.save': saveScript,
@@ -744,13 +777,12 @@ function install({ root, register, dialog, clipboard, shell, window, direct, ext
     record: ({ id }) => { unlocked(id); if (looking?.id === id) looking.controller.abort(); if (!read(id).sections.length) throw Error('Pega primero tu guion'); return view(edit(id, x => { if (!recorded(x)) x.semi.stage = 'grabar'; })); },
     /** Todas las partes grabadas: ahora sí, a cortar. */
     recorded: ({ id }) => { if (!recorded(read(id))) throw Error('Faltan partes por grabar'); return produce(id, 'cortar'); },
-    'cuts.save': ({ id, sectionId, cuts }) => { unlocked(id); ds.updateSection(root, { id, sectionId, patch: { cuts } }); return changed(id); },
-    'cuts.mode': ({ id, mode }) => { unlocked(id); if (!['suave', 'normal', 'fuerte'].includes(mode)) throw Error('Tipo de corte desconocido'); edit(id, x => { x.semi.cutMode = mode; x.semi.cut = {}; for (const s of x.sections) { s.cuts = []; s.cutProposal = null; } }); return produce(id, 'cortar'); },
-    /** Cortes aprobados: la app aprende de ellos y empieza a buscar las imágenes. */
+    'cuts.save': ({ id, sectionId, cuts, level }) => { unlocked(id); ds.updateSection(root, { id, sectionId, patch: { cuts } }); if (level !== undefined) edit(id, x => { x.semi.cutLevel = { ...x.semi.cutLevel, [sectionId]: cutter.levelOf(level) }; }); return changed(id); },
+    'cuts.find': findCuts,
+    /** Cortes aprobados: empieza a buscar las imágenes. */
     'cuts.done': ({ id }) => {
       unlocked(id); const p = read(id); if (!allCut(p)) throw Error('Espera a que terminen los cortes');
       edit(id, x => { if (x.semi.stage !== 'listo') x.semi.stage = 'imagenes'; });
-      (async () => { for (const s of p.sections) if (s.cutProposal) await tools.learnFromApproval(id, s.id); })().catch(() => {});
       startImages(id); return view(read(id));
     },
     make: ({ id }) => { unlocked(id); if (!allCut(read(id))) throw Error('Primero termina los cortes'); return produce(id); },
