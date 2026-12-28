@@ -119,7 +119,7 @@ async function thumbnails(root, project, { media, text, resolve, logo = null }) 
       lines.map((l, k) => '<text x="48" y="' + (H - 90 - (lines.length - 1 - k) * (size + 12)) + '" font-family="Arial Black,Impact,Segoe UI Black,Arial" font-weight="900" font-size="' + size + '" fill="' + fill + '" stroke="' + stroke + '" stroke-width="10" paint-order="stroke">' + l.replace(/[&<>]/g, '') + '</text>').join('') + '</svg>';
     const layers = [{ input: Buffer.from(svg) }];
     if (face) layers.unshift({ input: face, left: W - 560 + (i === 1 ? 30 : 0), top: 0 });
-    if (logo && fs.existsSync(logo)) layers.push({ input: await sharp(logo).resize(132, 132).png().toBuffer(), left: 34, top: 30 });
+    if (logo && fs.existsSync(logo)) layers.push({ input: await sharp(fs.readFileSync(logo)).resize(132, 132).png().toBuffer(), left: 34, top: 30 });
     const buf = await sharp(base).composite(layers).jpeg({ quality: 88 }).toBuffer();
     const name = createHash('sha1').update(buf).digest('hex').slice(0, 24) + '.jpg';
     fs.writeFileSync(path.join(dir, name), buf);

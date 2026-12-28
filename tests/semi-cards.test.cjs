@@ -38,3 +38,7 @@ test('vista previa: cancelar una no arrastra a la que viene detrás', async () =
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cruce-')), stop = new AbortController(), T = { a: '#fff', b: '#e0ac35' }, zone = { x: 0, y: 0, w: 920, h: 660 }, ov = D.overlay({ kind: 'anillo', value: '76', label: 'de los remates' }), card = cards.plan('top', roles, sections, {})[1];
   try { const one = marcos.data(root, ov, zone, T, { media, signal: stop.signal }).catch(() => null), two = marcos.data(root, ov, zone, T, { media }), a = cards.clip({ root, media, signal: stop.signal }, card, 'ancho').catch(() => null), b = cards.clip({ root, media }, card, 'ancho'); stop.abort(); assert.ok(fs.existsSync((await two).clip)); assert.ok(fs.existsSync(await b)); await Promise.all([one, a]); } finally { fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 }); }
 });
+test('app instalada: el logo y las banderas se leen como datos, no por su ruta (van dentro del paquete)', () => {
+  for (const f of ['semi-scene', 'semi-cards', 'semi-emblems', 'semi-frames', 'editor-extras']) { const s = fs.readFileSync(path.join(__dirname, '..', 'backend', f + '.cjs'), 'utf8'); assert.doesNotMatch(s, /sharp(?:'\))?\((?:path\.join\(__dirname|logo\))/, f); }
+  assert.match(fs.readFileSync(path.join(__dirname, '..', 'backend', 'semi-emblems.cjs'), 'utf8'), /sharp'\)\(fs\.readFileSync\(file\)\)/);
+});

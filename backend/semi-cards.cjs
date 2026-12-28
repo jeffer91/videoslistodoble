@@ -43,7 +43,7 @@ const cl = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v)), out3 = p => 1 - Mat
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' }[c]));
 const text = (x, y, size, v, o = {}) => '<text x="' + R(x) + '" y="' + R(y) + '" font-family="' + (o.body ? BODY : FONT) + '" font-weight="' + (o.body ? 700 : 900) + '" font-size="' + R(size) + '" fill="' + (o.fill || '#fff') + '" text-anchor="' + (o.anchor || 'middle') + '"' + (o.more || '') + '>' + esc(v) + '</text>';
 let badge = null;
-async function logo() { if (!badge) badge = 'data:image/png;base64,' + (await require('sharp')(path.join(__dirname, '..', 'assets', 'logo-11-records.png')).resize(260, 260).png().toBuffer()).toString('base64'); return badge; }
+async function logo() { if (!badge) badge = 'data:image/png;base64,' + (await require('sharp')(fs.readFileSync(path.join(__dirname, '..', 'assets', 'logo-11-records.png'))).resize(260, 260).png().toBuffer()).toString('base64'); return badge; }
 const SIZE = { ancho: [1920, 1080], vertical: [1080, 1920] };
 /** Fondo quieto: noche de estadio con los colores del formato. */
 function back0(c, orient, T) {

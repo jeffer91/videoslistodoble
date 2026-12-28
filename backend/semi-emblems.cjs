@@ -106,7 +106,7 @@ const cache = new Map();
 /** El emblema como trozo de SVG en un cuadro de 200×200: el archivo real o el dibujo. */
 async function art(root, t, name) {
   const file = has(root, t, name); if (!file) return drawn(t, name); const st = fs.statSync(file), key = file + st.mtimeMs + st.size;
-  if (!cache.has(key)) { const wide = t === 'pais'; cache.set(key, '<image ' + (wide ? 'x="8" y="39" width="184" height="123"' : 'x="6" y="6" width="188" height="188"') + ' href="data:image/png;base64,' + (await require('sharp')(file).resize(wide ? 480 : 420, wide ? 320 : 420, { fit: wide ? 'cover' : 'contain', background: '#0000' }).png().toBuffer()).toString('base64') + '"/>' + (wide ? '<rect x="8" y="39" width="184" height="123" rx="5" fill="none" stroke="#ffffffb0" stroke-width="3"/>' : '')); if (cache.size > 80) cache.delete(cache.keys().next().value); }
+  if (!cache.has(key)) { const wide = t === 'pais'; cache.set(key, '<image ' + (wide ? 'x="8" y="39" width="184" height="123"' : 'x="6" y="6" width="188" height="188"') + ' href="data:image/png;base64,' + (await require('sharp')(fs.readFileSync(file)).resize(wide ? 480 : 420, wide ? 320 : 420, { fit: wide ? 'cover' : 'contain', background: '#0000' }).png().toBuffer()).toString('base64') + '"/>' + (wide ? '<rect x="8" y="39" width="184" height="123" rx="5" fill="none" stroke="#ffffffb0" stroke-width="3"/>' : '')); if (cache.size > 80) cache.delete(cache.keys().next().value); }
   return cache.get(key);
 }
 const stamp = (root, t, name) => { const f = has(root, t, name); return f ? Math.round(fs.statSync(f).mtimeMs) : 0; };

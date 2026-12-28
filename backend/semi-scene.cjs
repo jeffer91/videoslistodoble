@@ -137,7 +137,7 @@ function badgeWide(b, T) {
 /** Marco fijo: filo dorado, marcos de las cajas, marca y pista de la barra. */
 let mark = null;
 /** Tu logo oficial, listo para ir dentro de un dibujo. */
-const logoArt = async () => mark ||= 'data:image/png;base64,' + (await require('sharp')(path.join(__dirname, '..', 'assets', 'logo-11-records.png')).resize(200, 200).png().toBuffer()).toString('base64');
+const logoArt = async () => mark ||= 'data:image/png;base64,' + (await require('sharp')(fs.readFileSync(path.join(__dirname, '..', 'assets', 'logo-11-records.png'))).resize(200, 200).png().toBuffer()).toString('base64');
 async function chrome(root, F, orient, B, { frame, title, bar, done, slot, logo = true, lights = [], T = { a: GOLD, b: DEEP }, badge = null, ticks = 0, front = null, frontKey = '' }) {
   const art = await logoArt();
   return graphics.cached(root, ['semi-marco', 10, F, frontKey, orient, logo, lights, B.photo?.r ? B.photo : 0, B.you, B.line || 0, frame, title, bar && [done, slot], T, badge, ticks], () => {
