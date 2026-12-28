@@ -11,6 +11,7 @@ const story = require('./story-cards.cjs');
 const music = require('./semi-music.cjs');
 const formats = require('./semi-formats.cjs'), stages = require('./semi-scenes.cjs');
 const { KITS, teamIn } = require('./anime-scene.cjs');
+const facts = require('./semi-facts.cjs'), emblems = require('./semi-emblems.cjs'), frames = require('./semi-frames.cjs');
 const fold = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9ñ ]+/g, ' ').replace(/\s+/g, ' ').trim();
 const cut = (s, n) => String(s ?? '').replace(/\s+/g, ' ').trim().slice(0, n);
 
@@ -18,19 +19,23 @@ const STYLES = { epico: { name: 'Épico', force: 1, full: 1 }, emotivo: { name: 
 const MOODS = ['gancho', 'tension', 'historia', 'drama', 'epica', 'cierre'];
 /** Composiciones que se pueden elegir a mano, según haya foto o no. */
 const COMPS = {
-  lleno: { name: 'Tú, pantalla completa', photo: false }, tu: { name: 'Tú, en cuadro', photo: false }, lado: { name: 'Tú a un lado', photo: false },
-  foto: { name: 'Solo la foto', photo: true }, pip: { name: 'Foto y tú pequeño', photo: true }, izquierda: { name: 'Foto a la izquierda', photo: true }, derecha: { name: 'Foto a la derecha', photo: true }
+  ...Object.fromEntries(Object.entries(frames.MARCOS).map(([k, m]) => [k, { name: 'Tú · ' + m.name, photo: false }])),
+  foto: { name: 'Solo la foto', photo: true }, pip: { name: 'Foto y tú pequeño', photo: true }, izquierda: { name: 'Foto a la izquierda', photo: true }, derecha: { name: 'Foto a la derecha', photo: true }, panel: { name: 'Foto y dato', photo: true }, duo: { name: 'Dos fotos', photo: true }
 };
-const OVERLAYS = { ficha: 'Ficha', marcador: 'Marcador', dato: 'Dato gigante', linea: 'Línea de tiempo', anio: 'Año', pregunta: 'Pregunta', puntos: 'Datos clave', lista: 'Ranking', duelo: 'Duelo', barras: 'Barras', pasos: 'Pasos', cancha: 'Cancha', sello: 'Sello' };
+/** Composiciones de versiones anteriores: tú solo con tu fondo. Ahora siempre vas dentro de un marco. */
+const LEGACY = { lleno: 'estadio', tu: 'transmision', lado: 'transmision' }, framed = comp => Boolean(frames.MARCOS[comp]);
+const OVERLAYS = { ficha: 'Ficha', marcador: 'Marcador', dato: 'Dato gigante', linea: 'Línea de tiempo', anio: 'Año', pregunta: 'Pregunta', puntos: 'Datos clave', lista: 'Ranking', duelo: 'Duelo', barras: 'Barras', pasos: 'Pasos', cancha: 'Cancha', sello: 'Sello', anillo: 'Porcentaje', cifras: 'Dos cifras', precio: 'Precio', altura: 'Altura', copas: 'Copas', tiempo: 'Tiempo', jugador: 'Tarjeta del jugador', emblema: 'Escudo o trofeo', frase: 'Frase grande' };
 /** Los que llenan su espacio: sobre una foto van centrados y la foto se oscurece. */
-const BIG = ['dato', 'pregunta', 'anio', 'lista', 'duelo', 'barras', 'pasos', 'cancha', 'sello'];
+const BIG = ['dato', 'pregunta', 'anio', 'lista', 'duelo', 'barras', 'pasos', 'cancha', 'sello', ...frames.KINDS];
 /** Overlays propios de cada formato; los demás sirven para todos. */
 const ONLY = { puntos: null, lista: ['top'], duelo: ['comparacion'], barras: ['record', 'comparacion', 'top'], pasos: ['explicacion'], cancha: ['once'], sello: ['mito'] };
 const namesFor = key => Object.fromEntries(Object.entries(OVERLAYS).filter(([k]) => !ONLY[k] || ONLY[k].includes(key)));
 /** Campos de texto de cada overlay: nombre visible y largo máximo. */
 const FIELDS = { ficha: { name: ['Nombre', 40], team: ['Equipo', 40], fact: ['Dato', 40] }, marcador: { a: ['Equipo 1', 28], sa: ['Goles', 2], b: ['Equipo 2', 28], sb: ['Goles', 2], foot: ['Detalle', 40] }, dato: { value: ['Número', 12], label: ['Qué es', 40], who: ['De quién', 40] }, linea: { now: ['Año', 4], label: ['Texto', 40] }, anio: { now: ['Año', 4] }, pregunta: { text: ['Pregunta', 110] },
   puntos: { title: ['Título', 40], items: ['Datos, separados por ;', 160] }, lista: { title: ['Título', 30], items: ['Puestos, separados por ;', 220] }, duelo: { a: ['Lado 1', 24], b: ['Lado 2', 24], sa: ['Rondas', 2], sb: ['Rondas', 2], label: ['Criterio', 40], va: ['Valor 1', 12], vb: ['Valor 2', 12] }, barras: { label: ['Qué se compara', 40], items: ['Nombre y cifra, separados por ;', 160] }, pasos: { items: ['Pasos, separados por ;', 220], now: ['Paso actual', 1] },
-  cancha: { portero: ['Arquero', 40], defensa: ['Defensa', 110], medio: ['Medio', 110], ataque: ['Ataque', 110], dt: ['Técnico', 40] }, sello: { text: ['MITO, VERDAD o A MEDIAS', 10] } };
+  cancha: { portero: ['Arquero', 40], defensa: ['Defensa', 110], medio: ['Medio', 110], ataque: ['Ataque', 110], dt: ['Técnico', 40] }, sello: { text: ['MITO, VERDAD o A MEDIAS', 10] },
+  anillo: { value: ['Porcentaje', 6], label: ['De qué', 40] }, cifras: { items: ['Nombre y cifra, separados por ;', 160] }, precio: { value: ['Cifra', 10], unit: ['Unidad', 30], note: ['Detalle', 30] }, altura: { value: ['Metros', 5] }, copas: { value: ['Cuántas', 2], label: ['De qué', 40] }, tiempo: { value: ['Cuánto', 6], unit: ['Unidad', 12], label: ['Detalle', 40] },
+  jugador: { name: ['Nombre', 40], team: ['Equipo', 40], country: ['Selección', 30], fact: ['Dato', 40], n: ['Puesto', 2] }, emblema: { name: ['Club, selección o trofeo', 40] }, frase: { text: ['Frase', 90] } };
 
 // ── Lugares (para el mapa): ciudades y países del fútbol, con sus coordenadas ──
 const PLACES = {};
@@ -90,22 +95,24 @@ function overlaysOf(beats, sentences, anchors) {
       met.add(key); const m = AGE.exec(f), age = m ? AGES[m[1]] || Number(m[1]) : 0, team = (u.teams || []).length === 1 ? u.teams[0] : '';
       out.ficha = { name, team, fact: age ? age + ' años' : yearOf(b.text) ? String(yearOf(b.text)) : '' }; break;
     }
+    // Cifras del guion, dibujadas según lo que son: anillo, barras, precio, altura, copas, calendario.
+    const d = facts.overlayOf(b.text, s); if (d && !(out.ficha && d.label === 'de edad') && !(d.kind === 'dato' && out.dato)) { const { kind, ...data } = d; out[kind] = kind === 'dato' ? { who: '', ...data } : data; if (kind !== 'dato') delete out.dato; }
     const y = yearOf(b.text);
     if (y) { if (years.length >= 3) { const at = years.indexOf(y), from = Math.max(0, Math.min(years.length - 5, at - 2)); out.linea = { now: String(y), years: years.slice(from, from + 5).join(','), label: '' }; } out.anio = { now: String(y) }; }
     const q = /¿[^?]{8,110}\?/.exec(s); if (q && fold(q[0]).includes(f.slice(0, 24))) out.pregunta = { text: q[0].replace(/\s+/g, ' ') };
     return out;
   });
 }
-const ORDER = ['marcador', 'dato', 'pregunta', 'ficha', 'linea', 'anio'];
+const FIGURES = ['anillo', 'cifras', 'precio', 'altura', 'copas', 'tiempo'], ORDER = ['marcador', ...FIGURES, 'dato', 'pregunta', 'ficha', 'linea', 'anio'];
 /** Elige como mucho uno por golpe, sin ponerlos pegados. Lo que decidiste a mano manda. */
 function pickOverlays(beats, offers, own = new Map(), quiet = new Set()) {
   const out = []; let last = -9; const count = {};
   for (const [i, b] of beats.entries()) {
     const mine = b.look?.ov; if (mine !== undefined) { out.push(mine && OVERLAYS[mine.kind] ? mine : null); if (mine) last = i; continue; }
     // Lo que pide el formato (su pantalla) manda sobre lo que se deduce de la frase; al entrar a una parte solo se ve su entrada.
-    if (own.has(i)) { out.push(own.get(i)); last = i; continue; } if (quiet.has(i) || own.has(i + 1)) { out.push(null); continue; }
-    const prev = out[i - 1], same = prev?.kind === 'pregunta' && offers[i].pregunta?.text === prev.text, kind = same ? 'pregunta' : ORDER.find(k => offers[i][k] && (count[k] || 0) < (k === 'ficha' ? 4 : k === 'pregunta' ? 4 : 6));
-    if (!kind || !same && i - last < (['marcador', 'dato'].includes(kind) ? 1 : 2)) { out.push(null); continue; }
+    if (own.has(i)) { out.push(own.get(i)); last = i; continue; } if (quiet.has(i) || own.has(i + 1) && ![...FIGURES, 'marcador', 'dato'].some(k => offers[i][k])) { out.push(null); continue; }
+    const prev = out[i - 1], same = prev?.kind === 'pregunta' && offers[i].pregunta?.text === prev.text, kind = same ? 'pregunta' : ORDER.find(k => offers[i][k] && (count[k] || 0) < (k === 'ficha' || k === 'pregunta' ? 4 : ['linea', 'anio'].includes(k) ? 5 : 12));
+    if (!kind || !same && (i - last < (['marcador', 'dato', ...FIGURES].includes(kind) ? 1 : 3) || out.slice(-2).some(o => o?.kind === kind && JSON.stringify(o) === JSON.stringify({ kind, ...offers[i][kind] })))) { out.push(null); continue; }
     if (kind === 'anio' && !isPast(b.text, offers[i].anio.now)) { out.push(null); continue; }
     if (!same) count[kind] = (count[kind] || 0) + 1; out.push({ kind, ...offers[i][kind] }); last = i;
   }
@@ -121,7 +128,7 @@ function formatOverlays(beats, offers, key, roles) {
     const mine = beats.map((b, k) => (b.part || 0) === i ? k : -1).filter(k => k >= 0); if (!mine.length || !r.role || r.cont) continue;
     if (r.role === 'punto' || key === 'dia' && r.role === 'entrada' && r.screen?.length) quiet.add(mine[0]); const tail = mine.slice(r.role === 'punto' ? 1 : 0), open = tail.filter(k => !CTA.test(fold(beats[k].text)) && !own.has(k)); if (!open.length) continue;
     for (const s of formats.screensOf(key, roles, i)) {
-      const data = overlay({ kind: s.kind, ...s.data }), told = key === 'mito' && s.kind === 'puntos' ? [...own].filter(([k, o]) => o.kind === 'sello' && mine.includes(k)).map(([k]) => k)[0] ?? Infinity : -1, free = open.filter(k => !own.has(k) && k > told); if (!data || !free.length) continue; const want = words(Object.values(s.data).join(' ')), hits = k => { const w = words(beats[k].text); return [...want].filter(x => w.has(x)).length; };
+      const data = overlay({ kind: s.kind, ...s.data }), told = key === 'mito' && s.kind === 'puntos' ? [...own].filter(([k, o]) => o.kind === 'sello' && mine.includes(k)).map(([k]) => k)[0] ?? Infinity : -1, spare = open.filter(k => !own.has(k) && k > told), calm = spare.filter(k => ![...FIGURES, 'marcador'].some(f => offers[k][f])), free = s.at === 'dato' && calm.length ? calm : spare; if (!data || !free.length) continue; const want = words(Object.values(s.data).join(' ')), hits = k => { const w = words(beats[k].text); return [...want].filter(x => w.has(x)).length; };
       const verdict = k => /\b(es (?:un )?mito|es (?:verdad|cierto|falso|mentira)|falso|mentira|mito|verdad)\b/.test(fold(beats[k].text)), late = free.slice(Math.min(free.length - 1, Math.floor(free.length * 0.35)));
       const at = s.at === 'inicio' ? free[0] : s.at === 'fallo' ? late.find(verdict) ?? free.at(-1) : s.at === 'dato' && r.role === 'punto' ? [...late].sort((a, b) => hits(b) - hits(a) || b - a)[0] : r.role === 'cierre' ? free[0] : free.at(-1);
       for (const k of mine) offers[k][s.kind] ||= data; own.set(at, data);
@@ -142,40 +149,71 @@ function wordOf(text, mood) {
  * Escena de cada tramo. `items`: tramos del montaje en orden, con `beat`, `imageId`, `extra`, `from`, `to`, `part`.
  * `moments`: emociones de la música. `images`: Map de imágenes del proyecto. Devuelve una escena por tramo.
  */
-function direct(items, { moments = [], images = new Map(), style = 'epico', overlays = new Map(), teamOf = () => null, format = 'historia', roles = [], anims = new Map() } = {}) {
+function direct(items, { moments = [], images = new Map(), style = 'epico', overlays = new Map(), teamOf = () => null, format = 'historia', roles = [], anims = new Map(), carded = new Set(), pool = () => [], tagsOf = () => [] } = {}) {
   const parts = Boolean(formats.FORMATS[format]?.unit);
-  const S = STYLES[style] || STYLES.epico, out = []; let cheered = 0;
+  const S = STYLES[style] || STYLES.epico, out = [], recent = [], seen = new Map(), turn = new Map(); let cheered = 0, heard = -9;
+  const once = (part, key) => { const k = part + '|' + key; if (seen.has(k)) return false; seen.set(k, true); return true; };
+  const other = (part, not) => { const list = pool(part).filter(id => !not.includes(id)), n = turn.get(part) || 0; if (!list.length) return ''; turn.set(part, n + 1); return list[n % list.length]; };
   const moodAt = t => { const m = moments.find(x => t >= x.from - 0.01 && t < x.to - 0.01) || moments.at(-1); return m?.intent === 'silencio' ? 'epica' : MOODS.includes(m?.intent) ? m.intent : 'historia'; };
   for (const [i, x] of items.entries()) {
-    const b = x.beat, mood = moodAt((x.from + x.to) / 2), prev = out[i - 1], firstOf = !i || items[i - 1].part !== x.part, image = x.imageId ? images.get(x.imageId) : null, own = x.extra ? null : b.look?.comp, feel = music.feel(b.text);
-    const anim = anims.get(i) || null, ov = x.extra || anim ? null : overlays.get(b.id) || null, graphic = image?.source?.assetType === 'LOCAL', portrait = image && image.height > image.width * 1.05, n = b.order + (x.extra ? 1 : 0);
-    const r = parts ? roles[x.part] || null : null, enter = Boolean(r && !r.cont && firstOf && (r.role === 'punto' || r.role === 'entrada' && r.screen?.length && ['dia', 'noticia'].includes(format)) && !ov && !anim);
+    const b = x.beat, mood = moodAt((x.from + x.to) / 2), prev = out[i - 1], firstOf = !i || items[i - 1].part !== x.part, image = x.imageId ? images.get(x.imageId) : null, asked = x.extra ? null : b.look?.comp, own = LEGACY[asked] || asked, feel = music.feel(b.text);
+    const anim = anims.get(i) || null, told = x.extra || anim ? null : overlays.get(b.id) || null, graphic = image?.source?.assetType === 'LOCAL', portrait = image && image.height > image.width * 1.05, n = b.order + (x.extra ? 1 : 0);
+    let ov = told, side = '', quiet = false; const near = [items[i - 1]?.imageId, items[i + 1]?.imageId, out.at(-1)?.side].filter(Boolean);
+    const r = parts ? roles[x.part] || null : null, secret = format === 'adivina' && r?.role !== 'cierre' || format === 'top' && r?.role === 'entrada', enter = Boolean(r && !r.cont && firstOf && !carded.has(x.part) && (r.role === 'punto' || r.role === 'entrada' && r.screen?.length && ['dia', 'noticia'].includes(format)) && !ov && !anim);
     let comp;
     if (graphic) comp = 'grafico';
     else if (image) {
-      comp = own && COMPS[own]?.photo ? own : enter || ov && BIG.includes(ov.kind) ? 'foto' : mood === 'historia' || mood === 'cierre' ? ['izquierda', 'foto', 'derecha', 'pip'][n % 4] : mood === 'tension' ? ['foto', 'pip', 'izquierda'][n % 3] : mood === 'gancho' ? ['foto', 'foto', 'derecha'][n % 3] : mood === 'drama' ? ['foto', 'izquierda', 'foto', 'derecha'][n % 4] : ['foto', 'foto', 'pip'][n % 3];
+      comp = own && COMPS[own]?.photo ? own : ov?.kind === 'jugador' ? 'foto' : x.extra ? 'foto' : ov && BIG.includes(ov.kind) && !['pregunta', 'sello'].includes(ov.kind) ? 'panel' : enter || ov && BIG.includes(ov.kind) ? 'foto' : mood === 'historia' || mood === 'cierre' ? ['izquierda', 'foto', 'derecha', 'pip'][n % 4] : mood === 'tension' ? ['foto', 'pip', 'izquierda'][n % 3] : mood === 'gancho' ? ['foto', 'foto', 'derecha'][n % 3] : mood === 'drama' ? ['foto', 'izquierda', 'foto', 'derecha'][n % 4] : ['foto', 'foto', 'pip'][n % 3];
+      if (!own && !ov && !enter && !x.extra && comp === 'foto' && !secret && n % 5 === 3 && !out.slice(-4).some(s => s.comp === 'duo')) comp = 'duo';
+      if (comp === 'duo') { side = secret ? '' : other(x.part, [x.imageId, ...near]); if (!side) comp = 'foto'; }
+      if (ov?.kind === 'jugador' && image.source?.assetType === 'IA') side = pool(x.part).find(id => images.get(id)?.source?.assetType !== 'IA') || '';
       if (portrait && comp === 'pip' && !own) comp = 'derecha';
     } else {
-      comp = own && COMPS[own] && !COMPS[own].photo ? own : ov || enter ? 'lado' : S.full === 2 ? n % 3 ? 'lleno' : 'tu' : ['gancho', 'epica', 'drama'].includes(mood) || S.full && mood === 'tension' ? 'lleno' : 'tu';
-      if (!own && !ov && !enter && prev && !items[i - 1].imageId && prev.comp === comp) comp = comp === 'lleno' ? 'tu' : 'lleno';
+      // Contigo en cámara siempre hay un marco, y el resto de la pantalla trabaja: el dato, un emblema, una foto o la idea.
+      comp = own && framed(own) ? own : frames.choose(mood, recent); recent.push(comp);
+      if (ov?.kind === 'jugador') side = pool(x.part).find(id => images.get(id)?.source?.assetType !== 'IA') || '';
+      if (!ov && !enter && !anim) {
+        const mark = secret ? null : tagsOf(b)[0], text = String(b.text).replace(/\s+/g, ' ').slice(0, 90).replace(/^[\s,;:.–—-]+|[\s,;:–—-]+$/g, ''), key = JSON.stringify(mark);
+        if (!x.extra && mark && b.look?.ov !== null && once(x.part, 'grande' + key)) { ov = { kind: 'emblema', ...mark }; once(x.part, key); }
+        else if ((x.extra || n % 2 || text.length > 60) && (side = other(x.part, near))) { /* foto de la misma parte */ }
+        else if (text && b.look?.ov !== null) { ov = { kind: 'frase', text: text.charAt(0).toUpperCase() + text.slice(1).replace(/\.$/, ''), gold: [...goldOf(b.text)].join(' ') }; quiet = fold(text) === fold(b.text) && !x.extra; }
+      }
     }
-    if (ov && comp === 'tu') comp = 'lado';
-    if (ov && comp === 'lleno' && [...BIG, 'linea', 'puntos'].includes(ov.kind)) comp = 'lado';
     if (anim) comp = 'escena';
     const move = image ? { gancho: 'empuje', tension: 'acercar', drama: 'alejar', epica: 'golpe', cierre: 'alejar', historia: ['acercar', 'pasear', 'alejar'][n % 3] }[mood] : mood === 'tension' || mood === 'drama' ? 'acercar' : '';
     const punch = image ? 1 : { gancho: [1.18, 1, 1.1], epica: [1.14, 1], tension: [1.06, 1.12], drama: [1.1], historia: [1, 1.1, 1.05], cierre: [1, 1.06] }[mood][n % (mood === 'gancho' || mood === 'historia' ? 3 : mood === 'drama' ? 1 : 2)];
     const change = prev && prev.mood !== mood, cut = !i || parts ? '' : mood === 'epica' && change ? 'destello' : firstOf ? mood === 'drama' || style === 'emotivo' ? 'negro' : mood === 'epica' ? 'destello' : 'barrido' : change && mood === 'drama' ? 'negro' : '';
+    if (ov?.kind === 'jugador') for (const [t, name] of [['club', ov.team], ['seleccion', ov.country], ['pais', ov.country]]) if (name) once(x.part, JSON.stringify({ t, name }));
+    // Emblemas que caen sobre la foto al nombrarlos: cada uno una vez por parte.
+    const tags = !image || graphic || anim || secret || x.extra || b.look?.tags === false || ov && BIG.includes(ov.kind) ? [] : tagsOf(b).filter(t => once(x.part, JSON.stringify(t))).slice(0, 2);
+    const snd = !x.extra && !anim && i - heard > 5 ? soundFor(b.text) : ''; if (snd) heard = i;
     const joy = mood === 'epica' && feel.epica > 0.9 && cheered < 3 && !ov && !anim && (!parts || !enter && r?.role === 'punto' && r.k === r.of && ['top', 'once', 'record'].includes(format)); if (joy) cheered++;
-    out.push({ v: 1, mood, comp, move, force: S.force, punch: Math.round((1 + (punch - 1) * Math.min(1.25, S.force)) * 1000) / 1000, ...(image && !graphic && (parts && !['dia', 'quepaso'].includes(format) ? (yearOf(b.text) || 9999) < 1970 && !enter : isPast(b.text)) ? { old: true } : {}), ...(joy ? { joy: true } : {}), ...(cut ? { cut } : {}), team: teamOf(x.part) || '', bg: x.part % 5, ...(ov ? { ov } : {}), ...(anim ? { anim: { ...anim, ...(format === 'adivina' && r?.role !== 'cierre' ? { hide: true } : {}) } } : {}), ...(r?.role ? { fx: { f: format, role: r.role, n: r.n, k: r.k || 0, of: r.of || 0, name: r.role === 'entrada' || r.role === 'cierre' && format === 'adivina' ? '' : r.name, data: r.screen?.[0] || '', ...(format === 'dia' ? { date: roles.find(z => z.role === 'entrada')?.screen?.[0] || '' } : {}), ...(enter ? { enter: true } : {}), ...(format === 'adivina' && r.role !== 'cierre' && image ? { hide: true } : {}), ...(format === 'adivina' && r.role === 'cierre' && image && !out.some(s => s.fx?.reveal) ? { reveal: true } : {}) } } : {}), word: ov?.kind === 'pregunta' ? '' : wordOf(b.text, mood) });
+    out.push({ v: 1, mood, comp, move, force: S.force, punch: Math.round((1 + (punch - 1) * Math.min(1.25, S.force)) * 1000) / 1000, ...(image && !graphic && (parts && !['dia', 'quepaso'].includes(format) ? (yearOf(b.text) || 9999) < 1970 && !enter : isPast(b.text)) ? { old: true } : {}), ...(joy ? { joy: true } : {}), ...(cut ? { cut } : {}), team: teamOf(x.part) || '', bg: x.part % 5, ...(ov ? { ov } : {}), ...(side ? { side } : {}), ...(tags.length ? { tags } : {}), ...(x.extra && image ? { detail: true } : {}), ...(quiet ? { quiet: true } : {}), ...(snd ? { snd } : {}), ...(anim ? { anim: { ...anim, ...(format === 'adivina' && r?.role !== 'cierre' ? { hide: true } : {}) } } : {}), ...(r?.role ? { fx: { f: format, role: r.role, n: r.n, k: r.k || 0, of: r.of || 0, name: r.role === 'entrada' || r.role === 'cierre' && format === 'adivina' ? '' : r.name, data: r.screen?.[0] || '', ...(format === 'dia' ? { date: roles.find(z => z.role === 'entrada')?.screen?.[0] || '' } : {}), ...(enter ? { enter: true } : {}), ...(format === 'adivina' && r.role !== 'cierre' && image ? { hide: true } : {}), ...(format === 'adivina' && r.role === 'cierre' && image && !out.some(s => s.fx?.reveal) ? { reveal: true } : {}) } } : {}), word: ov?.kind === 'pregunta' ? '' : wordOf(b.text, mood) });
   }
   return out;
 }
+
+/** Palabras que se ven en dorado al leerlas: cifras, nombres propios y las que cargan la emoción. */
+const DULL = new Set('el la los las un una y o pero si no en de con por para que como cuando donde este esta ese esa su sus yo tu es fue hay puesto numero'.split(' ')), NUMS = /^(?:\+?\d[\d.,]*%?|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|once|doce|quince|veinte|treinta|cuarenta|cincuenta|cien|mil|millon(?:es)?)$/;
+function goldOf(text) {
+  const out = new Set(); let start = true;
+  for (const raw of String(text || '').split(/\s+/)) {
+    const w = frames.plain(raw), bare = raw.replace(/[^\p{L}\d+.,%]/gu, ''), f = w.length > 3 ? music.feel(raw.replace(/[^\p{L}]/gu, '')) : null;
+    if (w && !DULL.has(w) && (NUMS.test(fold(bare).replace(/ /g, '')) || /\d/.test(w) || !start && /^\p{Lu}\p{Ll}/u.test(bare) || f && f.drama + f.epica + f.tension > 0.9 || /^(?:nunca|nadie|jamas|imposible|record|historia|mejor|peor)$/.test(w))) out.add(w);
+    start = /[.!?…:]["»”')\]]*$/.test(raw);
+  }
+  return out;
+}
+/** Sonido de estadio que le va a lo que se cuenta. Siempre bajo la voz. */
+const soundFor = text => { const f = fold(text); return /\b(gol|golazo|goles|anoto|marco el)\b/.test(f) ? 'red' : /\b(arbitro|penal|penalti|pitazo|expuls\w*|tarjeta roja|comenzo el partido|final del partido)\b/.test(f) ? 'silbato' : /\b(hinch\w*|aficion\w*|estadio|multitud|grader\w*|ovacion\w*)\b/.test(f) ? 'estadio' : ''; };
 
 /** Escena lista para guardar: solo campos conocidos y textos cortos. */
 function clean(s) {
   if (!s || typeof s !== 'object') return undefined;
   const pick = (v, list, d) => list.includes(v) ? v : d, num = (v, a, b, d) => Number.isFinite(Number(v)) ? Math.max(a, Math.min(b, Number(v))) : d;
-  return { v: 1, mood: pick(s.mood, MOODS, 'historia'), comp: pick(s.comp, [...Object.keys(COMPS), 'grafico', ...(stages.placed(s.anim) ? ['escena'] : [])], 'tu'), move: pick(s.move, ['empuje', 'acercar', 'alejar', 'golpe', 'pasear'], ''), force: num(s.force, 0.3, 2, 1), punch: num(s.punch, 1, 1.4, 1),
+  const tags = (Array.isArray(s.tags) ? s.tags : []).filter(t => emblems.KINDS[t?.t] && cut(t.name, 40)).slice(0, 2).map(t => ({ t: t.t, name: cut(t.name, 40) }));
+  return { v: 1, mood: pick(s.mood, MOODS, 'historia'), comp: pick(LEGACY[s.comp] || s.comp, [...Object.keys(COMPS), 'grafico', ...(stages.placed(s.anim) ? ['escena'] : [])], 'transmision'), move: pick(s.move, ['empuje', 'acercar', 'alejar', 'golpe', 'pasear'], ''), force: num(s.force, 0.3, 2, 1), punch: num(s.punch, 1, 1.4, 1),
+    ...(/^[\w-]{1,80}$/.test(s.side || '') ? { side: s.side } : {}), ...(tags.length ? { tags } : {}), ...(s.detail ? { detail: true } : {}), ...(s.quiet ? { quiet: true } : {}), ...(['red', 'silbato', 'estadio'].includes(s.snd) ? { snd: s.snd } : {}),
     ...(s.old ? { old: true } : {}), ...(s.joy ? { joy: true } : {}), ...(['destello', 'negro', 'barrido'].includes(s.cut) ? { cut: s.cut } : {}), team: cut(s.team, 40), bg: num(s.bg, 0, 9, 0), ...(overlay(s.ov) ? { ov: overlay(s.ov) } : {}), ...(stages.placed(s.anim) ? { anim: stages.placed(s.anim) } : {}), ...(effect(s.fx) ? { fx: effect(s.fx) } : {}), word: cut(s.word, 30) };
 }
 /** Parte del formato a la que pertenece un tramo, saneada. */
@@ -188,11 +226,13 @@ function overlay(o) {
   if (!o || !OVERLAYS[o.kind]) return null; const out = { kind: o.kind }, F = FIELDS[o.kind];
   for (const [k, [, max]] of Object.entries(F)) out[k] = cut(o[k], max).replace(/[<>]/g, '');
   if (o.kind === 'linea') { out.years = String(o.years || '').split(',').filter(y => /^\d{4}$/.test(y)).slice(0, 5).join(','); if (/^\d{4}$/.test(out.now) && !out.years.split(',').includes(out.now)) out.years = [...out.years.split(',').filter(Boolean), out.now].sort().slice(0, 5).join(','); }
-  const need = { ficha: ['name'], marcador: ['a', 'b', 'sa', 'sb'], dato: ['value'], linea: ['now', 'years'], anio: ['now'], pregunta: ['text'], puntos: ['items'], lista: ['items'], duelo: ['a', 'b'], barras: ['items'], pasos: ['items'], cancha: [], sello: ['text'] }[o.kind];
+  if (o.kind === 'emblema') { const t = emblems.KINDS[o.t] ? o.t : emblems.kindOf(out.name); out.t = t; if (['pais', 'seleccion'].includes(t)) out.name = emblems.countryOf(out.name) || out.name; } if (o.kind === 'frase') out.gold = cut(o.gold ?? [...goldOf(out.text)].join(' '), 200).replace(/[^\p{L}\d ]/gu, '');
+  if (o.kind === 'anillo' && !(parseFloat(out.value.replace(',', '.')) > 0) || o.kind === 'copas' && !(parseInt(out.value, 10) > 0) || o.kind === 'altura' && !/^[12][.,]\d{1,2}$/.test(out.value) || o.kind === 'cifras' && out.items.split(';').filter(x => formats.pair(x)).length < 2) return null;
+  const need = { anillo: ['value'], cifras: ['items'], precio: ['value'], altura: ['value'], copas: ['value'], tiempo: ['value'], jugador: ['name'], emblema: ['name'], frase: ['text'], ficha: ['name'], marcador: ['a', 'b', 'sa', 'sb'], dato: ['value'], linea: ['now', 'years'], anio: ['now'], pregunta: ['text'], puntos: ['items'], lista: ['items'], duelo: ['a', 'b'], barras: ['items'], pasos: ['items'], cancha: [], sello: ['text'] }[o.kind];
   if (o.kind === 'cancha' && !Object.keys(F).some(k => out[k])) return null; if (o.kind === 'barras' && out.items.split(';').filter(x => formats.pair(x)).length < 2) return null; if (o.kind === 'sello' && !/^(MITO|VERDAD|A MEDIAS)$/.test(out.text = out.text.toUpperCase())) return null;
   return need.every(k => out[k]) ? out : null;
 }
 /** Color del club del que se habla, para el fondo. */
 function teamOfText(text) { const t = ' ' + fold(text) + ' ', times = k => t.split(' ' + fold(k) + ' ').length - 1, best = Object.keys(KITS).map(k => [k, times(k)]).sort((a, b) => b[1] - a[1])[0]; return best?.[1] ? best[0] === 'Barcelona' && t.includes(' barcelona sc ') ? 'Barcelona SC' : best[0] : teamIn(text); }
 
-module.exports = { BIG, namesFor, formatOverlays, STYLES, MOODS, COMPS, OVERLAYS, FIELDS, PLACES, placesIn, tripOf, headlineOf, graphicOf, overlaysOf, pickOverlays, direct, clean, overlay, teamOfText, yearOf, isPast, fold };
+module.exports = { LEGACY, framed, FIGURES, goldOf, BIG, namesFor, formatOverlays, STYLES, MOODS, COMPS, OVERLAYS, FIELDS, PLACES, placesIn, tripOf, headlineOf, graphicOf, overlaysOf, pickOverlays, direct, clean, overlay, teamOfText, yearOf, isPast, fold };

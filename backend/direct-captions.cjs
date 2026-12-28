@@ -83,7 +83,7 @@ const HIGHLIGHT = '&H005FB1D4&'; // dorado Once Records (BGR)
  * Documento ASS para un tramo: palabras con tiempos relativos al tramo.
  * El estilo «impacto» resalta la palabra que se está diciendo.
  */
-function ass(words, { style = 'impacto', size = 58, position = 'bottom', highlight = true, marginV = null, marginH = 120, emphasis = '' } = {}, width = 1920, height = 1080, range = null) {
+function ass(words, { style = 'impacto', size = 58, position = 'bottom', highlight = true, marginV = null, marginH = 120, emphasis = '', gold = null } = {}, width = 1920, height = 1080, range = null) {
   const s = STYLES[style] || STYLES.impacto;
   const alignment = position === 'top' ? 8 : position === 'middle' ? 5 : 2;
   // marginV/marginH: otros formatos (TikTok, Facebook) suben los subtítulos fuera de los botones de la app.
@@ -93,7 +93,7 @@ function ass(words, { style = 'impacto', size = 58, position = 'bottom', highlig
     'Style: Sub,' + s.font + ',' + size + ',' + s.primary + ',' + (s.secondary || s.primary) + ',' + s.outlineColor + ',' + s.back + ',' + s.bold + ',0,0,0,100,100,0,0,' + s.box + ',' + (s.box === 3 ? 12 : s.outline) + ',' + s.shadow + ',' + alignment + ',' + Math.round(marginH) + ',' + Math.round(marginH) + ',' + margin + ',1', '',
     '[Events]', 'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text'];
   // Palabra clave del momento: al decirla se ve mucho más grande.
-  const plain = v => String(v).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9ñ]/g, ''), big = plain(emphasis);
+  const plain = v => String(v).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9ñ]/g, ''), big = plain(emphasis), shine = w => Boolean(gold && gold.has(plain(w.text)));
   const events = [];
   const from = range ? range.from : 0, to = range ? range.to : Infinity;
   const time = value => assTime(Math.min(to, Math.max(from, value)) - from);
@@ -111,7 +111,7 @@ function ass(words, { style = 'impacto', size = 58, position = 'bottom', highlig
         const start = i === 0 ? cue.start : active.start;
         const end = i === cue.words.length - 1 ? cue.end : cue.words[i + 1].start;
         if (end - start < 0.01 || !visible(start, end)) return;
-        const text = cue.words.map(w => w === active ? '{\\c' + HIGHLIGHT + (big && plain(w.text) === big ? '\\fscx138\\fscy138\\t(0,90,\\fscx150\\fscy150)\\t(90,220,\\fscx138\\fscy138)}' : '\\fscx106\\fscy106}') + show(w) + '{\\r}' : show(w)).join(' ');
+        const text = cue.words.map(w => w === active ? '{\\c' + HIGHLIGHT + (big && plain(w.text) === big ? '\\fscx138\\fscy138\\t(0,90,\\fscx150\\fscy150)\\t(90,220,\\fscx138\\fscy138)}' : shine(w) ? '\\fscx118\\fscy118}' : '\\fscx106\\fscy106}') + show(w) + '{\\r}' : shine(w) ? '{\\c' + HIGHLIGHT + '}' + show(w) + '{\\r}' : show(w)).join(' ');
         events.push('Dialogue: 0,' + time(start) + ',' + time(end) + ',Sub,,0,0,0,,' + text);
       });
     } else {

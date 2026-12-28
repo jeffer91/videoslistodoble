@@ -32,12 +32,14 @@ const director = require('./semi-director.cjs');
 const scene = require('./semi-scene.cjs');
 const cutter = require('./semi-cuts.cjs');
 const formats = require('./semi-formats.cjs'), stages = require('./semi-scenes.cjs');
+const cards = require('./semi-cards.cjs'), emblems = require('./semi-emblems.cjs'), marcos = require('./semi-frames.cjs');
 
 const WPS = 2.55;                       // palabras por segundo al leer con energía
 const GOAL = { min: 480, best: 600, max: 720 }; // palabras: 3:10 · 4:00 · 4:40
 // Cuántos LU queda la música por debajo de tu voz (y baja unos 6 más mientras hablas).
 const LEVELS = { baja: 15, normal: 10, alta: 6 };
-const DEFAULTS = { hour: '19:30', mode: 'programar', level: 'normal', voice: 'natural', style: 'epico', frame: true, bar: true, own: {} };
+const DEFAULTS = { hour: '19:30', mode: 'programar', level: 'normal', voice: 'natural', style: 'epico', frame: true, bar: true, own: {}, cards: 'voz', cardSpeed: 1.05 };
+const BEATS = 3; // versión de los golpes: al abrir un video sin publicar hecho con otra, se rehacen
 const sha = s => createHash('sha1').update(String(s)).digest('hex');
 const now = () => new Date().toISOString();
 const short = (s, n) => String(s ?? '').replace(/\s+/g, ' ').trim().slice(0, n);
@@ -107,7 +109,7 @@ const ENDS = /[.!?…]["»”')\]]*$/, PAUSE = /[,;:–—]["»”')\]]*$/, LINK
 const OPINION = /(?:^|\s)(?:para mí|yo creo|en mi opinión|personalmente|¿tú qué|qué opinas|déjame|dime|cuéntame|suscríbete|coméntame)/iu;
 
 /**
- * Los golpes del video: trozos de frase de 2 a 4 segundos, más cortos al principio.
+ * Los golpes del video: trozos de frase de 2 a 3 segundos. Van más rápido en lo emocionante y más lento en lo serio.
  * Cada uno sabe qué palabras cubre y si va con imagen o contigo en cámara. Con varias partes, ninguno
  * salta de una a otra: `part` dice de cuál es, y `a` y `b` cuentan las palabras dentro de ella.
  * `photo`: partes que empiezan siempre con imagen (donde entra un puesto, un dato…).
@@ -116,9 +118,9 @@ function beatsOf(input, { photo = [] } = {}) {
   const texts = Array.isArray(input) ? input : [input], text = texts.join('\n\n'), sizes = texts.map(count), ends = sizes.map((_, i) => sizes.slice(0, i + 1).reduce((x, y) => x + y, 0));
   const clean = Layout.stripMarks(text), tokens = Layout.tokens(text), marks = Layout.marks(text).marks, out = [], seen = new Map();
   const word = i => clean.slice(tokens[i].index, tokens[i].index + tokens[i].length);
-  let a = 0, cams = 0;
+  let a = 0, cams = 0; const mood = sentencesOf(text).map(s => { const f = music.feel(s.text); return { b: s.b, d: f.drama > 0.9 && f.drama > f.epica ? 2 : f.epica > 0.9 || f.tension > 0.9 ? -1 : 0 }; });
   while (a < tokens.length) {
-    const n = out.length, early = a < 46, want = (early ? 6 : 9) + [0, 1, -1][n % 3], max = want + (early ? 3 : 4), part = ends.findIndex(e => a < e), end = ends[part], base = end - sizes[part], left = end - a;
+    const n = out.length, early = a < 40, want = Math.max(4, (early ? 5 : 6) + [0, 1, 0][n % 3] + (mood.find(s => a < s.b)?.d || 0)), max = want + 3, part = ends.findIndex(e => a < e), end = ends[part], base = end - sizes[part], left = end - a;
     let b = a + Math.min(max, left);
     for (let j = a + 1; j <= Math.min(a + max, end); j++) {
       const size = j - a, raw = word(j - 1);
@@ -133,7 +135,7 @@ function beatsOf(input, { photo = [] } = {}) {
     const mark = marks.find(m => m.type === 'imagen' && m.word >= a && m.word < b && m.value), camMark = marks.some(m => m.type === 'camara' && m.word >= a && m.word < b);
     const last = b >= tokens.length, prevCam = out.at(-1)?.kind === 'camera';
     const opens = a === base && photo[part];
-    const camera = !opens && !mark && !director.tripOf(said) && !(prevCam && !last) && (camMark || last || n === 0 || OPINION.test(said) || cams >= 3);
+    const camera = !opens && !mark && !director.tripOf(said) && !(prevCam && !last) && (camMark || last || n === 0 || OPINION.test(said) || cams >= 4);
     cams = camera ? 0 : cams + 1;
     const again = seen.get(said) || 0; seen.set(said, again + 1);
     out.push({ id: sha(said + '|' + again + '|' + (mark?.value || '')).slice(0, 16), part, a: a - base, b: b - base, text: said, query: mark?.value || '', kind: camera ? 'camera' : 'image', order: n + 1 });
@@ -159,22 +161,25 @@ function timeline(section, beats) {
   list.forEach((x, i) => { x.to = i + 1 < list.length ? list[i + 1].from : total; });
   // Frases que te saltaste o que duran un suspiro: se quedan con el golpe vecino.
   for (let i = 0; i < list.length; i++) {
-    if (list[i].to - list[i].from >= 1.2 || list.length === 1) continue;
+    if (list[i].to - list[i].from >= 1 || list.length === 1) continue;
     const x = list[i]; if (i) list[i - 1].to = x.to; else list[1].from = x.from;
     list.splice(i, 1); i = Math.max(-1, i - 2);
   }
-  // Lo que se alarga (improvisaste, hablaste lento): cambia de plano.
+  // Lo que se alarga (improvisaste, hablaste lento): la misma foto más cerca, luego tú, y otra vez la foto.
   const out = [];
   for (const x of list) {
     const len = x.to - x.from;
-    if (x.kind === 'image' && len > 5.4) { const cut = x.from + Math.min(4.2, len - 1.4); out.push({ ...x, to: cut }); let c = cut; while (x.to - c > 4.6) { out.push({ ...x, kind: 'camera', imageId: null, from: c, to: c + 3.2, extra: true }); c += 3.2; } out.push({ ...x, kind: 'camera', imageId: null, from: c, extra: true }); }
-    else if (x.kind === 'camera' && len > 4.6) { const n = Math.ceil(len / 3.6); for (let k = 0; k < n; k++) out.push({ ...x, from: x.from + len * k / n, to: x.from + len * (k + 1) / n, extra: k > 0 }); }
+    if (x.kind === 'image' && len > 3.9) { const n = Math.ceil(len / 3); for (let k = 0; k < n; k++) out.push({ ...x, ...(k % 3 === 2 ? { kind: 'camera', imageId: null } : {}), from: x.from + len * k / n, to: x.from + len * (k + 1) / n, ...(k ? { extra: true } : {}) }); }
+    else if (x.kind === 'camera' && len > 4) { const n = Math.ceil(len / 3.1); for (let k = 0; k < n; k++) out.push({ ...x, from: x.from + len * k / n, to: x.from + len * (k + 1) / n, extra: k > 0 }); }
     else out.push(x);
   }
   return { list: out, ranges, total };
 }
-function layoutsFor(section, beats, scenes = []) {
-  const { list, ranges } = timeline(section, beats), cuts = list.map(x => visual.toSource(ranges, x.from));
+/** `snap`: lleva un cambio de imagen al golpe de la música más cercano, si está a un suspiro. */
+function layoutsFor(section, beats, scenes = [], snap = null) {
+  const { list, ranges } = timeline(section, beats), at = list.map(x => x.from);
+  if (snap) for (let i = 1; i < list.length; i++) { const t = snap(at[i]); if (t - at[i - 1] >= 0.8 && list[i].to - t >= 0.8) at[i] = t; }
+  const cuts = at.map(t => visual.toSource(ranges, t));
   return list.map((x, i) => ({ start: i ? cuts[i] : 0, end: i + 1 < list.length ? cuts[i + 1] : section.take.duration, layout: x.imageId ? 'H1' : 'A', imageId: x.imageId, source: 'auto', effect: 'aparecer', reason: 'Semilargo', ...(scenes[i] ? { scene: scenes[i], punch: scenes[i].punch } : {}) })).filter(l => l.end - l.start >= 0.5);
 }
 
@@ -254,7 +259,14 @@ function install({ root, register, dialog, clipboard, shell, window, direct, ext
   const fmt = p => formats.is(p.semi?.format) ? p.semi.format : 'historia', kind = p => formats.FORMATS[fmt(p)], rolesIn = p => p.semi?.parts || [];
   const goalFor = p => formats.goalOf(fmt(p), p.semi?.count);
   /** De qué habla una parte: en un top, solo de ese jugador; así no se cuelan fotos de los demás. */
-  const topic = (p, i, all = full(p)) => { const r = rolesIn(p)[i], s = p.sections[i]; if (!kind(p).unit || !r) return all; if (fmt(p) === 'adivina') { const who = rolesIn(p).find(x => x.role === 'cierre')?.name; return who ? { ...all, id: s.id, title: who, text: who + '. ' + s.text } : all; } return r.role === 'punto' ? { ...all, id: s.id, title: r.name || s.title, text: (r.name ? r.name + '. ' : '') + s.text } : all; };
+  const topic = (p, i, all = full(p)) => { const r = rolesIn(p)[i], s = p.sections[i]; if (!kind(p).unit || !r) return all; if (fmt(p) === 'adivina') { const who = rolesIn(p).find(x => x.role === 'cierre')?.name; return who ? { ...all, id: s.id, title: who, text: who + '. ' + s.text } : all; } return r.role === 'entrada' ? { ...all, id: s.id, title: '', text: s.text } : r.role === 'punto' ? { ...all, id: s.id, title: r.name || s.title, text: (r.name ? r.name + '. ' : '') + s.text } : all; };
+  /** En un top, el gancho no revela a nadie; y en cada puesto no aparece ninguno de los demás. */
+  const veiled = (p, i) => fmt(p) === 'top' && rolesIn(p)[i]?.role === 'entrada', LOOSE = /^(?:mejor|peor|club|real|atletico|deportivo|futbol|seleccion|mundial|copa|final|liga|gol|goles|santa|santos|puesto)$/;
+  const keysOf = name => { const w = director.fold(name).split(' ').filter(x => x.length > 3 && !LOOSE.test(x)); return stages.clubOf(name) || w.length < 2 ? [director.fold(name)].filter(x => x.length > 3) : [w.at(-1)]; };
+  const rivalsOf = (p, i) => { if (fmt(p) !== 'top') return []; const r = rolesIn(p)[i], mine = r?.role === 'punto' ? keysOf(r.name || '') : []; return [...new Set(rolesIn(p).filter(x => x.role === 'punto' && x.name && (r?.role !== 'punto' || x.n !== r.n)).flatMap(x => keysOf(x.name)))].filter(k => !mine.includes(k)); };
+  const shows = (text, keys) => { const t = ' ' + director.fold(text) + ' '; return keys.some(k => t.includes(' ' + k + ' ')); };
+  /** El número 1 de un top: ni miniaturas ni títulos lo dicen. */
+  const topOne = p => fmt(p) === 'top' ? rolesIn(p).find(r => r.role === 'punto' && r.n === 1)?.name || '' : '';
   const retitle = p => { const t = formats.renumber(p.title, fmt(p), formats.countOf(fmt(p), p.semi.count)); if (t === p.title) return; if (p.youtube.title === p.title) p.youtube.title = t; p.title = t; };
   const learned = key => settings().formats?.[key] || {}, learn = (key, more) => { const s = settings(); s.formats = { ...s.formats, [key]: { ...s.formats?.[key], ...more } }; store.atomic(settingsFile, s); };
   const say = (id, more) => emit({ kind: 'semi', id, ...more });
@@ -262,21 +274,41 @@ function install({ root, register, dialog, clipboard, shell, window, direct, ext
   // ── Dirección visual ──
   /** Momentos de la historia con su emoción, en el tiempo del video (y de la pista, con lo que suene aparte). */
   function momentsOf(p, pieces = null) {
-    let total = 0; const starts = new Map();
-    if (pieces) for (const x of pieces) { if (x.kind === 'section') starts.set(x.section.id, total); if (x.kind !== 'clip' || !x.clip.hasAudio) total += x.duration; }
+    let total = 0; const starts = new Map(), entry = new Map();
+    if (pieces) for (const x of pieces) { if (x.semi) entry.set(x.section.id, { at: total, hush: x.semi.big ? x.semi.hit : 0 }); if (x.kind === 'section' && !starts.has(x.section.id)) starts.set(x.section.id, total); if (x.kind !== 'clip' || !x.clip.hasAudio) total += x.duration; }
     else for (const s of p.sections) { starts.set(s.id, total); total += Layout.keptDuration(s.cuts, s.take.duration); }
     const spans = p.sections.map(s => { const from = starts.get(s.id), length = Layout.keptDuration(s.cuts, s.take.duration), ranges = Layout.kept(s.cuts, s.take.duration), times = auto.wordTimes(s); return i => from + (i <= 0 ? 0 : i >= times.length ? length : Layout.mapTime(ranges, times[i])); });
     // En los formatos con partes manda el orden: cada puesto sube un poco, diga lo que diga la frase.
     const moods = kind(p).unit && kind(p).moods, all = lines(p), hints = moods ? rolesIn(p).flatMap((r, i) => { const n = all.findIndex(x => x.part === i); return r.role !== 'punto' || r.cont || n < 0 ? [] : [{ sentence: n, intent: moods[Math.round((r.k - 1) * (moods.length - 1) / Math.max(1, r.of - 1))] }]; }) : p.semi.ai?.hints;
-    return { total, plan: music.plan(all.map(x => ({ text: x.text, from: spans[x.part](x.a), to: spans[x.part](x.b) })), total, hints) };
+    // Con partes, cada una tiene su propio tema (otra melodía, otro ritmo, otros instrumentos) y sube hacia el final.
+    if (moods && rolesIn(p).length === p.sections.length) {
+      const open = p.sections.map((s, i) => ({ s, i, r: rolesIn(p)[i] })).filter(x => !x.i || !x.r.cont);
+      return { total, starts, plan: music.partsPlan(open.map(({ s, i, r }) => ({ from: entry.get(s.id)?.at ?? starts.get(s.id), role: r.role, k: r.k, of: r.of, hush: entry.get(s.id)?.hush || 0, intent: r.role === 'punto' ? moods[Math.round((r.k - 1) * (moods.length - 1) / Math.max(1, r.of - 1))] : null })), total) };
+    }
+    const themed = list => { const step = Math.max(1, Math.round(p.sections.length / 4)), at = p.sections.map(s => starts.get(s.id)); return list.map(x => ({ ...x, theme: Math.floor(Math.max(0, at.findLastIndex(t => t <= (x.from + x.to) / 2)) / step) })); };
+    return { total, starts, plan: themed(music.plan(all.map(x => ({ text: x.text, from: spans[x.part](x.a), to: spans[x.part](x.b) })), total, hints)) };
   }
   /** Frase completa a la que pertenece cada golpe. */
   function phrases(p) { const all = lines(p); return p.semi.beats.map(b => all.filter(s => s.part === (b.part || 0) && s.a < b.b && s.b > b.a).sort((x, y) => (Math.min(y.b, b.b) - Math.max(y.a, b.a)) - (Math.min(x.b, b.b) - Math.max(x.a, b.a)))[0]?.text || b.text); }
+  /** Tarjeta de un puesto, solo con lo que dice el guion: el equipo y la selección que más se nombran, si no hay duda. */
+  function playerOf(p, i) {
+    const r = rolesIn(p)[i], text = p.sections.filter((_, k) => rolesIn(p)[k]?.n === r.n && rolesIn(p)[k]?.role === 'punto').map(s => s.text).join(' '), [mark] = emblems.named(r.name); if (mark && director.fold(mark.name) === director.fold(r.name)) return director.overlay({ kind: 'emblema', ...mark });
+    const tally = kinds => { const n = new Map(); for (const s of sentencesOf(text)) for (const e of emblems.named(s.text)) if (kinds.includes(e.t)) n.set(e.name, (n.get(e.name) || 0) + (e.t === 'seleccion' ? 2 : 1)); for (const x of kinds.includes('club') ? r.screen || [] : []) for (const e of emblems.named(x)) if (e.t === 'club') n.set(e.name, (n.get(e.name) || 0) + 3); const [a, b] = [...n].sort((x, y) => y[1] - x[1]); return a && (!b || a[1] > b[1]) ? a[0] : ''; };
+    return director.overlay({ kind: 'jugador', name: r.name, team: tally(['club']), country: emblems.originOf(text) || tally(['pais', 'seleccion']), n: String(r.n), fact: (r.screen || []).find(x => !emblems.named(x).some(e => e.t !== 'trofeo') && director.fold(x) !== director.fold(r.name)) || '' });
+  }
+  // ── Transiciones entre partes ──
+  const cardPlan = (p, voice = null) => { const s = settings(), known = p.semi.voices || {}; return cards.plan(fmt(p), rolesIn(p), p.sections, { mode: s.cards, intro: Boolean(brand('intro')), voice: voice || new Map(Object.entries(known).filter(([, v]) => v.speed === s.cardSpeed && fs.existsSync(require('./direct-narrator.cjs').fileFor(root, v.hash)))) }); };
+  /** Partes que entran con su cartela. */
+  const carded = p => new Set(cardPlan(p).map(c => p.sections.findIndex(s => s.id === c.sectionId)));
   /** Overlays posibles y elegidos de cada golpe. */
   function overlaysFor(p) { const beats = p.semi.beats, u = full(p), units = new Map(), of = i => { if (!units.has(i)) units.set(i, fmt(p) === 'adivina' ? { ...u, title: '', text: p.sections[i]?.text || '' } : topic(p, i, u)); return units.get(i); }, offers = director.overlaysOf(beats, phrases(p), b => VS.anchors(p, of(b.part || 0), b)), art = new Set(p.images.filter(i => i.source?.assetType === 'LOCAL').map(i => i.id)); offers.forEach((o, i) => { if (art.has(beats[i].imageId)) offers[i] = {}; });
+    // Antes de tiempo no se dice nadie: en el gancho solo quedan las cifras.
+    offers.forEach((o, i) => { if (!veiled(p, beats[i].part || 0)) return; delete o.ficha; delete o.linea; delete o.marcador; if (o.dato) o.dato.who = ''; });
     // El nombre del puesto ya está en la esquina: no se repite en una ficha.
     if (kind(p).unit) offers.forEach((o, i) => { const r = rolesIn(p)[beats[i].part || 0]; if (o.ficha && r?.role === 'punto' && r.name && director.fold(o.ficha.name + ' ' + r.name).split(' ').some((w, k, a) => w.length > 3 && a.indexOf(w) !== k)) delete o.ficha; });
     const { own, quiet } = director.formatOverlays(beats, offers, fmt(p), rolesIn(p)); for (const i of own.keys()) if (art.has(beats[i].imageId)) own.delete(i);
+    // Cada puesto entra con la tarjeta de su protagonista: foto, nombre, escudo y selección.
+    if (fmt(p) === 'top') for (const [i, r] of rolesIn(p).entries()) { if (r.role !== 'punto' || r.cont || !r.name) continue; const k = beats.findIndex(b => (b.part || 0) === i); if (k < 0 || art.has(beats[k].imageId)) continue; const card = playerOf(p, i); offers[k][card.kind] = card; if (carded(p).has(i)) { own.set(k, card); quiet.delete(k); if ((beats[k + 1]?.part || 0) === i && !own.has(k + 1)) for (const f of [...director.FIGURES, 'dato']) if (offers[k][f] && ![...director.FIGURES, 'dato', 'marcador'].some(z => offers[k + 1][z])) offers[k + 1][f] = offers[k][f]; } }
     const picked = director.pickOverlays(beats, offers, own, quiet); return { own, quiet, offers, picked, map: new Map(beats.map((b, i) => [b.id, picked[i]])) }; }
   /** Escenas del video anterior: en el siguiente se prefieren otras. */
   const lastScenes = except => list().filter(x => x.id !== except && x.semi.sceneKinds?.length).sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)))[0]?.semi.sceneKinds || [];
@@ -291,9 +323,14 @@ function install({ root, register, dialog, clipboard, shell, window, direct, ext
     // De quién se habla: el del puesto, o el último nombrado en esa parte, o el del título.
     const hero = x => { const r = rolesIn(p)[x.part]; if (r?.role === 'punto' && r.name && ['top', 'once'].includes(fmt(p))) return stages.peopleIn(r.name)[0] || (stages.clubOf(r.name) ? '' : r.name); return stages.peopleIn(p.sections[x.part].text.slice(0, p.sections[x.part].text.indexOf(x.beat.text) + 1 || undefined)).at(-1) || stages.peopleIn(p.title)[0] || ''; };
     const anims = stages.place(items, { asked: p.semi.anims || [], said, keep: new Set([...ov.quiet].map(i => p.semi.beats[i].id)), avoid: new Set([...ov.own.keys()].map(i => p.semi.beats[i].id)), hero, used: lastScenes(p.id), auto: fmt(p) !== 'adivina' });
-    const scenes = director.direct(items, { anims, moments: momentsOf(p).plan, images: new Map(p.images.map(i => [i.id, i])), style: p.semi.style || conf.style, overlays: ov.map, teamOf: i => clubs[i], format: fmt(p), roles: rolesIn(p) });
-    let k = 0; const layouts = p.sections.map((s, i) => { const beats = beatsIn(p, i), n = timeline(s, beats).list.length, mine = scenes.slice(k, k += n); return { id: s.id, imageIds: beats.map(b => b.imageId).filter(Boolean), layouts: layoutsFor(s, beats, mine) }; });
-    return { values, layouts, items, scenes, anims, overlays: ov, design: { frame: conf.frame !== false, bar: conf.bar !== false, own: conf.own || {} } };
+    const list = cardPlan(p), byId = new Map(p.images.map(i => [i.id, i])), unit = i => { const r = rolesIn(p)[i]; return kind(p).unit && r?.role === 'punto' ? 'p' + r.n : 's' + i; }, pools = new Map();
+    for (const b of p.semi.beats) { const img = byId.get(b.imageId), k = unit(b.part || 0); if (img && img.source?.assetType !== 'LOCAL') pools.set(k, [...new Set([...(pools.get(k) || []), img.id])]); }
+    // Cada cambio de imagen cae en el golpe de la música más cercano.
+    const song = p.semi.music?.enabled !== false ? (() => { try { const pieces = require('./direct-render.cjs').plan({ ...p, settings: { ...p.settings, ...Object.fromEntries(Object.entries(values).map(([k, v]) => [k, { ...p.settings[k], ...v }])) }, semi: { ...p.semi, cards: list } }).pieces, m = momentsOf(p, pieces); return { starts: m.starts, grid: music.grid(m.plan, m.total, p.semi.music?.seed || p.id, kind(p).tone).map(x => x.t) }; } catch { return null; } })() : null;
+    const snapTo = id => song && (t => { const g = song.starts.get(id) + t; let a = 0, b = song.grid.length - 1; while (b - a > 1) { const m = (a + b) >> 1; if (song.grid[m] <= g) a = m; else b = m; } const near = [song.grid[a], song.grid[b]].filter(Number.isFinite).sort((x, y) => Math.abs(x - g) - Math.abs(y - g))[0]; return near !== undefined && Math.abs(near - g) <= 0.16 ? t + near - g : t; });
+    const named = new Map(), scenes = director.direct(items, { anims, carded: carded(p), pool: i => pools.get(unit(i)) || [], tagsOf: b => { if (!named.has(b.id)) named.set(b.id, emblems.named(b.text).filter(e => !shows(e.name, rivalsOf(p, b.part || 0)))); return named.get(b.id); }, moments: momentsOf(p).plan, images: new Map(p.images.map(i => [i.id, i])), style: p.semi.style || conf.style, overlays: ov.map, teamOf: i => clubs[i], format: fmt(p), roles: rolesIn(p) });
+    let k = 0; const layouts = p.sections.map((s, i) => { const beats = beatsIn(p, i), n = timeline(s, beats).list.length, mine = scenes.slice(k, k += n); return { id: s.id, imageIds: beats.map(b => b.imageId).filter(Boolean), layouts: layoutsFor(s, beats, mine, snapTo(s.id)) }; });
+    return { cards: list, values, layouts, items, scenes, anims, overlays: ov, design: { cards: conf.cards, cardSpeed: conf.cardSpeed, frame: conf.frame !== false, bar: conf.bar !== false, own: conf.own || {} } };
   }
 
   // Trabajos en curso: uno de imágenes y uno de edición a la vez.
@@ -343,7 +380,7 @@ function install({ root, register, dialog, clipboard, shell, window, direct, ext
     edit(id, x => {
       const byId = new Map(x.sections.map(s => [s.id, s])); x.sections = ids.map((k, i) => Object.assign(byId.get(k), { title: want[i].title, text: want[i].text, number: i + 1 }));
       const old = new Map((x.semi.beats || []).map(b => [b.id, b]));
-      x.semi.anims = want.map(w => w.anim || null); x.semi.parts = roles; x.semi.beats = beatsOf(want.map(w => w.text), { photo: roles.map(r => r.role === 'punto' && !r.cont) }).map(b => { const o = old.get(b.id); return o && o.kind !== 'camera' && b.kind === 'image' ? { ...b, imageId: o.imageId, state: o.state, options: o.options, doubt: o.doubt, ...(o.look ? { look: o.look } : {}) } : o?.look ? { ...b, look: o.look } : b; });
+      x.semi.anims = want.map(w => w.anim || null); x.semi.parts = roles; x.semi.beatVersion = BEATS; x.semi.beats = beatsOf(want.map(w => w.text), { photo: roles.map(r => r.role === 'punto' && !r.cont) }).map(b => { const o = old.get(b.id); return o && o.kind !== 'camera' && b.kind === 'image' ? { ...b, imageId: o.imageId, state: o.state, options: o.options, doubt: o.doubt, ...(o.look ? { look: o.look } : {}) } : o?.look ? { ...b, look: o.look } : b; });
       x.semi.script = clean; x.semi.ai = null;
       if (x.semi.stage !== 'guion' && !recorded(x)) x.semi.stage = 'grabar'; if (x.semi.video) x.semi.dirty = true;
     });
@@ -364,6 +401,22 @@ function install({ root, register, dialog, clipboard, shell, window, direct, ext
     if (m.script === undefined && only) { if (p.sections.length === 1 && !only.take && !working(id)) applyScript(id, only.text, { fresh: partsOf(only.text).length > 1 }); else edit(id, x => { x.semi.script = full(x).text; }); }
     // Guiones pegados antes de que la app quitara las fuentes: se limpian si aún falta grabar. Lo grabado se conserva.
     const q = read(id), clean = noSources(q.semi.script || ''); if (q.semi.script && clean !== q.semi.script && !recorded(q) && !working(id)) try { applyScript(id, clean); } catch { /* cambiaría el reparto de lo ya grabado: se deja igual */ }
+  }
+
+  /** Videos hechos antes de que hubiera un cambio cada 2 o 3 segundos: se reparten otra vez, conservando tus imágenes y las buenas. */
+  function refresh(id) {
+    const p = read(id); if (p.semi.beatVersion === BEATS || !p.semi.beats?.length || p.youtube?.lastUpload || working(id)) return false;
+    edit(id, x => {
+      const byId = new Map(x.images.map(i => [i.id, i])), roles = rolesIn(x), old = x.semi.beats, used = new Set(), list = beatsOf(x.sections.map(s => s.text), { photo: roles.map(r => r.role === 'punto' && !r.cont) });
+      const over = (a, b) => (a.part || 0) === (b.part || 0) ? Math.min(a.b, b.b) - Math.max(a.a, b.a) : 0;
+      for (const o of old) {
+        const img = byId.get(o.imageId), mine = img?.source?.provider === 'propia'; if (!img && !o.look || img && !mine && (veiled(x, o.part || 0) || img.source?.assetType === 'LOCAL' || shows([img.source?.title, img.name].join(' '), rivalsOf(x, o.part || 0)))) continue;
+        const to = list.map((b, i) => ({ b, i, n: over(o, b) })).filter(z => z.n > 0 && !used.has(z.i)).sort((a, b) => b.n - a.n || a.i - b.i)[0]; if (!to) continue; used.add(to.i);
+        Object.assign(to.b, img ? { imageId: o.imageId, kind: 'image', state: o.state, options: o.options, doubt: o.doubt } : {}, o.look ? { look: o.look } : {});
+      }
+      x.semi.beats = list; x.semi.beatVersion = BEATS; if (x.semi.video) x.semi.dirty = true;
+    });
+    return true;
   }
 
   // ── Ideas de la IA: momentos de la música, títulos y texto de miniatura ──
@@ -422,7 +475,7 @@ function install({ root, register, dialog, clipboard, shell, window, direct, ext
   const photoSource = (c, d) => ({ provider: c.engine || 'internet', assetType: 'REAL', url: c.url, pageUrl: c.page || c.url, title: c.title || '', hash: d.hash, license: c.license || 'Elegida por el usuario', attribution: c.credit || '' });
 
   /** Llena los golpes que aún no tienen imagen. `only`: solo ese golpe (para «Otra»). */
-  async function look(id, controller, { only = null, skip = [] } = {}) {
+  async function look(id, controller, { only = null, skip = [], anime = false } = {}) {
     const signal = controller.signal, tick = message => { const v = view(read(id)); say(id, { type: 'images', images: v.images, beats: v.beats, message }); };
     const ideas = only ? null : think(id, signal).catch(() => null);
     let p = read(id); const s = full(p), all = p.semi.beats, todo = all.filter(b => only ? b.id === only : b.kind === 'image' && !b.imageId && b.state !== 'nada'); if (!s.text || !todo.length) { await ideas; return; }
@@ -435,42 +488,58 @@ function install({ root, register, dialog, clipboard, shell, window, direct, ext
     if (kind(p).unit) for (const i of new Set(todo.map(b => b.part || 0))) { const mine = todo.filter(b => (b.part || 0) === i), u = of(mine[0]); if (u === s) continue; const own = await VS.brief(null, p, u, mine); for (const b of mine) briefs[b.order] = { ...briefs[b.order], queries: [...new Set([...(own[b.order]?.queries || []), own[b.order]?.query, briefs[b.order]?.query, rolesIn(p)[i]?.role === 'punto' && fmt(p) !== 'adivina' && fmt(p) !== 'comparacion' ? rolesIn(p)[i].name + ' fútbol' : ''].filter(Boolean))] }; }
     const reserved = (() => { const o = director.formatOverlays(all, all.map(() => ({})), fmt(p), rolesIn(p)); return new Set([...o.own.keys(), ...o.quiet].map(i => all[i].id)); })();
     if (signal.aborted) return;
+    // Una de cada cuatro es anime, repartidas: en el gancho de un top (para no revelar a nadie) y en las frases que no nombran a nadie.
+    const drawnAt = all.filter(b => p.images.find(i => i.id === b.imageId)?.source?.assetType === 'IA').map(b => b.order), art = new Set(), canDraw = creator.enabled();
+    if (anime) todo.forEach(b => art.add(b.id));
+    else if (!only && canDraw) {
+      const goal = Math.round(all.filter(b => b.kind === 'image').length * 0.27), apart = b => drawnAt.every(o => Math.abs(o - b.order) >= 3), pick = b => { art.add(b.id); drawnAt.push(b.order); };
+      for (const b of todo) if (veiled(p, b.part || 0) && (!b.query || shows(b.query, rivalsOf(p, b.part || 0)))) pick(b);
+      const loose = b => { try { return VS.anchors(p, of(b), b).scope !== 'frase'; } catch { return true; } };
+      for (const plain of [true, false]) for (const b of todo) if (drawnAt.length < goal && !art.has(b.id) && !b.query && !reserved.has(b.id) && apart(b) && (!plain || loose(b))) pick(b);
+    }
+    // Escudos, banderas y trofeos que se nombran: se consiguen una vez y sirven para todos los videos.
+    const crests = only ? null : (async () => {
+      const list = new Map(); for (const b of all) for (const e of emblems.named(b.text)) list.set(e.t + e.name, e); if (fmt(p) === 'top') rolesIn(p).forEach((r, i) => { if (r.role !== 'punto' || r.cont || !r.name) return; const c = playerOf(p, i); if (c?.team) list.set('club' + c.team, { t: 'club', name: c.team }); if (c?.kind === 'emblema') list.set(c.t + c.name, c); });
+      const jobs = [...list.values()].slice(0, 40); await Promise.all(Array.from({ length: 3 }, async () => { for (let e; (e = jobs.shift()) && !signal.aborted;) await emblems.ensure(root, e.t, e.name, { search: q => web.gather(q), fetcher: web.bounded }, signal).catch(() => null); }));
+    })().catch(() => {});
     let graphics = all.filter(b => p.images.find(i => i.id === b.imageId)?.source?.assetType === 'LOCAL').map(b => b.order);
-    const work = [...todo], holes = [], said = phrases(p);
+    const work = todo.filter(b => !art.has(b.id)), holes = todo.filter(b => art.has(b.id)), later = new Map(), said = phrases(p);
     const solve = async beat => {
       // Una cifra o un resultado se entiende mejor dibujado. Pocos y separados: mandan las fotos reales.
       const s = of(beat), spec = !only && !beat.query && !reserved.has(beat.id) && fmt(p) !== 'adivina' ? (() => { try { return director.graphicOf(beat, said[beat.order - 1] || beat.text, VS.graphicSpec(p, s, beat)); } catch { return null; } })() : null;
-      if (spec && graphics.length < 7 && graphics.every(o => Math.abs(o - beat.order) >= 5)) {
+      if (spec && graphics.length < 7 && graphics.every(o => Math.abs(o - beat.order) >= 8)) {
         graphics.push(beat.order);
         try { const g = await tools.visualSearch.drawGraphic(p, spec); await place(id, beat.id, g.buffer, { provider: 'Once Records', assetType: 'LOCAL', graphicKind: spec.kind, story: g.story, title: story.LABEL[spec.kind] || 'Gráfico', license: 'Gráfico original de la aplicación', attribution: '' }); return true; } catch { graphics = graphics.filter(o => o !== beat.order); }
       }
-      const b = briefs[beat.order] || {}, queries = [...new Set([...(beat.query ? [beat.query] : []), ...(b.queries || []), b.query].filter(Boolean))].slice(0, only ? 4 : 3), rest = [], end = Date.now() + (only ? 40000 : 26000); let tries = 0, spare = null;
+      const others = rivalsOf(p, beat.part || 0), fussy = canDraw && !only, b = briefs[beat.order] || {}, queries = [...new Set([...(beat.query ? [beat.query] : []), ...(b.queries || []), b.query].filter(Boolean))].slice(0, only ? 4 : 3), rest = [], end = Date.now() + (only ? 40000 : 26000); let tries = 0, spare = null;
       const put = ([c, d], ranked) => place(id, beat.id, d.buffer, photoSource(c, d), { options: [...rest, ...ranked.filter(x => !taken.has(x.url))].slice(0, 6).map(lite), doubt: c.score < 3 || d.plain });
       for (const q of queries) {
         if (signal.aborted || Date.now() > end) break;
-        const ranked = (await web.gather(q)).filter(c => !taken.has(c.url)).flatMap(c => { const x = VS.support(p, s, beat, c); return x ? [{ ...c, score: x.score + Math.min(2, (c.seen || 1) - 1) * 0.5 }] : []; }).filter(c => c.score >= 1.5).sort((x, y) => y.score - x.score);
+        const ranked = (await web.gather(q)).filter(c => !taken.has(c.url) && !shows([c.title, c.page].join(' '), others)).flatMap(c => { const x = VS.support(p, s, beat, c); return x ? [{ ...c, score: x.score + Math.min(2, (c.seen || 1) - 1) * 0.5 }] : []; }).filter(c => c.score >= 1.5).sort((x, y) => y.score - x.score);
         for (const c of ranked) {
           if (signal.aborted || Date.now() > end || tries >= 6) break;
           if (taken.has(c.url)) continue; taken.add(c.url); tries++;
           const d = await bring(c, web.bounded, hashes).catch(() => null); if (!d || signal.aborted) continue;
-          if (d.plain) { spare ||= [c, d]; continue; }
+          if (d.plain || fussy && c.score < 3) { if (!spare || spare[1].plain && !d.plain) spare = [c, d]; continue; }
           await put([c, d], ranked); return true;
         }
         rest.push(...ranked.filter(x => !taken.has(x.url)).slice(0, 4));
       }
-      if (spare && !signal.aborted) { await put(spare, []); return true; }
+      // Antes que una foto dudosa, un anime; si ya hay muchos, vale la foto.
+      if (spare && !signal.aborted) { if (fussy) { later.set(beat.id, () => put(spare, [])); return false; } await put(spare, []); return true; }
       return false;
     };
     await Promise.all(Array.from({ length: 5 }, async () => { for (let beat; (beat = work.shift()) && !signal.aborted;) { if (!await solve(beat).catch(() => false)) holes.push(beat); else tick(); } }));
     if (signal.aborted) return;
     // Lo que no tiene una foto fiable: una ilustración, sin abusar ni ponerlas seguidas; si no, tú en cámara.
     holes.sort((x, y) => x.order - y.order); p = read(id);
-    const drawn = p.semi.beats.filter(b => p.images.find(i => i.id === b.imageId)?.source?.assetType === 'IA').map(b => b.order), limit = Math.max(3, Math.round(all.length * 0.22)), jobs = [];
-    for (const beat of holes) { if (only || (creator.enabled() && drawn.length < limit && drawn.every(o => Math.abs(o - beat.order) >= 2))) { drawn.push(beat.order); jobs.push(beat); } else edit(id, x => { const b = x.semi.beats.find(z => z.id === beat.id); if (b && !b.imageId) b.state = 'nada'; }); }
+    const drawn = p.semi.beats.filter(b => p.images.find(i => i.id === b.imageId)?.source?.assetType === 'IA').map(b => b.order), limit = Math.max(3, Math.round(all.length * 0.36)), jobs = [];
+    holes.sort((x, y) => art.has(y.id) - art.has(x.id));
+    for (const beat of holes) { if (only || art.has(beat.id) || (canDraw && drawn.length < limit && drawn.every(o => Math.abs(o - beat.order) >= 2))) { drawn.push(beat.order); jobs.push(beat); } else if (later.has(beat.id)) { await later.get(beat.id)(); tick(); } else edit(id, x => { const b = x.semi.beats.find(z => z.id === beat.id); if (b && !b.imageId) b.state = 'nada'; }); }
     if (jobs.length) {
       creator.begin({ vision: 12 }); const plans = await animeScene.direct(editorAI.available() ? editorAI : null, { title: p.title, section: p.title, text: s.text, slots: jobs }, { signal }).catch(() => ({})), scenes = new Set();
       const make = async beat => {
-        const u = VS.anchors(p, of(beat), beat), data = { text: beat.text, query: beat.query, section: p.title, title: p.title, teams: u.teams, rivals: u.rivals }, own = animeScene.fromText(data), idea = plans[beat.order];
+        const hush = veiled(p, beat.part || 0), u = hush ? { teams: [], rivals: [] } : VS.anchors(p, of(beat), beat), data = { text: beat.text, query: hush ? '' : beat.query, section: p.title, title: p.title, teams: u.teams, rivals: u.rivals }, own = animeScene.fromText(data), idea = plans[beat.order];
         let scene = idea ? animeScene.sanitize({ ...own, ...idea, child: own.child || idea.child }, beat.order) : own;
         for (let n = 1; scenes.has(animeScene.keyOf(scene)) && n < 9; n++) scene = animeScene.fromText(data, n + skip.length);
         scenes.add(animeScene.keyOf(scene)); let hash = null;
@@ -478,8 +547,9 @@ function install({ root, register, dialog, clipboard, shell, window, direct, ext
         if (hash) hashes.push(hash);
         await place(id, beat.id, r.buffer, { provider: 'Once Records', assetType: 'IA', engine: r.engine, title: 'Ilustración · ' + animeScene.describe(scene), hash, license: 'Ilustración original creada por la aplicación', attribution: '', recreation: true });
       };
-      await Promise.all(Array.from({ length: 2 }, async () => { for (let beat; (beat = jobs.shift()) && !signal.aborted;) { await make(beat).catch(() => edit(id, x => { const b = x.semi.beats.find(z => z.id === beat.id); if (b && !b.imageId) b.state = 'nada'; })); tick(); } }));
+      await Promise.all(Array.from({ length: 3 }, async () => { for (let beat; (beat = jobs.shift()) && !signal.aborted;) { await make(beat).catch(() => edit(id, x => { const b = x.semi.beats.find(z => z.id === beat.id); if (b && !b.imageId) b.state = 'nada'; })); tick(); } }));
     }
+    if (crests) { let t; await Promise.race([crests, new Promise(r => { t = setTimeout(r, 45000); })]); clearTimeout(t); }
     await ideas; if (!signal.aborted) tick('Imágenes listas');
   }
   function startImages(id, options = {}) {
@@ -496,7 +566,7 @@ function install({ root, register, dialog, clipboard, shell, window, direct, ext
   async function song(id, signal) {
     const p = read(id), m = p.semi.music || {};
     // La pista también acompaña lo que no trae sonido propio (una intro muda o la pantalla final).
-    const { plan, total } = momentsOf(p, require('./direct-render.cjs').plan(p).pieces), seed = m.seed || id, tone = kind(p).tone, key = sha(JSON.stringify([2, plan, seed, total.toFixed(2), ...(tone ? [tone] : [])])).slice(0, 16), relative = 'Audio/musica-' + key + '.wav', file = ds.resolveFile(root, id, relative);
+    const { plan, total } = momentsOf(p, require('./direct-render.cjs').plan(p).pieces), seed = m.seed || id, tone = kind(p).tone, key = sha(JSON.stringify([3, plan, seed, total.toFixed(2), ...(tone ? [tone] : [])])).slice(0, 16), relative = 'Audio/musica-' + key + '.wav', file = ds.resolveFile(root, id, relative);
     if (!fs.existsSync(file)) { fs.mkdirSync(path.dirname(file), { recursive: true }); await music.compose(file, plan, total, { seed, signal, tone }); }
     if (m.file && m.file !== relative) try { fs.rmSync(ds.resolveFile(root, id, m.file), { force: true }); } catch {}
     // Se mide tu voz real: con un micrófono bajo la música también baja, y nunca te tapa.
@@ -507,26 +577,31 @@ function install({ root, register, dialog, clipboard, shell, window, direct, ext
     const name = m.level_name || settings().level;
     edit(id, x => { x.semi.music = { ...x.semi.music, seed, plan, file: relative, lufs: own, voices, level_name: name, ...balance(voice, own, name) }; });
   }
+  /** La licencia de la voz de las transiciones pide nombrarla: una línea al final de la descripción. */
+  const credited = (p, text) => (p.semi.cards || []).some(c => c.narration) && !String(text).includes('Piper') ? [String(text).trim(), cards.CREDIT].filter(Boolean).join('\n\n') : text;
   async function card(id, signal) {
     await think(id, signal).catch(() => null);
     const p = read(id), ai = p.semi.ai || {}, meta = auto.suggestMetadata(p), secret = fmt(p) === 'adivina'; if (secret) { const answer = rolesIn(p).find(x => x.role === 'cierre')?.name; meta.description = 'Pistas, de la más difícil a la más fácil. ¿En cuál lo adivinaste? Te leo en los comentarios.\n\n🔔 Suscríbete a Once Records para el próximo reto.\n\n#fútbol #adivinaquien'; meta.tags = ['fútbol', 'adivina el futbolista', 'quiz de fútbol', 'Once Records']; meta.comment = '¿En qué pista lo adivinaste?'; if (answer) { const told = t => director.fold(answer).split(' ').some(w => w.length > 3 && director.fold(t).split(' ').includes(w)); for (const k of ['titles', 'texts', 'tags']) ai[k] = (ai[k] || []).filter(t => !told(t)); if (told(ai.description || '')) ai.description = ''; } }
+    const one = topOne(p); if (one) { const keys = keysOf(one); for (const k of ['titles', 'texts']) ai[k] = (ai[k] || []).filter(t => !shows(t, keys)); if (shows(ai.description || '', keys)) ai.description = ''; }
     const first = lines(p)[0]?.text || '', touched = p.semi.card?.touched || {};
     const titles = [...new Set([...(ai.titles || []), p.title, first.length >= 25 && first.length <= 80 ? first.replace(/[.…]+$/, '') : ''].filter(Boolean))].slice(0, 4);
     edit(id, x => { x.semi.card = { ...x.semi.card, titles }; const y = x.youtube;
-      if (!touched.title) y.title = short(titles[0] || x.title, 100); if (!touched.description) y.description = ai.description ? [ai.description, meta.description.split('\n\n').slice(1).join('\n\n')].filter(Boolean).join('\n\n') : meta.description;
+      if (!touched.title) y.title = short(titles[0] || x.title, 100); if (!touched.description) y.description = credited(x, ai.description ? [ai.description, meta.description.split('\n\n').slice(1).join('\n\n')].filter(Boolean).join('\n\n') : meta.description);
       y.tags = [...new Set([...(ai.tags || []), ...meta.tags])].slice(0, 20); y.comment ||= meta.comment || ''; });
     await covers(id);
   }
   /** Tres miniaturas, cada una con otra foto y otro texto. */
   async function covers(id, text = null) {
     const p = read(id), s = p.sections[0], byId = new Map(p.images.map(i => [i.id, i])), ai = p.semi.ai || {};
-    const photos = p.semi.beats.map(b => byId.get(b.imageId)).filter(i => i && i.source?.assetType !== 'LOCAL' && i.width >= 900).sort((a, b) => (a.source?.assetType === 'IA') - (b.source?.assetType === 'IA') || (b.width >= b.height) - (a.width >= a.height) || b.width - a.width);
+    // El número 1 de un top nunca sale en la miniatura: ni su foto ni una donde lo nombren.
+    const one = topOne(p), secret = new Set(one ? p.semi.beats.filter(b => rolesIn(p)[b.part || 0]?.n === 1 && rolesIn(p)[b.part || 0]?.role === 'punto' || shows([byId.get(b.imageId)?.source?.title, byId.get(b.imageId)?.name, b.text].join(' '), keysOf(one))).map(b => b.imageId) : []);
+    const photos = p.semi.beats.map(b => byId.get(b.imageId)).filter(i => i && !secret.has(i.id)).filter(i => i && i.source?.assetType !== 'LOCAL' && i.width >= 900).sort((a, b) => (a.source?.assetType === 'IA') - (b.source?.assetType === 'IA') || (b.width >= b.height) - (a.width >= a.height) || b.width - a.width);
     const key = fmt(p), own = kind(p).words?.(rolesIn(p).filter(r => r.role === 'punto' && !r.cont).length || formats.countOf(key, p.semi.count)) || [], noun = key === 'top' && /\b(?:mejores|peores)\s+([\p{L}]{4,14})/iu.exec(p.title)?.[1]; if (noun) own[0] += ' ' + noun.toUpperCase();
     const hide = key === 'adivina' ? new Map(await Promise.all(photos.slice(0, 3).map(async i => [i.file, await scene.blurred(root, ds.resolveFile(root, id, i.file))]))) : new Map();
     const words = text ? [text] : [...own.slice(0, 1), ...(ai.texts || []), ...own.slice(1), ...p.title.split(/\s*[:|–—]\s*/).filter(Boolean).sort((a, b) => b.length - a.length).map(x => x.split(/\s+/).slice(0, 5).join(' '))], out = [];
     for (let i = 0; i < 3; i++) {
       const photo = photos[i % Math.max(1, photos.length)], copy = { ...p, sections: [{ ...s, autoImages: photo ? [{ imageId: photo.id, sentence: '1', confidence: 'alta' }] : [] }] };
-      const made = await require('./editor-extras.cjs').thumbnails(root, copy, { media, text: words[i % words.length], resolve: f => hide.get(f) || ds.resolveFile(root, id, f) }); out.push(made[i % made.length]);
+      const made = await require('./editor-extras.cjs').thumbnails(root, copy, { media, logo: path.join(__dirname, '..', 'assets', 'logo-11-records.png'), text: words[i % words.length], resolve: f => hide.get(f) || ds.resolveFile(root, id, f) }); out.push(made[i % made.length]);
     }
     edit(id, x => { x.semi.card = { ...x.semi.card, thumbs: out, thumb: out[0], text: words[0] || '' }; });
     say(id, { type: 'view', view: view(read(id)) });
@@ -576,6 +651,12 @@ function install({ root, register, dialog, clipboard, shell, window, direct, ext
     })().catch(() => false).then(news => { if (hearing === job) hearing = null; if (news) try { say(id, { type: 'view', view: view(read(id)), heard: true }); } catch {} });
     return job.promise;
   }
+  /** Locuciones de las transiciones. Si la voz no está (sin internet la primera vez), el video sale igual, sin ella. */
+  async function speakCards(id, signal) {
+    const p = read(id), s = settings(), says = s.cards === 'voz' ? cardPlan(p).filter(c => !c.mute).map(c => c.say) : []; if (!says.length) return;
+    step(id, 1, 20, 'Preparando la voz de las transiciones'); const { voice, error } = await cards.voices(root, says, { signal, speed: s.cardSpeed }, media);
+    edit(id, x => { x.semi.voices = Object.fromEntries([...voice].map(([say, v]) => [say, { hash: v.hash, duration: v.duration, speed: s.cardSpeed }])); }); if (error) say(id, { type: 'notice', message: 'Las transiciones salen sin voz esta vez: ' + short(error, 140) });
+  }
   /** Del último cambio al MP4 listo para subir. */
   /** El mismo video en vertical: mismos tiempos y mismo audio; solo cambia dónde va cada cosa. */
   async function tall(id, job) {
@@ -593,17 +674,18 @@ function install({ root, register, dialog, clipboard, shell, window, direct, ext
     step(id, 1, 2, 'Escuchando lo que dijiste'); await listen(id); stop();
     step(id, 1, 4, 'Completando las imágenes');
     const search = startImages(id); let slow;
-    if (search) { await Promise.race([search, new Promise(r => { slow = setTimeout(r, 150000); })]); clearTimeout(slow); if (looking?.id === id) { looking.controller.abort(); await looking.promise.catch(() => {}); } }
+    if (search) { await Promise.race([search, new Promise(r => { slow = setTimeout(r, 240000); })]); clearTimeout(slow); if (looking?.id === id) { looking.controller.abort(); await looking.promise.catch(() => {}); } }
     stop(); p = read(id);
-    const plan = arrange(p); ds.saveSettings(root, { id, settings: plan.values }); edit(id, x => { x.semi.design = plan.design; x.semi.sceneKinds = [...new Set([...plan.anims.values()].map(a => a.kind))]; }); stages.tidy(root);
+    await speakCards(id, signal); stop(); p = read(id);
+    const plan = arrange(p); ds.saveSettings(root, { id, settings: plan.values }); edit(id, x => { x.semi.design = plan.design; x.semi.cards = plan.cards; x.semi.sceneKinds = [...new Set([...plan.anims.values()].map(a => a.kind))]; }); stages.tidy(root); marcos.tidy(root); cards.tidy(root);
     for (const { id: sectionId, ...patch } of plan.layouts) ds.updateSection(root, { id, sectionId, patch });
     step(id, 2, 24, 'Componiendo la música'); if (read(id).semi.music?.enabled !== false) await song(id, signal); stop();
     for (const s of p.sections) ds.approveSection(root, { id, sectionId: s.id });
-    const cards = fresh || !read(id).semi.card?.thumbs?.length ? card(id, signal).catch(() => null) : null;
+    const texts = fresh || !read(id).semi.card?.thumbs?.length ? card(id, signal).catch(() => null) : null;
     step(id, 3, 30, 'Armando el video');
     const old = read(id).semi.video?.file;
     const entry = await tools.trackedExport(id, 'semi-export', 'Semilargo · YouTube 1080p', (stopSignal, report) => require('./direct-render.cjs').exportProject(root, id, { quality: 'final', signal: AbortSignal.any([stopSignal, signal]), animation: null, send: d => { report(d); step(id, 3, 30 + Math.round((d.workPercent ?? d.percent ?? 0) * 0.69), d.stage === 'video' ? 'Armando el video' : 'Uniendo imagen, voz y música'); } }, media));
-    await cards;
+    await texts;
     edit(id, x => { x.semi.video = { file: entry.file, duration: entry.duration, size: entry.size, at: now(), intro: Boolean(x.settings.clips?.intro), ending: Boolean(x.settings.clips?.ending) }; x.semi.stage = 'listo'; x.semi.dirty = false; x.semi.tall = { wanted: true };
       // Solo se guarda la última versión (y la que esté publicada).
       if (old && old !== entry.file && x.youtube?.lastUpload?.file !== old) { x.exports = x.exports.filter(e => e.file !== old); for (const f of [old, old.replace(/\.mp4$/, '.capitulos.txt'), old.replace(/\.mp4$/, '.srt')]) try { fs.rmSync(ds.resolveFile(root, id, f), { force: true }); } catch {} } });
@@ -648,7 +730,7 @@ function install({ root, register, dialog, clipboard, shell, window, direct, ext
   function staged(id) {
     const p = read(id); if (!allCut(p)) throw Error('Primero termina los cortes');
     const plan = arrange(p); for (const [k, v] of Object.entries(plan.values)) p.settings[k] = { ...p.settings[k], ...v };
-    p.semi.design = plan.design; for (const x of plan.layouts) p.sections.find(s => s.id === x.id).layouts = x.layouts.map((l, i) => ({ id: 'v' + i, ...l }));
+    p.semi.design = plan.design; p.semi.cards = plan.cards; for (const x of plan.layouts) p.sections.find(s => s.id === x.id).layouts = x.layouts.map((l, i) => ({ id: 'v' + i, ...l }));
     return { p, plan };
   }
   const saveSettings = s => { store.atomic(settingsFile, s); for (const p of list()) if (p.semi.video && !p.youtube?.lastUpload && !working(p.id)) edit(p.id, x => { x.semi.dirty = true; }); };
@@ -686,28 +768,30 @@ function install({ root, register, dialog, clipboard, shell, window, direct, ext
       const { p, plan } = staged(id), out = {};
       p.semi.beats.forEach((b, i) => { const k = plan.items.findIndex(x => x.beat.id === b.id), s = plan.scenes[k]; if (!s) return; const img = p.images.find(x => x.id === plan.items[k].imageId), art = img?.source?.assetType === 'LOCAL';
         const a = plan.anims.get(k) || null, first = a && plan.items[[...plan.anims.keys()].filter(z => z <= k && plan.anims.get(z).first).at(-1)]?.beat.id;
-        out[b.id] = { anim: a ? { kind: a.kind, who: a.who, items: a.items, end: a.end, beat: first, crests: a.items.map((x, z) => stages.readItem(a.kind, x, z)).filter(x => !x.person && !x.idea && (stages.clubOf(x.name) || S_CLUB.has(a.kind))).map(x => ({ name: x.name, has: fs.existsSync(stages.crestFile(root, x.name)) })) } : null, comp: s.comp, mood: s.mood, ov: s.ov || null, manual: Boolean(b.look), comps: art || a ? [] : Object.entries(director.COMPS).filter(([, c]) => c.photo === Boolean(img)).map(([key, c]) => ({ key, name: c.name })), overlays: art ? [] : Object.keys(plan.overlays.offers[i]).filter(x => director.OVERLAYS[x]).map(key => ({ key, name: director.OVERLAYS[key], data: director.overlay({ kind: key, ...plan.overlays.offers[i][key] }) })).filter(x => x.data) }; });
-      return { looks: out, scenes: SCENE_LIST, style: p.semi.style || settings().style, styles: Object.entries(director.STYLES).map(([key, s]) => ({ key, name: s.name })), names: { ...director.namesFor(fmt(p)), ...Object.fromEntries(Object.values(out).filter(l => l.ov).map(l => [l.ov.kind, director.OVERLAYS[l.ov.kind]])) }, fields: director.FIELDS, design: { ...plan.design, own: { ancho: plan.design.own.anchoName || '', vertical: plan.design.own.verticalName || '' } } };
+        out[b.id] = { anim: a ? { kind: a.kind, who: a.who, items: a.items, end: a.end, beat: first, crests: a.items.map((x, z) => stages.readItem(a.kind, x, z)).filter(x => !x.person && !x.idea && (stages.clubOf(x.name) || S_CLUB.has(a.kind))).map(x => ({ name: x.name, has: fs.existsSync(stages.crestFile(root, x.name)) })) } : null, comp: s.comp, mood: s.mood, ov: s.ov || null, manual: Boolean(b.look), emblems: [...new Map([...(s.tags || []), ...(s.ov?.kind === 'emblema' ? [s.ov] : []), ...(s.ov?.kind === 'jugador' ? [s.ov.team && { t: 'club', name: s.ov.team }].filter(Boolean) : []), ...(b.look?.tags === false ? emblems.named(b.text) : [])].map(e => [e.t + e.name, { t: e.t, name: e.name, has: fs.existsSync(emblems.fileOf(root, e.t, e.name)) }])).values()], tags: b.look?.tags !== false, comps: art || a ? [] : Object.entries(director.COMPS).filter(([, c]) => c.photo === Boolean(img)).map(([key, c]) => ({ key, name: c.name })), overlays: art ? [] : Object.keys(plan.overlays.offers[i]).filter(x => director.OVERLAYS[x]).map(key => ({ key, name: director.OVERLAYS[key], data: director.overlay({ kind: key, ...plan.overlays.offers[i][key] }) })).filter(x => x.data) }; });
+      return { looks: out, cards: kind(p).unit ? { unit: kind(p).unit, count: plan.cards.length } : null, scenes: SCENE_LIST, style: p.semi.style || settings().style, styles: Object.entries(director.STYLES).map(([key, s]) => ({ key, name: s.name })), names: { ...director.namesFor(fmt(p)), ...Object.fromEntries(Object.values(out).filter(l => l.ov).map(l => [l.ov.kind, director.OVERLAYS[l.ov.kind]])) }, fields: director.FIELDS, design: { ...plan.design, own: { ancho: plan.design.own.anchoName || '', vertical: plan.design.own.verticalName || '' } } };
     },
     /** Cambia la composición o el overlay de un momento. `null` vuelve a lo automático. */
-    'look.set': ({ id, beatId, comp, ov, anim }) => {
+    'look.set': ({ id, beatId, comp, ov, anim, tags }) => {
       unlocked(id); need(id, beatId); if (comp && !director.COMPS[comp]) throw Error('Composición desconocida');
       let made; if (ov) { made = director.overlay(ov); if (!made) throw Error('Completa los datos del overlay'); }
       let act; if (anim && anim !== 'auto') { act = stages.clean(anim); if (!act) throw Error(anim.kind === 'maquina' ? 'Escribe los años con cuatro cifras' : anim.kind === 'monedas' ? 'Escribe una cifra en cada dato: «Neymar 222 M»' : 'Completa los datos de la escena'); }
       // Quitar o cambiar una escena vale para todos los momentos que ocupa.
       if (anim !== undefined) { const { plan } = staged(id), k = plan.items.findIndex(x => x.beat.id === beatId), keys = [...plan.anims.keys()], first = plan.anims.has(k) ? keys.filter(z => z <= k && plan.anims.get(z).first).at(-1) : k, span = []; for (let z = Math.max(0, first); z < plan.items.length && (z === first || plan.anims.has(z) && !plan.anims.get(z).first); z++) span.push(plan.items[z].beat.id); const own = p0 => p0.semi.beats.find(b => b.id === beatId)?.part || 0; edit(id, x => { x.semi.beats.forEach(b => { if (!span.includes(b.id) && !(anim === 'auto' && (b.part || 0) === own(x))) return; const look = { ...b.look }; delete look.anim; if (anim === null) look.anim = null; else if (act && b.id === (plan.anims.has(k) ? span[0] : beatId)) { look.anim = act; delete look.ov; } if (Object.keys(look).length) b.look = look; else delete b.look; }); }); }
-      edit(id, x => { const b = x.semi.beats.find(z => z.id === beatId), look = { ...b.look }; if (comp !== undefined) { if (comp) look.comp = comp; else delete look.comp; } if (ov !== undefined) { if (ov === 'auto') delete look.ov; else look.ov = made || null; } if (Object.keys(look).length) b.look = look; else delete b.look; });
+      edit(id, x => { const b = x.semi.beats.find(z => z.id === beatId), look = { ...b.look }; if (comp !== undefined) { if (comp) look.comp = comp; else delete look.comp; } if (tags !== undefined) { if (tags === false) look.tags = false; else delete look.tags; } if (ov !== undefined) { if (ov === 'auto') delete look.ov; else look.ov = made || null; } if (Object.keys(look).length) b.look = look; else delete b.look; });
       return changed(id);
     },
     'style.set': ({ id, style }) => { unlocked(id); if (!director.STYLES[style]) throw Error('Estilo desconocido'); edit(id, x => { x.semi.style = style; }); learn(fmt(read(id)), { style }); return changed(id); },
     /** Escudo de un club, subido por ti una vez: sale en todas las escenas. `remove` vuelve al dibujado. */
-    'crest.set': async ({ name, remove }) => {
-      const club = short(name, 60); if (!formats.fold(club)) throw Error('Falta el nombre del club'); const to = stages.crestFile(root, club); if (remove) { fs.rmSync(to, { force: true }); return true; }
-      const r = await dialog.showOpenDialog(window(), { title: 'Escudo de ' + club, properties: ['openFile'], filters: [{ name: 'Imagen', extensions: ['png', 'webp', 'jpg', 'jpeg', 'svg'] }] }); if (r.canceled || !r.filePaths[0]) return false; if (fs.statSync(r.filePaths[0]).size > 20 * 1024 * 1024) throw Error('La imagen es demasiado grande (máximo 20 MB)');
-      await require('sharp')(r.filePaths[0]).rotate().resize(400, 400, { fit: 'contain', background: '#0000' }).png().toFile(to).catch(() => { throw Error('No se pudo leer esa imagen'); }); for (const x of list()) if (x.semi.video && (x.semi.sceneKinds || []).length && full(x).text.includes(club)) edit(x.id, y => { y.semi.dirty = true; }); return true;
+    'crest.set': async ({ name, remove, t = 'club' }) => {
+      const club = short(name, 60); if (!formats.fold(club)) throw Error('Falta el nombre del club'); if (!emblems.KINDS[t]) throw Error('Emblema desconocido'); const to = emblems.fileOf(root, t, club); if (remove) { emblems.drop(root, t, club); return true; }
+      const r = await dialog.showOpenDialog(window(), { title: emblems.KINDS[t] + ' de ' + club, properties: ['openFile'], filters: [{ name: 'Imagen', extensions: ['png', 'webp', 'jpg', 'jpeg', 'svg'] }] }); if (r.canceled || !r.filePaths[0]) return false; if (fs.statSync(r.filePaths[0]).size > 20 * 1024 * 1024) throw Error('La imagen es demasiado grande (máximo 20 MB)');
+      await require('sharp')(r.filePaths[0]).rotate().resize(400, 400, { fit: 'contain', background: '#0000' }).png().toFile(to).catch(() => { throw Error('No se pudo leer esa imagen'); }); for (const x of list()) if (x.semi.video && full(x).text.includes(club)) edit(x.id, y => { y.semi.dirty = true; }); return true;
     },
     /** Marco, barra y tu propio overlay: valen para todos los videos. */
-    'design.set': values => { const s = settings(); for (const k of ['frame', 'bar']) if (typeof values[k] === 'boolean') s[k] = values[k]; if (['ancho', 'vertical'].includes(values.removeOwn)) { const o = values.removeOwn; s.own = { ...s.own }; delete s.own[o]; delete s.own[o + 'Name']; delete s.own[o + 'Seconds']; } saveSettings(s); return true; },
+    'design.set': values => { const s = settings(); for (const k of ['frame', 'bar']) if (typeof values[k] === 'boolean') s[k] = values[k]; if (['voz', 'solo', 'no'].includes(values.cards)) s.cards = values.cards; if (Number(values.cardSpeed) >= 0.85 && Number(values.cardSpeed) <= 1.4) s.cardSpeed = Math.round(Number(values.cardSpeed) * 100) / 100; if (['ancho', 'vertical'].includes(values.removeOwn)) { const o = values.removeOwn; s.own = { ...s.own }; delete s.own[o]; delete s.own[o + 'Name']; delete s.own[o + 'Seconds']; } saveSettings(s); return true; },
+    /** Oír cómo suena la voz de las transiciones con la velocidad elegida. */
+    'cards.hear': async ({ id }) => { free(); const p = read(id), say = cardPlan(p).find(c => !c.mute)?.say || 'Puesto número cinco', s = settings(), { voice, error } = await cards.voices(root, [say], { speed: s.cardSpeed }, media); const v = voice.get(say); if (!v) throw Error('No pude preparar la voz: ' + short(error, 160)); return { audio: 'data:audio/mp4;base64,' + fs.readFileSync(v.file).toString('base64'), say }; },
     'design.own': async ({ orient }) => {
       if (!['ancho', 'vertical'].includes(orient)) throw Error('Formato desconocido');
       const r = await dialog.showOpenDialog(window(), { title: orient === 'ancho' ? 'Tu overlay para YouTube (1920 × 1080)' : 'Tu overlay para TikTok (1080 × 1920)', properties: ['openFile'], filters: [{ name: 'PNG transparente o animación', extensions: ['png', 'webm', 'mov', 'gif'] }] });
@@ -725,7 +809,7 @@ function install({ root, register, dialog, clipboard, shell, window, direct, ext
     preview: async ({ id, beatId, orient = 'ancho', moving = false }) => {
       free(); need(id, beatId); if (!scene.FORMATS[orient]) throw Error('Formato desconocido'); const { p, plan } = staged(id), item = plan.items.find(x => x.beat.id === beatId); if (!item) throw Error('Es muy corto: se ve junto con el momento de al lado');
       const s = p.sections[item.part], ranges = Layout.kept(s.cuts, s.take.duration), at = visual.toSource(ranges, item.from - plan.items.find(x => x.part === item.part).from), all = Layout.pieces(Layout.fill(s.layouts, s.take.duration), ranges), index = all.reduce((best, x) => Math.abs(x.start - at) < Math.abs(best.start - at) ? x : best).index, part = all.filter(x => x.index === index).sort((a, b) => b.frames - a.frames)[0];
-      const name = 'Vista previa/semi-' + sha(JSON.stringify([7, part, part.scene?.anim && [p.images.length, stages.placed(part.scene.anim)?.items.map(x => { const f = stages.crestFile(root, stages.readItem(part.scene.anim.kind, x, 0).name); return fs.existsSync(f) ? fs.statSync(f).mtimeMs : 0; })], orient, moving, plan.design, s.cuts, s.transcript?.words?.length, p.images.find(i => i.id === part.imageId)?.file, s.title])).slice(0, 18) + (moving ? '.mp4' : '.jpg'), output = ds.resolveFile(root, id, name); if (fs.existsSync(output)) return { file: name };
+      const name = 'Vista previa/semi-' + sha(JSON.stringify([8, part, (part.scene?.tags || []).concat(part.scene?.ov?.kind === 'emblema' ? part.scene.ov : part.scene?.ov?.team ? { t: 'club', name: part.scene.ov.team } : []).map(e => emblems.stamp(root, e.t, e.name)), part.scene?.side && p.images.find(i => i.id === part.scene.side)?.file, part.scene?.anim && [p.images.length, stages.placed(part.scene.anim)?.items.map(x => { const f = stages.crestFile(root, stages.readItem(part.scene.anim.kind, x, 0).name); return fs.existsSync(f) ? fs.statSync(f).mtimeMs : 0; })], orient, moving, plan.design, s.cuts, s.transcript?.words?.length, p.images.find(i => i.id === part.imageId)?.file, s.title])).slice(0, 18) + (moving ? '.mp4' : '.jpg'), output = ds.resolveFile(root, id, name); if (fs.existsSync(output)) return { file: name };
       showing?.abort(); const controller = showing = new AbortController(), temp = media.temporary(root), partial = output.replace(/(\.\w+)$/, '.parcial$1'); fs.mkdirSync(path.dirname(output), { recursive: true });
       try { if (moving && part.scene?.comp === 'escena') { const T = formats.FORMATS[fmt(p)]?.unit ? { a: kind(p).colors[0], b: kind(p).colors[1] } : { a: '#f2d79f', b: '#d4b15f' }; fs.copyFileSync(await stages.clip({ root, project: p, media, signal: controller.signal }, stages.placed(part.scene.anim), orient, T, null, f => ds.resolveFile(root, id, f)), partial); } else await scene.preview({ root, project: p, media, signal: controller.signal, temp, counter: 0, subtitles: x => p.settings.subtitles.burn && x.transcript?.takeId === x.take.id ? x.transcript.words : null }, s, part, { orient, output: partial, moving }); fs.renameSync(partial, output); }
       catch (error) { fs.rmSync(partial, { force: true }); if (controller.signal.aborted) return { file: null }; throw error; } finally { fs.rmSync(temp, { recursive: true, force: true }); if (showing === controller) showing = null; }
@@ -733,12 +817,12 @@ function install({ root, register, dialog, clipboard, shell, window, direct, ext
       return { file: name };
     },
     home: () => {
-      const cards = list().map(p => { const v = view(p); return { id: p.id, title: p.title, stage: v.stage, working: Boolean(v.job || v.queued), format: formats.label(fmt(p), p.semi.count), color: kind(p).colors[1], updatedAt: p.updatedAt, duration: v.video?.duration || v.kept || v.measure.seconds, thumb: v.card.thumb, published: v.published, dirty: v.dirty }; });
+      const videos = list().map(p => { const v = view(p); return { id: p.id, title: p.title, stage: v.stage, working: Boolean(v.job || v.queued), format: formats.label(fmt(p), p.semi.count), color: kind(p).colors[1], updatedAt: p.updatedAt, duration: v.video?.duration || v.kept || v.measure.seconds, thumb: v.card.thumb, published: v.published, dirty: v.dirty }; });
       // El primer comentario de los programados se publica cuando el video ya es público.
       for (const p of list()) { const u = p.youtube?.lastUpload; if (u?.pendingComment && (!u.publishAt || Date.parse(u.publishAt) < Date.now())) base['youtube.check']({ id: p.id }).catch(() => {}); }
       const ai = editorAI.status();
       const pickOf = role => ({ list: shelf(role).map(c => ({ id: c.id, name: c.name, duration: c.duration })), id: brand(role)?.id || null });
-      return { cards, formats: catalog(), clips: { intro: pickOf('intro'), ending: pickOf('ending') }, settings: settings(), youtube: tools.youtube.status(), whisper: require('./direct-intel.cjs').whisperConfig(root).ready, ai: Boolean(ai.gemini.connected || ai.groq.connected || ai.ollama.model), anime: Boolean(ai.cloudflare.connected) };
+      return { cards: videos, formats: catalog(), clips: { intro: pickOf('intro'), ending: pickOf('ending') }, settings: settings(), youtube: tools.youtube.status(), whisper: require('./direct-intel.cjs').whisperConfig(root).ready, ai: Boolean(ai.gemini.connected || ai.groq.connected || ai.ollama.model), anime: Boolean(ai.cloudflare.connected) };
     },
     /** Qué formato pide un tema. Al instante y sin internet. */
     'format.detect': ({ topic: text }) => { const d = formats.detect(text), n = formats.amount(text) ? d.count : learned(d.key).count || d.count; return { ...d, count: formats.countOf(d.key, n), labels: Object.fromEntries(d.options.map(k => [k, formats.label(k, k === d.key ? n : learned(k).count || formats.amount(text))])) }; },
@@ -757,14 +841,15 @@ function install({ root, register, dialog, clipboard, shell, window, direct, ext
       let title = asked;
       const d = formats.detect(title), key = formats.is(format) ? format : d.key, n = formats.countOf(key, count || formats.amount(title) || learned(key).count); title = formats.renumber(title, key, n);
       const p = ds.createProject(root, { title: short(title, 120) || 'Video del ' + new Date().toLocaleDateString('es-EC', { day: 'numeric', month: 'long' }) });
-      edit2(p.id, x => { x.format = 'semilargo'; x.semi = { version: 2, stage: 'guion', format: key, count: n, formatBy: format ? 'yo' : 'auto', formatOptions: d.options, style: learned(key).style || formats.FORMATS[key].style, beats: [], parts: [], script: '', cut: {}, music: { enabled: true, seed: randomUUID() } }; x.settings.recording = { continuous: false, autoStop: false }; });
+      edit2(p.id, x => { x.format = 'semilargo'; x.semi = { version: 2, stage: 'guion', format: key, count: n, formatBy: format ? 'yo' : 'auto', beatVersion: BEATS, formatOptions: d.options, style: learned(key).style || formats.FORMATS[key].style, beats: [], parts: [], script: '', cut: {}, music: { enabled: true, seed: randomUUID() } }; x.settings.recording = { continuous: false, autoStop: false }; });
       return open(p.id);
     },
     open: ({ id }) => {
       upgrade(id);
       // Cortes hechos comparando con el guion (quitaban voz): si aún no hay video, se buscan otra vez solo los silencios.
       { const q = read(id); if (q.semi.cutVersion !== 2 && ['cortar', 'imagenes'].includes(q.semi.stage) && !q.semi.video && Object.keys(q.semi.cut || {}).length && !working(id)) edit(id, x => { x.semi.cut = {}; x.semi.stage = 'cortar'; delete x.semi.cutMode; for (const s of x.sections) s.cuts = s.cuts.filter(c => !c.auto && c.enabled); }); }
-      const p = read(id), { stage } = p.semi;
+      const renewed = refresh(id), p = read(id), { stage } = p.semi;
+      if (renewed && ['imagenes', 'listo'].includes(stage) && !tools.capturing()) startImages(id);
       // La app se cerró a mitad del trabajo, o justo después de repetir una parte: se retoma solo.
       if (!working(id) && recorded(p)) { if (stage === 'editando') produce(id); else if (stage === 'cortando' || ['cortar', 'imagenes', 'listo'].includes(stage) && !allCut(p)) produce(id, 'cortar'); else if (stage === 'listo' && p.semi.video && !p.semi.dirty && p.semi.tall?.wanted && !tallOf(p).working) produce(id, 'vertical'); else if (stage === 'cortar' && !tools.capturing()) listen(id); }
       return open(id);
@@ -802,6 +887,11 @@ function install({ root, register, dialog, clipboard, shell, window, direct, ext
       const after = need(id, beatId).b; if (after.imageId === b.imageId) throw Error('No encontré otra imagen para esta frase. Súbela tú o déjate en cámara.');
       return changed(id);
     },
+    /** «Anime»: una ilustración original para esta frase. Cada toque hace otra distinta. */
+    'image.anime': async ({ id, beatId }) => {
+      unlocked(id); const { b } = need(id, beatId), tried = [...new Set([...(b.tried || []), ...(b.imageId ? [b.imageId] : [])])]; edit(id, x => { x.semi.beats.find(z => z.id === beatId).tried = tried; });
+      await startImages(id, { only: beatId, skip: tried, anime: true }); if (need(id, beatId).b.imageId === b.imageId) throw Error('No pude dibujar este momento. Prueba otra vez.'); return changed(id);
+    },
     'image.file': async ({ id, beatId }) => {
       unlocked(id); need(id, beatId); const r = await dialog.showOpenDialog(window(), { title: 'Elegir imagen', properties: ['openFile'], filters: [{ name: 'Imágenes', extensions: ['jpg', 'jpeg', 'png', 'webp', 'avif', 'bmp'] }] });
       if (r.canceled || !r.filePaths[0]) return null; await place(id, beatId, r.filePaths[0], { provider: 'propia', title: path.basename(r.filePaths[0]), license: 'Imagen propia del usuario', attribution: '' }); return changed(id);
@@ -832,6 +922,7 @@ function install({ root, register, dialog, clipboard, shell, window, direct, ext
       if (v.published?.current && !again) throw Error('Este video ya está en YouTube');
       const publishAt = mode === 'ahora' ? null : when ? new Date(when).toISOString() : nextSlot(settings().hour, scheduled(id));
       ds.saveSettings(root, { id, youtube: { privacy: mode === 'ahora' ? 'public' : 'private', publishAt } });
+      edit(id, x => { x.youtube.description = credited(x, x.youtube.description || ''); });
       const result = await base['youtube.upload']({ id, file: v.video.file, thumbFile: v.card.thumb });
       await file(id, result.id).catch(error => note(id, 'Listas: ' + short(error.message, 200)));
       return { view: view(read(id)), result };

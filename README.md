@@ -101,6 +101,17 @@ Para YouTube horizontal, un paso a la vez. Menú **Videos semilargos** → escri
 4. **Imágenes.** Busca una para cada momento y decide cómo se ve según lo que cuentas: gancho, tensión, emoción o gloria. Toca un momento para verlo tal como saldrá (en YouTube o TikTok) y cambia con un toque la foto, la composición o el overlay: ficha del jugador, marcador, dato gigante, línea de tiempo, año o pregunta. Los overlays salen solos de los datos del guion. Arriba eliges el estilo (Épico, Emotivo o Rápido), el marco, la barra de avance y **tu propio overlay** (PNG transparente, WEBM, MOV o GIF). Después pulsa «Armar el video».
 5. **Publicar.** Música original que sigue la historia, título, miniatura y hora de salida. Las partes van de corrido: en el video no se notan. Salen **dos videos**: el acostado (1920 × 1080) y, solo unos segundos o minutos después, el vertical para TikTok (1080 × 1920), con los mismos tiempos, cortes, imágenes y audio. Solo cambia dónde va cada cosa: foto arriba, subtítulos en su franja y tú abajo. El de YouTube lleva la **intro** (después de la primera parte, el gancho) y el **ending** que elijas en la portada de la sección; el vertical va directo, sin ellos.
 
+### Cómo se ve
+
+- **Un cambio cada 2 o 3 segundos**, más rápido en lo emocionante y más lento en lo serio; muchos caen en el golpe de la música.
+- **Nunca solo con tu fondo.** Cuando sales tú, vas en uno de seis marcos que rotan (Transmisión, Pizarra, Estadio, Cromo, Marcador, Vestuario) y al lado hay un dato, una foto, un escudo o la frase.
+- **Datos dibujados**: anillo, barras, precio, altura, copas, calendario. Solo con cifras que están en el guion.
+- **Escudos, banderas y trofeos** al nombrarlos. Las banderas vienen con la app; los escudos se buscan una vez y quedan guardados. Cualquiera se cambia en **Imágenes**.
+- **Una de cada cuatro imágenes es anime**, con personajes inventados. El botón **Anime** dibuja otra.
+- **Transiciones entre partes** con voz de mujer («Puesto número cinco»), sin decir el nombre. En un top, el tablero se va llenando y el número 1 tiene su revelación. La primera entra suave si va después de tu intro. Se apagan, se escuchan y cambian de velocidad en **Imágenes**.
+- **Sin spoilers**: el gancho no muestra a nadie del top, cada puesto solo enseña lo suyo y el número 1 no sale en las miniaturas.
+- **Música** con otra melodía, ritmo e instrumentos en cada parte. Los sonidos de estadio bajan solos cuando hablas.
+
 ### Formatos
 
 Al escribir el tema, la app reconoce qué video es y trae listo su prompt, sus partes, sus pantallas, su color, su entrada animada, su música y sus listas de YouTube. Se cambia con un toque. Como son videos cortos, el máximo es **5** puestos, datos, rondas, etc.

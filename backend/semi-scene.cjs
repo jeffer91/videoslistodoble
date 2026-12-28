@@ -9,7 +9,7 @@
 const fs = require('node:fs'), path = require('node:path');
 const Layout = require('../renderer/direct-layout.js');
 const ds = require('./direct-store.cjs'), graphics = require('./direct-graphics.cjs'), captions = require('./direct-captions.cjs'), story = require('./story-cards.cjs');
-const director = require('./semi-director.cjs'), formats = require('./semi-formats.cjs'), entrance = require('./semi-entrance.cjs'), stages = require('./semi-scenes.cjs');
+const director = require('./semi-director.cjs'), formats = require('./semi-formats.cjs'), entrance = require('./semi-entrance.cjs'), stages = require('./semi-scenes.cjs'), marcos = require('./semi-frames.cjs'), emblems = require('./semi-emblems.cjs');
 const { kitOf } = require('./anime-scene.cjs');
 const { FPS } = Layout;
 const GOLD = '#f2d79f', DEEP = '#d4b15f', INK = '#0b1610', SOFT = '#b7cfc0';
@@ -19,22 +19,22 @@ const FORMATS = { ancho: { w: 1920, h: 1080 }, vertical: { w: 1080, h: 1920 } };
 
 // ── Dónde va cada cosa ──
 /** Cajas de una composición. `zone`: dónde puede ir el overlay; `center`: va centrado en ella (si no, abajo). */
-function boxes(comp, orient, ratio, ov) {
-  const big = ov && director.BIG.includes(ov.kind);
+function boxes(comp, orient, ratio, ov, flip = false) {
+  const big = ov && director.BIG.includes(ov.kind); if (director.framed(comp)) return marcos.boxes(comp, orient);
   if (orient === 'vertical') {
-    const top = { x: 60, y: 230, w: 960, h: 630 }, you = { x: 0, y: 1080, w: 1080, h: 840 };
-    if (comp === 'lleno' || comp === 'tu') return { you: { x: 0, y: 0, w: 1080, h: 1920 }, subs: 1400, zone: { x: 60, y: 226, w: 960, h: 190 } };
-    if (comp === 'escena') return { you, subs: 1050, zone: top, line: 1078 };
-    if (comp === 'lado') return { you, subs: 1050, zone: top, center: true, line: 1078 };
+    const top = { x: 60, y: 230, w: 960, h: 630 }, you = { x: 40, y: 1096, w: 1000, h: 770, r: 28 };
+    if (comp === 'escena') return { you, subs: 1050, zone: top };
+    if (comp === 'panel') { const p = inside({ x: 40, y: 226, w: 1000, h: ratio < 0.95 ? 660 : 580 }, ratio), y = p.y + p.h; return { photo: { ...p, y: 226, r: 26 }, subs: 1500, zone: { x: 60, y: 226 + p.h + 36, w: 960, h: 1310 - 226 - p.h - 36 }, center: true }; }
+    if (comp === 'duo') return { photo: { x: 40, y: 226, w: 1000, h: 530, r: 26 }, side: { x: 40, y: 780, w: 1000, h: 530, r: 26 }, cover: true, subs: 1500, zone: { x: 60, y: 226, w: 960, h: 510 } };
     if (comp === 'foto' && !big) { const p = inside({ x: 30, y: 300, w: 1020, h: 1000 }, ratio); return { photo: { x: 30, y: 300, w: 1020, h: 1000 }, subs: Math.min(1490, p.y + p.h + 200), zone: { x: 60, y: p.y, w: 960, h: p.h - 24 } }; }
-    if (ratio < 0.95) return { photo: { x: 40, y: 220, w: 1000, h: 820 }, you: { x: 0, y: 1240, w: 1080, h: 680 }, subs: 1220, zone: { x: 60, y: 240, w: 960, h: 780 }, center: big, line: 1238 };
-    return { photo: { x: 0, y: 226, w: 1080, h: 640 }, you, subs: 1050, zone: top, center: big, line: 1078 };
+    if (ratio < 0.95) return { photo: { x: 40, y: 220, w: 1000, h: 820 }, you: { x: 40, y: 1256, w: 1000, h: 620, r: 28 }, subs: 1220, zone: { x: 60, y: 240, w: 960, h: 780 }, center: big };
+    return { photo: { x: 0, y: 226, w: 1080, h: 640 }, you, subs: 1050, zone: top, center: big };
   }
   const low = { x: 70, y: 560, w: 940, h: 290 };
   if (comp === 'escena') return { subs: 1010, zone: low };
-  if (comp === 'lleno') return { you: { x: 0, y: 0, w: 1920, h: 1080, wide: true }, subs: 1010, zone: low };
-  if (comp === 'tu') return { you: { x: 530, y: 96, w: 860, h: 860, r: 44 }, subs: 1010, zone: low };
-  if (comp === 'lado') return { you: { x: 1090, y: 160, w: 760, h: 760, r: 44 }, subs: 1010, zone: { x: 80, y: 160, w: 930, h: 680 }, center: true };
+  // Foto y dato, uno al lado del otro. Dos fotos: la segunda entra un instante después.
+  if (comp === 'panel') { const tall = ratio < 0.95, w = tall ? 620 : 960, photo = { x: flip ? 1860 - w : 60, y: 150, w, h: 710, r: 26 }; return { photo, subs: 1010, zone: flip ? { x: 80, y: 170, w: 1740 - w, h: 670 } : { x: w + 100, y: 170, w: 1740 - w, h: 670 }, center: true }; }
+  if (comp === 'duo') return { photo: { x: 60, y: 150, w: 885, h: 710, r: 26 }, side: { x: 975, y: 150, w: 885, h: 710, r: 26 }, cover: true, subs: 1010, zone: { x: 90, y: 560, w: 820, h: 280 } };
   if (comp === 'grafico') return { photo: { x: 0, y: 0, w: 1920, h: 1080 }, subs: 1010, zone: low };
   if (comp === 'pip') return { photo: { x: 0, y: 0, w: 1920, h: 1080 }, you: { x: ov ? 1560 : 60, y: 540, w: 300, h: 300, r: 150 }, subs: 1010, zone: low };
   if (comp === 'izquierda') return { photo: ratio < 0.95 ? { x: 200, y: 60, w: 800, h: 800, r: 26 } : { x: 60, y: 150, w: 1160, h: 710, r: 26 }, you: { x: 1280, y: 220, w: 580, h: 580, r: 40 }, subs: 1010, zone: { x: 90, y: 560, w: 860, h: 280 } };
@@ -99,7 +99,8 @@ const DRAW = {
 };
 const svg = (w, h, body, defs = '') => '<svg xmlns="http://www.w3.org/2000/svg" width="' + w + '" height="' + h + '" viewBox="0 0 ' + w + ' ' + h + '"><defs>' + defs + '</defs>' + body + '</svg>';
 /** PNG del overlay ya colocado dentro de su zona. */
-async function overlay(root, ov, zone, center, T = { a: GOLD, b: DEEP }) {
+async function overlay(root, ov, zone, center, T = { a: GOLD, b: DEEP }, more = {}) {
+  if (marcos.DATA[ov.kind]) { const d = await marcos.data(root, ov, zone, T, { moving: false, ...more }); return { file: d.still, ...d }; }
   const d = DRAW[ov.kind](ov, zone.w, zone.h, T), k = Math.min(center ? 1.35 : 1, zone.w / d.w, zone.h / d.h), w = even(d.w * k), h = even(d.h * k), file = await graphics.cached(root, ['semi-ov', 5, center, ov, zone.w, zone.h, T], () => svg(d.w, d.h, d.svg).replace('width="' + d.w + '" height="' + d.h + '"', 'width="' + w + '" height="' + h + '"'));
   const middle = center || director.BIG.includes(ov.kind);
   return { file, w, h, x: Math.round(zone.x + (middle ? (zone.w - w) / 2 : 0)), y: Math.round(middle ? zone.y + (zone.h - h) / 2 : zone.y + zone.h - h) };
@@ -112,6 +113,8 @@ async function backdrop(root, scene, F) {
   const [a, b] = kit, w = Math.round(F.w * 1.05), h = Math.round(F.h * 1.05), s = Math.round(w / 9);
   return graphics.cached(root, ['semi-club', 2, kit, w, h], () => svg(w, h, '<rect width="' + w + '" height="' + h + '" fill="' + a + '"/>' + Array.from({ length: 9 }, (_, i) => i % 2 ? '<path d="M' + (i * s * 1.3) + ' 0h' + s + 'l-' + Math.round(h * .35) + ' ' + h + 'h-' + s + 'z" fill="' + b + '" fill-opacity=".55"/>' : '').join('') + '<rect width="' + w + '" height="' + h + '" fill="#04100a" fill-opacity=".5"/><rect width="' + w + '" height="' + h + '" fill="url(#v)"/>', '<radialGradient id="v" cx=".5" cy=".4" r=".8"><stop offset="0" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity=".75"/></radialGradient>'));
 }
+/** Color del club para los adornos del marco, si se ve bien sobre fondo oscuro. */
+const clubTone = team => (kitOf(team) || []).find(c => { const n = parseInt(c.slice(1), 16), y = (n >> 16) * .3 + (n >> 8 & 255) * .59 + (n & 255) * .11; return y > 95 && y < 225; }) || null;
 const light = (root, name, F) => graphics.cached(root, ['semi-luz', 3, name, F.w, F.h], () => drawLight(name, F));
 function drawLight(name, F) {
   const full = fill => '<rect width="' + F.w + '" height="' + F.h + '" fill="' + fill + '"/>';
@@ -132,17 +135,24 @@ function badgeWide(b, T) {
   return '<g transform="translate(44,44)">' + (w ? '<rect x="60" width="' + (w + 22) + '" height="70" rx="12" fill="' + INK + '" fill-opacity=".88"/>' : '') + '<rect width="82" height="70" rx="12" fill="' + T.b + '"/>' + text(41, 53, 50, b.n, { anchor: 'middle', fill: INK }) + (w ? text(104, 47, size, b.name) : '') + '</g>';
 }
 /** Marco fijo: filo dorado, marcos de las cajas, marca y pista de la barra. */
-function chrome(root, F, orient, B, { frame, title, bar, done, slot, logo = true, lights = [], T = { a: GOLD, b: DEEP }, badge = null, ticks = 0 }) {
-  return graphics.cached(root, ['semi-marco', 7, F, orient, logo, lights, B.photo?.r ? B.photo : 0, B.you, B.line || 0, frame, title, bar && [done, slot], T, badge, ticks], () => {
-    const wide = orient === 'ancho', out = lights.map(l => innerLight(l, F)), ring = b => '<rect x="' + (b.x - 3) + '" y="' + (b.y - 3) + '" width="' + (b.w + 6) + '" height="' + (b.h + 6) + '" rx="' + (b.r + 3) + '" fill="none" stroke="' + T.b + '" stroke-width="6"/>';
-    if (wide) for (const b of [B.photo, B.you]) if (b?.r) out.push(ring(b));
+let mark = null;
+/** Tu logo oficial, listo para ir dentro de un dibujo. */
+const logoArt = async () => mark ||= 'data:image/png;base64,' + (await require('sharp')(path.join(__dirname, '..', 'assets', 'logo-11-records.png')).resize(200, 200).png().toBuffer()).toString('base64');
+async function chrome(root, F, orient, B, { frame, title, bar, done, slot, logo = true, lights = [], T = { a: GOLD, b: DEEP }, badge = null, ticks = 0, front = null, frontKey = '' }) {
+  const art = await logoArt();
+  return graphics.cached(root, ['semi-marco', 10, F, frontKey, orient, logo, lights, B.photo?.r ? B.photo : 0, B.you, B.line || 0, frame, title, bar && [done, slot], T, badge, ticks], () => {
+    const wide = orient === 'ancho', out = [...lights.map(l => innerLight(l, F)), ...(front ? [front.body] : [])], ring = b => '<rect x="' + (b.x - 3) + '" y="' + (b.y - 3) + '" width="' + (b.w + 6) + '" height="' + (b.h + 6) + '" rx="' + (b.r + 3) + '" fill="none" stroke="' + T.b + '" stroke-width="6"/>';
+    if (wide) for (const b of [B.photo, B.side]) if (b?.r) out.push(ring(b));
+    // Los bordes de tu toma se oscurecen: se mira tu cara, no la pared.
+    if (!front && B.you?.r) out.push('<rect x="' + B.you.x + '" y="' + B.you.y + '" width="' + B.you.w + '" height="' + B.you.h + '" rx="' + B.you.r + '" fill="url(#tuyo)"/>', ring(B.you));
     if (!wide && B.line) out.push('<rect y="' + (B.line - 3) + '" width="' + F.w + '" height="6" fill="' + T.b + '"/>');
     if (frame) { const m = 16, c = wide ? 110 : 90; out.push(wide ? '<rect x="' + m + '" y="' + m + '" width="' + (F.w - 2 * m) + '" height="' + (F.h - 2 * m) + '" rx="10" fill="none" stroke="' + DEEP + '" stroke-opacity=".55" stroke-width="3"/>' : '', ...[[m, m, 1, 1], [F.w - m, m, -1, 1], [m, F.h - m, 1, -1], [F.w - m, F.h - m, -1, -1]].map(([x, y, a, b]) => '<path d="M' + x + ' ' + (y + b * c) + 'V' + y + 'H' + (x + a * c) + '" fill="none" stroke="' + DEEP + '" stroke-width="8"/>')); }
-    if (wide && logo) out.push('<rect x="' + (F.w - 452) + '" y="40" width="410" height="92" rx="46" fill="#04100a" fill-opacity=".55"/>' + text(F.w - 150, 98, 26, 'ONCE RECORDS', { anchor: 'end', extra: ' letter-spacing="4"' }) + '<circle cx="' + (F.w - 92) + '" cy="86" r="38" fill="#0a1110" stroke="' + DEEP + '" stroke-width="5"/>' + text(F.w - 92, 100, 40, '11', { anchor: 'middle', fill: GOLD }));
+    if (wide && logo) out.push('<rect x="' + (F.w - 452) + '" y="40" width="410" height="92" rx="46" fill="#04100a" fill-opacity=".55"/>' + text(F.w - 152, 96, 26, 'ONCE RÉCORDS', { anchor: 'end', extra: ' letter-spacing="3"' }) + '<image x="' + (F.w - 142) + '" y="34" width="104" height="104" href="' + art + '"/>');
+    if (!wide) out.push('<rect x="370" y="136" width="400" height="76" rx="38" fill="#04100a" fill-opacity=".62"/>' + text(462, 185, 31, 'ONCE RÉCORDS', { extra: ' letter-spacing="1"' }) + '<image x="346" y="122" width="104" height="104" href="' + art + '"/>');
     if (wide && title) { const size = story.fit(title, 34, 700), w = Math.round(story.widthOf(title, size) + 64); out.push('<g transform="translate(44,44)"><rect width="' + w + '" height="66" rx="10" fill="' + INK + '" fill-opacity=".88"/><rect width="9" height="66" rx="4" fill="' + DEEP + '"/>' + text(34, 45, size, title) + '</g>'); }
     if (bar) out.push('<rect y="' + (wide ? F.h - 10 : 0) + '" width="' + F.w + '" height="10" fill="#000" fill-opacity=".45"/><rect y="' + (wide ? F.h - 10 : 0) + '" width="' + Math.round(done) + '" height="10" fill="' + T.b + '"/>' + Array.from({ length: ticks }, (_, i) => '<rect x="' + Math.round(F.w * (i + 1) / (ticks + 1) - 3) + '" y="' + (wide ? F.h - 10 : 0) + '" width="6" height="10" fill="#04100a"/>').join(''));
     if (badge) out.push(wide ? badgeWide(badge, T) : '<rect x="60" y="132" width="' + (badge.n > 9 ? 116 : 92) + '" height="76" rx="16" fill="' + T.b + '"/>' + text(badge.n > 9 ? 118 : 106, 190, 58, badge.n, { anchor: 'middle', fill: INK }));
-    return svg(F.w, F.h, out.join(''));
+    return svg(F.w, F.h, out.join(''), front?.defs || '<radialGradient id="tuyo" cx=".5" cy=".42" r=".72"><stop offset=".5" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#020604" stop-opacity=".85"/></radialGradient>');
   });
 }
 
@@ -156,10 +166,13 @@ const ownFile = (root, name) => { if (!/^[a-z0-9-]+\.(png|webm|mov|gif)$/.test(S
 async function build(ctx, section, part, { orient = 'ancho', start, length, frames, ctas = [], outStart = 0 }) {
   const { root, project, temp, media } = ctx, F = FORMATS[orient], { w: W, h: H } = F, render = require('./direct-render.cjs');
   const anim = part.scene?.comp === 'escena' ? stages.placed(part.scene.anim) : null, visual = part.imageId && !anim ? await render.visualFor(root, project, part) : null;
-  const scene = director.clean(part.scene) || { mood: 'historia', comp: visual ? 'foto' : 'tu', move: visual ? 'acercar' : '', force: 1, punch: Number(part.punch) || 1, team: '', bg: 0, word: '' };
-  if (!visual && (scene.comp === 'grafico' || director.COMPS[scene.comp]?.photo)) scene.comp = scene.ov ? 'lado' : 'tu';
-  const design = project.semi?.design || {}, ov = scene.ov || null, ratio = visual?.ratio || 1.5, B = boxes(scene.comp, orient, ratio, ov), big = ov && director.BIG.includes(ov.kind);
+  const scene = director.clean(part.scene) || { mood: 'historia', comp: visual ? 'foto' : 'transmision', move: visual ? 'acercar' : '', force: 1, punch: Number(part.punch) || 1, team: '', bg: 0, word: '' };
+  if (!visual && (scene.comp === 'grafico' || director.COMPS[scene.comp]?.photo)) scene.comp = 'transmision';
+  const design = project.semi?.design || {}, ov = scene.ov || null, ratio = visual?.ratio || 1.5, flip = Boolean((part.index || 0) % 2), B = boxes(scene.comp, orient, ratio, ov, flip), marco = director.framed(scene.comp) ? scene.comp : null, big = ov && director.BIG.includes(ov.kind);
   const fx = scene.fx || null, look = fx && formats.FORMATS[fx.f], T = look ? { a: look.colors[0], b: look.colors[1] } : { a: GOLD, b: DEEP }, badge = fx?.role === 'punto' ? { n: fx.n, name: fx.f === 'adivina' ? 'Pista ' + fx.n + ' de ' + fx.of : fx.name } : null;
+  // Segunda foto: la otra mitad de «Dos fotos» o lo que acompaña a tu marco.
+  const beside = scene.side && !fx?.hide ? await render.visualFor(root, project, { imageId: scene.side }).catch(() => null) : null; if (scene.comp === 'duo' && !beside) { scene.comp = 'foto'; Object.assign(B, { side: undefined, cover: false }, boxes('foto', orient, ratio, ov)); }
+  const side = marco && beside && !ov ? { ...marcos.boxes(marco, orient).zone, r: 22 } : scene.comp === 'duo' ? B.side : null, card = ov?.kind === 'jugador' && visual && !marco, face = ov?.kind === 'jugador' ? visual?.image?.source?.assetType === 'IA' || !visual ? beside : visual : null;
   if (badge && orient === 'ancho' && B.photo?.r && B.photo.y < 130) B.photo = { ...B.photo, y: 130, h: B.photo.h - 70 };
   // «Adivina quién»: hasta la respuesta, las fotos no se reconocen.
   const hidden = visual && (fx?.hide || fx?.reveal) ? await blurred(root, visual.still) : null, picture = fx?.hide ? hidden : visual?.still;
@@ -172,8 +185,9 @@ async function build(ctx, section, part, { orient = 'ancho', start, length, fram
   const p0 = Math.min(1, o / span), p1 = Math.min(1, (o + length) / span), whole = Math.max(0.1, Layout.keptDuration(section.cuts, section.take.duration));
 
   // 1. Fondo. Con foto, siempre la misma foto desenfocada: nunca queda la pantalla vacía.
-  const covers = B.you && B.you.w >= W && B.you.h >= H;
-  if (visual && (orient === 'vertical' || !B.photo?.r)) {
+  const covers = B.you && B.you.w >= W && B.you.h >= H, own = fx || !scene.team ? T : { a: T.a, b: clubTone(scene.team) || T.b };
+  if (marco || ['panel', 'duo'].includes(scene.comp)) graph.push(still(await marcos.background(root, marco || marcos.choose(scene.mood), orient, own), 'format=yuv420p') + ',crop=' + W + ':' + H + ":x='(iw-ow)/2*(1+0.9*sin((t+" + start.toFixed(3) + ")*0.5))':y='(ih-oh)/2*(1+0.9*cos((t+" + start.toFixed(3) + ")*0.4))'[base]");
+  else if (visual && (orient === 'vertical' || !B.photo?.r)) {
     const stat = fs.statSync(picture), file = await graphics.cached(root, ['semi-fondo', picture, stat.size, stat.mtimeMs, W, H], sharp => sharp(picture).resize(Math.round(W / 4), Math.round(H / 4), { fit: 'cover' }).blur(11).modulate({ brightness: 0.55, saturation: 1.15 }).resize(W, H));
     graph.push(still(file, 'format=yuv420p') + '[base]');
   } else if (covers) graph.push('color=c=black:s=' + W + 'x' + H + ':r=' + FPS + ':d=' + (length + 0.5).toFixed(3) + '[base]');
@@ -183,15 +197,15 @@ async function build(ctx, section, part, { orient = 'ancho', start, length, fram
   if (anim) { const file = await stages.clip(ctx, anim, orient, T, null, f => ds.resolveFile(root, project.id, f)); lay('[' + add(['-ss', Math.min(anim.at + o, anim.span + 0.25).toFixed(3), '-t', (length + 0.5).toFixed(3), '-i', file]) + ':v]fps=' + FPS + ',setsar=1', 0, 0, ':eof_action=repeat'); }
 
   // 2. La foto, con su movimiento según la emoción.
-  if (B.photo && visual) {
-    const b = B.photo = inside(B.photo, ratio), moving = !visual.clip && !fx?.hide ? await render.animatedClip(ctx, visual, part, span) : null, f = scene.force, entry = 'min(1,' + at0 + '/0.45)', soft = '(1-pow(1-' + entry + ',3))'; let src;
+  if (B.photo && visual && !card) {
+    const b = B.photo = B.cover ? B.photo : inside(B.photo, ratio), moving = !visual.clip && !fx?.hide ? await render.animatedClip(ctx, visual, part, span) : null, f = scene.force, entry = 'min(1,' + at0 + '/0.45)', soft = '(1-pow(1-' + entry + ',3))'; let src;
     if (moving || visual.clip && !fx?.hide) {
       const file = moving || visual.clip, total = moving ? (await media.probe(moving)).duration : 0, from = moving ? Math.max(0, Math.min(o, total - length - 0.05)) : o % Math.max(0.3, visual.duration || 4), c = visual.crop;
       src = '[' + add([...(moving ? [] : ['-stream_loop', '-1']), '-ss', from.toFixed(3), '-t', (length + 0.5).toFixed(3), '-i', file]) + ':v]fps=' + FPS + (moving ? '' : ',crop=iw*' + c.w.toFixed(4) + ':ih*' + c.h.toFixed(4) + ':iw*' + c.x.toFixed(4) + ':ih*' + c.y.toFixed(4)) + ',scale=' + b.w + ':' + b.h + ':force_original_aspect_ratio=increase,crop=' + b.w + ':' + b.h + ',setsar=1';
-    } else if (scene.move) {
-      const p = '(' + p0.toFixed(5) + '+' + (p1 - p0).toFixed(5) + '*on/' + frames + ')', s = '(' + o.toFixed(3) + '+on/' + FPS + ')', a = (({ empuje: 0.17, acercar: 0.08, alejar: 0.07, golpe: 0.06, pasear: 0.1 })[scene.move] * f).toFixed(4);
+    } else if (scene.move || scene.detail) {
+      const p = '(' + p0.toFixed(5) + '+' + (p1 - p0).toFixed(5) + '*on/' + frames + ')', s = '(' + o.toFixed(3) + '+on/' + FPS + ')', a = (({ empuje: 0.17, acercar: 0.08, alejar: 0.07, golpe: 0.06, pasear: 0.1 })[scene.move] * f || 0.05).toFixed(4), near = scene.detail ? 'crop=iw/1.6:ih/1.6:(iw-ow)/2:(ih-oh)*0.24,' : ''; // Detalle: la misma foto, más cerca.
       const z = scene.move === 'alejar' ? '1+' + a + '*(1-' + p + ')' : scene.move === 'golpe' ? '1+0.24*exp(-7*' + s + ')+' + a + '*' + p : scene.move === 'pasear' ? '1+' + a : '1+' + a + '*' + p;
-      src = '[' + add(['-i', picture]) + ':v]scale=' + even(b.w * 1.5) + ':' + even(b.h * 1.5) + ":force_original_aspect_ratio=increase,crop=" + even(b.w * 1.5) + ':' + even(b.h * 1.5) + ",setsar=1,zoompan=z='" + z + "':x='" + (scene.move === 'pasear' ? '(iw-iw/zoom)*' + p : 'iw/2-(iw/zoom/2)') + "':y='ih*0.42-(ih/zoom*0.42)':d=" + (frames + 2) + ':s=' + b.w + 'x' + b.h + ':fps=' + FPS;
+      src = '[' + add(['-i', picture]) + ':v]' + near + 'scale=' + even(b.w * 1.5) + ':' + even(b.h * 1.5) + ":force_original_aspect_ratio=increase,crop=" + even(b.w * 1.5) + ':' + even(b.h * 1.5) + ",setsar=1,zoompan=z='" + z + "':x='" + (scene.move === 'pasear' ? '(iw-iw/zoom)*' + p : 'iw/2-(iw/zoom/2)') + "':y='ih*0.42-(ih/zoom*0.42)':d=" + (frames + 2) + ':s=' + b.w + 'x' + b.h + ':fps=' + FPS;
     } else src = still(picture, 'scale=' + b.w + ':' + b.h + ':force_original_aspect_ratio=increase,crop=' + b.w + ':' + b.h + ',setsar=1');
     // «¿Qué pasó con…?»: cada etapa empieza en gris y recupera el color.
     if (look?.enter === 'fundido' && fx.enter && o < 1.2) src += ",hue=s='min(1,0.05+" + '(t+' + o.toFixed(3) + ')' + "/1.3)'";
@@ -201,12 +215,18 @@ async function build(ctx, section, part, { orient = 'ancho', start, length, fram
     if (b.r) { const m = n; graph.push(src + ',format=yuva420p[f' + m + ']', still(await graphics.mask(root, b.w, b.h, b.r), 'format=gray') + '[m' + m + ']'); lay('[f' + m + '][m' + m + ']alphamerge', x, b.y); } else lay(src, x, b.y);
     if (fx?.reveal && fresh) lay(still(hidden, 'scale=' + b.w + ':' + b.h + ':force_original_aspect_ratio=increase,crop=' + b.w + ':' + b.h + ',format=yuva420p') + ',fade=t=out:st=0.25:d=0.9:alpha=1', b.x, b.y, ":enable='lt(t,1.2)'");
   }
-  if (big && scene.comp === 'foto' || big && orient === 'vertical' && visual) { const z = orient === 'vertical' && B.you ? B.photo : null; lay(still(await light(root, 'velo', F), z ? 'crop=' + z.w + ':' + z.h + ':0:0,format=yuva420p' : 'format=yuva420p'), z ? z.x : 0, z ? z.y : 0); }
+  // 2b. La segunda foto: en su sitio, con un acercamiento suave.
+  if (side && beside) {
+    const b = side, z = "'1+0.09*(" + p0.toFixed(5) + '+' + (p1 - p0).toFixed(5) + '*on/' + frames + ")'", late = scene.comp === 'duo' && fresh ? 0.3 : 0, m = n;
+    graph.push('[' + add(['-i', beside.still]) + ':v]scale=' + even(b.w * 1.3) + ':' + even(b.h * 1.3) + ':force_original_aspect_ratio=increase,crop=' + even(b.w * 1.3) + ':' + even(b.h * 1.3) + ':(iw-ow)/2:(ih-oh)*0.3,setsar=1,zoompan=z=' + z + ":x='iw/2-(iw/zoom/2)':y='ih*0.42-(ih/zoom*0.42)':d=" + (frames + 2) + ':s=' + even(b.w) + 'x' + even(b.h) + ':fps=' + FPS + ',format=yuva420p[f' + m + ']', still(await graphics.mask(root, even(b.w), even(b.h), b.r), 'format=gray') + '[m' + m + ']');
+    lay('[f' + m + '][m' + m + ']alphamerge' + (late ? ',fade=t=in:st=' + late + ':d=0.2:alpha=1' : ''), b.x, b.y);
+  }
+  if (big && scene.comp === 'foto' || card || big && orient === 'vertical' && visual && scene.comp !== 'panel' && !marco) { const z = orient === 'vertical' && B.you && !card ? B.photo : null; lay(still(await light(root, 'velo', F), z ? 'crop=' + z.w + ':' + z.h + ':0:0,format=yuva420p' : 'format=yuva420p'), z ? z.x : 0, z ? z.y : 0); }
 
   // 3. Tú.
   if (B.you) {
     const y = B.you, wide = y.wide && section.take.wide && ds.resolveFile(root, project.id, section.take.wide), useWide = wide && fs.existsSync(wide), file = useWide ? wide : ds.resolveFile(root, project.id, section.take.master);
-    const slow = ['tension', 'drama'].includes(scene.mood) && covers, k = Math.max(1, scene.punch * (y.wide && !useWide ? 1 : 1)), punch = orient === 'vertical' && covers ? 1 + (k - 1) * 0.5 : k, crop = punch > 1.001 ? 'crop=iw/' + punch.toFixed(3) + ':ih/' + punch.toFixed(3) + ':(iw-ow)/2:(ih-oh)*0.3,' : '';
+    const slow = ['tension', 'drama'].includes(scene.mood) && covers, k = Math.max(marco ? 1.16 : 1.12, scene.punch), punch = orient === 'vertical' && covers ? 1 + (k - 1) * 0.5 : k, crop = punch > 1.001 ? 'crop=iw/' + punch.toFixed(3) + ':ih/' + punch.toFixed(3) + ':(iw-ow)/2:(ih-oh)*0.3,' : '';
     let src = '[' + add(['-ss', start.toFixed(3), '-t', (length + 0.5).toFixed(3), '-i', file]) + ':v]fps=' + FPS + ',' + crop;
     // Acercamiento lento en los momentos de tensión y emoción.
     if (slow) src += 'scale=' + even(y.w * 1.12) + ':' + even(y.h * 1.12) + ':force_original_aspect_ratio=increase,crop=' + even(y.w * 1.12) + ':' + even(y.h * 1.12) + ":(iw-ow)/2:(ih-oh)*0.3,zoompan=z='1+0.1*(" + p0.toFixed(5) + '+' + (p1 - p0).toFixed(5) + '*on/' + frames + ")':x='iw/2-(iw/zoom/2)':y='ih*0.34-(ih/zoom*0.34)':d=1:s=" + even(y.w) + 'x' + even(y.h) + ':fps=' + FPS + ',setsar=1';
@@ -218,7 +238,7 @@ async function build(ctx, section, part, { orient = 'ancho', start, length, fram
   const grade = { gancho: 'eq=contrast=1.06:saturation=1.12', tension: 'eq=contrast=1.08:saturation=0.82:brightness=-0.02', drama: 'eq=saturation=0.78:brightness=-0.015', epica: 'eq=contrast=1.05:saturation=1.15' }[scene.mood];
   if (grade && !anim) { graph.push('[' + last + ']' + grade + '[g' + n + ']'); last = 'g' + n++; }
   // Las luces fijas van dentro del marco: una sola capa por fotograma.
-  const lights = [...(scene.mood === 'tension' || scene.old ? ['bordes'] : []), ...(scene.mood === 'epica' ? ['oro'] : []), ...(covers || !B.photo?.r && orient === 'ancho' ? ['pie'] : [])];
+  const lights = [...(scene.mood === 'tension' || scene.old ? ['bordes'] : []), ...(scene.mood === 'epica' ? ['oro'] : []), ...(covers || !marco && !B.photo?.r && orient === 'ancho' ? ['pie'] : [])];
   if (scene.joy) lay(still(await light(root, 'confeti', F), 'format=yuva420p'), "'14*sin(" + at0 + "*2)'", "'-h+" + H + "*0.35+mod(" + at0 + '*330,' + H + ")'");
   // Golpe de cámara al llegar la gloria.
   if (scene.move === 'golpe' && o < 0.6 && !scene.ov && !anim) { const s = k => "'(iw-ow)/2+" + k + '*exp(-8*' + at0 + ')*sin(' + (k > 15 ? 47 : 61) + '*' + at0 + ")'"; graph.push('[' + last + ']scale=' + even(W * 1.03) + ':' + even(H * 1.03) + ',crop=' + W + ':' + H + ':' + s(22) + ':' + s(13).replace('(iw-ow)', '(ih-oh)') + '[g' + n + ']'); last = 'g' + n++; }
@@ -226,28 +246,37 @@ async function build(ctx, section, part, { orient = 'ancho', start, length, fram
   // Entrada de la parte: debajo de la marca, fuera de tu cara y de los subtítulos.
   const write = (doc, name) => { const file = name + '-' + orient + '-' + ctx.counter++ + '.ass'; fs.writeFileSync(path.join(temp, file), doc, 'utf8'); graph.push('[' + last + ']ass=' + file + '[e' + n + ']'); last = 'e' + n++; };
   if (fx?.enter && !ov) {
-    const wide = orient === 'ancho', open = !B.you || scene.comp === 'pip', box = B.photo && (open || !wide || B.photo.r) ? wide && open ? { x: 200, y: 130, w: 1520, h: 720 } : B.photo.h > 900 ? { x: 40, y: 300, w: 1000, h: Math.min(900, B.subs - 470) } : B.photo : scene.comp === 'lado' ? B.zone : null;
+    const wide = orient === 'ancho', open = !B.you || scene.comp === 'pip', box = B.photo && (open || !wide || B.photo.r) ? wide && open ? { x: 200, y: 130, w: 1520, h: 720 } : B.photo.h > 900 ? { x: 40, y: 300, w: 1000, h: Math.min(900, B.subs - 470) } : B.photo : marco ? B.zone : null;
     const doc = box && entrance.ass(fx, { W, H, box, cover: open ? { x: 0, y: 0, w: W, h: H } : box, o, span, corner: open && badge ? wide ? { x: 85, y: 79 } : { x: 106, y: 170 } : null }); if (doc) write(doc, 'entrada');
   }
 
   // 5. Marco, marca y barra.
   const total = project.sections.length, order = Math.max(0, project.sections.findIndex(s => s.id === section.id)), slot = W / total, bar = design.bar !== false && total > 0, first = at(part.start ?? start) < 0.05 && order > 0 && !ctas.length;
-  lay(still(await chrome(root, F, orient, B, { frame: design.frame !== false, title: first && !fx && design.frame !== false ? section.title : '', bar, done: order * slot, slot, lights, T, badge, ticks: fx ? total - 1 : 0, logo: scene.comp !== 'grafico' || ['mapa', 'titular'].includes(visual?.image.source?.graphicKind) }), 'format=yuva420p'), 0, 0);
+  lay(still(await chrome(root, F, orient, B, { frame: design.frame !== false, title: first && !fx && design.frame !== false ? section.title : '', bar, done: order * slot, slot, lights, T, badge, ticks: fx ? total - 1 : 0, ...(marco ? { front: marcos.over(marco, orient, { ...B, zone: side }, own, { photo: Boolean(side) }), frontKey: [marco, Boolean(side), own] } : {}), logo: scene.comp !== 'grafico' || ['mapa', 'titular'].includes(visual?.image.source?.graphicKind) }), 'format=yuva420p'), 0, 0);
   if (bar) lay('color=c=0x' + T.b.slice(1) + ':s=' + even(slot) + 'x10:r=' + FPS + ':d=' + (length + 0.5).toFixed(3), "'" + (order * slot - even(slot)).toFixed(2) + '+' + slot.toFixed(3) + '*min(1,(t+' + at(start).toFixed(3) + ')/' + whole.toFixed(3) + ")'", orient === 'ancho' ? H - 10 : 0, ':eval=frame:eof_action=repeat');
-  if (orient === 'vertical') lay(still(await graphics.brandMark(root), 'format=yuva420p'), 330, 132);
 
   // 6. El overlay del momento: entra deslizándose y se queda.
   if (ov?.kind === 'sello') write(entrance.stamp(ov.text, { W, H, box: B.zone, o, length }), 'sello');
-  else if (ov) {
+  else if (ov && marcos.DATA[ov.kind]) {
+    // Los datos se dibujan en movimiento: el anillo se llena, las barras crecen, la cifra sube.
+    const d = await marcos.data(root, ov, B.zone, T, { media, signal: ctx.signal, photo: face?.still || null, moving: o < marcos.ENTER / FPS });
+    if (d.clip && o < marcos.ENTER / FPS - 0.04) lay('[' + add([...(o ? ['-ss', o.toFixed(3)] : []), '-i', d.clip]) + ':v]fps=' + FPS + ',format=yuva420p' + (fresh ? ',fade=t=in:st=0:d=0.12:alpha=1' : ''), d.x, d.y, ':eof_action=repeat'); else lay(still(d.still, 'format=yuva420p'), d.x, d.y);
+  } else if (ov) {
     const d = await overlay(root, ov, B.zone, B.center, T), pop = big || B.center, ease = 'pow(1-min(1,' + at0 + '/0.4),3)';
     lay(still(d.file, 'format=yuva420p') + (fresh ? ',fade=t=in:st=0:d=0.2:alpha=1' : ''), pop || !(o < 0.4) ? d.x : "'" + d.x + '-160*' + ease + "'", pop && o < 0.4 ? "'" + d.y + '+50*' + ease + "'" : d.y);
   }
 
-  // 7. Subtítulos (la pregunta en pantalla los reemplaza).
-  const words = ov?.kind === 'pregunta' ? null : ctx.subtitles(section);
+  // Emblemas que caen al nombrarlos, en la esquina de la foto.
+  if (scene.tags?.length && !ctas.length && B.photo && !ov?.kind?.match(/pregunta/)) {
+    let x = B.photo.r || orient === 'vertical' ? B.photo.x + 22 : 70; const y = B.photo.r || orient === 'vertical' ? Math.max(B.photo.y + 22, orient === 'ancho' ? 134 : 234) : 146;
+    for (const [i, t] of scene.tags.entries()) { const d = await marcos.tag(root, t, T), at = 0.12 + i * 0.16, live = o < at + 0.45, q = 'max(0,min(1,(' + at0 + '-' + at.toFixed(2) + ')/0.4))'; if (x + d.w > (orient === 'ancho' ? 1400 : 1040)) break; lay(still(d.file, 'format=yuva420p') + (live && fresh ? ',fade=t=in:st=' + at.toFixed(2) + ':d=0.1:alpha=1' : ''), x, live ? "'" + y + '-120*pow(1-' + q + ',2)*cos(' + q + "*7.5)'" : y); x += d.w + 16; }
+  }
+
+  // 7. Subtítulos (la pregunta o la frase en pantalla los reemplaza).
+  const words = ov?.kind === 'pregunta' || scene.quiet && ov?.kind === 'frase' ? null : ctx.subtitles(section);
   if (words) {
     const name = 'sub-' + orient + '-' + ctx.counter++ + '.ass', st = project.settings.subtitles, tall = orient === 'vertical';
-    fs.writeFileSync(path.join(temp, name), captions.ass(words, { ...st, position: 'bottom', size: Math.round((st.size || 56) * (tall ? 1.15 : 1)), marginV: H - B.subs, marginH: tall ? 90 : 120, emphasis: scene.word }, W, H, { from: start, to: start + length }), 'utf8');
+    fs.writeFileSync(path.join(temp, name), captions.ass(words, { ...st, position: 'bottom', size: Math.round((st.size || 56) * (tall ? 1.15 : 1)), marginV: H - B.subs, marginH: tall ? 90 : 120, emphasis: scene.word, gold: director.goldOf(section.text) }, W, H, { from: start, to: start + length }), 'utf8');
     graph.push('[' + last + ']ass=' + name + '[s' + n + ']'); last = 's' + n++;
   }
 
@@ -278,9 +307,13 @@ function soundsOf(scene) {
   if (!scene) return []; const out = []; if (scene.comp === 'escena' && scene.anim) return stages.soundsOf(scene.anim);
   const enter = scene.fx?.enter && { golpe: ['impacto', 0.26, 1.4], giro: ['whoosh', 0.24, 0.9], parte: ['whoosh', 0.26, 0.9], cuenta: ['dato', 0.3], paso: ['pop', 0.2], hoja: ['fx-papel', 0.3, 1.2], rotulo: ['whoosh', 0.22, 0.8], ficha: ['pop', 0.22], sello: ['pop', 0.2], silueta: ['dato', 0.26] }[formats.FORMATS[scene.fx.f]?.enter];
   if (enter) out.push({ name: enter[0], volume: enter[1], ...(enter[2] ? { length: enter[2] } : {}) });
+  // Estadio de fondo, siempre por debajo de tu voz.
+  if (scene.snd) out.push(scene.snd === 'red' ? { name: 'red', volume: 0.3 } : scene.snd === 'silbato' ? { name: 'silbato', volume: 0.13 } : { name: 'estadio', volume: 0.12, length: 3.2 });
+  if (scene.joy) out.push({ name: 'multitud', volume: 0.16, length: 3.4 });
+  if (scene.tags?.length) out.push({ name: 'pop', volume: 0.12, delay: 0.14 });
   if (scene.ov?.kind === 'sello') { out.push({ name: 'impacto', volume: 0.3, length: 1.4 }); return out; }
   if (scene.cut === 'destello') out.push({ name: 'impacto', volume: 0.3, length: 1.6 }); else if (scene.cut === 'barrido') out.push({ name: 'whoosh', volume: 0.22, length: 0.9 });
-  if (['dato', 'marcador'].includes(scene.ov?.kind)) out.push({ name: 'dato', volume: 0.32 }); else if (scene.ov) out.push({ name: 'pop', volume: 0.16 });
+  if (['dato', 'marcador', ...director.FIGURES].includes(scene.ov?.kind)) out.push({ name: 'dato', volume: 0.32 }); else if (scene.ov && scene.ov.kind !== 'frase') out.push({ name: 'pop', volume: 0.16 });
   return out;
 }
 

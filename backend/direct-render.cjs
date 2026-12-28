@@ -64,6 +64,9 @@ function plan(project, library = null, only = null) {
       const narration = narrator.current(null, project, section);
       pieces.push({ kind: 'transition', section, style: styles[index], duration: narrator.transitionLength(base, narration), narration });
     }
+    // Semilargos: su propia cartela («Puesto número cinco»), ya medida con la voz.
+    const card = project.format === 'semilargo' ? (project.semi?.cards || []).find(c => c.sectionId === section.id) : null;
+    if (card) pieces.push({ kind: 'transition', semi: card, section, duration: card.duration, narration: card.narration || null });
     const memes=insertions.get(section.id)||[];
     pieces.push({ kind: 'section', section, insertions:memes, duration: Layout.keptDuration(section.cuts, section.take.duration)+memeTimeline.addedFrames(memes)/FPS });
   });
@@ -115,6 +118,11 @@ async function transitionBackground(root, project, section, style) {
 async function renderTransition(ctx, piece, output) {
   const { root, media, signal, quality } = ctx;
   const frames = Math.round(piece.duration * FPS);
+  if (piece.semi) {
+    const card = await require('./semi-cards.cjs').clip(ctx, piece.semi, 'ancho');
+    await engineLib.encode(ctx, ['-i', card, '-filter_complex', '[0:v]fps=' + FPS + ',setsar=1,format=yuv420p,tpad=stop_mode=clone:stop_duration=1[v]' + finish('v', quality), '-map', '[out]', ...videoArgs(quality, frames)], output, frames, quality === 'draft' ? [960,540] : [1920,1080], ctx.pieceProgress, ctx.pieceRetry);
+    return frames;
+  }
   const d = frames / FPS;
   const section = piece.section;
   const { file: bg } = await transitionBackground(root, ctx.project, section, piece.style);
@@ -456,11 +464,11 @@ async function renderAudio(ctx, timeline, total, output) {
   });
   for (const item of timeline) {
     if(signal?.aborted)throw Error('Cancelado.');
-    if(item.kind==='transition'&&item.narration&&!fs.existsSync(narrator.fileFor(root,item.narration.hash)))throw Error('Falta la locución de «'+item.section.title+'». Reintenta la exportación.');
+    if(item.kind==='transition'&&!item.semi&&item.narration&&!fs.existsSync(narrator.fileFor(root,item.narration.hash)))throw Error('Falta la locución de «'+item.section.title+'». Reintenta la exportación.');
     if (item.kind === 'transition' && item.narration && fs.existsSync(narrator.fileFor(root, item.narration.hash))) {
       // El narrador entra tras el golpe inicial y va en la pista de voz: la música baja sola (ducking).
       const index = add(['-i', narrator.fileFor(root, item.narration.hash)]);
-      const delay = Math.round(narrator.START * 1000);
+      const delay = Math.round((item.semi?.at ?? narrator.START) * 1000);
       graph.push('[' + index + ':a]aresample=48000,aformat=channel_layouts=stereo,volume=1.25,adelay=' + delay + '|' + delay +
         ',apad=whole_dur=' + item.duration.toFixed(4) + ',atrim=0:' + item.duration.toFixed(4) + ',asetpts=N/SR/TB[nar' + voices.length + ']');
       voices.push('[nar' + voices.length + ']');
@@ -498,7 +506,7 @@ async function renderAudio(ctx, timeline, total, output) {
   ctx.audioPrepare?.('Preparando música y efectos',1);
   const backgroundMusic = false; // Voz sin música de fondo, también en proyectos anteriores.
   const transitionMusic = project.settings.music.transitionEnabled !== false;
-  const hasNarratedTransition = timeline.some(x => x.kind === 'transition' && x.narration);
+  const hasNarratedTransition = timeline.some(x => x.kind === 'transition' && !x.semi && x.narration);
   const ducking = (backgroundMusic && project.settings.music.ducking) || (transitionMusic && hasNarratedTransition);
   // Los sonidos de los efectos de foto bajan solos cuando hablas (no tapan la narración).
   const photoFx = (ctx.sounds || []).some(x => x.photo);
@@ -512,7 +520,7 @@ async function renderAudio(ctx, timeline, total, output) {
   if (transitionMusic) {
     // Las cartelas tienen música propia, independiente de la música bajo la voz.
     for (const item of timeline) {
-      if (item.kind !== 'transition' || item.section.intro || item.section.transition.music === 'ninguna') continue;
+      if (item.kind !== 'transition' || item.semi || item.section.intro || item.section.transition.music === 'ninguna') continue;
       const file = await audio.sting(root, item.duration, media);
       const index = add(['-i', file]);
       const offset = Math.round(item.start * 1000);
@@ -559,7 +567,7 @@ async function renderAudio(ctx, timeline, total, output) {
   // Efectos de las transiciones.
   const effects = [];
   for (const item of timeline) {
-    if (item.kind !== 'transition' || item.section.transition.sound === 'ninguno') continue;
+    if (item.kind !== 'transition' || item.semi || item.section.transition.sound === 'ninguno') continue;
     const file = await audio.ensure(root, 'sfx', item.section.transition.sound, media);
     const index = add(['-i', file]);
     const offset = Math.round(item.start * 1000);
@@ -731,7 +739,9 @@ async function exportProjectOnce(root, id, { quality = 'final', signal = new Abo
         const special = {...ctx,pieceProgress:(frame,cached)=>step(label + (cached?' · reutilizado':''),frame,{progressKey:label,cacheHit:cached}),pieceRetry:()=>step(label+' · modo seguro',0,{retrying:true})};
         const count = piece.kind === 'transition' ? await renderTransition(special, piece, file) : piece.kind === 'clip' ? await renderClip(special, piece, file) : await renderEndscreen(special, piece, file);
         files.push(file);
-        timeline.push({ kind: piece.kind, section: piece.section, start: frames / FPS, duration: count / FPS, narration: piece.narration || null, clip: piece.clip || null, role: piece.role || null });
+        // Los sonidos de la cartela bajan solos cuando entra la voz.
+        if (piece.semi) for (const s of require('./semi-cards.cjs').soundsOf(piece.semi)) ctx.sounds.push({ ...s, at: frames / FPS + (s.delay || 0), length: Math.min(s.length || 9, audio.SOUNDS[s.name].seconds), photo: true });
+        timeline.push({ kind: piece.kind, semi: piece.semi || null, section: piece.section, start: frames / FPS, duration: count / FPS, narration: piece.narration || null, clip: piece.clip || null, role: piece.role || null });
         frames += count;
         done++;
         continue;
@@ -908,7 +918,7 @@ async function exportProjectOnce(root, id, { quality = 'final', signal = new Abo
     const entry = { file: relative, srt: srtRel, ...(qualityReport?{qualityReport}:{}), at: new Date().toISOString(), quality, duration: info.duration, width: info.width, height: info.height,
       size: fs.statSync(destination).size, chapters: chapters.chapters.map(({ sectionId, group, ...c }) => c), chaptersText: chapters.text, chaptersValid: chapters.valid,
       chapterProblems: chapters.problems, missing, burnedSubtitles: Boolean(project.settings.subtitles.enabled && project.settings.subtitles.burn),
-      ctas: ctaCount, reactions: funCount, engine: engine.name, reusedAudio: Boolean(audioResult?.cached), reusedSegments: engine.hits, renderedSegments: engine.misses, fingerprint:require('./direct-rhythm.cjs').fingerprint(project), pieces: timeline.map(t => ({ kind: t.kind, sectionId: t.section.id, start: t.start, duration: t.duration, ...(t.kind==='section'?{baseStart:t.baseStart,ranges:t.ranges}:t.kind==='meme'?{draftId:t.draftId,clipId:t.clip.id,sourceTime:t.sourceTime}:{}) })) };
+      ctas: ctaCount, reactions: funCount, engine: engine.name, reusedAudio: Boolean(audioResult?.cached), reusedSegments: engine.hits, renderedSegments: engine.misses, fingerprint:require('./direct-rhythm.cjs').fingerprint(project), pieces: timeline.map(t => ({ kind: t.kind, sectionId: t.section.id, start: t.start, duration: t.duration, ...(t.semi?{semi:t.semi}:{}), ...(t.kind==='section'?{baseStart:t.baseStart,ranges:t.ranges}:t.kind==='meme'?{draftId:t.draftId,clipId:t.clip.id,sourceTime:t.sourceTime}:{}) })) };
     if(quality==='final'&&!preview){entry.visualTimeline=require('./direct-retention.cjs').snapshot(timeline,project);entry.playlistCards=require('./direct-auto.cjs').playlistCards(timeline);entry.editorialProfile=project.settings.editorialProfile==='auto'||!project.settings.editorialProfile?require('../renderer/direct-profiles.js').detect(project.title):project.settings.editorialProfile;}
     if (preview && only) {
       const latest = directStore.read(root, id);

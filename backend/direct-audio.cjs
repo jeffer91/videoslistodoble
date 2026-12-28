@@ -38,6 +38,8 @@ const SOUNDS = {
   tambor: { label: 'Ba-dum-tss', seconds: 1.6, fun: true },
   dato: { label: 'Dato (clic suave)', seconds: 0.8, fun: true },
   redoble: { label: 'Redoble de tensión', seconds: 1.8, fun: true },
+  silbato: { label: 'Silbato del árbitro', seconds: 1.1, fun: true },
+  red: { label: 'Balón en la red', seconds: 1.1, fun: true },
   // Sonidos de los efectos de las fotos (se ponen solos al aplicar el efecto).
   'fx-lapiz': { label: 'Lápiz rayando', seconds: 8, fx: true },
   'fx-colores': { label: 'Lápices de colores', seconds: 8, fx: true },
@@ -125,6 +127,9 @@ function soundGraph(name, seconds) {
   if (name === 'dato') return { expr: '(sin(2*PI*1320*t)*exp(-30*t)+sin(2*PI*1760*max(0,t-0.09))*exp(-30*max(0,t-0.09))*gt(t,0.09))*0.4', filter: 'aecho=0.6:0.4:40:0.2' };
   // Redoble: caja que crece y corta (antes de una revelación).
   if (name === 'redoble') return { expr: '(random(1)*2-1)*(0.5+0.5*sin(2*PI*(18+10*t)*t))*(t/1.6)*lt(t,1.6)*0.6+if(gt(t,1.6),sin(2*PI*90*(t-1.6))*exp(-12*(t-1.6))*0.8,0)', filter: 'bandpass=f=1800:w=1600,acompressor' };
+  // Silbato: dos pitidos con el trino de la bolita. Red: golpe seco y roce de la malla.
+  if (name === 'silbato') return { expr: '(sin(2*PI*2750*t+5*sin(2*PI*42*t))+0.5*sin(2*PI*2930*t+4*sin(2*PI*42*t)))*0.34*(min(1,t/0.02)*lt(t,0.2)+gt(t,0.3)*min(1,(t-0.3)/0.02)*min(1,max(0,(0.95-t)/0.12)))', filter: 'highpass=f=1500,aecho=0.7:0.4:60|130:0.18|0.1' };
+  if (name === 'red') return { expr: '0.9*sin(2*PI*(70+90*exp(-30*t))*t)*exp(-14*t)+if(gt(t,0.06),(random(1)*2-1)*exp(-6*(t-0.06))*(0.55+0.45*sin(2*PI*26*t))*0.6,0)', filter: 'highpass=f=60,lowpass=f=6500,aecho=0.6:0.4:35:0.2' };
   if (name === 'ding') return { expr: '(sin(2*PI*1568*t)+0.5*sin(2*PI*3170*t)+0.22*sin(2*PI*4720*t))*exp(-3.2*t)*0.55*min(1,t/0.004)', filter: 'aecho=0.7:0.5:60:0.2' };
   if (name === 'boing') return { expr: 'sin(2*PI*(210*t+22*sin(2*PI*9*t)*exp(-2.2*t)/(2*PI*9)*9+60*t*t))*exp(-2.8*t)*0.8', filter: 'lowpass=f=3000' };
   if (name === 'rasguno') return { expr: '((random(1)*2-1)*0.5+sin(2*PI*(260+1100*abs(sin(2*PI*2.6*t)))*t)*0.5)*exp(-3*t)*min(1,t/0.01)', filter: 'bandpass=f=1400:width_type=o:w=2.2' };

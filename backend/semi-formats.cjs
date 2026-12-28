@@ -182,6 +182,7 @@ function prompt(key, topic, count, next = {}) {
     U + ' ' + order[0] + ' · ' + R.name, R.eg, '(el texto que se lee, de ' + lo + ' a ' + hi + ' palabras)', '', '… y así ' + (f.desc ? 'hasta el ' + U + ' 1' : 'hasta ' + U + ' ' + n) + ' …', '', R.closeName || 'CIERRE', '(el texto que se lee, unas ' + f.close + ' palabras)', '',
     '- Exactamente ' + n + ' secciones de tipo ' + U + ', más la entrada y el ' + (R.closeName ? 'final con la respuesta' : 'cierre') + '. Entre ' + Math.round(g.best * 0.95 / 5) * 5 + ' y ' + Math.round(g.best * 1.08 / 5) * 5 + ' palabras en total.',
     '- La línea PANTALLA no se lee: es lo que aparece escrito en el video. Lleva ' + R.screen.join(' | ') + '. Cada dato, de 32 letras como mucho, y tiene que ser algo que digas en esa sección.',
+    '- La app anuncia cada sección con una voz («' + f.unit + ' número…»): no empieces diciendo el número ni «' + U.toLowerCase() + '». Entra directo con la historia.',
     '- Los títulos tampoco se leen. Debajo va solo el texto, en frases normales: sin viñetas, sin negritas y sin indicaciones de escena.',
     '- Cada sección se graba por separado: empieza y termina con una frase completa y se entiende sola.', '',
     'ENTRADA:', '- ' + R.open, '- Sin saludo, sin presentarte y sin «en este video».', '',

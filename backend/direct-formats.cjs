@@ -246,6 +246,11 @@ async function reframe(ctx, piece, output) {
   const { media, signal, format, source, quality } = ctx;
   const F = FORMATS[format];
   const frames = Math.max(1, Math.round(piece.duration * FPS));
+  if (piece.semi && F.steady) {
+    const card = await require('./semi-cards.cjs').clip(ctx, piece.semi, 'vertical');
+    await engineLib.encode(ctx, ['-i', card, '-filter_complex', '[0:v]fps=' + FPS + ',setsar=1,format=yuv420p,tpad=stop_mode=clone:stop_duration=1[out]', '-map', '[out]', ...video(quality, frames)], output, frames, [F.w, F.h], ctx.frameProgress);
+    return frames;
+  }
   const fitH = even(F.w * 9 / 16);
   const graph = '[0:v]fps=' + FPS + ',split=2[a][b];' +
     '[a]scale=' + F.w + ':' + F.h + ':force_original_aspect_ratio=increase,crop=' + F.w + ':' + F.h + ',boxblur=28:2,eq=brightness=-0.18[bg];' +
@@ -431,7 +436,7 @@ async function exportFormatsOnce(root, id, { formats = ['tiktok', 'facebook'], q
   const { entry, file: source } = src;
   const results = [];
   // El vertical de los semilargos va directo al contenido: sin intro, sin ending y sin pantalla final.
-  const direct = formats.every(f => FORMATS[f]?.steady), body = direct ? entry.pieces.filter(p => p.kind === 'section') : entry.pieces, duration = direct ? body.reduce((n, p) => n + p.duration, 0) : entry.duration;
+  const direct = formats.every(f => FORMATS[f]?.steady), body = direct ? entry.pieces.filter(p => p.kind === 'section' || p.semi) : entry.pieces, duration = direct ? body.reduce((n, p) => n + p.duration, 0) : entry.duration;
   const perFormatFrames = body.reduce((n, p) => n + Math.max(1, Math.round(p.duration * FPS)), 0);
   const allFrames = perFormatFrames * formats.length;
   engine.scheduler=engineLib.createScheduler(engine);
