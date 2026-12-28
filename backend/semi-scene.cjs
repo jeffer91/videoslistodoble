@@ -9,7 +9,7 @@
 const fs = require('node:fs'), path = require('node:path');
 const Layout = require('../renderer/direct-layout.js');
 const ds = require('./direct-store.cjs'), graphics = require('./direct-graphics.cjs'), captions = require('./direct-captions.cjs'), story = require('./story-cards.cjs');
-const director = require('./semi-director.cjs'), formats = require('./semi-formats.cjs'), entrance = require('./semi-entrance.cjs'), stages = require('./semi-scenes.cjs'), marcos = require('./semi-frames.cjs'), emblems = require('./semi-emblems.cjs');
+const director = require('./semi-director.cjs'), formats = require('./semi-formats.cjs'), entrance = require('./semi-entrance.cjs'), finale = require('./semi-final.cjs'), stages = require('./semi-scenes.cjs'), marcos = require('./semi-frames.cjs'), emblems = require('./semi-emblems.cjs');
 const { kitOf } = require('./anime-scene.cjs');
 const { FPS } = Layout;
 const GOLD = '#f2d79f', DEEP = '#d4b15f', INK = '#0b1610', SOFT = '#b7cfc0';
@@ -103,7 +103,7 @@ const svg = (w, h, body, defs = '') => '<svg xmlns="http://www.w3.org/2000/svg" 
 /** PNG del overlay ya colocado dentro de su zona. */
 async function overlay(root, ov, zone, center, T = { a: GOLD, b: DEEP }, more = {}) {
   if (marcos.DATA[ov.kind]) { const d = await marcos.data(root, ov, zone, T, { moving: false, ...more }); return { file: d.still, ...d }; }
-  const d = DRAW[ov.kind](ov, zone.w, zone.h, T), k = Math.min(center ? 1.35 : 1, zone.w / d.w, zone.h / d.h), w = even(d.w * k), h = even(d.h * k), file = await graphics.cached(root, ['semi-ov', 5, center, ov, zone.w, zone.h, T], () => svg(d.w, d.h, d.svg).replace('width="' + d.w + '" height="' + d.h + '"', 'width="' + w + '" height="' + h + '"'));
+  const d = ov.kind === 'video' ? finale.notice(ov, zone.w, T, finale.uri(root, ov.id), more.orient !== 'vertical') : DRAW[ov.kind](ov, zone.w, zone.h, T), k = Math.min(center ? 1.35 : 1, zone.w / d.w, zone.h / d.h), w = even(d.w * k), h = even(d.h * k), file = await graphics.cached(root, ['semi-ov', 5, center, ov, zone.w, zone.h, T, ...(ov.kind === 'video' ? [more.orient, finale.stamp(root, ov.id)] : [])], () => svg(d.w, d.h, d.svg).replace('width="' + d.w + '" height="' + d.h + '"', 'width="' + w + '" height="' + h + '"'));
   const middle = center || director.BIG.includes(ov.kind);
   return { file, w, h, x: Math.round(zone.x + (middle ? (zone.w - w) / 2 : 0)), y: Math.round(middle ? zone.y + (zone.h - h) / 2 : zone.y + zone.h - h) };
 }
@@ -255,7 +255,7 @@ async function build(ctx, section, part, { orient = 'ancho', start, length, fram
 
   // 5. Marco, marca y barra.
   const total = project.sections.length, order = Math.max(0, project.sections.findIndex(s => s.id === section.id)), slot = W / total, bar = design.bar !== false && total > 0, first = at(part.start ?? start) < 0.05 && order > 0 && !ctas.length;
-  lay(still(await chrome(root, F, orient, B, { frame: design.frame !== false, title: first && !fx && design.frame !== false ? section.title : '', bar, done: order * slot, slot, lights, T, badge, ticks: fx ? total - 1 : 0, ...(marco ? { front: marcos.over(marco, orient, { ...B, zone: side }, own, { photo: Boolean(side) }), frontKey: [marco, Boolean(side), own] } : {}), logo: scene.comp !== 'grafico' || ['mapa', 'titular'].includes(visual?.image.source?.graphicKind) }), 'format=yuva420p'), 0, 0);
+  lay(still(await chrome(root, F, orient, B, { frame: design.frame !== false, title: first && !fx && design.frame !== false ? section.title : '', bar, done: order * slot, slot, lights, T, badge, ticks: fx ? total - 1 : 0, ...(marco ? { front: marcos.over(marco, orient, { ...B, zone: side }, own, { photo: Boolean(side) }), frontKey: [marco, Boolean(side), own] } : {}), logo: ov?.kind !== 'video' && scene.comp !== 'grafico' || ov?.kind !== 'video' && ['mapa', 'titular'].includes(visual?.image.source?.graphicKind) }), 'format=yuva420p'), 0, 0);
   if (bar) lay('color=c=0x' + T.b.slice(1) + ':s=' + even(slot) + 'x10:r=' + FPS + ':d=' + (length + 0.5).toFixed(3), "'" + (order * slot - even(slot)).toFixed(2) + '+' + slot.toFixed(3) + '*min(1,(t+' + at(start).toFixed(3) + ')/' + whole.toFixed(3) + ")'", orient === 'ancho' ? H - 10 : 0, ':eval=frame:eof_action=repeat');
 
   // 6. El overlay del momento: entra deslizándose y se queda.
@@ -265,8 +265,8 @@ async function build(ctx, section, part, { orient = 'ancho', start, length, fram
     const d = await marcos.data(root, ov, B.zone, T, { media, photo: face?.still || null, moving: o < marcos.ENTER / FPS });
     if (d.clip && o < marcos.ENTER / FPS - 0.04) lay('[' + add([...(o ? ['-ss', o.toFixed(3)] : []), '-i', d.clip]) + ':v]fps=' + FPS + ',format=yuva420p' + (fresh ? ',fade=t=in:st=0:d=0.12:alpha=1' : ''), d.x, d.y, ':eof_action=repeat'); else lay(still(d.still, 'format=yuva420p'), d.x, d.y);
   } else if (ov) {
-    const d = await overlay(root, ov, B.zone, B.center, T), pop = big || B.center, ease = 'pow(1-min(1,' + at0 + '/0.4),3)';
-    lay(still(d.file, 'format=yuva420p') + (fresh ? ',fade=t=in:st=0:d=0.2:alpha=1' : ''), pop || !(o < 0.4) ? d.x : "'" + d.x + '-160*' + ease + "'", pop && o < 0.4 ? "'" + d.y + '+50*' + ease + "'" : d.y);
+    const d = await overlay(root, ov, B.zone, B.center, T, { orient }), pop = big || B.center, ease = 'pow(1-min(1,' + at0 + '/0.4),3)';
+    lay(still(d.file, 'format=yuva420p') + (fresh && !ov.keep ? ',fade=t=in:st=0:d=0.2:alpha=1' : ''), pop || ov.keep || !(o < 0.4) ? d.x : "'" + d.x + '-160*' + ease + "'", pop && o < 0.4 ? "'" + d.y + '+50*' + ease + "'" : d.y);
   }
 
   // Emblemas que caen al nombrarlos, en la esquina de la foto.

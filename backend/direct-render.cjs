@@ -73,9 +73,12 @@ function plan(project, library = null, only = null) {
   const cta = project.settings.cta || {};
   const clips = project.settings.clips || {};
   // Ending del canal (biblioteca de clips): va al final y ocupa el lugar de la pantalla final generada.
+  // Semilargos: antes del ending va la invitación a otro video, si hay uno que mostrar.
+  const final = project.format === 'semilargo' && project.semi?.final?.video && cta.endscreen !== false ? project.semi.final : null;
+  if (pieces.length && final && clips.ending) pieces.push({ kind: 'endscreen', section: pieces.at(-1).section, duration: cta.endscreenDuration || 8, narration: final.narration || null });
   if (pieces.length && clips.ending) pieces.push({ kind: 'clip', role: 'ending', clip: clips.ending, section: pieces.at(-1).section, duration: clips.ending.duration });
   else if (pieces.length && cta.enabled !== false && cta.endscreen !== false) {
-    pieces.push({ kind: 'endscreen', section: pieces.at(-1).section, duration: cta.endscreenDuration || 20 });
+    pieces.push({ kind: 'endscreen', section: pieces.at(-1).section, duration: cta.endscreenDuration || 20, ...(final?.narration ? { narration: final.narration } : {}) });
   }
   // Primero habla el presentador; la intro de marca aparece una sola vez tras el gancho.
   if (pieces.length && clips.intro) {
@@ -164,7 +167,7 @@ async function renderEndscreen(ctx, piece, output) {
   const frames = Math.round(piece.duration * FPS);
   const photo = endscreenPhoto(root, project);
   const bg = photo ? await graphics.imageBackground(root, photo) : await graphics.background(root, 'estadio');
-  const card = await graphics.endscreen(root, { title: project.title });
+  const card = project.format === 'semilargo' ? await require('./semi-final.cjs').card(root, project.semi?.final || {}) : await graphics.endscreen(root, { title: project.title });
   const graph = '[0:v]scale=2016:1134,zoompan=z=\'1+0.04*on/' + frames + '\':x=\'iw/2-(iw/zoom/2)\':y=\'ih/2-(ih/zoom/2)\':d=' + (frames + 5) + ':s=1920x1080:fps=' + FPS + '[bg];' +
     '[1:v]loop=loop=-1:size=1:start=0,setpts=N/' + FPS + '/TB,format=rgba,fade=t=in:st=0.2:d=0.6:alpha=1[card];[bg][card]overlay=0:0,fade=t=in:st=0:d=0.4,fade=t=out:st=' + (frames / FPS - 0.6).toFixed(3) + ':d=0.6[v]' + finish('v', quality);
   await engineLib.encode(ctx, ['-i', bg, '-i', card, '-filter_complex', graph, '-map', '[out]', ...videoArgs(quality, frames)], output, frames, quality === 'draft' ? [960,540] : [1920,1080], ctx.pieceProgress, ctx.pieceRetry);
@@ -465,7 +468,7 @@ async function renderAudio(ctx, timeline, total, output) {
   for (const item of timeline) {
     if(signal?.aborted)throw Error('Cancelado.');
     if(item.kind==='transition'&&!item.semi&&item.narration&&!fs.existsSync(narrator.fileFor(root,item.narration.hash)))throw Error('Falta la locución de «'+item.section.title+'». Reintenta la exportación.');
-    if (item.kind === 'transition' && item.narration && fs.existsSync(narrator.fileFor(root, item.narration.hash))) {
+    if (['transition', 'endscreen'].includes(item.kind) && item.narration && fs.existsSync(narrator.fileFor(root, item.narration.hash))) {
       // El narrador entra tras el golpe inicial y va en la pista de voz: la música baja sola (ducking).
       const index = add(['-i', narrator.fileFor(root, item.narration.hash)]);
       const delay = Math.round((item.semi?.at ?? narrator.START) * 1000);

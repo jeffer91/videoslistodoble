@@ -51,7 +51,7 @@ const CUES = [
   ['historia', 5, /\b(la (?:historia|vida|leyenda|infancia) (?:de|del)|biografia|el (?:nino|dia|hombre|heroe) que|como (?:llego|nacio|empezo|surgio))\b/]
 ];
 /** Cantidad que pide el tema («los 10 mejores» → 5: es el máximo del formato). */
-function amount(topic) { const t = fold(topic), m = /\btop (\d{1,2})\b/.exec(t) || /\b(\d{1,2}|tres|cuatro|cinco|seis|siete|ocho|nueve|diez) (?!de |anos|goles en|a \d)[a-zñ]/.exec(t); const n = m ? Number(m[1]) || NUM[m[1]] : 0; return n >= 3 && n <= 25 ? n : 0; }
+function amount(topic) { const t = fold(topic), m = /\btop (\d{1,2})\b/.exec(t) || /\b(\d{1,2}|tres|cuatro|cinco|seis|siete|ocho|nueve|diez) (?!de |anos|goles en|ideal|historico|titular|a \d)[a-zñ]/.exec(t); const n = m ? Number(m[1]) || NUM[m[1]] : 0; return n >= 3 && n <= 25 ? n : 0; }
 /** El título dice los mismos que hay en el video: «Los 10 mejores» con un Top 5 pasa a «Los 5 mejores». */
 function renumber(title, key, count) { const n = amount(title); if (!n || n === count || !['top', 'curiosidades', 'mito'].includes(key)) return title; const word = Object.keys(NUM).find(w => NUM[w] === n); return String(title).replace(new RegExp('(?<![\\p{L}\\d])(?:' + n + (word ? '|' + word : '') + ')(?![\\p{L}\\d])', 'iu'), String(count)); }
 /** Formatos que parecen encajar, del más claro al menos. Sin pistas: Historia. */
@@ -76,6 +76,9 @@ function headOf(line) {
   const m = new RegExp('^(?:' + UNITS + ')\\s*(?:n[.º°]*\\s*)?#?\\d{1,2}\\s*(?:[·•|\\-–—:]+\\s*\\S.*)?$', 'i').exec(t); return m ? t.replace(/:$/, '') : null;
 }
 const SCREEN = /^[\s*_>\[-]*PANTALLA\s*[:·]\s*(.+?)[\s*_\]]*$/i, FORMAT = /^[\s*_#>\[-]*FORMATO\s*[:·]\s*(.+?)[\s*_\]]*$/im;
+/** «MINIATURA A: …», al final del guion: no se lee; es el texto de cada miniatura. */
+const MINI = /^[\s*_>\[-]*MINIATURA(?:\s*([AB12]))?\s*[:·]\s*(.+?)[\s*_\]]*$/i;
+const minisOf = text => { const out = {}; for (const line of String(text || '').split('\n')) { const m = MINI.exec(line); if (!m) continue; const k = /[B2]/i.test(m[1] || '') || !m[1] && out.a ? 'b' : 'a', t = short(m[2].replace(/[<>|«»"]/g, ' '), 40); if (t && !/^TEXTO CORTO$/i.test(t)) out[k] = t; } return out; };
 const screenOf = line => { const m = SCREEN.exec(line); return m ? m[1].split('|').map(x => short(x.replace(/[<>;*]/g, ''), 60)).filter(Boolean).slice(0, 6) : null; };
 /** Formato escrito en el guion («FORMATO: TOP 5») o deducido de sus títulos. */
 function declared(text) {
@@ -213,7 +216,7 @@ const LISTS = [
 const FRESH = [
   { title: 'Duelos del fútbol: ¿quién es mejor?', f: ['comparacion'], why: 'para tus comparaciones' }, { title: '¿Qué pasó con…? Futbolistas que desaparecieron', f: ['quepaso'], why: 'para esta serie' }, { title: 'Mito o verdad del fútbol', f: ['mito'], why: 'para esta serie' }, { title: 'Adivina el futbolista', f: ['adivina'], why: 'para esta serie' }, { title: 'El 11 ideal', f: ['once'], why: 'para esta serie' },
   { title: 'Estadios del fútbol mundial', t: /\b(estadios?|maracana|wembley|bernabeu|camp nou|bombonera|azteca)\b/, why: 'porque habla de estadios' }, { title: 'Partidos y finales inolvidables', t: /\b(finales?|remontadas?|partidos?|goleadas?)\b/, why: 'porque revive un partido' },
-  { title: 'Arqueros, defensas y goleadores: los mejores por posición', t: /\b(arqueros?|porteros?|defensas?|laterales?|mediocampistas?|delanteros?|goleadores?)\b/, why: 'porque habla de una posición' }, { title: 'Clubes de fútbol: historia y grandeza', t: /\b(clubes?|club|equipos?)\b/, why: 'porque habla de clubes' }, { title: 'Entrenadores que cambiaron el fútbol', t: /\b(entrenador\w*|tecnicos?|guardiola|mourinho|ancelotti|ferguson|bielsa|simeone)\b/, why: 'porque habla de entrenadores' }
+  { title: 'Los mejores del mundo, posición por posición', was: 'Arqueros, defensas y goleadores: los mejores por posición', t: /\b(arqueros?|porteros?|defensas?|laterales?|mediocampistas?|delanteros?|goleadores?)\b/, why: 'porque habla de una posición' }, { title: 'Clubes de fútbol: historia y grandeza', t: /\b(clubes?|club|equipos?)\b/, why: 'porque habla de clubes' }, { title: 'Entrenadores que cambiaron el fútbol', t: /\b(entrenador\w*|tecnicos?|guardiola|mourinho|ancelotti|ferguson|bielsa|simeone)\b/, why: 'porque habla de entrenadores' }
 ];
 const LOOSE = new Set('futbol mundial noticias historia historias records record videos video mejores mejor sobre todos todas para como desde entre lista copa liga jugadores futbolistas'.split(' '));
 /** Cuánto encaja un video en una lista: 0 nada · 1 lo menciona · 3 es su tema o su formato. */
@@ -223,7 +226,7 @@ function fit(rule, video) {
 }
 /** Regla de una lista cualquiera del canal; las que no conocemos se entienden por las palabras de su título. */
 function ruleOf(title) {
-  const t = fold(title), known = [...LISTS, ...FRESH].find(x => fold(x.title) === t); if (known) return known;
+  const t = fold(title), known = [...LISTS, ...FRESH].find(x => fold(x.title) === t || x.was && fold(x.was) === t); if (known) return known;
   const words = t.split(' ').filter(w => w.length > 4 && !LOOSE.has(w)), d = detect(title), like = [...LISTS, ...FRESH].find(x => { const own = fold(x.title).split(' ').filter(w => w.length > 4 && !LOOSE.has(w)); return own.length && own.filter(w => words.includes(w)).length >= Math.min(2, own.length); });
   if (like) return like; return { title, f: d.key !== 'historia' && d.sure ? [d.key] : [], t: words.length ? new RegExp('\\b(' + words.map(w => w.replace(/s$/, '') + 's?').join('|') + ')\\b') : null, why: 'por el nombre de la lista' };
 }
@@ -235,7 +238,7 @@ function suggest(video, lists = null, others = []) {
   const own = (lists || LISTS.map(x => ({ id: null, title: x.title }))).map(l => { const rule = ruleOf(l.title); return { id: l.id, title: l.title, count: l.count ?? null, score: fit(rule, video), why: rule.why, form: Boolean(rule.f?.includes(video.format)) }; }).filter(x => x.score >= 2).sort((a, b) => b.score - a.score);
   // Marcadas de entrada: la del formato y la del tema principal.
   const form = own.find(x => x.form), theme = own.find(x => x !== form && x.score >= 2), mine = own.slice(0, 5).map(x => ({ id: x.id, title: x.title, count: x.count, why: x.why, on: x === form || x === theme || !form && x === own[0] }));
-  const has = t => (lists || []).some(l => fold(l.title) === fold(t)), fresh = FRESH.filter(x => !has(x.title)).map(x => ({ title: x.title, why: x.why, fits: fit(x, video) >= 3, times: [video, ...others].filter(v => fit(x, v) >= 3).length })).filter(x => x.fits).sort((a, b) => b.times - a.times);
+  const has = t => (lists || []).some(l => fold(l.title) === fold(t)), fresh = FRESH.filter(x => !has(x.title) && !(x.was && has(x.was))).map(x => ({ title: x.title, why: x.why, fits: fit(x, video) >= 3, times: [video, ...others].filter(v => fit(x, v) >= 3).length })).filter(x => x.fits).sort((a, b) => b.times - a.times);
   return { lists: mine, fresh: fresh.slice(0, 2).map(x => ({ title: x.title, why: x.times >= 3 ? 'ya tienes ' + x.times + ' videos que irían aquí' : x.why, ready: x.times >= 3 })) };
 }
 /** Descripción de una lista nueva. */
@@ -261,4 +264,4 @@ function ideas({ done = [], lists = [], seed = 0, n = 5, date = '' } = {}) {
 }
 
 const CLEAN = '- Entrega el texto limpio: sin fuentes, enlaces, nombres de páginas web ni números como [1]. Se lee en voz alta tal cual.';
-module.exports = { CLEAN, amount, renumber, FORMATS: F, KEYS, MAX, UNITS, is, countOf, detect, label, headOf, screenOf, SCREEN, FORMAT, declared, rolesOf, titleOf, goalOf, num: number, duel, pair, screensOf, prompt, suggest, ruleOf, fit, LISTS, FRESH, listText, ideas, fold };
+module.exports = { CLEAN, amount, renumber, FORMATS: F, KEYS, MAX, UNITS, is, countOf, detect, label, headOf, screenOf, SCREEN, FORMAT, MINI, minisOf, declared, rolesOf, titleOf, goalOf, num: number, duel, pair, screensOf, prompt, suggest, ruleOf, fit, LISTS, FRESH, listText, ideas, fold };

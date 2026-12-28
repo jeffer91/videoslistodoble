@@ -24,18 +24,18 @@ const COMPS = {
 };
 /** Composiciones de versiones anteriores: tú solo con tu fondo. Ahora siempre vas dentro de un marco. */
 const LEGACY = { lleno: 'estadio', tu: 'transmision', lado: 'transmision' }, framed = comp => Boolean(frames.MARCOS[comp]);
-const OVERLAYS = { ficha: 'Ficha', marcador: 'Marcador', dato: 'Dato gigante', linea: 'Línea de tiempo', anio: 'Año', pregunta: 'Pregunta', puntos: 'Datos clave', lista: 'Ranking', duelo: 'Duelo', barras: 'Barras', pasos: 'Pasos', cancha: 'Cancha', sello: 'Sello', anillo: 'Porcentaje', cifras: 'Dos cifras', precio: 'Precio', altura: 'Altura', copas: 'Copas', tiempo: 'Tiempo', jugador: 'Tarjeta del jugador', emblema: 'Escudo o trofeo', frase: 'Frase grande' };
+const OVERLAYS = { ficha: 'Ficha', marcador: 'Marcador', dato: 'Dato gigante', linea: 'Línea de tiempo', anio: 'Año', pregunta: 'Pregunta', puntos: 'Datos clave', lista: 'Ranking', duelo: 'Duelo', barras: 'Barras', pasos: 'Pasos', cancha: 'Cancha', sello: 'Sello', anillo: 'Porcentaje', cifras: 'Dos cifras', precio: 'Precio', altura: 'Altura', copas: 'Copas', tiempo: 'Tiempo', jugador: 'Tarjeta del jugador', emblema: 'Escudo o trofeo', frase: 'Frase grande', video: 'Otro video tuyo' };
 /** Los que llenan su espacio: sobre una foto van centrados y la foto se oscurece. */
 const BIG = ['dato', 'pregunta', 'anio', 'lista', 'duelo', 'barras', 'pasos', 'cancha', 'sello', ...frames.KINDS];
 /** Overlays propios de cada formato; los demás sirven para todos. */
-const ONLY = { puntos: null, lista: ['top'], duelo: ['comparacion'], barras: ['record', 'comparacion', 'top'], pasos: ['explicacion'], cancha: ['once'], sello: ['mito'] };
+const ONLY = { puntos: null, lista: ['top'], duelo: ['comparacion'], barras: ['record', 'comparacion', 'top'], pasos: ['explicacion'], cancha: ['once'], sello: ['mito'], video: [] };
 const namesFor = key => Object.fromEntries(Object.entries(OVERLAYS).filter(([k]) => !ONLY[k] || ONLY[k].includes(key)));
 /** Campos de texto de cada overlay: nombre visible y largo máximo. */
 const FIELDS = { ficha: { name: ['Nombre', 40], team: ['Equipo', 40], fact: ['Dato', 40] }, marcador: { a: ['Equipo 1', 28], sa: ['Goles', 2], b: ['Equipo 2', 28], sb: ['Goles', 2], foot: ['Detalle', 40] }, dato: { value: ['Número', 12], label: ['Qué es', 40], who: ['De quién', 40] }, linea: { now: ['Año', 4], label: ['Texto', 40] }, anio: { now: ['Año', 4] }, pregunta: { text: ['Pregunta', 110] },
   puntos: { title: ['Título', 40], items: ['Datos, separados por ;', 160] }, lista: { title: ['Título', 30], items: ['Puestos, separados por ;', 220] }, duelo: { a: ['Lado 1', 24], b: ['Lado 2', 24], sa: ['Rondas', 2], sb: ['Rondas', 2], label: ['Criterio', 40], va: ['Valor 1', 12], vb: ['Valor 2', 12] }, barras: { label: ['Qué se compara', 40], items: ['Nombre y cifra, separados por ;', 160] }, pasos: { items: ['Pasos, separados por ;', 220], now: ['Paso actual', 1] },
   cancha: { portero: ['Arquero', 40], defensa: ['Defensa', 110], medio: ['Medio', 110], ataque: ['Ataque', 110], dt: ['Técnico', 40] }, sello: { text: ['MITO, VERDAD o A MEDIAS', 10] },
   anillo: { value: ['Porcentaje', 6], label: ['De qué', 40] }, cifras: { items: ['Nombre y cifra, separados por ;', 160] }, precio: { value: ['Cifra', 10], unit: ['Unidad', 30], note: ['Detalle', 30] }, altura: { value: ['Metros', 5] }, copas: { value: ['Cuántas', 2], label: ['De qué', 40] }, tiempo: { value: ['Cuánto', 6], unit: ['Unidad', 12], label: ['Detalle', 40] },
-  jugador: { name: ['Nombre', 40], team: ['Equipo', 40], country: ['Selección', 30], fact: ['Dato', 40], n: ['Puesto', 2] }, emblema: { name: ['Club, selección o trofeo', 40] }, frase: { text: ['Frase', 90] } };
+  jugador: { name: ['Nombre', 40], team: ['Equipo', 40], country: ['Selección', 30], fact: ['Dato', 40], n: ['Puesto', 2] }, emblema: { name: ['Club, selección o trofeo', 40] }, frase: { text: ['Frase', 90] }, video: { title: ['Título del video', 100], id: ['Código del video', 11] } };
 
 // ── Lugares (para el mapa): ciudades y países del fútbol, con sus coordenadas ──
 const PLACES = {};
@@ -230,9 +230,10 @@ function overlay(o) {
   if (!o || !OVERLAYS[o.kind]) return null; const out = { kind: o.kind }, F = FIELDS[o.kind];
   for (const [k, [, max]] of Object.entries(F)) out[k] = cut(o[k], max).replace(/[<>]/g, '');
   if (o.kind === 'linea') { out.years = String(o.years || '').split(',').filter(y => /^\d{4}$/.test(y)).slice(0, 5).join(','); if (/^\d{4}$/.test(out.now) && !out.years.split(',').includes(out.now)) out.years = [...out.years.split(',').filter(Boolean), out.now].sort().slice(0, 5).join(','); }
+  if (o.kind === 'video' && o.keep) out.keep = true;
   if (o.kind === 'emblema') { const t = emblems.KINDS[o.t] ? o.t : emblems.kindOf(out.name); out.t = t; if (['pais', 'seleccion'].includes(t)) out.name = emblems.countryOf(out.name) || out.name; } if (o.kind === 'frase') out.gold = cut(o.gold ?? [...goldOf(out.text)].join(' '), 200).replace(/[^\p{L}\d ]/gu, '');
   if (o.kind === 'anillo' && !(parseFloat(out.value.replace(',', '.')) > 0) || o.kind === 'copas' && !(parseInt(out.value, 10) > 0) || o.kind === 'altura' && !/^[12][.,]\d{1,2}$/.test(out.value) || o.kind === 'cifras' && out.items.split(';').filter(x => formats.pair(x)).length < 2) return null;
-  const need = { anillo: ['value'], cifras: ['items'], precio: ['value'], altura: ['value'], copas: ['value'], tiempo: ['value'], jugador: ['name'], emblema: ['name'], frase: ['text'], ficha: ['name'], marcador: ['a', 'b', 'sa', 'sb'], dato: ['value'], linea: ['now', 'years'], anio: ['now'], pregunta: ['text'], puntos: ['items'], lista: ['items'], duelo: ['a', 'b'], barras: ['items'], pasos: ['items'], cancha: [], sello: ['text'] }[o.kind];
+  const need = { anillo: ['value'], cifras: ['items'], precio: ['value'], altura: ['value'], copas: ['value'], tiempo: ['value'], jugador: ['name'], emblema: ['name'], frase: ['text'], video: ['title'], ficha: ['name'], marcador: ['a', 'b', 'sa', 'sb'], dato: ['value'], linea: ['now', 'years'], anio: ['now'], pregunta: ['text'], puntos: ['items'], lista: ['items'], duelo: ['a', 'b'], barras: ['items'], pasos: ['items'], cancha: [], sello: ['text'] }[o.kind];
   if (o.kind === 'cancha' && !Object.keys(F).some(k => out[k])) return null; if (o.kind === 'barras' && out.items.split(';').filter(x => formats.pair(x)).length < 2) return null; if (o.kind === 'sello' && !/^(MITO|VERDAD|A MEDIAS)$/.test(out.text = out.text.toUpperCase())) return null;
   return need.every(k => out[k]) ? out : null;
 }

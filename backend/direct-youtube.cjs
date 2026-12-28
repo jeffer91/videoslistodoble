@@ -273,6 +273,24 @@ function createYouTube(root, publishing, { fetcher = fetch, open = () => {}, oau
     } while (cursor && ++pages < 10);
     return out;
   }
+  /**
+   * Tus videos, del más nuevo al más viejo: título, fecha, duración, vistas y si es vertical.
+   * `known`: ids que ya se tienen; al llegar a una página entera conocida se para (refrescar lo nuevo cuesta muy poco).
+   */
+  async function ownVideos({ known = null, signal } = {}) {
+    const get = async (url, query) => { const r = await call(GOOGLE + '/youtube/v3/' + url + '?' + new URLSearchParams(query), { headers: {}, signal: AbortSignal.any([AbortSignal.timeout(15000), ...(signal ? [signal] : [])]) }); if (!r.ok) throw await failure(r, 'No se pudieron leer tus videos'); return r.json(); };
+    const uploads = (await get('channels', { part: 'contentDetails', mine: 'true' })).items?.[0]?.contentDetails?.relatedPlaylists?.uploads; if (!uploads) throw Error('No se encontró la lista de videos del canal');
+    const out = []; let cursor = '', pages = 0;
+    do {
+      const page = await get('playlistItems', { part: 'contentDetails', playlistId: uploads, maxResults: '50', ...(cursor ? { pageToken: cursor } : {}) }), ids = (page.items || []).map(x => x.contentDetails?.videoId).filter(x => /^[\w-]{11}$/.test(x || ''));
+      if (ids.length) for (const v of (await get('videos', { part: 'snippet,contentDetails,status,statistics,player', id: ids.join(','), maxHeight: '720' })).items || []) {
+        const m = /^P(?:(\d+)D)?T?(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?$/.exec(v.contentDetails?.duration || '') || [], seconds = (Number(m[1]) || 0) * 86400 + (Number(m[2]) || 0) * 3600 + (Number(m[3]) || 0) * 60 + (Number(m[4]) || 0), w = Number(v.player?.embedWidth), h = Number(v.player?.embedHeight);
+        out.push({ id: v.id, title: String(v.snippet?.title || '').slice(0, 200), at: v.snippet?.publishedAt || '', seconds, views: Number(v.statistics?.viewCount) || 0, privacy: v.status?.privacyStatus || '', publishAt: v.status?.publishAt || null, tall: w && h ? h > w : seconds <= 60 });
+      }
+      cursor = page.nextPageToken || ''; if (known && ids.length && ids.every(x => known.has(x))) break;
+    } while (cursor && ++pages < 100);
+    return out;
+  }
   /** Guarda un video en una lista. Si ya estaba, no lo repite. */
   async function addToList(videoId, playlistId) {
     if (!/^[\w-]{11}$/.test(String(videoId)) || !/^[-\w]{1,100}$/.test(String(playlistId))) throw Error('Lista o video inválido');
@@ -296,7 +314,7 @@ function createYouTube(root, publishing, { fetcher = fetch, open = () => {}, oau
     const data=await response.json(),views=data.rows?.length?Number(data.rows[0][0]):null;
     return {views,curve:await retention(videoId)};
   }
-  return { status, connect, upload, check, retention, retentionReport, playlists, ownLists, addToList, createList, description: (project, entry) => description(project, entry) };
+  return { status, connect, upload, check, retention, retentionReport, playlists, ownLists, ownVideos, addToList, createList, description: (project, entry) => description(project, entry) };
 }
 
 module.exports = { createYouTube, description, CHUNK, SCOPES };

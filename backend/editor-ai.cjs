@@ -62,7 +62,7 @@ function create(root, vault = null, { fetcher = (...a) => fetch(...a) } = {}) {
     const c = read();
     c.keys ||= {};
     if (key) c.keys[name] = seal(String(key).trim()); else delete c.keys[name];
-    if (c.models) delete c.models[name];
+    if (c.models) { delete c.models[name]; if (name === 'gemini') delete c.models.geminiLite; }
     write(c);
     return status();
   }
@@ -82,16 +82,17 @@ function create(root, vault = null, { fetcher = (...a) => fetch(...a) } = {}) {
   const remember = (name, model) => { const c = read(); c.models ||= {}; c.models[name] = model; write(c); };
 
   // ── Elegir modelo gratuito disponible (los nombres cambian: se piden a cada servicio) ──
-  async function geminiModel(signal) {
-    const c = read();
-    if (c.models?.gemini) return c.models.gemini;
+  /** `light`: el modelo sencillo, con muchas más consultas gratis al día. Para tareas cortas alcanza. */
+  async function geminiModel(signal, light = false) {
+    const c = read(), slot = light ? 'geminiLite' : 'gemini';
+    if (c.models?.[slot]) return c.models[slot];
     const r = await fetcher(GEMINI + '/models?pageSize=200&key=' + encodeURIComponent(keyOf('gemini')), {signal});
     if (!r.ok) throw Error('Gemini: ' + r.status + ' ' + (await r.text()).slice(0, 160));
     const list = ((await r.json()).models || []).filter(m => (m.supportedGenerationMethods || []).includes('generateContent')).map(m => m.name.replace(/^models\//, ''));
-    const rank = n => (/flash/.test(n) ? 100 : 0) + (/lite/.test(n) ? -5 : 0) + (/preview|exp|tts|image|live|audio|embedding|thinking/.test(n) ? -50 : 0) + (Number((/(\d+(?:\.\d+)?)/.exec(n) || [])[1]) || 0) + (/latest/.test(n) ? 3 : 0);
+    const rank = n => (/flash/.test(n) ? 100 : 0) + (/lite/.test(n) ? light ? 40 : -5 : 0) + (/preview|exp|tts|image|live|audio|embedding|thinking/.test(n) ? -50 : 0) + (Number((/(\d+(?:\.\d+)?)/.exec(n) || [])[1]) || 0) + (/latest/.test(n) ? 3 : 0);
     const best = list.filter(n => /gemini/.test(n)).sort((a, b) => rank(b) - rank(a))[0];
     if (!best) throw Error('Gemini no ofrece modelos con esta clave');
-    remember('gemini', best);
+    remember(slot, best);
     return best;
   }
   async function groqModels(signal) {
@@ -100,20 +101,23 @@ function create(root, vault = null, { fetcher = (...a) => fetch(...a) } = {}) {
     const r = await fetcher(GROQ + '/models', { signal,headers: { Authorization: 'Bearer ' + keyOf('groq') } });
     if (!r.ok) throw Error('Groq: ' + r.status + ' ' + (await r.text()).slice(0, 160));
     const ids = ((await r.json()).data || []).map(m => m.id);
-    const text = ['openai/gpt-oss-120b', 'llama-3.3-70b-versatile', 'qwen/qwen3.6-27b'].find(x => ids.includes(x)) || ids.find(x => /70b|120b|qwen/.test(x)) || ids[0];
-    const vision = ids.find(x => /qwen3\.6|vision|vl|scout|maverick/i.test(x)) || null;
+    const text = ['openai/gpt-oss-120b', 'llama-3.3-70b-versatile', 'qwen/qwen3.8-27b', 'qwen/qwen3.6-27b'].find(x => ids.includes(x)) || ids.find(x => /70b|120b|qwen/.test(x)) || ids[0];
+    const vision = ids.find(x => /qwen3\.\d|vision|vl|scout|maverick/i.test(x)) || null;
     const cc = read(); cc.models ||= {}; cc.models.groq = text; cc.models.groqVision = vision; write(cc);
     return { text, vision };
   }
 
   // ── Llamada a cada proveedor (texto + imágenes opcionales en base64 JPEG) ──
-  async function gemini(prompt, images = [], signal) {
-    const model = await geminiModel(signal);
+  async function gemini(prompt, images = [], signal, light = false, again = false) {
+    const model = await geminiModel(signal, light);
     const parts = [{ text: prompt }, ...images.map(b => ({ inline_data: { mime_type: 'image/jpeg', data: b.toString('base64') } }))];
     const r = await fetcher(GEMINI + '/models/' + model + ':generateContent?key=' + encodeURIComponent(keyOf('gemini')), {
       signal,method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ contents: [{ role: 'user', parts }], generationConfig: { temperature: 0.2, responseMimeType: 'application/json' } })
     });
+    // Un modelo retirado se olvida y se elige otro; si el bueno se agotó, sigue el sencillo, que tiene su propio límite.
+    if (r.status === 404 && !again) { const c = read(); delete c.models?.[light ? 'geminiLite' : 'gemini']; write(c); return gemini(prompt, images, signal, light, true); }
+    if (r.status === 429 && !light && await geminiModel(signal, true).catch(() => model) !== model) return gemini(prompt, images, signal, true, again);
     if (r.status === 429) throw Object.assign(Error('Gemini: límite del día'), { limit: true });
     if (!r.ok) throw Error('Gemini: ' + r.status + ' ' + (await r.text()).slice(0, 200));
     const data = await r.json();
@@ -146,7 +150,7 @@ function create(root, vault = null, { fetcher = (...a) => fetch(...a) } = {}) {
   const usable = name => name === 'ollama' ? Boolean(read().models?.ollama) : Boolean(keyOf(name));
 
   /** Pregunta en JSON con el primer proveedor disponible; pasa al siguiente si uno falla o llega a su límite. */
-  async function ask(prompt, { images = [],signal,timeoutMs } = {}) {
+  async function ask(prompt, { images = [],signal,timeoutMs,light = false } = {}) {
     const stop=timeoutMs?AbortSignal.timeout(timeoutMs):null;
     const requestSignal=signal&&stop?AbortSignal.any([signal,stop]):signal||stop||undefined;
     if (read().enabled === false) return null;
@@ -155,7 +159,7 @@ function create(root, vault = null, { fetcher = (...a) => fetch(...a) } = {}) {
       if(requestSignal?.aborted)throw Error('Consulta IA cancelada o sin respuesta');
       if (!usable(name) || (exhausted.get(name) || 0) > Date.now()) continue;
       try {
-        const raw = await CALL[name](prompt, images,requestSignal);
+        const raw = await CALL[name](prompt, images,requestSignal,light);
         const json = parseJson(raw);
         if (json) return { provider: name, data: json };
         errors.push(name + ': respuesta sin JSON');
