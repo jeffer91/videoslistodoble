@@ -38,7 +38,7 @@ const WPS = 2.55;                       // palabras por segundo al leer con ener
 const GOAL = { min: 480, best: 600, max: 720 }; // palabras: 3:10 · 4:00 · 4:40
 // Cuántos LU queda la música por debajo de tu voz (y baja unos 6 más mientras hablas).
 const LEVELS = { baja: 15, normal: 10, alta: 6 };
-const DEFAULTS = { hour: '19:30', mode: 'programar', level: 'normal', voice: 'natural', style: 'epico', frame: true, bar: true, own: {}, cards: 'voz', cardSpeed: 1.05 };
+const DEFAULTS = { hour: '19:30', mode: 'programar', level: 'normal', voice: 'natural', style: 'epico', frame: true, bar: true, own: {}, heroes: [], cards: 'voz', cardSpeed: 1.05 };
 const BEATS = 3; // versión de los golpes: al abrir un video sin publicar hecho con otra, se rehacen
 const sha = s => createHash('sha1').update(String(s)).digest('hex');
 const now = () => new Date().toISOString();
@@ -135,7 +135,8 @@ function beatsOf(input, { photo = [] } = {}) {
     const mark = marks.find(m => m.type === 'imagen' && m.word >= a && m.word < b && m.value), camMark = marks.some(m => m.type === 'camara' && m.word >= a && m.word < b);
     const last = b >= tokens.length, prevCam = out.at(-1)?.kind === 'camera';
     const opens = a === base && photo[part];
-    const camera = !opens && !mark && !director.tripOf(said) && !(prevCam && !last) && (camMark || last || n === 0 || OPINION.test(said) || cams >= 4);
+    // El video abre con una imagen de impacto; tú entras justo después.
+    const camera = !opens && !mark && !director.tripOf(said) && !(prevCam && !last) && (camMark || last || n === 1 || n > 1 && OPINION.test(said) || cams >= 4);
     cams = camera ? 0 : cams + 1;
     const again = seen.get(said) || 0; seen.set(said, again + 1);
     out.push({ id: sha(said + '|' + again + '|' + (mark?.value || '')).slice(0, 16), part, a: a - base, b: b - base, text: said, query: mark?.value || '', kind: camera ? 'camera' : 'image', order: n + 1 });
@@ -165,11 +166,11 @@ function timeline(section, beats) {
     const x = list[i]; if (i) list[i - 1].to = x.to; else list[1].from = x.from;
     list.splice(i, 1); i = Math.max(-1, i - 2);
   }
-  // Lo que se alarga (improvisaste, hablaste lento): la misma foto más cerca, luego tú, y otra vez la foto.
+  // Lo que se alarga (improvisaste, hablaste lento): una foto se acerca una vez y luego vas tú. En el inicio, y si es un dibujo, la imagen no vuelve a salir.
   const out = [];
   for (const x of list) {
     const len = x.to - x.from;
-    if (x.kind === 'image' && len > 3.9) { const n = Math.ceil(len / 3); for (let k = 0; k < n; k++) out.push({ ...x, ...(k % 3 === 2 ? { kind: 'camera', imageId: null } : {}), from: x.from + len * k / n, to: x.from + len * (k + 1) / n, ...(k ? { extra: true } : {}) }); }
+    if (x.kind === 'image' && len > 3.9) { const n = Math.ceil(len / 3); for (let k = 0; k < n; k++) out.push({ ...x, ...(k > (x.beat.one ? 0 : 1) ? { kind: 'camera', imageId: null } : {}), from: x.from + len * k / n, to: x.from + len * (k + 1) / n, ...(k ? { extra: true } : {}) }); }
     else if (x.kind === 'camera' && len > 4) { const n = Math.ceil(len / 3.1); for (let k = 0; k < n; k++) out.push({ ...x, from: x.from + len * k / n, to: x.from + len * (k + 1) / n, extra: k > 0 }); }
     else out.push(x);
   }
@@ -184,7 +185,7 @@ function layoutsFor(section, beats, scenes = [], snap = null) {
 }
 
 /** Los golpes de una parte. */
-const beatsIn = (p, i) => (p.semi?.beats || []).filter(b => (b.part || 0) === i);
+const beatsIn = (p, i) => (p.semi?.beats || []).filter(b => (b.part || 0) === i).map(b => ({ ...b, one: i === 0 || (p.images || []).find(x => x.id === b.imageId)?.source?.assetType === 'IA' }));
 /** El video entero, con cada parte después de la anterior. */
 function whole(p) {
   const out = []; let offset = 0;
@@ -537,17 +538,20 @@ function install({ root, register, dialog, clipboard, shell, window, direct, ext
     holes.sort((x, y) => art.has(y.id) - art.has(x.id));
     for (const beat of holes) { if (only || art.has(beat.id) || (canDraw && drawn.length < limit && drawn.every(o => Math.abs(o - beat.order) >= 2))) { drawn.push(beat.order); jobs.push(beat); } else if (later.has(beat.id)) { await later.get(beat.id)(); tick(); } else edit(id, x => { const b = x.semi.beats.find(z => z.id === beat.id); if (b && !b.imageId) b.state = 'nada'; }); }
     if (jobs.length) {
-      creator.begin({ vision: 12 }); const plans = await animeScene.direct(editorAI.available() ? editorAI : null, { title: p.title, section: p.title, text: s.text, slots: jobs }, { signal }).catch(() => ({})), scenes = new Set();
+      creator.begin({ vision: 12 }); const plans = await animeScene.direct(editorAI.available() ? editorAI : null, { title: p.title, section: p.title, text: s.text, slots: jobs }, { signal }).catch(() => ({}));
+      // Cada dibujo sale una sola vez en el video. El inicio elige primero y siempre lleva una imagen de impacto.
+      const conf = settings(), used = new Set(p.images.filter(i => (using.has(i.id) || skip.includes(i.id)) && i.source?.act).map(i => i.source.act)), fresh = []; jobs.sort((x, y) => x.order - y.order);
       const make = async beat => {
-        const hush = veiled(p, beat.part || 0), u = hush ? { teams: [], rivals: [] } : VS.anchors(p, of(beat), beat), data = { text: beat.text, query: hush ? '' : beat.query, section: p.title, title: p.title, teams: u.teams, rivals: u.rivals }, own = animeScene.fromText(data), idea = plans[beat.order];
-        let scene = idea ? animeScene.sanitize({ ...own, ...idea, child: own.child || idea.child }, beat.order) : own;
-        for (let n = 1; scenes.has(animeScene.keyOf(scene)) && n < 9; n++) scene = animeScene.fromText(data, n + skip.length);
-        scenes.add(animeScene.keyOf(scene)); let hash = null;
-        const r = await creator.produce({ scene, text: beat.text, seed: Number.parseInt(sha(beat.id + skip.length).slice(0, 7), 16), skip: ['foto'], signal, distinct: async b => { const h = await smart.dhash(b); if (hashes.some(x => smart.distance(x, h) <= 4)) return false; hash = h; return true; } });
+        const hush = veiled(p, beat.part || 0), u = hush ? { teams: [], rivals: [] } : VS.anchors(p, of(beat), beat), data = { text: beat.text, query: hush ? '' : beat.query, section: p.title, title: p.title, teams: u.teams, rivals: u.rivals }, start = (beat.part || 0) === 0 && beat.order <= 8, scene = animeScene.strong(data, { used, stale: conf.heroes, always: only || start, idea: plans[beat.order] });
+        // Sin un dibujo que venga al caso: una foto; y si tampoco, tú en tu marco con la frase.
+        if (!scene) { if (later.has(beat.id)) return void await later.get(beat.id)(); if (only) throw Error('Sin dibujo'); if (!hush && await solve(beat)) return; if (later.has(beat.id)) return void await later.get(beat.id)(); throw Error('Sin imagen'); }
+        const act = animeScene.actOf(scene); used.add(act); if (scene.hero) fresh.push(act); let hash = null;
+        const r = await creator.produce({ scene, text: beat.text, seed: Number.parseInt(sha(beat.id + skip.length).slice(0, 7), 16), skip: scene.hero ? ['foto', 'biblioteca', 'nube', 'local'] : ['foto'], signal, distinct: async b => { const h = await smart.dhash(b); if (hashes.some(x => smart.distance(x, h) <= 4)) return false; hash = h; return true; } });
         if (hash) hashes.push(hash);
-        await place(id, beat.id, r.buffer, { provider: 'Once Records', assetType: 'IA', engine: r.engine, title: 'Ilustración · ' + animeScene.describe(scene), hash, license: 'Ilustración original creada por la aplicación', attribution: '', recreation: true });
+        await place(id, beat.id, r.buffer, { provider: 'Once Records', assetType: 'IA', act, ...(scene.hero ? { hero: scene.hero } : {}), engine: r.engine, title: 'Ilustración · ' + animeScene.describe(scene), hash, license: 'Ilustración original creada por la aplicación', attribution: '', recreation: true });
       };
       await Promise.all(Array.from({ length: 3 }, async () => { for (let beat; (beat = jobs.shift()) && !signal.aborted;) { await make(beat).catch(() => edit(id, x => { const b = x.semi.beats.find(z => z.id === beat.id); if (b && !b.imageId) b.state = 'nada'; })); tick(); } }));
+      if (!only && fresh.length) { const c = settings(); c.heroes = fresh.slice(0, 5); store.atomic(settingsFile, c); }
     }
     if (crests) { let t; await Promise.race([crests, new Promise(r => { t = setTimeout(r, 45000); })]); clearTimeout(t); }
     await ideas; if (!signal.aborted) tick('Imágenes listas');

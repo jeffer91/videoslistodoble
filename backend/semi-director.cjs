@@ -10,7 +10,7 @@ const L = require('../renderer/direct-layout.js');
 const story = require('./story-cards.cjs');
 const music = require('./semi-music.cjs');
 const formats = require('./semi-formats.cjs'), stages = require('./semi-scenes.cjs');
-const { KITS, teamIn } = require('./anime-scene.cjs');
+const { KITS, teamIn } = require('./anime-scene.cjs'), heroes = require('./anime-hero.cjs');
 const facts = require('./semi-facts.cjs'), emblems = require('./semi-emblems.cjs'), frames = require('./semi-frames.cjs');
 const fold = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9ñ ]+/g, ' ').replace(/\s+/g, ' ').trim();
 const cut = (s, n) => String(s ?? '').replace(/\s+/g, ' ').trim().slice(0, n);
@@ -153,7 +153,7 @@ function direct(items, { moments = [], images = new Map(), style = 'epico', over
   const parts = Boolean(formats.FORMATS[format]?.unit);
   const S = STYLES[style] || STYLES.epico, out = [], recent = [], seen = new Map(), turn = new Map(); let cheered = 0, heard = -9;
   const once = (part, key) => { const k = part + '|' + key; if (seen.has(k)) return false; seen.set(k, true); return true; };
-  const other = (part, not) => { const list = pool(part).filter(id => !not.includes(id)), n = turn.get(part) || 0; if (!list.length) return ''; turn.set(part, n + 1); return list[n % list.length]; };
+  const other = (part, not) => { const id = part ? pool(part).find(id => !not.includes(id) && !turn.has(id) && images.get(id)?.source?.assetType !== 'IA') : ''; if (!id) return ''; turn.set(id, true); return id; }; // una foto acompaña una sola vez; en el inicio, ninguna se repite
   const moodAt = t => { const m = moments.find(x => t >= x.from - 0.01 && t < x.to - 0.01) || moments.at(-1); return m?.intent === 'silencio' ? 'epica' : MOODS.includes(m?.intent) ? m.intent : 'historia'; };
   for (const [i, x] of items.entries()) {
     const b = x.beat, mood = moodAt((x.from + x.to) / 2), prev = out[i - 1], firstOf = !i || items[i - 1].part !== x.part, image = x.imageId ? images.get(x.imageId) : null, asked = x.extra ? null : b.look?.comp, own = LEGACY[asked] || asked, feel = music.feel(b.text);
@@ -179,8 +179,12 @@ function direct(items, { moments = [], images = new Map(), style = 'epico', over
         else if (text && b.look?.ov !== null) { ov = { kind: 'frase', text: text.charAt(0).toUpperCase() + text.slice(1).replace(/\.$/, ''), gold: [...goldOf(b.text)].join(' ') }; quiet = fold(text) === fold(b.text) && !x.extra; }
       }
     }
+    // Imagen de impacto: pantalla completa, con golpe. Los dibujos llenan el alto del celular.
+    const hero = image?.source?.hero && !anim ? image.source.hero : '', drawn = image?.source?.assetType === 'IA' && !anim, start = !x.part && b.order <= 8;
+    if (hero && start && !own && !ov && !enter) comp = 'foto';
+    const strike = Boolean(hero && start && comp === 'foto' && !x.extra && !out.at(-1)?.hit);
     if (anim) comp = 'escena';
-    const move = image ? { gancho: 'empuje', tension: 'acercar', drama: 'alejar', epica: 'golpe', cierre: 'alejar', historia: ['acercar', 'pasear', 'alejar'][n % 3] }[mood] : mood === 'tension' || mood === 'drama' ? 'acercar' : '';
+    const move = hero && start ? 'golpe' : image ? { gancho: 'empuje', tension: 'acercar', drama: 'alejar', epica: 'golpe', cierre: 'alejar', historia: ['acercar', 'pasear', 'alejar'][n % 3] }[mood] : mood === 'tension' || mood === 'drama' ? 'acercar' : '';
     const punch = image ? 1 : { gancho: [1.18, 1, 1.1], epica: [1.14, 1], tension: [1.06, 1.12], drama: [1.1], historia: [1, 1.1, 1.05], cierre: [1, 1.06] }[mood][n % (mood === 'gancho' || mood === 'historia' ? 3 : mood === 'drama' ? 1 : 2)];
     const change = prev && prev.mood !== mood, cut = !i || parts ? '' : mood === 'epica' && change ? 'destello' : firstOf ? mood === 'drama' || style === 'emotivo' ? 'negro' : mood === 'epica' ? 'destello' : 'barrido' : change && mood === 'drama' ? 'negro' : '';
     if (ov?.kind === 'jugador') for (const [t, name] of [['club', ov.team], ['seleccion', ov.country], ['pais', ov.country]]) if (name) once(x.part, JSON.stringify({ t, name }));
@@ -188,7 +192,7 @@ function direct(items, { moments = [], images = new Map(), style = 'epico', over
     const tags = !image || graphic || anim || secret || x.extra || b.look?.tags === false || ov && BIG.includes(ov.kind) ? [] : tagsOf(b).filter(t => once(x.part, JSON.stringify(t))).slice(0, 2);
     const snd = !x.extra && !anim && i - heard > 5 ? soundFor(b.text) : ''; if (snd) heard = i;
     const joy = mood === 'epica' && feel.epica > 0.9 && cheered < 3 && !ov && !anim && (!parts || !enter && r?.role === 'punto' && r.k === r.of && ['top', 'once', 'record'].includes(format)); if (joy) cheered++;
-    out.push({ v: 1, mood, comp, move, force: S.force, punch: Math.round((1 + (punch - 1) * Math.min(1.25, S.force)) * 1000) / 1000, ...(image && !graphic && (parts && !['dia', 'quepaso'].includes(format) ? (yearOf(b.text) || 9999) < 1970 && !enter : isPast(b.text)) ? { old: true } : {}), ...(joy ? { joy: true } : {}), ...(cut ? { cut } : {}), team: teamOf(x.part) || '', bg: x.part % 5, ...(ov ? { ov } : {}), ...(side ? { side } : {}), ...(tags.length ? { tags } : {}), ...(x.extra && image ? { detail: true } : {}), ...(quiet ? { quiet: true } : {}), ...(snd ? { snd } : {}), ...(anim ? { anim: { ...anim, ...(format === 'adivina' && r?.role !== 'cierre' ? { hide: true } : {}) } } : {}), ...(r?.role ? { fx: { f: format, role: r.role, n: r.n, k: r.k || 0, of: r.of || 0, name: r.role === 'entrada' || r.role === 'cierre' && format === 'adivina' ? '' : r.name, data: r.screen?.[0] || '', ...(format === 'dia' ? { date: roles.find(z => z.role === 'entrada')?.screen?.[0] || '' } : {}), ...(enter ? { enter: true } : {}), ...(format === 'adivina' && r.role !== 'cierre' && image ? { hide: true } : {}), ...(format === 'adivina' && r.role === 'cierre' && image && !out.some(s => s.fx?.reveal) ? { reveal: true } : {}) } } : {}), word: ov?.kind === 'pregunta' ? '' : wordOf(b.text, mood) });
+    out.push({ v: 1, mood, comp, move, force: S.force, punch: Math.round((1 + (punch - 1) * Math.min(1.25, S.force)) * 1000) / 1000, ...(image && !graphic && (parts && !['dia', 'quepaso'].includes(format) ? (yearOf(b.text) || 9999) < 1970 && !enter : isPast(b.text)) ? { old: true } : {}), ...(joy ? { joy: true } : {}), ...(cut ? { cut } : {}), team: teamOf(x.part) || '', bg: x.part % 5, ...(ov ? { ov } : {}), ...(side ? { side } : {}), ...(tags.length ? { tags } : {}), ...(x.extra && image ? { detail: true } : {}), ...(drawn && comp === 'foto' ? { fill: heroes.HEROES[hero]?.full ? 2 : 1 } : {}), ...(strike ? { hit: true } : {}), ...(quiet ? { quiet: true } : {}), ...(snd ? { snd } : {}), ...(anim ? { anim: { ...anim, ...(format === 'adivina' && r?.role !== 'cierre' ? { hide: true } : {}) } } : {}), ...(r?.role ? { fx: { f: format, role: r.role, n: r.n, k: r.k || 0, of: r.of || 0, name: r.role === 'entrada' || r.role === 'cierre' && format === 'adivina' ? '' : r.name, data: r.screen?.[0] || '', ...(format === 'dia' ? { date: roles.find(z => z.role === 'entrada')?.screen?.[0] || '' } : {}), ...(enter ? { enter: true } : {}), ...(format === 'adivina' && r.role !== 'cierre' && image ? { hide: true } : {}), ...(format === 'adivina' && r.role === 'cierre' && image && !out.some(s => s.fx?.reveal) ? { reveal: true } : {}) } } : {}), word: ov?.kind === 'pregunta' ? '' : wordOf(b.text, mood) });
   }
   return out;
 }
@@ -213,7 +217,7 @@ function clean(s) {
   const pick = (v, list, d) => list.includes(v) ? v : d, num = (v, a, b, d) => Number.isFinite(Number(v)) ? Math.max(a, Math.min(b, Number(v))) : d;
   const tags = (Array.isArray(s.tags) ? s.tags : []).filter(t => emblems.KINDS[t?.t] && cut(t.name, 40)).slice(0, 2).map(t => ({ t: t.t, name: cut(t.name, 40) }));
   return { v: 1, mood: pick(s.mood, MOODS, 'historia'), comp: pick(LEGACY[s.comp] || s.comp, [...Object.keys(COMPS), 'grafico', ...(stages.placed(s.anim) ? ['escena'] : [])], 'transmision'), move: pick(s.move, ['empuje', 'acercar', 'alejar', 'golpe', 'pasear'], ''), force: num(s.force, 0.3, 2, 1), punch: num(s.punch, 1, 1.4, 1),
-    ...(/^[\w-]{1,80}$/.test(s.side || '') ? { side: s.side } : {}), ...(tags.length ? { tags } : {}), ...(s.detail ? { detail: true } : {}), ...(s.quiet ? { quiet: true } : {}), ...(['red', 'silbato', 'estadio'].includes(s.snd) ? { snd: s.snd } : {}),
+    ...(/^[\w-]{1,80}$/.test(s.side || '') ? { side: s.side } : {}), ...(tags.length ? { tags } : {}), ...(s.detail ? { detail: true } : {}), ...(s.quiet ? { quiet: true } : {}), ...([1, 2].includes(s.fill) ? { fill: s.fill } : {}), ...(s.hit ? { hit: true } : {}), ...(['red', 'silbato', 'estadio'].includes(s.snd) ? { snd: s.snd } : {}),
     ...(s.old ? { old: true } : {}), ...(s.joy ? { joy: true } : {}), ...(['destello', 'negro', 'barrido'].includes(s.cut) ? { cut: s.cut } : {}), team: cut(s.team, 40), bg: num(s.bg, 0, 9, 0), ...(overlay(s.ov) ? { ov: overlay(s.ov) } : {}), ...(stages.placed(s.anim) ? { anim: stages.placed(s.anim) } : {}), ...(effect(s.fx) ? { fx: effect(s.fx) } : {}), word: cut(s.word, 30) };
 }
 /** Parte del formato a la que pertenece un tramo, saneada. */

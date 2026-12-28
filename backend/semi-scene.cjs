@@ -19,13 +19,15 @@ const FORMATS = { ancho: { w: 1920, h: 1080 }, vertical: { w: 1080, h: 1920 } };
 
 // ── Dónde va cada cosa ──
 /** Cajas de una composición. `zone`: dónde puede ir el overlay; `center`: va centrado en ella (si no, abajo). */
-function boxes(comp, orient, ratio, ov, flip = false) {
+function boxes(comp, orient, ratio, ov, flip = false, fill = 0) {
   const big = ov && director.BIG.includes(ov.kind); if (director.framed(comp)) return marcos.boxes(comp, orient);
   if (orient === 'vertical') {
     const top = { x: 60, y: 230, w: 960, h: 630 }, you = { x: 40, y: 1096, w: 1000, h: 770, r: 28 };
     if (comp === 'escena') return { you, subs: 1050, zone: top };
     if (comp === 'panel') { const p = inside({ x: 40, y: 226, w: 1000, h: ratio < 0.95 ? 660 : 580 }, ratio), y = p.y + p.h; return { photo: { ...p, y: 226, r: 26 }, subs: 1500, zone: { x: 60, y: 226 + p.h + 36, w: 960, h: 1310 - 226 - p.h - 36 }, center: true }; }
     if (comp === 'duo') return { photo: { x: 40, y: 226, w: 1000, h: 530, r: 26 }, side: { x: 40, y: 780, w: 1000, h: 530, r: 26 }, cover: true, subs: 1500, zone: { x: 60, y: 226, w: 960, h: 510 } };
+    // Un dibujo de impacto llena el celular; los demás dibujos, casi toda la pantalla.
+    if (comp === 'foto' && !big && fill) return { photo: fill === 2 ? { x: 0, y: 0, w: 1080, h: 1920 } : { x: 0, y: 240, w: 1080, h: 1080 }, cover: true, subs: 1490, zone: { x: 60, y: 1000, w: 960, h: 290 } };
     if (comp === 'foto' && !big) { const p = inside({ x: 30, y: 300, w: 1020, h: 1000 }, ratio); return { photo: { x: 30, y: 300, w: 1020, h: 1000 }, subs: Math.min(1490, p.y + p.h + 200), zone: { x: 60, y: p.y, w: 960, h: p.h - 24 } }; }
     if (ratio < 0.95) return { photo: { x: 40, y: 220, w: 1000, h: 820 }, you: { x: 40, y: 1256, w: 1000, h: 620, r: 28 }, subs: 1220, zone: { x: 60, y: 240, w: 960, h: 780 }, center: big };
     return { photo: { x: 0, y: 226, w: 1080, h: 640 }, you, subs: 1050, zone: top, center: big };
@@ -168,7 +170,7 @@ async function build(ctx, section, part, { orient = 'ancho', start, length, fram
   const anim = part.scene?.comp === 'escena' ? stages.placed(part.scene.anim) : null, visual = part.imageId && !anim ? await render.visualFor(root, project, part) : null;
   const scene = director.clean(part.scene) || { mood: 'historia', comp: visual ? 'foto' : 'transmision', move: visual ? 'acercar' : '', force: 1, punch: Number(part.punch) || 1, team: '', bg: 0, word: '' };
   if (!visual && (scene.comp === 'grafico' || director.COMPS[scene.comp]?.photo)) scene.comp = 'transmision';
-  const design = project.semi?.design || {}, ov = scene.ov || null, ratio = visual?.ratio || 1.5, flip = Boolean((part.index || 0) % 2), B = boxes(scene.comp, orient, ratio, ov, flip), marco = director.framed(scene.comp) ? scene.comp : null, big = ov && director.BIG.includes(ov.kind);
+  const design = project.semi?.design || {}, ov = scene.ov || null, ratio = visual?.ratio || 1.5, flip = Boolean((part.index || 0) % 2), B = boxes(scene.comp, orient, ratio, ov, flip, scene.fill), marco = director.framed(scene.comp) ? scene.comp : null, big = ov && director.BIG.includes(ov.kind);
   const fx = scene.fx || null, look = fx && formats.FORMATS[fx.f], T = look ? { a: look.colors[0], b: look.colors[1] } : { a: GOLD, b: DEEP }, badge = fx?.role === 'punto' ? { n: fx.n, name: fx.f === 'adivina' ? 'Pista ' + fx.n + ' de ' + fx.of : fx.name } : null;
   // Segunda foto: la otra mitad de «Dos fotos» o lo que acompaña a tu marco.
   const beside = scene.side && !fx?.hide ? await render.visualFor(root, project, { imageId: scene.side }).catch(() => null) : null; if (scene.comp === 'duo' && !beside) { scene.comp = 'foto'; Object.assign(B, { side: undefined, cover: false }, boxes('foto', orient, ratio, ov)); }
@@ -184,9 +186,10 @@ async function build(ctx, section, part, { orient = 'ancho', start, length, fram
   const ranges = Layout.kept(section.cuts, section.take.duration), at = t => Layout.mapTime(ranges, t), o = Math.max(0, at(start) - at(part.start ?? start)), span = Math.max(length, at(part.end ?? start + length) - at(part.start ?? start)), at0 = '(t+' + o.toFixed(3) + ')', fresh = o < 0.04;
   const p0 = Math.min(1, o / span), p1 = Math.min(1, (o + length) / span), whole = Math.max(0.1, Layout.keptDuration(section.cuts, section.take.duration));
 
-  // 1. Fondo. Con foto, siempre la misma foto desenfocada: nunca queda la pantalla vacía.
+  // 1. Fondo: siempre estadio o cancha. La misma foto desenfocada detrás se veía repetida; solo queda bajo la tarjeta del jugador.
   const covers = B.you && B.you.w >= W && B.you.h >= H, own = fx || !scene.team ? T : { a: T.a, b: clubTone(scene.team) || T.b };
   if (marco || ['panel', 'duo'].includes(scene.comp)) graph.push(still(await marcos.background(root, marco || marcos.choose(scene.mood), orient, own), 'format=yuv420p') + ',crop=' + W + ':' + H + ":x='(iw-ow)/2*(1+0.9*sin((t+" + start.toFixed(3) + ")*0.5))':y='(ih-oh)/2*(1+0.9*cos((t+" + start.toFixed(3) + ")*0.4))'[base]");
+  else if (visual && !card && (orient === 'vertical' || !B.photo?.r)) { const q = B.photo && (B.cover ? B.photo : inside(B.photo, ratio)); graph.push(q && q.x <= 0 && q.y <= 0 && q.w >= W && q.h >= H ? 'color=c=black:s=' + W + 'x' + H + ':r=' + FPS + ':d=' + (length + 0.5).toFixed(3) + '[base]' : still(await marcos.background(root, { drama: 'vestuario', epica: 'estadio', gancho: 'estadio' }[scene.mood] || 'transmision', orient, own), 'format=yuv420p') + ',crop=' + W + ':' + H + ':(iw-ow)/2:(ih-oh)/2[base]'); }
   else if (visual && (orient === 'vertical' || !B.photo?.r)) {
     const stat = fs.statSync(picture), file = await graphics.cached(root, ['semi-fondo', picture, stat.size, stat.mtimeMs, W, H], sharp => sharp(picture).resize(Math.round(W / 4), Math.round(H / 4), { fit: 'cover' }).blur(11).modulate({ brightness: 0.55, saturation: 1.15 }).resize(W, H));
     graph.push(still(file, 'format=yuv420p') + '[base]');
@@ -309,6 +312,7 @@ function soundsOf(scene) {
   if (enter) out.push({ name: enter[0], volume: enter[1], ...(enter[2] ? { length: enter[2] } : {}) });
   // Estadio de fondo, siempre por debajo de tu voz.
   if (scene.snd) out.push(scene.snd === 'red' ? { name: 'red', volume: 0.3 } : scene.snd === 'silbato' ? { name: 'silbato', volume: 0.13 } : { name: 'estadio', volume: 0.12, length: 3.2 });
+  if (scene.hit) out.push({ name: 'impacto', volume: 0.22, length: 1.3 });
   if (scene.joy) out.push({ name: 'multitud', volume: 0.16, length: 3.4 });
   if (scene.tags?.length) out.push({ name: 'pop', volume: 0.12, delay: 0.14 });
   if (scene.ov?.kind === 'sello') { out.push({ name: 'impacto', volume: 0.3, length: 1.4 }); return out; }

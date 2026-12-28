@@ -107,7 +107,8 @@ Para YouTube horizontal, un paso a la vez. Menú **Videos semilargos** → escri
 - **Nunca solo con tu fondo.** Cuando sales tú, vas en uno de seis marcos que rotan (Transmisión, Pizarra, Estadio, Cromo, Marcador, Vestuario) y al lado hay un dato, una foto, un escudo o la frase.
 - **Datos dibujados**: anillo, barras, precio, altura, copas, calendario. Solo con cifras que están en el guion.
 - **Escudos, banderas y trofeos** al nombrarlos. Las banderas vienen con la app; los escudos se buscan una vez y quedan guardados. Cualquiera se cambia en **Imágenes**.
-- **Una de cada cuatro imágenes es anime**, con personajes inventados. El botón **Anime** dibuja otra.
+- **El inicio abre con una imagen de impacto** a pantalla completa (`backend/anime-hero.cjs`): primeros planos de caras, guantes, siluetas, copas… elegida según la frase y el tema.
+- **Una de cada cuatro imágenes es anime**, con personajes inventados, y cada dibujo sale una sola vez por video. Si ninguno viene al caso, va una foto o tú con la frase; nunca un jugador de espaldas de relleno. El botón **Anime** dibuja otra.
 - **Transiciones entre partes** con voz de mujer («Puesto número cinco»), sin decir el nombre. En un top, el tablero se va llenando y el número 1 tiene su revelación. La primera entra suave si va después de tu intro. Se apagan, se escuchan y cambian de velocidad en **Imágenes**.
 - **Sin spoilers**: el gancho no muestra a nadie del top, cada puesto solo enseña lo suyo y el número 1 no sale en las miniaturas.
 - **Música** con otra melodía, ritmo e instrumentos en cada parte. Los sonidos de estadio bajan solos cuando hablas.

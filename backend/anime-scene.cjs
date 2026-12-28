@@ -4,7 +4,7 @@
  * los motores nunca reciben nombres reales ni texto libre, así las ilustraciones son siempre
  * personajes anónimos, y las de niños solo muestran situaciones cotidianas.
  */
-const art = require('./anime-art.cjs');
+const art = require('./anime-art.cjs'), heroes = require('./anime-hero.cjs');
 const fold = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim();
 
 // Colores de camiseta (sin escudos ni marcas).
@@ -64,10 +64,25 @@ const PLACE_WORDS = [['potrero', /\b(potrero|canchita|cancha de tierra|descampad
 const INDOOR = ['vestuario', 'oficina', 'prensa', 'aeropuerto', 'tunel'], FIELD = ['patea', 'conduce', 'corre', 'salta', 'portero', 'cabezazo', 'hinchada', 'rivales'];
 const pick = (list, value) => list.includes(value) ? value : null;
 const CHILD_PLACES = [['potrero', /\b(potrero|canchita|tierra|descalzo|pelota)\b/], ['barrio', /\b(barrio|calle\w*|familia|madre|padre|abuel\w*|humild\w*|pobre\w*)\b/], ['habitacion', /\b(sonaba|suen\w*|noche|dormi\w*|casa|imagin\w*)\b/], ['entrenamiento', /\b(entren\w*|academia|cantera|inferiores|escuela|club)\b/]];
+/** Dibujos con la cara de frente y algo pasando. De espaldas, quieto o un lugar vacío no cuentan nada. */
+const STRONG = new Set(['corre', 'patea', 'festeja', 'salta', 'trofeo', 'triste', 'portero', 'cabezazo', 'tecnico', 'habla', 'grupo', 'acuerdo', 'rivales', 'hinchada']);
+/** Tragedias: ni gritos ni festejos, y tampoco un dibujo. */
+const isGrave = text => RULES[0][0].test(fold(text));
+/** Imagen para una frase, sin repetir ninguna del video; null si no hay un dibujo que de verdad la cuente. `used`: claves de `actOf`. */
+function strong(data, { used = new Set(), stale = [], always = false, idea = null } = {}) {
+  if (isGrave(data.text)) return null; const own = fromText(data), actOf_ = s => actOf(s), free = s => !used.has(actOf_(s)) && (s.object || STRONG.has(s.action)); if (own.child) return used.has('nino') ? null : own;
+  const taken = new Set([...used].filter(k => heroes.HEROES[k])), hero = heroes.pick({ text: data.text + ' ' + (data.query || ''), title: data.title, used: taken, stale }), as = h => sanitize({ ...own, hero: h });
+  if (hero) return as(hero); if (idea) { const s = sanitize({ ...own, ...idea, child: false }); if (free(s)) return s; }
+  const said = fold(data.text + ' ' + (data.query || '')), rule = RULES.find(([re]) => re.test(said)); if (rule) for (let v = 0; v < rule[1].length; v++) { const s = fromText(data, v); if (free(s)) return s; }
+  const any = always ? heroes.pick({ text: '', title: data.title, used: taken, stale, always }) : null; return any ? as(any) : null;
+}
+/** Qué se ve en una escena, sin importar lugar ni hora: dos arqueros volando son la misma imagen para quien mira. */
+const actOf = s => s.child ? 'nino' : s.hero || s.object || s.action;
 const seedOf = s => [...s].reduce((n, c) => (n * 31 + c.charCodeAt(0)) >>> 0, 7);
 /** Deja solo valores del catálogo y aplica las reglas de seguridad. */
 function sanitize(scene, seed = 0) {
   const out = { place: pick(art.PLACES, scene.place) || 'estadio', action: pick(art.POSES, scene.action), object: pick(art.OBJECTS, scene.object), mood: pick(art.MOODS, scene.mood), time: pick(art.TIMES, scene.time) || 'atardecer', shot: scene.shot === 'lejos' ? 'lejos' : 'medio', child: Boolean(scene.child), colors: (scene.colors || []).slice(0, 2), ...(Number.isInteger(scene.look) ? { look: scene.look } : {}), ...(scene.rival ? { rival: scene.rival } : {}) };
+  if (scene.hero && heroes.HEROES[scene.hero] && !out.child) return { ...out, hero: scene.hero, action: null, object: null };
   if (out.object) out.action = null; else if (!out.action) out.action = 'espaldas';
   if (out.child && !out.object && !CHILD.some(c => c.place === out.place && c.action === out.action)) Object.assign(out, { mood: null }, CHILD[Math.abs(seed) % CHILD.length]);
   return out;
@@ -86,7 +101,7 @@ function fromText({ text = '', query = '', section = '', title = '', teams = [],
   const rival = rivals.map(kitOf).find(Boolean);
   return sanitize({ ...base, child, shot: (seed + variant) % 3 === 0 ? 'lejos' : 'medio', colors: kitOf(team) || NEUTRAL[hero % NEUTRAL.length], look: hero % 48, ...(rival ? { rival } : {}) }, seed + variant);
 }
-const keyOf = s => [s.place, s.object || s.action, s.time, s.mood || '', s.child ? 'n' : '', (s.colors || [])[0] || ''].join('-');
+const keyOf = s => s.hero ? 'impacto-' + s.hero : [s.place, s.object || s.action, s.time, s.mood || '', s.child ? 'n' : '', (s.colors || [])[0] || ''].join('-');
 
 /** La IA de texto (si está conectada) elige del mismo catálogo entendiendo la frase completa. */
 async function direct(ai, { title, section, text, slots }, { signal } = {}) {
@@ -119,5 +134,5 @@ function prompt(scene, attempt = 1) {
     attempt > 1 || scene.shot === 'lejos' ? 'Wide distant shot, small simple figure, uncluttered composition.' : 'Medium wide shot, dynamic composition.', attempt > 1 && !scene.object ? 'Correct anatomy, two arms, two legs, hands simple or hidden.' : '', 'Blank surfaces without any text, letters, numbers, logos or watermark.'].filter(Boolean).join(' ');
 }
 const LABEL = { potrero: 'Potrero', estadio: 'Estadio', barrio: 'Barrio', vestuario: 'Vestuario', tunel: 'Túnel', entrenamiento: 'Entrenamiento', prensa: 'Sala de prensa', oficina: 'Oficina', aeropuerto: 'Aeropuerto', ciudad: 'Ciudad', habitacion: 'Habitación', cielo: 'Cielo' };
-const describe = s => (LABEL[s.place] || s.place) + ' · ' + (s.object || s.action) + (s.child ? ' (niño)' : '');
-module.exports = { fromText, sanitize, direct, prompt, keyOf, isChild, kitOf, teamIn, describe, KITS, CHILD };
+const describe = s => s.hero ? heroes.HEROES[s.hero].name : (LABEL[s.place] || s.place) + ' · ' + (s.object || s.action) + (s.child ? ' (niño)' : '');
+module.exports = { strong, actOf, STRONG, isGrave, fromText, sanitize, direct, prompt, keyOf, isChild, kitOf, teamIn, describe, KITS, CHILD };

@@ -226,5 +226,5 @@ function svg(scene, seed = '1') {
   return '<svg xmlns="http://www.w3.org/2000/svg" width="' + W + '" height="' + H + '" viewBox="0 0 ' + W + ' ' + H + '">' + defs + out + rect(0, 0, W, H, 'url(#fade)') + rect(0, 0, W, H, 'url(#vig)') + '</svg>';
 }
 const f2 = n => Number(n).toFixed(3);
-const render = (scene, seed) => require('sharp')(Buffer.from(svg(scene, seed)), { limitInputPixels: 60e6 }).png({ compressionLevel: 6 }).toBuffer();
+const render = (scene, seed) => scene.hero ? require('./anime-hero.cjs').render(scene, seed) : require('sharp')(Buffer.from(svg(scene, seed)), { limitInputPixels: 60e6 }).png({ compressionLevel: 6 }).toBuffer();
 module.exports = { svg, render, mix, rng, PLACES: Object.keys(PLACES), POSES: [...Object.keys(POSES), 'grupo', 'familia', 'acuerdo', 'rivales', 'hinchada', 'vacio'], OBJECTS: Object.keys(OBJECTS), MOODS: Object.keys(EFFECTS), TIMES: Object.keys(TIMES) };

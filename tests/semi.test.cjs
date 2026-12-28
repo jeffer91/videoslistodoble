@@ -24,7 +24,7 @@ test('golpes: ninguno salta de una parte a otra', () => {
 test('golpes: cubren todo el guion, cortos, y empiezas y terminas tú', () => {
   const beats = semi.beatsOf(TEXT), n = Layout.tokens(TEXT).length;
   assert.equal(beats[0].a, 0); assert.equal(beats.at(-1).b, n); beats.slice(1).forEach((b, i) => assert.equal(b.a, beats[i].b));
-  assert.ok(beats.every(b => b.b - b.a <= 16)); assert.equal(beats[0].kind, 'camera'); assert.equal(beats.at(-1).kind, 'camera');
+  assert.ok(beats.every(b => b.b - b.a <= 16)); assert.deepEqual(beats.slice(0, 2).map(b => b.kind), ['image', 'camera'], 'abre con una imagen de impacto y enseguida tú'); assert.equal(beats.at(-1).kind, 'camera');
   assert.equal(beats.filter(b => b.query).length, 1); assert.equal(beats.find(b => b.query).query, 'Messi debut Barcelona 2004'); assert.equal(new Set(beats.map(b => b.id)).size, beats.length);
   assert.ok(beats.filter(b => b.kind === 'image').length > beats.length / 2);
 });
