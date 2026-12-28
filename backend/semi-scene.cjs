@@ -9,7 +9,7 @@
 const fs = require('node:fs'), path = require('node:path');
 const Layout = require('../renderer/direct-layout.js');
 const ds = require('./direct-store.cjs'), graphics = require('./direct-graphics.cjs'), captions = require('./direct-captions.cjs'), story = require('./story-cards.cjs');
-const director = require('./semi-director.cjs'), formats = require('./semi-formats.cjs'), entrance = require('./semi-entrance.cjs');
+const director = require('./semi-director.cjs'), formats = require('./semi-formats.cjs'), entrance = require('./semi-entrance.cjs'), stages = require('./semi-scenes.cjs');
 const { kitOf } = require('./anime-scene.cjs');
 const { FPS } = Layout;
 const GOLD = '#f2d79f', DEEP = '#d4b15f', INK = '#0b1610', SOFT = '#b7cfc0';
@@ -24,12 +24,14 @@ function boxes(comp, orient, ratio, ov) {
   if (orient === 'vertical') {
     const top = { x: 60, y: 230, w: 960, h: 630 }, you = { x: 0, y: 1080, w: 1080, h: 840 };
     if (comp === 'lleno' || comp === 'tu') return { you: { x: 0, y: 0, w: 1080, h: 1920 }, subs: 1400, zone: { x: 60, y: 226, w: 960, h: 190 } };
+    if (comp === 'escena') return { you, subs: 1050, zone: top, line: 1078 };
     if (comp === 'lado') return { you, subs: 1050, zone: top, center: true, line: 1078 };
     if (comp === 'foto' && !big) { const p = inside({ x: 30, y: 300, w: 1020, h: 1000 }, ratio); return { photo: { x: 30, y: 300, w: 1020, h: 1000 }, subs: Math.min(1490, p.y + p.h + 200), zone: { x: 60, y: p.y, w: 960, h: p.h - 24 } }; }
     if (ratio < 0.95) return { photo: { x: 40, y: 220, w: 1000, h: 820 }, you: { x: 0, y: 1240, w: 1080, h: 680 }, subs: 1220, zone: { x: 60, y: 240, w: 960, h: 780 }, center: big, line: 1238 };
     return { photo: { x: 0, y: 226, w: 1080, h: 640 }, you, subs: 1050, zone: top, center: big, line: 1078 };
   }
   const low = { x: 70, y: 560, w: 940, h: 290 };
+  if (comp === 'escena') return { subs: 1010, zone: low };
   if (comp === 'lleno') return { you: { x: 0, y: 0, w: 1920, h: 1080, wide: true }, subs: 1010, zone: low };
   if (comp === 'tu') return { you: { x: 530, y: 96, w: 860, h: 860, r: 44 }, subs: 1010, zone: low };
   if (comp === 'lado') return { you: { x: 1090, y: 160, w: 760, h: 760, r: 44 }, subs: 1010, zone: { x: 80, y: 160, w: 930, h: 680 }, center: true };
@@ -153,7 +155,7 @@ const ownFile = (root, name) => { if (!/^[a-z0-9-]+\.(png|webm|mov|gif)$/.test(S
 /** Filtro de FFmpeg de un tramo. Devuelve { inputs, graph, last }; `last` es la etiqueta de la imagen terminada. */
 async function build(ctx, section, part, { orient = 'ancho', start, length, frames, ctas = [], outStart = 0 }) {
   const { root, project, temp, media } = ctx, F = FORMATS[orient], { w: W, h: H } = F, render = require('./direct-render.cjs');
-  const visual = part.imageId ? await render.visualFor(root, project, part) : null;
+  const anim = part.scene?.comp === 'escena' ? stages.placed(part.scene.anim) : null, visual = part.imageId && !anim ? await render.visualFor(root, project, part) : null;
   const scene = director.clean(part.scene) || { mood: 'historia', comp: visual ? 'foto' : 'tu', move: visual ? 'acercar' : '', force: 1, punch: Number(part.punch) || 1, team: '', bg: 0, word: '' };
   if (!visual && (scene.comp === 'grafico' || director.COMPS[scene.comp]?.photo)) scene.comp = scene.ov ? 'lado' : 'tu';
   const design = project.semi?.design || {}, ov = scene.ov || null, ratio = visual?.ratio || 1.5, B = boxes(scene.comp, orient, ratio, ov), big = ov && director.BIG.includes(ov.kind);
@@ -176,6 +178,9 @@ async function build(ctx, section, part, { orient = 'ancho', start, length, fram
     graph.push(still(file, 'format=yuv420p') + '[base]');
   } else if (covers) graph.push('color=c=black:s=' + W + 'x' + H + ':r=' + FPS + ':d=' + (length + 0.5).toFixed(3) + '[base]');
   else graph.push(still(await backdrop(root, scene, F), 'scale=' + even(W * 1.05) + ':' + even(H * 1.05) + ':force_original_aspect_ratio=increase,crop=' + even(W * 1.05) + ':' + even(H * 1.05) + ',format=yuv420p') + ',crop=' + W + ':' + H + ":x='(iw-ow)/2*(1+0.9*sin((t+" + start.toFixed(3) + ")*0.21))':y='(ih-oh)/2*(1+0.9*cos((t+" + start.toFixed(3) + ")*0.17))'[base]");
+
+  // Escena animada: se dibuja completa una vez y cada tramo toma su pedazo.
+  if (anim) { const file = await stages.clip(ctx, anim, orient, T, null, f => ds.resolveFile(root, project.id, f)); lay('[' + add(['-ss', Math.min(anim.at + o, anim.span + 0.25).toFixed(3), '-t', (length + 0.5).toFixed(3), '-i', file]) + ':v]fps=' + FPS + ',setsar=1', 0, 0, ':eof_action=repeat'); }
 
   // 2. La foto, con su movimiento según la emoción.
   if (B.photo && visual) {
@@ -211,12 +216,12 @@ async function build(ctx, section, part, { orient = 'ancho', start, length, fram
 
   // 4. Color y luz de la emoción.
   const grade = { gancho: 'eq=contrast=1.06:saturation=1.12', tension: 'eq=contrast=1.08:saturation=0.82:brightness=-0.02', drama: 'eq=saturation=0.78:brightness=-0.015', epica: 'eq=contrast=1.05:saturation=1.15' }[scene.mood];
-  if (grade) { graph.push('[' + last + ']' + grade + '[g' + n + ']'); last = 'g' + n++; }
+  if (grade && !anim) { graph.push('[' + last + ']' + grade + '[g' + n + ']'); last = 'g' + n++; }
   // Las luces fijas van dentro del marco: una sola capa por fotograma.
   const lights = [...(scene.mood === 'tension' || scene.old ? ['bordes'] : []), ...(scene.mood === 'epica' ? ['oro'] : []), ...(covers || !B.photo?.r && orient === 'ancho' ? ['pie'] : [])];
   if (scene.joy) lay(still(await light(root, 'confeti', F), 'format=yuva420p'), "'14*sin(" + at0 + "*2)'", "'-h+" + H + "*0.35+mod(" + at0 + '*330,' + H + ")'");
   // Golpe de cámara al llegar la gloria.
-  if (scene.move === 'golpe' && o < 0.6 && !scene.ov) { const s = k => "'(iw-ow)/2+" + k + '*exp(-8*' + at0 + ')*sin(' + (k > 15 ? 47 : 61) + '*' + at0 + ")'"; graph.push('[' + last + ']scale=' + even(W * 1.03) + ':' + even(H * 1.03) + ',crop=' + W + ':' + H + ':' + s(22) + ':' + s(13).replace('(iw-ow)', '(ih-oh)') + '[g' + n + ']'); last = 'g' + n++; }
+  if (scene.move === 'golpe' && o < 0.6 && !scene.ov && !anim) { const s = k => "'(iw-ow)/2+" + k + '*exp(-8*' + at0 + ')*sin(' + (k > 15 ? 47 : 61) + '*' + at0 + ")'"; graph.push('[' + last + ']scale=' + even(W * 1.03) + ':' + even(H * 1.03) + ',crop=' + W + ':' + H + ':' + s(22) + ':' + s(13).replace('(iw-ow)', '(ih-oh)') + '[g' + n + ']'); last = 'g' + n++; }
 
   // Entrada de la parte: debajo de la marca, fuera de tu cara y de los subtítulos.
   const write = (doc, name) => { const file = name + '-' + orient + '-' + ctx.counter++ + '.ass'; fs.writeFileSync(path.join(temp, file), doc, 'utf8'); graph.push('[' + last + ']ass=' + file + '[e' + n + ']'); last = 'e' + n++; };
@@ -270,7 +275,7 @@ async function build(ctx, section, part, { orient = 'ancho', start, length, fram
 
 /** Sonidos suaves que acompañan una escena: { name, volume }. */
 function soundsOf(scene) {
-  if (!scene) return []; const out = [];
+  if (!scene) return []; const out = []; if (scene.comp === 'escena' && scene.anim) return stages.soundsOf(scene.anim);
   const enter = scene.fx?.enter && { golpe: ['impacto', 0.26, 1.4], giro: ['whoosh', 0.24, 0.9], parte: ['whoosh', 0.26, 0.9], cuenta: ['dato', 0.3], paso: ['pop', 0.2], hoja: ['fx-papel', 0.3, 1.2], rotulo: ['whoosh', 0.22, 0.8], ficha: ['pop', 0.22], sello: ['pop', 0.2], silueta: ['dato', 0.26] }[formats.FORMATS[scene.fx.f]?.enter];
   if (enter) out.push({ name: enter[0], volume: enter[1], ...(enter[2] ? { length: enter[2] } : {}) });
   if (scene.ov?.kind === 'sello') { out.push({ name: 'impacto', volume: 0.3, length: 1.4 }); return out; }
@@ -281,7 +286,7 @@ function soundsOf(scene) {
 
 /** Vista rápida de un momento, antes de armar el video: una imagen o un clip corto. */
 async function preview(ctx, section, part, { orient, output, moving = false }) {
-  const F = FORMATS[orient], frames = Math.max(1, part.frames), b = await build(ctx, section, part, { orient, start: part.srcStart, length: frames / FPS, frames }), at = part.scene?.fx?.enter && !part.scene.ov ? Math.min(frames / FPS * 0.4, 0.6) : Math.min(frames / FPS * 0.8, 1.3), size = 'scale=' + (orient === 'ancho' ? '960:540' : '540:960');
+  const F = FORMATS[orient], frames = Math.max(1, part.frames), b = await build(ctx, section, part, { orient, start: part.srcStart, length: frames / FPS, frames }), at = part.scene?.comp === 'escena' ? frames / FPS * 0.75 : part.scene?.fx?.enter && !part.scene.ov ? Math.min(frames / FPS * 0.4, 0.6) : Math.min(frames / FPS * 0.8, 1.3), size = 'scale=' + (orient === 'ancho' ? '960:540' : '540:960');
   await ctx.media.command(ctx.media.toolPath('ffmpeg'), ['-hide_banner', '-loglevel', 'error', '-y', ...b.inputs, '-filter_complex', b.graph.join(';') + ';[' + b.last + ']' + (moving ? '' : "select='gte(t," + at.toFixed(3) + ")',") + size + ',format=yuv420p[out]', '-map', '[out]', '-an', ...(moving ? ['-frames:v', String(frames), '-r', String(FPS), '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '26', '-movflags', '+faststart'] : ['-frames:v', '1', '-q:v', '4']), output], ctx.signal, null, ctx.temp);
   return output;
 }

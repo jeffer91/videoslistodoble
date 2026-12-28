@@ -122,6 +122,22 @@ Al escribir el tema, la app reconoce qué video es y trae listo su prompt, sus p
 
 El guion empieza con `FORMATO: TOP 5` y cada parte lleva su título (`PUESTO 5 · Iker Casillas`) y una línea que **no se lee**: `PANTALLA: España | 3 Champions`. De ahí salen los datos que aparecen escritos: si algo está mal, corrígelo ahí. En **Publicar** la app marca las listas que le van al video, lo guarda en ellas al subirlo y propone crear una nueva cuando ya hay tres videos que irían juntos. El catálogo completo está en `backend/semi-formats.cjs`.
 
+### Escenas animadas
+
+Dibujos que representan una idea: un jugador frente a tres puertas, una balanza, un muro con un récord… Son 34 y las dibuja la app (`backend/semi-stage.cjs`), sin servicios externos. En el guion van en una línea que **no se lee**, antes de la frase:
+
+`ESCENA: PUERTAS | Mastantuono | Real Madrid | Fiorentina | duda`
+
+El último dato es el final (`gana X`, `si`, `no`, `nadie` o `duda`). Cada cosa cambia cuando la nombras. El prompt ya le explica a la IA cuáles usar y descansa las del video anterior. Si el guion no trae ninguna, la app propone hasta 3 cuando la frase da todos los datos.
+
+- **Fichajes**: Puertas, Imán, Teléfono, Semáforo, Contrato, Subasta, Ajedrez, Maleta y avión, Rompecabezas, Cruce de caminos.
+- **Carrera**: Escalera, Montaña, Semilla y árbol, Caída, Ave fénix, Batería, Maletas, Trono.
+- **Rivalidad**: Balanza, Cuerda, Ring, Carrera, David y Goliat, Termómetro, Terremoto.
+- **Datos**: Muro, Torre de monedas, Vitrina, Reloj, Dominó, Máquina del tiempo.
+- **Misterio**: Caja fuerte, Lupa, Expediente.
+
+En **Imágenes** se elige, corrige o quita cualquiera, y se puede subir el escudo de un club una vez para todos los videos.
+
 Puedes volver a cualquier paso: repetir una parte o cambiar su texto conserva las demás con sus cortes e imágenes. Si quieres una foto exacta, escribe `[IMAGEN: Messi debut Barcelona 2004]` antes de la frase: no se lee.
 
 - **Cambiar una imagen**: tócala en **Imágenes** → **Otra**, **Pegar**, **Subir** o **Mejor yo**. Después **Actualizar video**: solo se rehace lo que cambió. Las marcadas con `?` conviene mirarlas.
