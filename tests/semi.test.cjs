@@ -82,6 +82,22 @@ async function shoot(s, root, id, sectionId) {
   await s.old('take.commit', { id, takeId: draft.id }); await s.old('capture.release');
   const p = ds.read(root, id), x = p.sections.find(z => z.id === sectionId); x.transcript = { takeId: x.take.id, words, edited: false, engine: 'prueba' }; ds.write(root, p); return x.take.id;
 }
+test('serie: el capítulo nuevo sale con el molde del anterior', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'semi-m-')), web = await require('./fake-image-web.cjs').start(); require('../backend/store.cjs').ensureRoot(root);
+  try {
+    const director = require('../backend/semi-director.cjs'), s = await studio(root, web), talk = n => ('Este arquero sale rápido y manda en su área con mucha calma durante todo el partido ' + n + '. ').repeat(3), script = 'FORMATO: TOP 3\nENTRADA\nUna frase única del modelo. ' + talk(0) + '\nPUESTO 3 · Jan Oblak\n' + talk(3) + '\nPUESTO 2 · David Raya\n' + talk(2) + '\nPUESTO 1 · Thibaut Courtois\n' + talk(1) + '\nCIERRE\n¿A quién pondrías tú?';
+    const one = (await s.call('create', { title: 'Los 3 mejores arqueros del mundo', format: 'top', count: 3 })).view.id; await s.call('script.save', { id: one, text: script }); await s.call('style.set', { id: one, style: Object.keys(director.STYLES).at(-1) }); await s.call('music.set', { id: one, level: 'alta' });
+    // Entre medio, otro top con otro estilo y otra cantidad: no debe contagiar a la serie.
+    const mid = (await s.call('create', { title: 'Los 5 mejores estadios', format: 'top', count: 5 })).view.id; await s.call('style.set', { id: mid, style: Object.keys(director.STYLES)[0] });
+    const two = (await s.call('create', { title: 'Los 5 mejores defensas centrales del mundo' })).view; assert.equal(two.format.count, 3); assert.equal(two.title, 'Los 3 mejores defensas centrales del mundo'); const p = ds.read(root, two.id); assert.equal(p.semi.style, Object.keys(director.STYLES).at(-1)); assert.equal(p.semi.music.level_name, 'alta'); assert.notEqual(p.semi.music.seed, ds.read(root, one).semi.music.seed, 'la melodía es otra');
+    let h = await s.call('hooks', { id: two.id }); assert.equal(h.like, one); assert.deepEqual(h.models.map(m => m.id), [one], 'solo los que tienen guion'); await s.call('script.prompt', { id: two.id, topic: two.title }); for (const w of [/MISMO MOLDE/, /capítulo 2 de/, /Una frase única del modelo/, /PUESTO 3 \d+/, /No copies ninguna frase/, /\nPUESTO 3 · Jan Oblak\n/, /mandan las instrucciones/]) assert.match(s.clipboard.text, w); assert.ok(s.clipboard.text.indexOf('MISMO MOLDE') < s.clipboard.text.indexOf('MINIATURA A'));
+    let r = await s.call('like.set', { id: two.id, like: 'no' }); assert.equal(r.hooks.like, ''); await s.call('script.prompt', { id: two.id, topic: two.title }); assert.ok(!/MISMO MOLDE/.test(s.clipboard.text)); await assert.rejects(s.call('like.set', { id: two.id, like: mid }), /guion guardado/);
+    // Cualquier otra serie: lo eliges tú, y trae también el formato.
+    const other = (await s.call('create', { title: 'Sudamérica en el arco' })).view; assert.equal((await s.call('hooks', { id: other.id })).like, ''); r = await s.call('like.set', { id: other.id, like: one }); assert.deepEqual([r.view.format.key, r.view.format.count, r.hooks.like], ['top', 3, one]);
+    // Si pediste otra cantidad, se respeta; y con guion escrito ya no se toca nada.
+    const asked = (await s.call('create', { title: 'Los 5 mejores laterales del mundo', format: 'top', count: 5 })).view; assert.equal(asked.format.count, 5);
+  } finally { web.close(); for (const k of ['RECORDS_IMAGE_FAKE', 'RECORDS_PIPER', 'RECORDS_TEST_ROOT']) delete process.env[k]; fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 }); }
+});
 let failing = false;
 test('ganchos de principio a fin: el video que ya tienes sale en pantalla, en los enlaces y en la lista para Studio', { timeout: 600000 }, async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'semi-g-')), web = await require('./fake-image-web.cjs').start(); require('../backend/store.cjs').ensureRoot(root);

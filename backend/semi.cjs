@@ -33,7 +33,7 @@ const scene = require('./semi-scene.cjs');
 const cutter = require('./semi-cuts.cjs');
 const formats = require('./semi-formats.cjs'), stages = require('./semi-scenes.cjs');
 const cards = require('./semi-cards.cjs'), emblems = require('./semi-emblems.cjs'), marcos = require('./semi-frames.cjs');
-const channel = require('./semi-channel.cjs'), keep = require('./semi-retention.cjs'), checker = require('./semi-check.cjs'), finale = require('./semi-final.cjs'), thumbs = require('./semi-thumbs.cjs'), pack = require('./semi-pack.cjs');
+const channel = require('./semi-channel.cjs'), keep = require('./semi-retention.cjs'), checker = require('./semi-check.cjs'), finale = require('./semi-final.cjs'), thumbs = require('./semi-thumbs.cjs'), pack = require('./semi-pack.cjs'), series = require('./semi-series.cjs');
 
 const WPS = 2.55;                       // palabras por segundo al leer con energía
 const GOAL = { min: 480, best: 600, max: 720 }; // palabras: 3:10 · 4:00 · 4:40
@@ -303,10 +303,28 @@ function install({ root, register, dialog, clipboard, shell, window, direct, ext
   const partsFor = p => p.sections.map((s, i) => { const r = rolesIn(p)[i] || {}; return { id: s.id, index: i, title: s.title, role: r.role || '', n: r.n || 0, name: r.name || '', cont: Boolean(r.cont), sentences: sentencesOf(s.text) }; });
   const tipsOf = p => p.sections.some(s => s.take) ? [] : keep.tips({ key: fmt(p), parts: partsFor(p), links: hooksOf(p).links, off: p.semi.tipsOff || [] });
   const episodeOf = l => l.episode ? 'CAPÍTULO ' + l.episode.n + ' DE ' + l.episode.of : '';
+  // ── Mismo molde que el capítulo anterior ──
+  const likeOf = (p, title = p.title) => series.modelOf(title, list(), p.semi.like, p.id);
+  /** Toma los ajustes del modelo. `by`: 'yo' si lo elegiste tú (entonces también copia el formato). */
+  function inherit(id, m, by = 'auto') {
+    edit(id, x => {
+      const key = fmt(m), own = channel.SLOTS.some(s => s.title === x.title) || !formats.amount(x.title);
+      if (by === 'yo' && key !== fmt(x) && channel.slotOf(x.title) !== channel.SLOTS.length - 1) { x.semi.format = key; x.semi.formatBy = 'yo'; }
+      if (key === fmt(x) && (by === 'yo' || own && x.semi.formatBy !== 'yo')) { x.semi.count = m.semi.count; retitle(x); }
+      if (m.semi.style) x.semi.style = m.semi.style; const a = m.semi.music || {}, b = x.semi.music ||= {}; if (a.level_name) b.level_name = a.level_name; b.enabled = a.enabled !== false;
+    });
+  }
+  /** Una sola vez, al empezar un capítulo y antes de tener guion: después, lo que cambies tú se respeta. */
+  function adopt(id) { const p = read(id); if (p.semi.adopted || p.semi.like || p.semi.stage !== 'guion' || p.semi.script || p.sections.some(s => s.take)) return; const m = likeOf(p); if (!m) return; inherit(id, m); edit(id, x => { x.semi.adopted = m.id; }); }
+  /** El guion anterior y cómo estaba hecho, para el prompt. */
+  function moldOf(p, about) {
+    const m = likeOf(p, about); if (!m) return []; const slot = channel.slotOf(about), parts = partsOf(m.semi.script), merged = []; for (const x of parts) { const n = series.words(x.text); if (x.cont && merged.length) merged.at(-1).words += n; else merged.push({ title: x.title, words: n }); }
+    return series.guide({ title: m.youtube?.title || m.title, label: formats.label(fmt(m), m.semi.count), same: fmt(m) === fmt(p), episode: slot >= 0 && channel.slotOf(m.title) >= 0 ? 'capítulo ' + (slot + 1) + ' de «' + channel.SERIES + '»' : '', script: m.semi.script, parts: merged, titles: m.semi.video ? m.youtube?.title : '', thumbs: m.semi.video ? [m.semi.card?.text, m.semi.card?.textB].filter(Boolean) : [] });
+  }
   /** Lo que necesita la pantalla del guion. */
   function hooksView(p) {
     const { links } = hooksOf(p), show = o => o && { id: o.video.id, title: channel.plain(o.video.title), year: channel.year(o.video.at), why: o.why }, c = p.semi.check, fresh = c?.key === sha(full(p).text);
-    return { known: stored().items.length, connected: tools.youtube.status().connected, error: readError, seen: show(links.seen), options: links.options.map(show), next: links.next?.title || '', episode: links.episode, tips: tipsOf(p), doubts: fresh && !p.sections.some(s => s.take) ? c.items.filter(x => !(p.semi.tipsOff || []).includes(x.id)) : [], checked: fresh ? c.checked : null };
+    return { known: stored().items.length, connected: tools.youtube.status().connected, error: readError, seen: show(links.seen), options: links.options.map(show), like: likeOf(p)?.id || '', models: series.models(list(), p.id).slice(0, 15).map(m => ({ id: m.id, title: channel.plain(m.youtube?.title || m.title) })), next: links.next?.title || '', episode: links.episode, tips: tipsOf(p), doubts: fresh && !p.sections.some(s => s.take) ? c.items.filter(x => !(p.semi.tipsOff || []).includes(x.id)) : [], checked: fresh ? c.checked : null };
   }
   /** Parte de un segundo del video terminado en que se dice una frase. */
   function timeOf(p, entry, m) { const s = p.sections[m.part], piece = entry?.pieces?.find(x => x.kind === 'section' && x.sectionId === s?.id); if (!piece || !s.take) return null; const times = auto.wordTimes(s); return Math.max(0, piece.start + Layout.mapTime(Layout.kept(s.cuts, s.take.duration), times[m.a] ?? 0)); }
@@ -845,7 +863,7 @@ function install({ root, register, dialog, clipboard, shell, window, direct, ext
   function promptFor(p, text) {
     const key = fmt(p); let about = short(text || p.title, 200); const withScenes = t => { const g = stages.guide(key, lastScenes(p.id)); return g.length ? t.replace(/\nREGLAS:\n/, () => '\n' + g.join('\n') + '\n\nREGLAS:\n') : t; }; const n = formats.countOf(key, p.semi.count), unit = kind(p).unit ? kind(p).unit.toUpperCase() : 'SECCIÓN', draft = { ...p, title: about }, { links, videos } = hooksOf(draft);
     // Lo que retiene, los videos de tu canal que se pueden nombrar y los textos de las miniaturas.
-    const hooked = t => t.replace(/\nREGLAS:\n/, () => '\n' + [...keep.rules(key, n), ...channel.guide(links, videos, { unit, middle: kind(p).desc ? Math.max(2, n - 1) : kind(p).unit ? 2 : 3, last: key === 'top' ? 'el puesto 1' : '', at: outAt(p), not: p.youtube?.lastUpload?.id || '' }), '', ...keep.THUMBS(key), ...pack.ASK(key)].join('\n') + '\nREGLAS:\n').replace(/- Responde solo con el guion, empezando por (.+?)\./, '- Responde solo con el guion, empezando por $1 y terminando con las líneas de MINIATURA, TÍTULO, DESCRIPCIÓN y ETIQUETAS.');
+    const hooked = t => t.replace(/\nREGLAS:\n/, () => '\n' + [...keep.rules(key, n), ...channel.guide(links, videos, { unit, middle: kind(p).desc ? Math.max(2, n - 1) : kind(p).unit ? 2 : 3, last: key === 'top' ? 'el puesto 1' : '', at: outAt(p), not: p.youtube?.lastUpload?.id || '' }), '', ...moldOf(p, about), ...keep.THUMBS(key), ...pack.ASK(key)].join('\n') + '\nREGLAS:\n').replace(/- Responde solo con el guion, empezando por (.+?)\./, '- Responde solo con el guion, empezando por $1 y terminando con las líneas de MINIATURA, TÍTULO, DESCRIPCIÓN y ETIQUETAS.');
     if (key === 'historia') return hooked(withScenes(scriptPrompt(about)));
     if (key === 'dia' && !/\d{1,2} de [a-z]+/i.test(about)) about += ' (la fecha es el ' + dayName(new Date(nextSlot(settings().hour, scheduled(p.id)))) + ')';
     return hooked(withScenes(formats.prompt(key, about, p.semi.count)));
@@ -934,10 +952,10 @@ function install({ root, register, dialog, clipboard, shell, window, direct, ext
       const d = formats.detect(title), key = formats.is(format) ? format : d.key, n = formats.countOf(key, count || formats.amount(title) || learned(key).count); title = formats.renumber(title, key, n);
       const p = ds.createProject(root, { title: short(title, 120) || 'Video del ' + new Date().toLocaleDateString('es-EC', { day: 'numeric', month: 'long' }) });
       edit2(p.id, x => { x.format = 'semilargo'; x.semi = { version: 2, stage: 'guion', format: key, count: n, formatBy: format ? 'yo' : 'auto', beatVersion: BEATS, formatOptions: d.options, style: learned(key).style || formats.FORMATS[key].style, beats: [], parts: [], script: '', cut: {}, music: { enabled: true, seed: randomUUID() } }; x.settings.recording = { continuous: false, autoStop: false }; });
-      return open(p.id);
+      adopt(p.id); return open(p.id);
     },
     open: ({ id }) => {
-      upgrade(id);
+      upgrade(id); adopt(id);
       // Cortes hechos comparando con el guion (quitaban voz): si aún no hay video, se buscan otra vez solo los silencios.
       { const q = read(id); if (q.semi.cutVersion !== 2 && ['cortar', 'imagenes'].includes(q.semi.stage) && !q.semi.video && Object.keys(q.semi.cut || {}).length && !working(id)) edit(id, x => { x.semi.cut = {}; x.semi.stage = 'cortar'; delete x.semi.cutMode; for (const s of x.sections) s.cuts = s.cuts.filter(c => !c.auto && c.enabled); }); }
       const renewed = refresh(id), p = read(id), { stage } = p.semi;
@@ -1005,6 +1023,8 @@ function install({ root, register, dialog, clipboard, shell, window, direct, ext
     'card.export': ({ id }) => { const p = read(id), c = p.semi.card || {}, to = path.join(ds.projectDir(root, id), 'Miniaturas'); if (!c.thumbs?.length) throw Error('Todavía no hay miniaturas'); fs.rmSync(to, { recursive: true, force: true }); fs.mkdirSync(to, { recursive: true }); const out = c.thumbs.slice(0, 3).map((t, i) => { const name = 'ABC'[i] + ' - ' + (c.ideas?.[t] || 'Mia') + '.jpg'; fs.copyFileSync(path.join(root, 'Recursos', 'Directos', 'Miniaturas', t), path.join(to, name)); return 'Miniaturas/' + name; }); shell.showItemInFolder?.(path.join(ds.projectDir(root, id), out[0])); return out; },
     /** Videos que van con este guion, consejos de retención y datos por revisar. */
     hooks: async ({ id, fresh = false }) => { if (fresh || !stored().items.length) await remember(fresh); else remember().catch(() => {}); return hooksView(read(id)); },
+    /** «Igual que»: qué video sirve de molde, o ninguno. */
+    'like.set': ({ id, like }) => { unlocked(id); if (like !== 'no' && !series.models(list(), id).some(m => m.id === like)) throw Error('Ese video no tiene guion guardado'); edit(id, x => { x.semi.like = like; }); if (like !== 'no') { const p = read(id); if (!p.semi.script && !p.sections.some(s => s.take)) inherit(id, read(like), 'yo'); } const p = read(id); return { view: view(p), hooks: hooksView(p) }; },
     'hooks.set': ({ id, seen, next: coming }) => { const p = edit(id, x => { const l = { ...x.semi.links }; if (seen !== undefined) { if (seen === 'no' || /^[\w-]{11}$/.test(seen || '')) l.seen = seen; else delete l.seen; } if (coming !== undefined) { if (coming === null) delete l.next; else l.next = short(coming, 90); } x.semi.links = l; if (x.semi.video) x.semi.dirty = true; }); return hooksView(p); },
     /** Acepta un consejo: pone la frase en su sitio del guion. Solo antes de grabar. */
     'tip.apply': ({ id, tipId, say: line }) => {
