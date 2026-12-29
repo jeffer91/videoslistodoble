@@ -33,7 +33,7 @@ const scene = require('./semi-scene.cjs');
 const cutter = require('./semi-cuts.cjs');
 const formats = require('./semi-formats.cjs'), stages = require('./semi-scenes.cjs');
 const cards = require('./semi-cards.cjs'), emblems = require('./semi-emblems.cjs'), marcos = require('./semi-frames.cjs');
-const channel = require('./semi-channel.cjs'), keep = require('./semi-retention.cjs'), checker = require('./semi-check.cjs'), finale = require('./semi-final.cjs'), thumbs = require('./semi-thumbs.cjs');
+const channel = require('./semi-channel.cjs'), keep = require('./semi-retention.cjs'), checker = require('./semi-check.cjs'), finale = require('./semi-final.cjs'), thumbs = require('./semi-thumbs.cjs'), pack = require('./semi-pack.cjs');
 
 const WPS = 2.55;                       // palabras por segundo al leer con energía
 const GOAL = { min: 480, best: 600, max: 720 }; // palabras: 3:10 · 4:00 · 4:40
@@ -66,7 +66,7 @@ function noSources(text) {
 /** Quita lo que no se lee (separadores, viñetas, marcas de otros formatos). Los títulos de las secciones se quedan: dividen la grabación. */
 function cleanScript(text) {
   let n = 0;
-  return noSources(String(text || '').replace(/\r/g, '')).split('\n').map(line => {
+  return noSources(pack.unpack(text, headingOf).text).split('\n').map(line => {
     if (/^\s*[━─=_*-]{3,}\s*$/.test(line) || formats.FORMAT.test(line) || formats.MINI.test(line) || /^[\s*_#]*MINIATURAS\s*:?[\s*_]*$/i.test(line)) return '';
     const act = stages.sceneOf(line); if (act !== null) return act ? 'ESCENA: ' + act : '';
     const shown = formats.screenOf(line); if (shown) return shown.length ? 'PANTALLA: ' + shown.join(' | ') : '';
@@ -311,21 +311,28 @@ function install({ root, register, dialog, clipboard, shell, window, direct, ext
   /** Parte de un segundo del video terminado en que se dice una frase. */
   function timeOf(p, entry, m) { const s = p.sections[m.part], piece = entry?.pieces?.find(x => x.kind === 'section' && x.sectionId === s?.id); if (!piece || !s.take) return null; const times = auto.wordTimes(s); return Math.max(0, piece.start + Layout.mapTime(Layout.kept(s.cuts, s.take.duration), times[m.a] ?? 0)); }
   const entryOf = p => p.exports.find(e => e.file === p.semi.video?.file) || null;
-  /** Capítulos que dan curiosidad: el dato en vez del nombre. YouTube pide tres o más, de 10 segundos o más cada uno. */
+  /** Capítulos que dan curiosidad: el dato en vez del nombre. En una historia, el título de cada parte. */
   function chaptersOf(p) {
-    const entry = entryOf(p), out = []; if (!entry?.pieces || !kind(p).unit) return [];
+    const entry = entryOf(p), out = []; if (!entry?.pieces) return []; const unit = kind(p).unit, roles = rolesIn(p), secret = ['top', 'once'].includes(fmt(p)), whole1 = channel.plain(p.youtube?.title || p.title);
     for (const [i, s] of p.sections.entries()) {
-      const r = rolesIn(p)[i]; if (!r?.role || r.cont) continue; const at = entry.pieces.find(x => x.sectionId === s.id && (x.semi || x.kind === 'section'))?.start; if (at === undefined) continue; const secret = ['top', 'once'].includes(fmt(p)), names = secret ? keysOf(r.name || '') : [], fact = (r.screen || []).find(x => !shows(x, names) && /\d/.test(x)) || (r.screen || []).find(x => !shows(x, names)) || '';
-      out.push({ at, title: r.role === 'entrada' ? channel.plain(p.youtube?.title || p.title) : r.role === 'cierre' ? fmt(p) === 'adivina' ? 'La respuesta' : '¿Y tú qué dices?' : fmt(p) === 'top' && r.n === 1 ? 'El número 1' : kind(p).unit + ' ' + r.n + (fmt(p) === 'adivina' ? '' : secret ? fact ? ': ' + fact : '' : r.name ? ': ' + r.name : '') });
+      const r = roles[i] || {}, at = entry.pieces.find(x => x.sectionId === s.id && (x.semi || x.kind === 'section'))?.start; if (at === undefined || r.cont) continue;
+      if (!unit) {
+        if (/\(\d+\)$/.test(s.title)) continue; const t = s.title.replace(/^secci[oó]n \d+\s*[·:.-]?\s*/i, '').trim(), dull = !t || /^(?:parte \d+|inicio|gancho|introducci[oó]n|cierre|final|desarrollo)$/i.test(t), said = sentencesOf(s.text)[0]?.text.replace(/[.…]+$/, '') || '';
+        const cut = said.length <= 55 ? said : said.slice(0, 55).replace(/[\s,;:]+\S*$/, '') + '…'; out.push({ at, title: !out.length ? whole1 : !dull ? t === t.toLocaleUpperCase('es') ? t.charAt(0) + t.slice(1).toLocaleLowerCase('es') : t : i === p.sections.length - 1 ? 'El final' : cut }); continue;
+      }
+      if (!r.role) continue; const names = secret ? keysOf(r.name || '') : [], fact = (r.screen || []).find(x => !shows(x, names) && /\d/.test(x)) || (r.screen || []).find(x => !shows(x, names)) || '', name = fmt(p) === 'top' && r.n === 1 ? 'El número 1' : unit + ' ' + r.n;
+      out.push(r.role === 'entrada' ? { at, title: whole1 } : r.role === 'cierre' ? { at, title: fmt(p) === 'adivina' ? 'La respuesta' : '¿Y tú qué dices?' } : { at, name, title: name + (fmt(p) === 'adivina' || name === 'El número 1' ? '' : secret ? fact ? ': ' + fact : '' : r.name ? ': ' + r.name : '') });
     }
-    if (out[0]) out[0].at = 0; const end = entry.duration, long = out.filter((c, i) => (out[i + 1]?.at ?? end) - c.at >= 10); return long.length === out.length && out.length >= 3 ? out : [];
+    return pack.chapters(out, entry.duration);
   }
   const linkOf = v => 'https://youtu.be/' + v.id, AUTO = /^(?:▶ (?:También|Sigue con este): |🎬 Serie: )/u;
   /** Descripción y primer comentario con los enlaces y los capítulos. Se puede repetir: quita lo que puso antes. */
   function dress(p) {
     const { links } = hooksOf(p), mine = mentionsOf(p).map(m => m.video), list = [...new Map([links.end?.video, ...mine].filter(Boolean).map(v => [v.id, v])).values()].slice(0, 3), strip = t => { let marks = false; return String(t || '').split('\n').filter(l => { if (l.startsWith('⏱ CAPÍTULOS')) { marks = true; return false; } if (marks && /^\d{1,2}:\d{2}(?::\d{2})? /.test(l)) return false; marks = false; return !AUTO.test(l); }).join('\n').replace(/\n{3,}/g, '\n\n').trim(); }, chapters = chaptersOf(p);
-    const top = list.map((v, i) => '▶ ' + (i ? 'También: ' : 'Sigue con este: ') + channel.plain(v.title) + ' ' + linkOf(v)), more = [...(links.episode ? ['🎬 Serie: ' + links.episode.series + ' · Capítulo ' + links.episode.n + ' de ' + links.episode.of] : [])], marks = chapters.length ? ['⏱ CAPÍTULOS', ...chapters.map(c => Layout.stamp(c.at) + ' ' + c.title)] : [];
-    return { description: [top.join('\n'), strip(p.youtube?.description), more.join('\n'), marks.join('\n')].filter(Boolean).join('\n\n').slice(0, 4900), comment: [strip(p.youtube?.comment), ...(list[0] ? ['▶ Sigue con este: ' + channel.plain(list[0].title) + ' ' + linkOf(list[0])] : [])].filter(Boolean).join('\n').slice(0, 900) };
+    const top = list.map((v, i) => '▶ ' + (i ? 'También: ' : 'Sigue con este: ') + channel.plain(v.title) + ' ' + linkOf(v)), more = [...(links.episode ? ['🎬 Serie: ' + links.episode.series + ' · Capítulo ' + links.episode.n + ' de ' + links.episode.of] : [])], marks = chapters.length ? ['⏱ CAPÍTULOS', ...chapters.map(c => Layout.stamp(c.at).replace(/^0(?=\d:)/, '') + ' ' + c.title)] : [];
+    // Arriba lo que engancha, que es lo único que se ve sin abrir la descripción; después los enlaces y, al final, el crédito de la voz.
+    const [lead = '', ...rest] = strip(p.youtube?.description).split('\n\n'), credit = rest.filter(x => x === cards.CREDIT);
+    return { description: [lead, top.join('\n'), rest.filter(x => x !== cards.CREDIT).join('\n\n'), more.join('\n'), marks.join('\n'), credit.join('')].filter(Boolean).join('\n\n').slice(0, 4900), comment: [strip(p.youtube?.comment), ...(list[0] ? ['▶ Sigue con este: ' + channel.plain(list[0].title) + ' ' + linkOf(list[0])] : [])].filter(Boolean).join('\n').slice(0, 900) };
   }
 
   // ── Dirección visual ──
@@ -423,7 +430,7 @@ function install({ root, register, dialog, clipboard, shell, window, direct, ext
       beats, images: { ready: wanted.filter(b => b.imageId).length, total: wanted.length, searching: looking?.id === p.id }, job, queued: queued(p.id), queuedPhase: queue.find(q => q.id === p.id && q.phase !== 'vertical')?.phase || null, tall: tallOf(p),
       video: m.video || null, dirty: Boolean(m.dirty), cut: Math.max(0, length - kept), subtitles: Boolean(p.settings.subtitles.burn),
       music: { enabled: m.music?.enabled !== false, level: m.music?.level_name || settings().level, plan: (m.music?.plan || []).map(x => ({ ...x, label: music.LABELS[x.intent] })) },
-      card: { titles: m.card?.titles || [], title: p.youtube?.title || p.title, description: p.youtube?.description || '', tags: p.youtube?.tags || [], comment: p.youtube?.comment || '', thumbs: m.card?.thumbs || [], thumb: m.card?.thumb || null, thumbText: m.card?.text || '', thumbTextB: m.card?.textB || '', ideas: m.card?.ideas || {} },
+      card: { titles: m.card?.titles || [], title: p.youtube?.title || p.title, description: p.youtube?.description || '', tags: p.youtube?.tags || [], chapters: m.video ? chaptersOf(p).length : 0, comment: p.youtube?.comment || '', thumbs: m.card?.thumbs || [], thumb: m.card?.thumb || null, thumbText: m.card?.text || '', thumbTextB: m.card?.textB || '', ideas: m.card?.ideas || {} },
       published: p.youtube?.lastUpload ? { ...p.youtube.lastUpload, current: p.youtube.lastUpload.file === m.video?.file } : null };
   }
   const open = id => { const p = read(id); return { project: p, view: view(p), settings: settings(), youtube: tools.youtube.status(), slot: nextSlot(settings().hour, scheduled(id)) }; };
@@ -451,9 +458,11 @@ function install({ root, register, dialog, clipboard, shell, window, direct, ext
   function saveScript({ id, title, text, force = false }) {
     const p = read(id), name = title === undefined ? '' : short(title, 120), clean = text === undefined ? null : cleanScript(text);
     if (name && name !== p.title) edit(id, x => { if (!x.youtube.title || x.youtube.title === x.title) x.youtube.title = name.slice(0, 100); x.title = name; });
+    // Títulos, descripción y etiquetas que vienen con el guion: valen aunque el texto que se lee sea el mismo.
+    if (clean !== null) { const { pack: got } = pack.unpack(text, headingOf); if (pack.filled(got)) edit(id, x => { x.semi.pack = { ...got, of: pack.mark(clean) }; if (x.semi.video) x.semi.dirty = true; }); }
     if (clean !== null && clean !== (p.semi.script ?? full(p).text)) {
       // «FORMATO: TOP 5» en el guion manda; si no lo trae, sus títulos («PUESTO 5») confirman lo que se pensaba.
-      { const mini = formats.minisOf(text); if (mini.a || mini.b) edit(id, x => { x.semi.minis = mini; }); }
+      { const mini = formats.minisOf(text); if (mini.a || mini.b) edit(id, x => { x.semi.minis = { ...mini, of: pack.mark(clean) }; }); }
       const d = formats.declared(text); if (d && (d.said || p.semi.formatBy !== 'yo') && (d.key !== fmt(p) || d.count)) { free(); edit(id, x => { if (d.key !== fmt(x)) { x.semi.style = learned(d.key).style || formats.FORMATS[d.key].style; x.semi.formatBy = 'guion'; } x.semi.format = d.key; if (d.count) x.semi.count = formats.countOf(d.key, d.count); retitle(x); }); }
       unlocked(id); applyScript(id, clean, { force }); }
     return view(read(id));
@@ -646,20 +655,25 @@ function install({ root, register, dialog, clipboard, shell, window, direct, ext
   }
   /** La licencia de la voz de las transiciones pide nombrarla: una línea al final de la descripción. */
   const credited = (p, text) => (p.semi.cards || []).some(c => c.narration) && !String(text).includes('Piper') ? [String(text).trim(), cards.CREDIT].filter(Boolean).join('\n\n') : text;
+  /** Título, descripción, etiquetas y comentario. Manda lo que vino con el guion; luego, tu IA; y si no hay, lo que dice el guion. */
   async function card(id, signal) {
     await think(id, signal).catch(() => null);
-    const p = read(id), ai = p.semi.ai || {}, meta = auto.suggestMetadata(p), secret = fmt(p) === 'adivina'; if (secret) { const answer = rolesIn(p).find(x => x.role === 'cierre')?.name; meta.description = 'Pistas, de la más difícil a la más fácil. ¿En cuál lo adivinaste? Te leo en los comentarios.\n\n🔔 Suscríbete a Once Records para el próximo reto.\n\n#fútbol #adivinaquien'; meta.tags = ['fútbol', 'adivina el futbolista', 'quiz de fútbol', 'Once Records']; meta.comment = '¿En qué pista lo adivinaste?'; if (answer) { const told = t => director.fold(answer).split(' ').some(w => w.length > 3 && director.fold(t).split(' ').includes(w)); for (const k of ['titles', 'texts', 'tags']) ai[k] = (ai[k] || []).filter(t => !told(t)); if (told(ai.description || '')) ai.description = ''; } }
-    const one = topOne(p); if (one) { const keys = keysOf(one); for (const k of ['titles', 'texts']) ai[k] = (ai[k] || []).filter(t => !shows(t, keys)); if (shows(ai.description || '', keys)) ai.description = ''; }
-    const first = lines(p)[0]?.text || '', touched = p.semi.card?.touched || {};
-    const titles = [...new Set([...(ai.titles || []), p.title, first.length >= 25 && first.length <= 80 ? first.replace(/[.…]+$/, '') : ''].filter(Boolean))].slice(0, 4);
+    const p = read(id), ai = p.semi.ai || {}, key = fmt(p), text = full(p).text, came = p.semi.pack && pack.belongs(p.semi.pack.of, p.semi.script || text) ? p.semi.pack : {}, meta = auto.suggestMetadata(p), touched = p.semi.card?.touched || {};
+    // Ni el número 1 ni la respuesta salen en nada de lo que se ve antes de darle a reproducir.
+    const answer = key === 'adivina' ? rolesIn(p).find(x => x.role === 'cierre')?.name || '' : topOne(p) || '', keys = answer ? keysOf(answer) : [], safe = t => Boolean(t) && !(keys.length && shows(t, keys)), only = list => (list || []).filter(safe);
+    for (const k of ['titles', 'texts']) ai[k] = only(ai[k]); if (key === 'adivina') ai.tags = only(ai.tags);
+    const entry = p.sections[0]?.text || '', titles = [...new Map([...only(came.titles), ...(ai.titles || []), ...only(pack.titles(key, p.title, Layout.stripMarks(entry)))].map(t => [formats.fold(t), t])).values()].slice(0, 3);
+    const opening = lines(p).slice(0, 2).map(x => x.text).join(' '), lead = key === 'adivina' ? [came.description, ai.description].find(safe) || 'Pistas, de la más difícil a la más fácil. ¿En cuál lo adivinas?' : [came.description, ai.description, opening].find(safe) || p.title;
+    const people = key === 'adivina' ? [] : only(pack.persons([...rolesIn(p).filter(r => r.role === 'punto' && r.name && ['top', 'once', 'comparacion'].includes(key)).map(r => r.name), ...stages.peopleIn(p.title), ...(['top', 'once'].includes(key) ? [] : stages.peopleIn(text))])), clubs = key === 'adivina' ? [] : stages.clubsIn(text).filter(c => formats.fold(c) !== 'america' || !/copa am[eé]rica/i.test(text)).filter(c => formats.fold(c) !== 'como' || /\b(?:el|del|al) Como\b/.test(text)).slice(0, 6), place = channel.slotOf(p.title), subject = place >= 0 && place < channel.SLOTS.length - 1 ? [channel.SLOTS[place].key] : only([...pack.persons(stages.peopleIn(p.title)), ...stages.clubsIn(p.title).filter(c => formats.fold(c) !== 'como'), ...people]).slice(0, 1);
+    const ask = key === 'adivina' ? '¿En qué pista lo adivinaste?' : safe(meta.comment) ? meta.comment : '';
     edit(id, x => { x.semi.card = { ...x.semi.card, titles }; const y = x.youtube;
-      if (!touched.title) y.title = short(titles[0] || x.title, 100); if (!touched.description) y.description = credited(x, ai.description ? [ai.description, meta.description.split('\n\n').slice(1).join('\n\n')].filter(Boolean).join('\n\n') : meta.description);
-      y.tags = [...new Set([...(ai.tags || []), ...meta.tags])].slice(0, 20); y.comment ||= meta.comment || ''; });
+      if (!touched.title) y.title = short(titles[0] || x.title, 100); if (!touched.description) y.description = credited(x, pack.describe({ lead, names: people, ask, key, subject }));
+      if (!touched.tags) y.tags = [...new Map([...(key === 'adivina' ? [...only(came.tags), ...(ai.tags || []), 'adivina el futbolista', 'quiz de fútbol'] : [...(came.tags || []), ...(ai.tags || []), ...people, ...clubs]), 'fútbol', '11 Récords'].map(t => [formats.fold(t), short(t, 40)])).values()].slice(0, 20); y.comment ||= ask; });
     await covers(id);
   }
   /** Dos miniaturas con ideas distintas: un rostro y un duelo (o un misterio). Sirven para comparar cuál funciona mejor. */
   async function covers(id, text = null, textB = null) {
-    const p = read(id), byId = new Map(p.images.map(i => [i.id, i])), ai = p.semi.ai || {}, key = fmt(p), mini = p.semi.minis || {}, title = formats.fold(p.youtube?.title || p.title);
+    const p = read(id), byId = new Map(p.images.map(i => [i.id, i])), ai = p.semi.ai || {}, key = fmt(p), mini = p.semi.minis && pack.belongs(p.semi.minis.of, p.semi.script || full(p).text) ? p.semi.minis : {}, title = formats.fold(p.youtube?.title || p.title);
     // El número 1 de un top nunca sale en la miniatura: ni su foto, ni una donde lo nombren, ni su nombre en el texto.
     const one = topOne(p), secret = new Set(one ? p.semi.beats.filter(b => rolesIn(p)[b.part || 0]?.n === 1 && rolesIn(p)[b.part || 0]?.role === 'punto' || shows([byId.get(b.imageId)?.source?.title, byId.get(b.imageId)?.name, b.text].join(' '), keysOf(one))).map(b => b.imageId) : []);
     const answer = key === 'adivina' ? rolesIn(p).find(r => r.role === 'cierre')?.name || '' : one, clean = t => t && !(answer && shows(t, keysOf(answer))) ? thumbs.words(t) : '';
@@ -831,7 +845,7 @@ function install({ root, register, dialog, clipboard, shell, window, direct, ext
   function promptFor(p, text) {
     const key = fmt(p); let about = short(text || p.title, 200); const withScenes = t => { const g = stages.guide(key, lastScenes(p.id)); return g.length ? t.replace(/\nREGLAS:\n/, () => '\n' + g.join('\n') + '\n\nREGLAS:\n') : t; }; const n = formats.countOf(key, p.semi.count), unit = kind(p).unit ? kind(p).unit.toUpperCase() : 'SECCIÓN', draft = { ...p, title: about }, { links, videos } = hooksOf(draft);
     // Lo que retiene, los videos de tu canal que se pueden nombrar y los textos de las miniaturas.
-    const hooked = t => t.replace(/\nREGLAS:\n/, () => '\n' + [...keep.rules(key, n), ...channel.guide(links, videos, { unit, middle: kind(p).desc ? Math.max(2, n - 1) : kind(p).unit ? 2 : 3, last: key === 'top' ? 'el puesto 1' : '', at: outAt(p), not: p.youtube?.lastUpload?.id || '' }), '', ...keep.THUMBS(key)].join('\n') + '\nREGLAS:\n').replace(/- Responde solo con el guion, empezando por (.+?)\./, '- Responde solo con el guion, empezando por $1 y terminando con las dos líneas de MINIATURA.');
+    const hooked = t => t.replace(/\nREGLAS:\n/, () => '\n' + [...keep.rules(key, n), ...channel.guide(links, videos, { unit, middle: kind(p).desc ? Math.max(2, n - 1) : kind(p).unit ? 2 : 3, last: key === 'top' ? 'el puesto 1' : '', at: outAt(p), not: p.youtube?.lastUpload?.id || '' }), '', ...keep.THUMBS(key), ...pack.ASK(key)].join('\n') + '\nREGLAS:\n').replace(/- Responde solo con el guion, empezando por (.+?)\./, '- Responde solo con el guion, empezando por $1 y terminando con las líneas de MINIATURA, TÍTULO, DESCRIPCIÓN y ETIQUETAS.');
     if (key === 'historia') return hooked(withScenes(scriptPrompt(about)));
     if (key === 'dia' && !/\d{1,2} de [a-z]+/i.test(about)) about += ' (la fecha es el ' + dayName(new Date(nextSlot(settings().hour, scheduled(p.id)))) + ')';
     return hooked(withScenes(formats.prompt(key, about, p.semi.count)));
@@ -981,10 +995,10 @@ function install({ root, register, dialog, clipboard, shell, window, direct, ext
       unlocked(id); edit(id, x => { const m = x.semi.music ||= {}; if (LEVELS[level]) m.level_name = level; if (enabled !== undefined) m.enabled = enabled === true; if (remix) m.seed = randomUUID(); });
       if (LEVELS[level]) store.atomic(settingsFile, { ...settings(), level }); return changed(id);
     },
-    'card.save': ({ id, title, description, thumb, comment }) => view(edit(id, x => {
+    'card.save': ({ id, title, description, thumb, comment, tags }) => view(edit(id, x => {
       const c = x.semi.card ||= {}; c.touched ||= {};
       if (title !== undefined && short(title, 100)) { x.youtube.title = short(title, 100).replace(/[<>]/g, ''); c.touched.title = true; } if (description !== undefined) { x.youtube.description = String(description).slice(0, 4500).replace(/[<>]/g, ''); c.touched.description = true; }
-      if (comment !== undefined) x.youtube.comment = String(comment).trim().slice(0, 900); if (thumb !== undefined && (c.thumbs || []).includes(thumb)) c.thumb = thumb;
+      if (comment !== undefined) x.youtube.comment = String(comment).trim().slice(0, 900); if (tags !== undefined) { x.youtube.tags = [...new Set(String(tags).split(/[,\n]/).map(t => short(t, 40).replace(/[<>#]/g, '')).filter(Boolean))].slice(0, 20); c.touched.tags = true; } if (thumb !== undefined && (c.thumbs || []).includes(thumb)) c.thumb = thumb;
     })),
     'card.thumbs': async ({ id, text, textB }) => { free(); await covers(id, short(text, 40) || null, short(textB, 40) || null); return view(read(id)); },
     /** Las dos miniaturas con nombre claro, listas para subirlas a la prueba A/B de YouTube Studio. */
@@ -1016,6 +1030,7 @@ function install({ root, register, dialog, clipboard, shell, window, direct, ext
       return { studio: u ? 'https://studio.youtube.com/video/' + u.id + '/edit' : '', mine: u ? linkOf(u) : '', cards: mentionsOf(p).filter(m => !m.again).map(m => ({ at: timeOf(p, entry, m), ...row(m.video) })).filter(c => c.at !== null), end: links.end ? { ...row(links.end.video), at: end?.start ?? (entry ? Math.max(0, entry.duration - 15) : null) } : null, comment: Boolean(p.youtube?.comment), thumbs: (p.semi.card?.thumbs || []).length, shorts, series: links.episode && !settings().seriesDone ? links.episode.series : '' };
     },
     'open.wiki': ({ url }) => { const u = new URL(String(url)); if (u.protocol !== 'https:' || !/^(es|en)\.wikipedia\.org$/.test(u.hostname)) throw Error('Enlace no permitido'); shell.openExternal?.(u.href); return true; },
+    'copy.text': ({ text }) => { clipboard.writeText(String(text || '').slice(0, 20000)); return true; },
     'series.done': () => { store.atomic(settingsFile, { ...settings(), seriesDone: true }); return true; },
     'remind.done': ({ id }) => { edit(id, x => { x.semi.promised = null; }); return true; },
     'card.own': async ({ id }) => {

@@ -248,6 +248,9 @@
     const v = X.v, j = v.job || { step: 0, percent: 0, message: 'En fila' }, P = PHASES[j.phase || v.queuedPhase || (X.step === 'cortar' ? 'cortar' : 'armar')];
     return '<section class="sm-job" id="sm-job"><div class="sm-ring" style="--p:' + Math.round(j.percent) + '"><b>' + Math.round(j.percent) + '%</b></div><div><h2>' + P.title + '</h2><ol>' + P.steps.map((t, i) => '<li class="' + (i + 1 < j.step ? 'done' : i + 1 === j.step ? 'now' : '') + '">' + t + '</li>').join('') + '</ol><p>' + esc(j.message) + '. Puedes dejarlo trabajando.</p>' + btn('stop', 'Detener', 'secondary') + '</div></section>';
   }
+  /** Nombre de un campo con su botón de copiar. */
+  const field = (name, id, note = '', more = '') => '<div class="sm-field"><b>' + name + '</b>' + note + '<span></span>' + more + btn('copy-field', 'Copiar', 'secondary', 'data-from="' + id + '" aria-label="Copiar ' + name.toLowerCase() + '"') + '</div>';
+  const chapterText = t => (/⏱ CAPÍTULOS\n((?:\d[\d:]* .*(?:\n|$))+)/.exec(t) || [])[1]?.trim() || '';
   function publishHtml() {
     const v = X.v; if (v.job || v.queued) return jobHtml();
     if (v.stage === 'error') return failHtml('armar');
@@ -263,10 +266,11 @@
     return tabs + '<section class="sm-final"><div class="sm-left"><video id="sm-video" controls preload="metadata" src="' + fileUrl(v.video.file) + '"></video><div class="sm-facts"><span>' + clock(v.video.duration) + '</span><span>' + v.images.ready + ' imágenes</span>' + (v.cut > 1 ? '<span>quité ' + clock(v.cut) + ' de silencios y cortes</span>' : '') + (v.subtitles ? '<span>con subtítulos</span>' : '') + (v.video.intro ? '<span>con intro</span>' : '') + (v.video.ending ? '<span>con ending</span>' : '') + (v.video.intro && v.video.ending ? '' : '<span class="sm-miss">' + (v.video.intro ? 'Falta tu ending' : v.video.ending ? 'Falta tu intro' : 'Faltan tu intro y tu ending') + ': se agregan en «Mis videos»</span>') + '</div>' +
       dirty +
       '<div class="sm-music"><b>Música</b><div class="dl-seg">' + [['baja', 'Baja'], ['normal', 'Normal'], ['alta', 'Alta']].map(([k, t]) => btn('music', t, m.enabled && m.level === k ? 'active' : '', 'data-level="' + k + '"')).join('') + btn('music-off', 'Sin música', m.enabled ? '' : 'active') + '</div>' + btn('remix', 'Otra música', 'secondary', m.enabled ? '' : 'disabled') + (m.enabled ? '<div class="sm-moods" aria-label="Momentos de la música">' + m.plan.map(x => '<i class="' + esc(x.intent) + '" style="flex:' + Math.max(0.5, x.to - x.from) + '" title="' + esc(x.label) + ' · ' + clock(x.from) + '">' + (x.to - x.from > 14 ? esc(x.label) : '') + '</i>').join('') + '</div>' : '') + '</div></div>' +
-      '<div class="sm-publish"><label class="dl-field">Título<input id="sm-yt-title" maxlength="100" value="' + esc(c.title) + '"></label>' + (c.titles.length > 1 ? '<div class="sm-titles">' + c.titles.filter(t => t !== c.title).slice(0, 3).map(t => btn('title', esc(t), 'link', 'data-title="' + esc(t) + '"')).join('') + '</div>' : '') +
+      '<div class="sm-publish"><div class="sm-ready"><b>Listo para YouTube</b><small>Si publicas desde aquí, todo esto se sube solo.</small>' + btn('copy-all', 'Copiar todo', 'secondary') + '</div>' + field('Título', 'sm-yt-title', '<small>' + c.title.length + ' de 100' + (c.title.length > 70 ? ' · en el celular se corta' : '') + '</small>') + '<input id="sm-yt-title" maxlength="100" value="' + esc(c.title) + '" aria-label="Título">' + (c.titles.length > 1 ? '<div class="sm-titles">' + c.titles.filter(t => t !== c.title).slice(0, 3).map(t => btn('title', esc(t), 'link', 'data-title="' + esc(t) + '"')).join('') + '</div>' : '') +
       '<div class="sm-thumbs">' + c.thumbs.map((t, i) => '<button data-sm="thumb" data-thumb="' + esc(t) + '" class="' + (t === c.thumb ? 'active' : '') + '" aria-label="Elegir esta miniatura" aria-pressed="' + (t === c.thumb) + '"><img src="' + thumbUrl(t) + '" alt=""><small>' + esc('ABC'[i] || '') + ' · ' + esc(c.ideas[t] || 'Mía') + '</small></button>').join('') + '</div>' +
       '<div class="sm-mobile"><small>Así se ven en el celular</small><div>' + c.thumbs.slice(0, 2).map(t => '<figure><img src="' + thumbUrl(t) + '" alt=""><figcaption>' + esc(c.title) + '</figcaption></figure>').join('') + '</div></div><div class="dl-row wrap"><input id="sm-thumb-text" maxlength="40" aria-label="Texto de la miniatura A" placeholder="Texto A" value="' + esc(c.thumbText) + '"><input id="sm-thumb-text-b" maxlength="40" aria-label="Texto de la miniatura B" placeholder="Texto B" value="' + esc(c.thumbTextB) + '">' + btn('thumbs', 'Rehacer', 'secondary') + btn('thumb-own', 'Subir la mía', 'secondary') + '</div>' +
-      '<details><summary>Descripción y primer comentario</summary><textarea id="sm-desc" rows="6" aria-label="Descripción">' + esc(c.description) + '</textarea><label class="dl-field">Primer comentario<textarea id="sm-comment" rows="3" maxlength="900">' + esc(c.comment) + '</textarea></label></details><div class="sm-lists" id="sm-lists">' + listsHtml() + '</div>' + send +
+      field('Descripción', 'sm-desc', '<small>' + (c.chapters ? 'con ' + c.chapters + ' capítulos' : 'sin capítulos: el video es muy corto') + '</small>', c.chapters ? btn('copy-chapters', 'Solo capítulos', 'link') : '') + '<textarea id="sm-desc" rows="11" aria-label="Descripción">' + esc(c.description) + '</textarea>' +
+      field('Etiquetas', 'sm-tags') + '<input id="sm-tags" aria-label="Etiquetas" value="' + esc(c.tags.join(', ')) + '">' + field('Primer comentario', 'sm-comment') + '<textarea id="sm-comment" rows="3" maxlength="900" aria-label="Primer comentario">' + esc(c.comment) + '</textarea><div class="sm-lists" id="sm-lists">' + listsHtml() + '</div>' + send +
       '<div class="dl-row wrap">' + btn('step', 'Cambiar imágenes y diseño', 'link', 'data-step="imagenes"') + btn('step', 'Cambiar cortes', 'link', 'data-step="cortar"') + btn('step', 'Repetir una parte', 'link', 'data-step="grabar"') + btn('folder', 'Ver el archivo', 'link') + '</div></div></section>';
   }
   /** Lo que YouTube solo deja hacer a mano, ya resuelto: se copia y se pega. */
@@ -363,6 +367,8 @@
     const m = q('#sm-measure'); if (m) { m.className = 'sm-measure ' + v.measure.state; m.querySelector('span').style.width = Math.min(100, Math.round(100 * v.measure.words / v.measure.goal.max)) + '%'; m.querySelector('small').textContent = MEASURE(v.measure); }
     const fb = q('#sm-format'); if (fb) fb.innerHTML = formatBox(v); const pt = q('#sm-prompt-text'); if (pt) pt.textContent = promptText(v); const next = q('[data-sm="to-record"]'); if (next) next.disabled = v.measure.words < 20; const s = q('#sm-saved'); if (s) s.textContent = X.saved; readHooks();
   }
+  /** Copiar pasa por el sistema: la ventana de la app no tiene permiso para hacerlo sola. */
+  const copyText = text => call('copy.text', { text });
   const saveCard = patch => call('card.save', { id: X.v.id, ...patch }).then(setView);
   /** Todas las partes grabadas: ahora se corta. */
   async function recorded() { setView(await call('recorded', { id: X.v.id })); S.pending = []; go('cortar'); toast('Todo grabado. Ahora quito los silencios.'); }
@@ -377,7 +383,10 @@
     if (a === 'ideas') { X.topic = q('#sm-title').value; X.ideas = await call('ideas', { seed: ++X.seed + new Date().getDate() * 31 }); D.render(); return; }
     if (a === 'idea') { const i = X.ideas[b.dataset.i]; X.pick = null; X.count = 0; q('#sm-title').value = i.title; await guess(i.title); q('#sm-title').focus(); return; }
     if (a === 'series') { const t = X.home.series.title; X.pick = null; X.count = 0; q('#sm-title').value = t; await guess(t); q('#sm-title').focus(); return; }
-    if (a === 'copy') { await navigator.clipboard.writeText(b.dataset.text); return toast('Copiado'); }
+    if (a === 'copy-field') { await copyText(q('#' + b.dataset.from).value); return toast('Copiado'); }
+    if (a === 'copy-chapters') { await copyText(chapterText(q('#sm-desc').value)); return toast('Capítulos copiados'); }
+    if (a === 'copy-all') { await copyText('TÍTULO\n' + q('#sm-yt-title').value + '\n\nDESCRIPCIÓN\n' + q('#sm-desc').value + '\n\nETIQUETAS\n' + q('#sm-tags').value + '\n\nPRIMER COMENTARIO\n' + q('#sm-comment').value); return toast('Todo copiado'); }
+    if (a === 'copy') { await copyText(b.dataset.text); return toast('Copiado'); }
     if (a === 'remind-done') { await call('remind.done', { id: b.dataset.id }); X.home = await call('home'); return D.render(); }
     if (a === 'wiki') return call('open.wiki', { url: b.dataset.url });
     if (a === 'thumbs-export') { await call('card.export', { id: v.id }); return toast('Ahí están: A y B'); }
@@ -453,7 +462,7 @@
     if (a === 'shape') { X.shape = b.dataset.shape; return paint(); }
     if (a === 'tall') { setView(await call('vertical', { id: v.id })); return paint(); }
     if (a === 'tall-folder') return D.call('open.export', { id: v.id, file: v.tall.file });
-    if (a === 'tall-title') { await navigator.clipboard.writeText(v.card.title); return toast('Título copiado'); }
+    if (a === 'tall-title') { await copyText(v.card.title); return toast('Título copiado'); }
     if (a === 'folder') return D.call('open.export', { id: v.id, file: v.video.file });
   }
   async function setFormat(data) { if (X.step === 'guion') await saveNow(); setView(await call('format.set', { id: X.v.id, ...data })); X.lists = null; X.looks = null; D.render(); }
@@ -462,7 +471,7 @@
   /** Al salir de Grabar con una parte repetida, se corta esa parte antes de seguir. */
   async function leaveRecord() { await D.recorder.close(); await refresh(); }
   async function publish() {
-    await Promise.all([q('#sm-yt-title') && saveCard({ title: q('#sm-yt-title').value, description: q('#sm-desc').value, comment: q('#sm-comment').value })]);
+    await Promise.all([q('#sm-yt-title') && saveCard({ title: q('#sm-yt-title').value, description: q('#sm-desc').value, comment: q('#sm-comment').value, tags: q('#sm-tags').value })]);
     const now = X.when === 'ahora'; if (now && !confirm('El video saldrá en público en tu canal. ¿Publicarlo ahora?')) return;
     X.upload = { percent: 0, message: 'Empezando la subida' }; paint();
     try { const r = await call('publish', { id: X.v.id, mode: X.when, when: now ? null : X.custom || X.slot }); X.upload = null; X.custom = ''; X.lists = null; X.studio = null; setView(r.view); paint(); toast(now ? 'Publicado en YouTube' : 'Programado en YouTube'); } catch (e) { X.upload = null; paint(); throw e; }
@@ -484,7 +493,7 @@
     if (t.id === 'sm-seen' || t.id === 'sm-coming') { const value = t.value.trim(); t.blur(); return run(call('hooks.set', { id: X.v.id, ...(t.id === 'sm-seen' ? { seen: value } : { next: value }) }).then(h => { X.hooks = h; X.tip = null; paintHooks(); })); }
     if (t.id === 'sm-intro' || t.id === 'sm-ending') return run(call('settings.save', { [t.id.slice(3)]: t.value }).then(s => { X.settings = X.home.settings = s; toast('Guardado. Saldrá en tus próximos videos.'); }));
     if (t.id === 'sm-hour' || t.id === 'sm-voice') return run(call('settings.save', { [t.id === 'sm-hour' ? 'hour' : 'voice']: t.value }).then(s => { X.settings = X.home.settings = s; toast('Guardado'); }));
-    if (t.id === 'sm-yt-title') return run(saveCard({ title: t.value })); if (t.id === 'sm-desc') return run(saveCard({ description: t.value })); if (t.id === 'sm-comment') return run(saveCard({ comment: t.value }));
+    if (t.id === 'sm-yt-title') return run(saveCard({ title: t.value })); if (t.id === 'sm-desc') return run(saveCard({ description: t.value })); if (t.id === 'sm-tags') return run(saveCard({ tags: t.value })); if (t.id === 'sm-comment') return run(saveCard({ comment: t.value }));
     if (t.id === 'sm-when' && t.value) { X.custom = new Date(t.value).toISOString(); return paint(); }
   });
   window.studio?.onDirectProgress?.(d => {
